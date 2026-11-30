@@ -185,7 +185,7 @@ Agylity enforces a minimalist runtime footprint to eliminate supply-chain vulner
 ## 5. Subsystem Breakdown
 
 1. **Configuration Store (`src/config/`)**: `registry.ts` holds `CONFIG_REGISTRY`, the single declaration of every knob (env spelling, validator, built-in default, secret flag, description), from which `BUILTIN_DEFAULTS`, the env↔key maps, the secret list and the env parser are all derived; `docs.ts` renders the env reference table and `.env.example` from that same table. `store.ts` applies the three-tier precedence hierarchy (`SQLite Overrides ?? .env ?? Defaults`) and emits granular change events over an in-memory event bus.
-2. **Quota Sentry (`src/sentry/`)**: Connect-RPC client with automatic port-hunting (`60643` $\to$ `60642`), model pooling aggregator, milestone evaluator (`48h`, `24h`, `12h`), and atomic alert state deduplication (`data/state.json`). Premature-reset notices are deduplicated per cycle on `(pool_id, reset_time, kind = 'early_reset')` in the alert ledger, so upstream quota that flaps after an early reset is announced once.
+2. **Quota Sentry (`src/sentry/`)**: Connect-RPC client with automatic port-hunting (`60643` $\to$ `60642`), model pooling aggregator, milestone evaluator (`48h`, `24h`, `12h`), and atomic alert state deduplication (`data/state.json`). Premature-reset notices are deduplicated per cycle on `(pool_id, reset_time, kind = 'early_reset')` in the alert ledger, so upstream quota that flaps after an early reset is announced once, and a refill must repeat on three consecutive probes before it is announced at all.
 3. **Pluggable Multi-Instance Notifications (`src/notify/`)**: Universal `Notifier` interface backed by `CompositeNotifier` fan-out to one adapter per enabled destination instance (`<type>:<id>` for `discord` and `webhook`, declared in `destinations[]` / `NOTIFICATION_DESTINATIONS_JSON`) with dynamic `import()` isolation so `discord.js` is never loaded when no Discord destination is enabled. Notification types are declared once in `src/shared/notificationKinds.ts` with their labels, descriptions and defaults; `notificationTypes` is toggled on the top-level `/notifications` page (or via `POST /api/config`) and enforced solely in `CompositeNotifier.gate()`, so a switched-off kind still logs at its source and records `{ success: false, suppressed: true }` per active destination in `alert_events.channels_json` instead of delivering.
 4. **Optional Swarm Coordinator**: Decoupled and optional (`coordinatorEnabled: false` by default). When disabled, zero execution resources or dispatch sockets are initialized.
 5. **Decoupled Web Dashboard (`src/web/` & `frontend/`)**: Modern reactive dashboard built with **Vite + Preact + Tailwind CSS v4** served via native `node:http`. Zero overhead when disabled (`WEB_UI_ENABLED=false`). Mutation feedback routes through `frontend/src/state/toastStore.ts` (`pushToast`, `pushSuccessToast`, `pushErrorToast`), and an error toast also writes to `console.error`; view-level load failures stay inline in the view so an empty or degraded surface still explains itself.
@@ -498,6 +498,14 @@ probes without it — one short probe must not wipe the milestone ledger — and
 `pool_milestones` and `pool_samples` rows and its early-reset notice entry, so a retired pool cannot keep appearing in the offline
 fallback (`snapshotsFromSentryState`), the dashboard quota grid or the `/api/summary` percentages. A probe
 that reports nothing is not evidence of anything, so it retires nothing.
+
+An early reset is confirmed the same way. A probe showing a used pool refilled ahead of its deadline gains
+its place as a candidate only: `updatePoolQuota` returns `earlyReset: null` with the pool's confirmed state
+in `heldState` and writes nothing, so `remainingFraction`, `resetTime`, `firedMilestones` and `pool_samples`
+survive untouched. The evaluator and the daemon read that held state, which means a milestone cannot fire on
+the spike and `coordinator.onQuotaUpdated` never sees it. Three consecutive probes reporting the refill
+commit the reset and emit `earlyReset` normally; a probe that snaps back discards the run with no state or
+sample loss, and the next spike starts counting from one again.
 
 Migration v7 (`v7_gemini_pool_group`) folds every retired Gemini pool group onto the single `gemini` group.
 A pool id is either the group id or `<group>:<slug>`, so only the prefix is rewritten: each

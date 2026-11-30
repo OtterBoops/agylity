@@ -437,6 +437,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
       try {
         await daemon.checkQuota();
+        await daemon.checkQuota();
+        assert.equal(notices.length, 0, 'an unconfirmed refill must not announce a reset');
+
+        await daemon.checkQuota();
 
         assert.equal(alerts.length, 0);
         assert.equal(notices.length, 1);
@@ -454,6 +458,120 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         assert.equal(notice.pools[0]?.resetTime, resetTime);
       } finally {
         await daemon.shutdown();
+        cleanup();
+      }
+    });
+
+    it('keeps dispatch on the confirmed quota until the refill repeats', async () => {
+      const { dir, cleanup } = makeTempDir('daemon_early_reset_held_');
+      const statePath = path.join(dir, 'state.json');
+
+      const now = Date.now();
+      const resetTime = new Date(now + 100 * 3600 * 1000).toISOString();
+
+      const sentryState = new SentryStateManager(statePath);
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date(now).toISOString(),
+        lastProbeSource: 'connect_rpc',
+        pools: {
+          claude: {
+            resetTime,
+            remainingFraction: 0.25,
+            firedMilestones: ['48h', '24h', '12h'],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+
+      const notices: InfoNotice[] = [];
+      class RecordingNotifier extends NotifierStub {
+        override async notifyInfo(notice: InfoNotice): Promise<DeliveryOutcome> {
+          notices.push(notice);
+          return { delivered: true, results: { discord: { success: true } } };
+        }
+      }
+
+      const spikedResetTime = new Date(now + 168 * 3600 * 1000).toISOString();
+      const daemon = await createDaemon({
+        dbPath: path.join(dir, 'test.db'),
+        statePath,
+        sentryState,
+        quotaClient: {
+          async fetchQuota(): Promise<QuotaSnapshot[]> {
+            const weekly = {
+              bucketId: '3p-weekly',
+              displayName: 'Weekly Limit Remaining',
+              window: 'weekly',
+              remainingFraction: 0.98,
+              resetTime: spikedResetTime,
+              hoursUntilReset: 168,
+            };
+            return [
+              {
+                poolId: 'claude',
+                poolGroup: 'claude' as const,
+                displayName: 'Claude Pool',
+                remainingFraction: 0.98,
+                resetTime: spikedResetTime,
+                hoursUntilReset: 168,
+                models: ['claude-3-5-sonnet'],
+                weekly,
+                buckets: [weekly],
+              },
+            ];
+          },
+        },
+        notifier: new RecordingNotifier(),
+        autoCheckOnStart: false,
+        config: {
+          quotaMilestoneHours: [48, 24, 12],
+          quotaAlertThresholdPercent: 25,
+          webUiEnabled: false,
+        },
+      });
+
+      const coordinator = daemon.coordinator;
+      const quotaUpdatedHook = coordinator.onQuotaUpdated.bind(coordinator);
+      const dispatched: Array<{
+        fraction: number;
+        weeklyFraction: number | undefined;
+        hoursUntilReset: number;
+      }> = [];
+      coordinator.onQuotaUpdated = (snapshots) => {
+        const first = snapshots[0];
+        dispatched.push({
+          fraction: first?.remainingFraction ?? -1,
+          weeklyFraction: first?.weekly?.remainingFraction,
+          hoursUntilReset: first?.hoursUntilReset ?? -1,
+        });
+        quotaUpdatedHook(snapshots);
+      };
+
+      try {
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+
+        assert.deepEqual(
+          dispatched.map((d) => [d.fraction, d.weeklyFraction]),
+          [
+            [0.25, 0.25],
+            [0.25, 0.25],
+          ]
+        );
+        assert.ok(dispatched[0]!.hoursUntilReset < 101);
+        assert.ok(dispatched[1]!.hoursUntilReset < 101);
+        assert.equal(sentryState.isMilestoneFired('claude', 48), true);
+        assert.equal(notices.length, 0);
+
+        await daemon.checkQuota();
+        assert.equal(dispatched[2]?.fraction, 0.98);
+        assert.equal(dispatched[2]?.weeklyFraction, 0.98);
+        assert.equal(dispatched[2]?.hoursUntilReset, 168);
+        assert.equal(notices.length, 1);
+      } finally {
+        await daemon.shutdown();
+        sentryState.close();
         cleanup();
       }
     });
@@ -528,7 +646,8 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
       try {
         // 0.43 -> 1.0 -> 0.43 -> 1.0 on one deadline: the refill flaps, the cycle does not change.
-        for (const next of [1, 0.43, 1]) {
+        // Each refill needs three consecutive probes before it commits.
+        for (const next of [1, 1, 1, 0.43, 1, 1, 1]) {
           remainingFraction = next;
           await daemon.checkQuota();
         }
@@ -697,6 +816,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           callOrder.push('onQuotaUpdated');
           quotaUpdatedHook(snapshots);
         };
+
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+        callOrder.length = 0;
 
         await daemon.checkQuota();
 
@@ -898,6 +1021,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
       });
 
       try {
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+        assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
+
         await daemon.checkQuota();
         const events = daemon.sentryState.listAlertEvents().events;
         assert.equal(events.length, 1);

@@ -76,6 +76,8 @@ const EarlyResetNoticeSchema = z.object({
 interface PoolQuotaUpdate {
   cycleRolled: boolean;
   earlyReset: EarlyResetPool | null;
+  /** Set while a detected refill is still unconfirmed: the pool kept this state instead. */
+  heldState?: { remainingFraction: number; resetTime: string };
 }
 
 const EARLY_RESET_UNUSED_FRACTION = 0.99;
@@ -198,6 +200,8 @@ const deriveDatabasePath = (statePath: string): string =>
   statePath.toLowerCase().endsWith('.json') ? `${statePath.slice(0, -5)}.db` : `${statePath}.db`;
 
 const POOL_RETIREMENT_MISSES = 3;
+/** Upstream glitches report a full pool on a single poll, so a refill needs a repeat run. */
+const EARLY_RESET_CONFIRMATIONS = 3;
 
 export class SentryStateManager {
   private readonly store: SentryStore;
@@ -205,6 +209,10 @@ export class SentryStateManager {
   private readonly legacyStatePath?: string;
   private state: SentryAlertState;
   private readonly missingProbeCounts = new Map<string, number>();
+  private readonly earlyResetCandidates = new Map<
+    string,
+    { previousResetTime: string; count: number }
+  >();
 
   constructor(source: SentryStateManagerSource = 'data/state.json') {
     if (typeof source === 'string') {
@@ -370,6 +378,17 @@ export class SentryStateManager {
     const earlyReset =
       detected && this.hasEarlyResetAlert(poolId, detected.previousResetTime) ? null : detected;
 
+    // A single glitch probe must not rewrite the cycle, wipe the milestone ledger or steer a
+    // dispatch, so the refill only lands after it has been seen on consecutive probes.
+    if (detected && this.holdEarlyResetCandidate(poolId, detected.previousResetTime)) {
+      return {
+        cycleRolled: false,
+        earlyReset: null,
+        heldState: { remainingFraction: existing.remainingFraction, resetTime: existing.resetTime },
+      };
+    }
+    this.earlyResetCandidates.delete(poolId);
+
     if (
       nextResetMs !== null &&
       priorResetMs !== null &&
@@ -424,6 +443,18 @@ export class SentryStateManager {
     return { cycleRolled: false, earlyReset };
   }
 
+  /** Counts a detected refill; reports whether the pool must keep its confirmed cycle. */
+  private holdEarlyResetCandidate(poolId: string, previousResetTime: string): boolean {
+    const pending = this.earlyResetCandidates.get(poolId);
+    const count = pending?.previousResetTime === previousResetTime ? pending.count + 1 : 1;
+    if (count >= EARLY_RESET_CONFIRMATIONS) {
+      this.earlyResetCandidates.delete(poolId);
+      return false;
+    }
+    this.earlyResetCandidates.set(poolId, { previousResetTime, count });
+    return true;
+  }
+
   /** A pool the probe stopped reporting must not keep steering dispatch or the summary; an
    *  empty probe proves nothing, so losing every pool is never read as losing all of them. */
   reconcilePools(activePoolIds: Iterable<string>): string[] {
@@ -445,6 +476,7 @@ export class SentryStateManager {
         continue;
       }
       this.missingProbeCounts.delete(poolId);
+      this.earlyResetCandidates.delete(poolId);
       delete this.state.pools[poolId];
       this.store.deletePool(poolId);
       removed.push(poolId);

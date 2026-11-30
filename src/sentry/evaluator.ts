@@ -15,6 +15,8 @@ interface EvaluationPlan {
   supersededMilestones: Map<string, number[]>;
   earlyResets: EarlyResetPool[];
   retiredPools: string[];
+  /** Per reported pool, the quota still confirmed for it; a held refill reads as its old cycle. */
+  confirmedSnapshots: QuotaSnapshot[];
 }
 
 const normalizeMilestones = (raw: number[]): number[] =>
@@ -110,9 +112,11 @@ export class QuotaEvaluator {
     const pendingMilestones = new Map<string, number[]>();
     const supersededMilestones = new Map<string, number[]>();
     const earlyResets: EarlyResetPool[] = [];
+    const confirmedSnapshots: QuotaSnapshot[] = [];
 
     for (const snapshot of snapshots) {
       let firedMilestones: string[] = [];
+      let confirmed = snapshot;
 
       if (stateManager) {
         const update = stateManager.updatePoolQuota(
@@ -121,6 +125,35 @@ export class QuotaEvaluator {
           snapshot.resetTime,
           nowMs
         );
+        if (update?.heldState) {
+          const heldHours = calculateHoursUntilReset(update.heldState.resetTime, nowMs);
+          const heldWeekly = snapshot.weekly
+            ? {
+                ...snapshot.weekly,
+                remainingFraction: update.heldState.remainingFraction,
+                resetTime: update.heldState.resetTime,
+                hoursUntilReset: heldHours,
+              }
+            : undefined;
+          const heldBuckets = snapshot.buckets?.map((bucket) =>
+            snapshot.weekly && bucket.bucketId === snapshot.weekly.bucketId
+              ? {
+                  ...bucket,
+                  remainingFraction: update.heldState!.remainingFraction,
+                  resetTime: update.heldState!.resetTime,
+                  hoursUntilReset: heldHours,
+                }
+              : bucket
+          );
+          confirmed = {
+            ...snapshot,
+            remainingFraction: update.heldState.remainingFraction,
+            resetTime: update.heldState.resetTime,
+            hoursUntilReset: heldHours,
+            ...(heldWeekly ? { weekly: heldWeekly } : {}),
+            ...(heldBuckets ? { buckets: heldBuckets } : {}),
+          };
+        }
         if (update?.earlyReset) {
           earlyResets.push({ ...update.earlyReset, displayName: snapshot.displayName });
         }
@@ -130,8 +163,10 @@ export class QuotaEvaluator {
         }
       }
 
+      confirmedSnapshots.push(confirmed);
+
       const { alert, supersededMilestones: superseded } = this.evaluatePool(
-        snapshot,
+        confirmed,
         firedMilestones,
         nowMs
       );
@@ -158,7 +193,14 @@ export class QuotaEvaluator {
         ? stateManager.reconcilePools(snapshots.map((snapshot) => snapshot.poolId))
         : [];
 
-    return { alerts, pendingMilestones, supersededMilestones, earlyResets, retiredPools };
+    return {
+      alerts,
+      pendingMilestones,
+      supersededMilestones,
+      earlyResets,
+      retiredPools,
+      confirmedSnapshots,
+    };
   }
 
   evaluate(

@@ -26,6 +26,7 @@ interface MilestonePlan {
   superseded?: Map<string, number[]> | Record<string, number[]>;
   earlyResets?: EarlyResetPool[];
   retiredPools?: string[];
+  confirmedSnapshots?: QuotaSnapshot[];
 }
 
 const formatPercent = (fraction: number): string => `${Math.round(fraction * 100)}%`;
@@ -495,6 +496,8 @@ export class AgylityDaemon {
       const snapshots = await this.quotaClient.fetchQuota();
       const plan = this.evaluateMilestonePlan(snapshots);
       const alerts = plan.alerts;
+      // A refill still unconfirmed leaves the pool on its old cycle, so dispatch reads that.
+      const confirmed = plan.confirmedSnapshots ?? snapshots;
       if (plan.earlyResets && plan.earlyResets.length > 0) {
         this.coordinator.onEarlyQuotaReset(plan.earlyResets);
       }
@@ -505,10 +508,10 @@ export class AgylityDaemon {
         );
       }
       this.warnOnAgyDrift();
-      this.coordinator.onQuotaUpdated(snapshots);
+      this.coordinator.onQuotaUpdated(confirmed);
       reaped = true;
 
-      for (const s of snapshots) {
+      for (const s of confirmed) {
         const pct = Math.round(s.remainingFraction * 100);
         if (pct <= 10) {
           const poolKey = s.poolId || s.poolGroup;
@@ -686,6 +689,7 @@ export class AgylityDaemon {
         supersededMilestones?: Map<string, number[]>;
         earlyResets?: EarlyResetPool[];
         retiredPools?: string[];
+        confirmedSnapshots?: QuotaSnapshot[];
       };
     };
     if (typeof evaluator.evaluateWithPlan === 'function') {
@@ -695,6 +699,7 @@ export class AgylityDaemon {
         superseded: plan.supersededMilestones,
         earlyResets: plan.earlyResets ?? [],
         retiredPools: plan.retiredPools ?? [],
+        confirmedSnapshots: plan.confirmedSnapshots ?? snapshots,
       };
     }
     return { alerts: this.sentryEvaluator.evaluate(snapshots, this.sentryState) };

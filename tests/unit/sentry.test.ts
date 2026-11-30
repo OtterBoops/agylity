@@ -42,6 +42,29 @@ import {
   defaultExecFileAsync,
 } from '../../src/sentry/discovery.js';
 
+const REFILL_PROBE_STEP_MS = 60_000;
+
+/** A refill only commits on its third consecutive probe, so tests drive the same probe three times. */
+const confirmRefill = (
+  manager: SentryStateManager,
+  poolId: string,
+  remainingFraction: number,
+  resetTime: string,
+  startMs: number,
+  probes = 3
+): ReturnType<SentryStateManager['updatePoolQuota']> => {
+  let update = manager.updatePoolQuota(poolId, remainingFraction, resetTime, startMs);
+  for (let i = 1; i < probes; i += 1) {
+    update = manager.updatePoolQuota(
+      poolId,
+      remainingFraction,
+      resetTime,
+      startMs + i * REFILL_PROBE_STEP_MS
+    );
+  }
+  return update;
+};
+
 // ==========================================
 // Test Fixtures: 13 Antigravity Models
 // ==========================================
@@ -790,7 +813,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
 
       manager.updatePoolQuota('claude', 0.4, resetTime, nowMs);
-      const update = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 60_000);
+      const update = confirmRefill(manager, 'claude', 1, resetTime, nowMs + 60_000);
 
       assert.equal(update.cycleRolled, false);
       assert.ok(update.earlyReset);
@@ -801,28 +824,102 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(update.earlyReset?.resetTime, resetTime);
     });
 
+    it('holds a single refill probe on the confirmed cycle instead of rewriting it', () => {
+      const manager = openState(stateFile);
+      const nowMs = Date.parse('2026-11-14T12:00:00Z');
+      const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+      const firedAt = new Date(nowMs).toISOString();
+
+      manager.updatePoolQuota('claude', 0.4, resetTime, nowMs);
+      manager.recordMilestoneFired('claude', 24, firedAt);
+      const samplesBefore = manager.getPoolState('claude')?.samples?.length ?? 0;
+
+      const held = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 60_000);
+
+      assert.equal(held.cycleRolled, false);
+      assert.equal(held.earlyReset, null);
+      assert.deepEqual(held.heldState, { remainingFraction: 0.4, resetTime });
+      const pool = manager.getPoolState('claude');
+      assert.equal(pool?.remainingFraction, 0.4);
+      assert.equal(pool?.resetTime, resetTime);
+      assert.deepEqual(pool?.firedMilestones, ['24h']);
+      assert.equal(pool?.lastAlertSentAt, firedAt);
+      assert.equal(pool?.samples?.length, samplesBefore);
+    });
+
+    it('discards a two-probe spike that snaps back, and starts the run over', () => {
+      const manager = openState(stateFile);
+      const nowMs = Date.parse('2026-11-14T12:00:00Z');
+      const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+
+      manager.updatePoolQuota('claude', 0.4, resetTime, nowMs);
+      const samplesBefore = manager.getPoolState('claude')?.samples?.length ?? 0;
+
+      assert.ok(manager.updatePoolQuota('claude', 1, resetTime, nowMs + 60_000).heldState);
+      assert.ok(manager.updatePoolQuota('claude', 1, resetTime, nowMs + 120_000).heldState);
+
+      const snapBack = manager.updatePoolQuota('claude', 0.39, resetTime, nowMs + 180_000);
+      assert.equal(snapBack.earlyReset, null);
+      assert.equal(snapBack.heldState, undefined);
+      assert.equal(manager.getPoolState('claude')?.remainingFraction, 0.39);
+      // The two held probes wrote nothing, so the drain is the only sample on record.
+      assert.equal(manager.getPoolState('claude')?.samples?.length, samplesBefore + 1);
+
+      // The counter restarted with the snap-back, so this spike is a first hit again.
+      const restart = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 240_000);
+      assert.equal(restart.earlyReset, null);
+      assert.ok(restart.heldState);
+      assert.equal(manager.getPoolState('claude')?.remainingFraction, 0.39);
+    });
+
+    it('commits the refill on the third consecutive probe', () => {
+      const manager = openState(stateFile);
+      const nowMs = Date.parse('2026-11-14T12:00:00Z');
+      const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+
+      manager.updatePoolQuota('claude', 0.4, resetTime, nowMs);
+      const first = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 60_000);
+      const second = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 120_000);
+      const third = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 180_000);
+
+      assert.equal(first.earlyReset, null);
+      assert.equal(second.earlyReset, null);
+      assert.ok(first.heldState);
+      assert.ok(second.heldState);
+      assert.ok(third.earlyReset);
+      assert.equal(third.heldState, undefined);
+      assert.equal(third.earlyReset?.previousRemainingFraction, 0.4);
+      assert.equal(manager.getPoolState('claude')?.remainingFraction, 1);
+
+      // The run is spent: a later drain and spike needs its own three probes.
+      manager.updatePoolQuota('claude', 0.4, resetTime, nowMs + 240_000);
+      const later = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 300_000);
+      assert.equal(later.earlyReset, null);
+      assert.ok(later.heldState);
+    });
+
     it('reports a premature reset once per cycle when upstream flaps back and forth', () => {
       const manager = openState(stateFile);
       const nowMs = Date.parse('2026-11-14T12:00:00Z');
       const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
 
       manager.updatePoolQuota('claude', 0.43, resetTime, nowMs);
-      const refill = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 60_000);
+      const refill = confirmRefill(manager, 'claude', 1, resetTime, nowMs + 60_000);
       assert.ok(refill.earlyReset);
 
       const recorded = manager.recordCycleAlert({
         poolId: 'claude',
         resetTime,
         kind: 'early_reset',
-        firedAt: new Date(nowMs + 60_000).toISOString(),
+        firedAt: new Date(nowMs + 180_000).toISOString(),
       });
       assert.equal(recorded, true);
       assert.equal(manager.hasEarlyResetAlert('claude', resetTime), true);
 
       // Drain and refill again inside the same cycle: the ledger row is the dedupe key.
-      const drain = manager.updatePoolQuota('claude', 0.43, resetTime, nowMs + 120_000);
+      const drain = manager.updatePoolQuota('claude', 0.43, resetTime, nowMs + 240_000);
       assert.equal(drain.earlyReset, null);
-      const flap = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 180_000);
+      const flap = confirmRefill(manager, 'claude', 1, resetTime, nowMs + 300_000);
       assert.equal(flap.earlyReset, null);
       assert.equal(manager.getPoolState('claude')?.remainingFraction, 1);
       assert.equal(
@@ -846,7 +943,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
 
       // The deadline rolls on its own, then the refill lands inside the new cycle.
       manager.updatePoolQuota('claude', 0.15, secondReset, nowMs + 60_000);
-      const next = manager.updatePoolQuota('claude', 1, secondReset, nowMs + 120_000);
+      const next = confirmRefill(manager, 'claude', 1, secondReset, nowMs + 120_000);
 
       assert.equal(next.earlyReset?.previousResetTime, secondReset);
       assert.equal(next.earlyReset?.resetTime, secondReset);
@@ -859,7 +956,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const secondReset = new Date(nowMs + 7 * 24 * 3600 * 1000).toISOString();
 
       manager.updatePoolQuota('gemini', 0.2, firstReset, nowMs);
-      const update = manager.updatePoolQuota('gemini', 1, secondReset, nowMs + 60_000);
+      const update = confirmRefill(manager, 'gemini', 1, secondReset, nowMs + 60_000);
 
       assert.equal(update.cycleRolled, false);
       assert.equal(update.earlyReset?.previousResetTime, firstReset);
@@ -880,7 +977,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.deepEqual(manager.getPoolState('claude')?.firedMilestones, ['24h', '12h']);
       assert.equal(manager.getPoolState('claude')?.lastAlertSentAt, firedAt);
 
-      const update = manager.updatePoolQuota('claude', 1, secondReset, nowMs + 60_000);
+      const update = confirmRefill(manager, 'claude', 1, secondReset, nowMs + 60_000);
       assert.equal(update.cycleRolled, false);
       assert.ok(update.earlyReset);
       assert.deepEqual(manager.getPoolState('claude')?.firedMilestones, []);
@@ -2537,7 +2634,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       manager.updatePoolQuota('claude', 0.45, cycleReset, NOW_MS + 20 * MINUTE_MS);
       assert.equal(manager.getPoolState('claude')?.samples?.length, 2);
 
-      const rolled = manager.updatePoolQuota('claude', 1, nextCycleReset, NOW_MS + 21 * MINUTE_MS);
+      const rolled = confirmRefill(manager, 'claude', 1, nextCycleReset, NOW_MS + 21 * MINUTE_MS);
       assert.equal(rolled.cycleRolled, false);
 
       const samples = manager.getPoolState('claude')?.samples ?? [];
@@ -2551,7 +2648,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
 
       manager.updatePoolQuota('claude', 0.4, cycleReset, NOW_MS);
       manager.updatePoolQuota('claude', 0.35, cycleReset, NOW_MS + 20 * MINUTE_MS);
-      const update = manager.updatePoolQuota('claude', 1, cycleReset, NOW_MS + 21 * MINUTE_MS);
+      const update = confirmRefill(manager, 'claude', 1, cycleReset, NOW_MS + 21 * MINUTE_MS);
 
       assert.ok(update.earlyReset);
       const samples = manager.getPoolState('claude')?.samples ?? [];
@@ -2920,7 +3017,7 @@ describe('Epoch-zero reset windows', () => {
       manager.updatePoolQuota('claude', 0.4, resetTime, NOW_MS);
       manager.recordMilestoneFired('claude', 24);
 
-      const update = manager.updatePoolQuota('claude', 1, EPOCH_ZERO, NOW_MS + 60_000);
+      const update = confirmRefill(manager, 'claude', 1, EPOCH_ZERO, NOW_MS + 60_000);
 
       assert.ok(update.earlyReset);
       assert.equal(update.earlyReset?.poolId, 'claude');
