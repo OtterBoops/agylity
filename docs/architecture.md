@@ -505,7 +505,10 @@ in `heldState` and writes nothing, so `remainingFraction`, `resetTime`, `firedMi
 survive untouched. The evaluator and the daemon read that held state, which means a milestone cannot fire on
 the spike and `coordinator.onQuotaUpdated` never sees it. Three consecutive probes reporting the refill
 commit the reset and emit `earlyReset` normally; a probe that snaps back discards the run with no state or
-sample loss, and the next spike starts counting from one again.
+sample loss, and the next spike starts counting from one again. A refill already announced for that cycle
+(the ledger holds its `early_reset` row) is committed the same way but reported as `earlyReset: null`, so
+the notice is not repeated, while the dead cycle's `firedMilestones`, `lastAlertSentAt` and samples are
+still cleared rather than carried into the next cycle.
 
 Migration v7 (`v7_gemini_pool_group`) folds every retired Gemini pool group onto the single `gemini` group.
 A pool id is either the group id or `<group>:<slug>`, so only the prefix is rewritten: each

@@ -932,6 +932,52 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       );
     });
 
+    it('clears the dead cycle behind a deduped early reset that reports an idle epoch', () => {
+      const manager = openState(stateFile);
+      const nowMs = Date.parse('2026-11-14T12:00:00Z');
+      const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+      const nextReset = new Date(nowMs + 60 * 3600 * 1000).toISOString();
+      const firedAt = new Date(nowMs).toISOString();
+
+      for (const [poolId, idleResetTime] of [
+        ['claude', ''],
+        ['gemini', '1970-01-01T00:00:00Z'],
+      ] as const) {
+        manager.updatePoolQuota(poolId, 0.5, resetTime, nowMs);
+        manager.updatePoolQuota(poolId, 0.4, resetTime, nowMs + 20 * 60_000);
+        manager.recordMilestoneFired(poolId, 24, firedAt);
+        // The cycle's early reset has already been told, so the refill below is deduped.
+        manager.recordCycleAlert({ poolId, resetTime, kind: 'early_reset' });
+        assert.equal(manager.getPoolState(poolId)?.samples?.length, 2, poolId);
+
+        const update = confirmRefill(manager, poolId, 1, idleResetTime, nowMs + 30 * 60_000);
+
+        assert.equal(update.cycleRolled, false, poolId);
+        assert.equal(update.earlyReset, null, poolId);
+
+        const pool = manager.getPoolState(poolId);
+        assert.equal(pool?.resetTime, '', poolId);
+        assert.deepEqual(pool?.firedMilestones, [], poolId);
+        assert.equal(pool?.lastAlertSentAt, null, poolId);
+        assert.equal(pool?.remainingFraction, 1, poolId);
+        assert.equal(pool?.samples?.length, 1, poolId);
+        assert.equal(pool?.samples?.[0]?.resetTime, '', poolId);
+        assert.equal(pool?.samples?.[0]?.remainingFraction, 1, poolId);
+      }
+
+      // The next cycle must start on its own samples, not the drained fractions of the dead one.
+      manager.updatePoolQuota('claude', 0.95, nextReset, nowMs + 50 * 60_000);
+      const carried = manager.getPoolState('claude')?.samples ?? [];
+      assert.equal(
+        carried.every((sample) => sample.resetTime === nextReset),
+        true
+      );
+      assert.equal(
+        carried.some((sample) => sample.remainingFraction <= 0.5),
+        false
+      );
+    });
+
     it('reports a premature reset again once the cycle has moved past the recorded one', () => {
       const manager = openState(stateFile);
       const nowMs = Date.parse('2026-11-14T12:00:00Z');

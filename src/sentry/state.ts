@@ -417,8 +417,10 @@ export class SentryStateManager {
     const advancedDeadline =
       nextResetMs !== null && priorResetMs !== null && nextResetMs > priorResetMs;
 
-    if (earlyReset) {
-      // A refill with no new clock or a later deadline starts a cycle whose milestones are all unfired.
+    // A refill with no new clock or a later deadline starts a cycle whose milestones are all unfired.
+    // The cleanup follows the confirmed refill, not the notice: a deduped reset has already been told,
+    // and keeping the dead cycle would stamp its samples with the next cycle's deadline.
+    if (detected) {
       if (!nextResetTime) {
         existing.resetTime = '';
       }
@@ -430,11 +432,6 @@ export class SentryStateManager {
       existing.samples = appendSample(undefined, remainingFraction, existing.resetTime, nowMs);
       this.store.writePool(poolId, existing);
       return { cycleRolled: false, earlyReset };
-    }
-
-    if (detected && advancedDeadline) {
-      existing.firedMilestones = [];
-      existing.lastAlertSentAt = null;
     }
 
     existing.remainingFraction = remainingFraction;
