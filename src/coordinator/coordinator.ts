@@ -79,6 +79,15 @@ const BACKLOG_DISPATCHABLE_STATUSES: ReadonlySet<string> = new Set<string>([
   'dispatched',
 ]);
 
+const MAX_POLL_TIMEOUT_MS = 30_000;
+
+// A client-supplied long-poll duration reaches setTimeout, so it must land in a finite 0..MAX window.
+export const clampPollTimeoutMs = (requested: unknown): number => {
+  const value = typeof requested === 'number' ? requested : 0;
+  if (Number.isNaN(value)) return 0;
+  return Math.min(Math.max(Math.trunc(value), 0), MAX_POLL_TIMEOUT_MS);
+};
+
 interface DispatchTaskRequest {
   repositoryId: string;
   repositoryName?: string;
@@ -1236,7 +1245,7 @@ export class Coordinator {
       return immediate;
     }
 
-    const timeoutMs = Math.min(Math.max(0, pollReq.timeoutMs ?? 0), 30000);
+    const timeoutMs = clampPollTimeoutMs(pollReq.timeoutMs);
     if (timeoutMs <= 0 || abortSignal?.aborted) {
       return null;
     }

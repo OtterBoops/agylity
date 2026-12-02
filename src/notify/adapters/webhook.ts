@@ -35,6 +35,11 @@ interface WebhookPayload {
   status?: string;
 }
 
+const hostMatches = (hostname: string, domain: string): boolean => {
+  const host = hostname.toLowerCase();
+  return host === domain || host.endsWith(`.${domain}`);
+};
+
 export const sanitizeWebhookUrl = (rawUrl: string): string => {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   try {
@@ -61,12 +66,12 @@ export const sanitizeWebhookUrl = (rawUrl: string): string => {
     } else if (
       cleanSegments.length >= 3 &&
       cleanSegments[0]?.toLowerCase() === 'services' &&
-      (u.hostname.toLowerCase().includes('slack.com') || cleanSegments[1]?.startsWith('T'))
+      (hostMatches(u.hostname, 'slack.com') || cleanSegments[1]?.startsWith('T'))
     ) {
       u.pathname = `/services/${cleanSegments[1]}/${cleanSegments[2]}/***`;
     } else if (
-      u.hostname.toLowerCase().includes('discord.com') ||
-      u.hostname.toLowerCase().includes('discordapp.com')
+      hostMatches(u.hostname, 'discord.com') ||
+      hostMatches(u.hostname, 'discordapp.com')
     ) {
       u.pathname = `/${cleanSegments[0] || 'api'}/***`;
     } else if (cleanSegments.length >= 1) {

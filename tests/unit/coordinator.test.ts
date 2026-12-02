@@ -24,6 +24,7 @@ import {
   Coordinator,
   RemoteSwarmRunner,
 } from '../../src/coordinator/index.js';
+import { clampPollTimeoutMs } from '../../src/coordinator/coordinator.js';
 import { parseRunnerCliArgs } from '../../src/runner-cli.js';
 import { capOutput, OUTPUT_CAP } from '../../src/coordinator/queue.js';
 import type { Logger } from '../../src/logs/logger.js';
@@ -1517,6 +1518,38 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         // Positive control: a live client still claims the same task.
         const live = await coordinator.pollForTask({ runnerId: 'runner-live', timeoutMs: 0 });
         assert.equal(live?.id, task.id);
+      } finally {
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('clamps a client-supplied poll timeout into a finite 0..30000 window', () => {
+      assert.equal(clampPollTimeoutMs(Number.NaN), 0);
+      assert.equal(clampPollTimeoutMs(Number.POSITIVE_INFINITY), 30000);
+      assert.equal(clampPollTimeoutMs(-5), 0);
+      assert.equal(clampPollTimeoutMs(1e12), 30000);
+      assert.equal(clampPollTimeoutMs(2500), 2500);
+      assert.equal(clampPollTimeoutMs('nope'), 0);
+      assert.equal(clampPollTimeoutMs(12.9), 12);
+    });
+
+    it('returns null at once instead of arming a timer for a NaN poll timeout', async () => {
+      const { dir, cleanup } = makeTempDir('orch_poll_nan_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      try {
+        const coordinator = new Coordinator({ configStore: store, sentryState });
+
+        const startedAt = Date.now();
+        const claimed = await coordinator.pollForTask({
+          runnerId: 'runner-nan',
+          timeoutMs: Number.NaN,
+        });
+        const elapsedMs = Date.now() - startedAt;
+
+        assert.equal(claimed, null);
+        assert.ok(elapsedMs < 1000, `poll returned after ${elapsedMs}ms`);
       } finally {
         store.close();
         cleanup();

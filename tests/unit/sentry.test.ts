@@ -2897,7 +2897,7 @@ describe('Process execution (defaultExecFileAsync)', () => {
       `agylity-kill-${Date.now()}-${Math.random().toString(36).slice(2)}`
     );
     const script =
-      `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), 900);` +
+      `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), 3000);` +
       `setTimeout(() => {}, 6000);`;
 
     await assert.rejects(
@@ -2905,8 +2905,10 @@ describe('Process execution (defaultExecFileAsync)', () => {
       (err: any) => err?.killed === true && err?.code === 'ETIMEDOUT'
     );
 
-    // The child is gone, so the write it had scheduled for later never happens.
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // The child is gone, so the write it had scheduled for later never happens. The wait has to
+    // outlast the kill's own latency (a spawned taskkill on Windows) while still ending before a
+    // survivor's write, or a slow kill reads as a survivor.
+    await new Promise((resolve) => setTimeout(resolve, 3500));
     assert.equal(existsSync(marker), false);
   });
 

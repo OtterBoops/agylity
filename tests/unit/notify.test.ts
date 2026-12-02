@@ -1463,6 +1463,38 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       );
     });
 
+    it('sanitizeWebhookUrl rejects lookalike Discord and Slack hosts', () => {
+      // Host classification is only reached on paths the /api/webhooks/ branch does not claim.
+      assert.equal(
+        sanitizeWebhookUrl('https://notdiscord.com/hook/secret'),
+        'https://notdiscord.com/hook/***'
+      );
+      assert.equal(
+        sanitizeWebhookUrl('https://notdiscord.com/api/webhooks/1/secret'),
+        'https://notdiscord.com/api/webhooks/1/***'
+      );
+      assert.equal(
+        sanitizeWebhookUrl('https://discord.com.evil.com/services/foo/secret'),
+        'https://discord.com.evil.com/services/foo/***'
+      );
+      assert.equal(
+        sanitizeWebhookUrl('https://evil.com/discord.com/hook/secret'),
+        'https://evil.com/discord.com/hook/***'
+      );
+      assert.equal(
+        sanitizeWebhookUrl('https://evil.com/?u=discord.com'),
+        'https://evil.com/?u=***'
+      );
+      assert.equal(
+        sanitizeWebhookUrl('https://hooks.slack.com/services/T123/B456/secret'),
+        'https://hooks.slack.com/services/T123/B456/***'
+      );
+      assert.equal(
+        sanitizeWebhookUrl('https://ptb.discord.com/api/webhooks/9/tok'),
+        'https://ptb.discord.com/api/webhooks/9/***'
+      );
+    });
+
     it('safely handles webhook network failures without throwing unhandled rejections', async () => {
       const notifier = new WebhookNotifier({
         notificationWebhookUrl: 'http://127.0.0.1:59999/dead-port',

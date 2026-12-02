@@ -6,6 +6,8 @@ import { logger } from '../logs/logger.js';
 
 export const ENCRYPTION_PREFIX = 'enc:v1:';
 
+const GCM_TAG_LENGTH = 16;
+
 // An undecryptable enc:v1: value is fatal to callers, never a silently absent secret.
 export class SecretDecryptionError extends Error {
   constructor(message: string) {
@@ -134,9 +136,15 @@ export const decryptSecret = (ciphertext: string, customKey?: Buffer): string =>
   const tag = Buffer.from(tagHex!, 'hex');
   const data = Buffer.from(dataHex!, 'hex');
 
+  if (tag.length !== GCM_TAG_LENGTH) {
+    throw new SecretDecryptionError(
+      `Malformed encrypted secret: expected a ${GCM_TAG_LENGTH}-byte auth tag`
+    );
+  }
+
   try {
     const key = customKey ?? resolveMasterKey();
-    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    const decipher = createDecipheriv('aes-256-gcm', key, iv, { authTagLength: GCM_TAG_LENGTH });
     decipher.setAuthTag(tag);
 
     const decrypted = Buffer.concat([decipher.update(data), decipher.final()]);

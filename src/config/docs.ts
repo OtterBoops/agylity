@@ -9,7 +9,7 @@ const CONFIG_REFERENCE_END = '<!-- config-reference:end -->';
 
 const ROW_WIDTH = 96;
 
-const escapeCell = (value: string): string => value.replace(/\|/g, '\\|');
+const escapeCell = (value: string): string => value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 
 const renderTable = (rows: string[][]): string => {
   const widths = (rows[0] ?? []).map((_, column) =>

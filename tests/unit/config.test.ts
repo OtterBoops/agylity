@@ -751,6 +751,25 @@ describe('CONFIG_REGISTRY (single source of config truth)', () => {
       '.env.example is stale: npm run docs:config'
     );
   });
+
+  it('escapes backslashes before pipes so a description cannot break its table cell', () => {
+    const target = CONFIG_REGISTRY.find((entry) => entry.env !== undefined);
+    assert.ok(target, 'the registry must document at least one env variable');
+    const original = target.description;
+    target.description = String.raw`Key path C:\path\to\key and a | b stay in one cell`;
+    try {
+      const rendered = applyConfigReference(
+        '<!-- config-reference:start -->\n<!-- config-reference:end -->'
+      );
+      const row = rendered.split('\n').find((line) => line.includes('Key path'));
+      assert.ok(row, 'the description must render as a reference row');
+      assert.ok(row.includes(String.raw`C:\\path\\to\\key`), `backslash must be doubled: ${row}`);
+      assert.ok(row.includes(String.raw`a \| b`), `pipe must be escaped: ${row}`);
+      assert.equal(row.split(' | ').length, 4, `the row must keep 4 cells: ${row}`);
+    } finally {
+      target.description = original;
+    }
+  });
 });
 
 describe('PR_POLICIES (single source of policy copy)', () => {

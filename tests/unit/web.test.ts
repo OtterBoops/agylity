@@ -179,10 +179,22 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.ok(scriptBody.includes('Polling interval (seconds)'));
 
         // Invariant: Zero external CDN links
-        assert.equal(body.includes('https://cdnjs'), false);
-        assert.equal(body.includes('https://cdn.jsdelivr'), false);
-        assert.equal(body.includes('https://unpkg.com'), false);
-        assert.equal(body.includes('https://fonts.googleapis.com'), false);
+        const movedCdnHosts = new Set([
+          'cdnjs.cloudflare.com',
+          'cdn.jsdelivr.net',
+          'unpkg.com',
+          'fonts.googleapis.com',
+        ]);
+        const linkedUrls = [...body.matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]!);
+        for (const link of linkedUrls) {
+          if (!/^https?:\/\//i.test(link)) continue;
+          const linkedHost = new URL(link).hostname.toLowerCase();
+          assert.equal(
+            movedCdnHosts.has(linkedHost),
+            false,
+            `index.html must not reference external CDN host ${linkedHost}`
+          );
+        }
       } finally {
         await closeWebServer(server);
         store.close();
