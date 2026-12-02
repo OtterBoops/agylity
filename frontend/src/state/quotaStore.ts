@@ -133,7 +133,7 @@ export const startQuotaPolling = (intervalMs = 60000, refreshOnStart = true): ((
     clearInterval(activePollingId);
     activePollingId = null;
   }
-  if (refreshOnStart) refreshQuota();
+  if (refreshOnStart) void refreshQuota();
   const id = setInterval(refreshQuota, intervalMs);
   activePollingId = id;
 

@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type {
-  BacklogConcurrency,
   BacklogStatus,
   LogLevel,
   ProbeSource,
@@ -59,12 +58,6 @@ export const PR_POLICY_VALUES = [
   'none',
 ] as const satisfies readonly PrPolicy[];
 
-export const BACKLOG_CONCURRENCY_VALUES = [
-  'single',
-  'per_repo',
-  'per_runner',
-] as const satisfies readonly BacklogConcurrency[];
-
 export const PROBE_SOURCE_VALUES = [
   'connect_rpc',
   'cli',
@@ -99,7 +92,6 @@ export const ScheduleModeSchema = z.enum(SCHEDULE_MODE_VALUES);
 export const PoolGroupSchema = z.enum(POOL_GROUP_VALUES);
 export const ReasoningEffortSchema = z.enum(REASONING_EFFORT_VALUES);
 export const PrPolicySchema = z.enum(PR_POLICY_VALUES);
-export const BacklogConcurrencySchema = z.enum(BACKLOG_CONCURRENCY_VALUES);
 export const ProbeSourceSchema = z.enum(PROBE_SOURCE_VALUES);
 export const LogLevelSchema = z.enum(LOG_LEVEL_VALUES);
 export const RoutineEligibilityStateSchema = z.enum(ROUTINE_ELIGIBILITY_STATE_VALUES);

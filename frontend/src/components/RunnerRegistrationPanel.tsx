@@ -44,7 +44,9 @@ export const RunnerRegistrationPanel = ({ coordinatorOrigin }: RunnerRegistratio
 
   const copyToClipboard = (key: string, text: string) => {
     if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text);
+      navigator.clipboard.writeText(text).catch(() => {
+        // Clipboard access can be blocked; the copy just does not happen.
+      });
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
     }

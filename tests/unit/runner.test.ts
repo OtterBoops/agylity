@@ -1201,7 +1201,7 @@ describe('Runner: leased token redaction', () => {
         (entry) => entry[0] === 'gh' && entry[1] === 'pr' && entry[2] === 'create'
       );
       assert.ok(prCall, 'expected a gh pr create invocation');
-      const body = String(prCall![prCall!.indexOf('--body') + 1] ?? '');
+      const body = String(prCall[prCall.indexOf('--body') + 1] ?? '');
       assert.equal(body.includes(token), false, body);
       assert.ok(body.includes('[redacted]'), body);
     } finally {
@@ -1566,9 +1566,7 @@ describe('Runner: commit identity precedence', () => {
             await git(work, ['add', '-A']);
             await git(
               work,
-              run.agentIdentity
-                ? ['commit', '-q', '-m', 'feat: add a']
-                : ['commit', '-q', '-m', 'feat: add a'],
+              ['commit', '-q', '-m', 'feat: add a'],
               run.agentIdentity
                 ? {
                     GIT_AUTHOR_NAME: run.agentIdentity.name,
@@ -1894,8 +1892,8 @@ describe('Runner: push, pull request and policy guards', () => {
     );
     assert.ok(call, 'expected a gh pr create invocation');
     const flag = (name: string): string | undefined => {
-      const index = call!.indexOf(name);
-      return index === -1 ? undefined : call![index + 1];
+      const index = call.indexOf(name);
+      return index === -1 ? undefined : call[index + 1];
     };
     return { title: flag('--title'), body: flag('--body') };
   };
@@ -2226,7 +2224,7 @@ describe('Runner: push, pull request and policy guards', () => {
 
     const commit = exec.calls.find((call) => call[0] === 'git' && call[1] === 'commit');
     assert.ok(commit, 'expected a git commit');
-    assert.equal(commit![commit!.indexOf('-m') + 1], 'Fix the flaky scheduler test');
+    assert.equal(commit[commit.indexOf('-m') + 1], 'Fix the flaky scheduler test');
   });
 
   it('derives the commit subject from the prompt when the task carries no title', async () => {
@@ -2236,11 +2234,11 @@ describe('Runner: push, pull request and policy guards', () => {
 
     const commit = exec.calls.find((call) => call[0] === 'git' && call[1] === 'commit');
     assert.ok(commit, 'expected a git commit');
-    assert.equal(commit![commit!.indexOf('-m') + 1], 'Re-run the embed snapshot');
+    assert.equal(commit[commit.indexOf('-m') + 1], 'Re-run the embed snapshot');
     assert.equal(
-      commit!.some((arg) => arg.startsWith('Complete Antigravity continuation task')),
+      commit.some((arg) => arg.startsWith('Complete Antigravity continuation task')),
       false,
-      `commit subject still uses the old wording: ${commit!.join(' ')}`
+      `commit subject still uses the old wording: ${commit.join(' ')}`
     );
   });
 
@@ -2564,8 +2562,8 @@ describe('Runner: deliverable-settled titles', () => {
 
     const rename = branchRename(exec);
     assert.ok(rename, 'expected a git branch -m before publishing');
-    assert.notEqual(rename![3], rename![4]);
-    assert.equal(rename![4], result.branchName);
+    assert.notEqual(rename[3], rename[4]);
+    assert.equal(rename[4], result.branchName);
 
     const push = exec.calls.find(
       (call) => call[0] === 'git' && call.includes('push') && call.includes('origin')
@@ -2573,7 +2571,7 @@ describe('Runner: deliverable-settled titles', () => {
     assert.equal(push?.includes(String(result.branchName)), true);
     // The rename must land before the push, or the old name is what upstream receives.
     assert.ok(
-      exec.calls.indexOf(rename!) < exec.calls.indexOf(push!),
+      exec.calls.indexOf(rename) < exec.calls.indexOf(push),
       'branch rename happened after the push'
     );
 

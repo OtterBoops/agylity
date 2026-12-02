@@ -60,6 +60,10 @@ export const moveRowIndex = (
       return Math.min(last, from + pageSize);
     case 'page-up':
       return Math.max(0, from - pageSize);
+    case 'open':
+    case 'abort':
+    case 'filter':
+      return from;
     default:
       return from;
   }

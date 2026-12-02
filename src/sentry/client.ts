@@ -416,9 +416,9 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     );
   }
 
-  public async getRemainingCredits(force = false): Promise<number | null> {
+  public getRemainingCredits(force = false): Promise<number | null> {
     void this.triggerCreditsRefreshInBackground(force);
-    return this.cachedRemainingCredits;
+    return Promise.resolve(this.cachedRemainingCredits);
   }
 
   public async triggerCreditsRefreshInBackground(force = false): Promise<number | null> {

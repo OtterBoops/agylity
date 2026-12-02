@@ -358,7 +358,9 @@ export const ExecutionInspectorContent = ({
             <button
               type="button"
               onClick={() => {
-                navigator.clipboard.writeText(live.prompt);
+                navigator.clipboard.writeText(live.prompt).catch(() => {
+                  // Clipboard access can be blocked; the copy just does not happen.
+                });
                 setCopiedPrompt(true);
                 setTimeout(() => setCopiedPrompt(false), 2000);
               }}
@@ -395,7 +397,7 @@ export const ExecutionInspectorContent = ({
             <pre
               ref={outputRef}
               onScroll={(e) => {
-                const el = e.currentTarget as HTMLPreElement;
+                const el = e.currentTarget;
                 stickToBottom.current =
                   el.scrollHeight - el.scrollTop - el.clientHeight <= AUTOSCROLL_SLACK_PX;
               }}

@@ -18,12 +18,12 @@ export const main = async (): Promise<AgylityDaemon> => {
     }
   } catch {}
 
-  let daemonRef: AgylityDaemon | undefined;
+  const daemonRef: { current?: AgylityDaemon } = {};
   let cachedSecrets: string[] = [];
   let secretsLoaded = false;
 
   const refreshCachedSecrets = () => {
-    const c = daemonRef?.configStore.resolveConfig();
+    const c = daemonRef.current?.configStore.resolveConfig();
     const secrets: Array<string | undefined> = [
       ...(c ? CANONICAL_SECRET_CONFIG_KEYS.map((k) => c[k] as string | undefined) : []),
       process.env.WEB_UI_AUTH_TOKEN,
@@ -64,7 +64,7 @@ export const main = async (): Promise<AgylityDaemon> => {
   warnDeprecatedEnvVars(process.env, logger);
 
   const daemon = await createDaemon({ logBuffer });
-  daemonRef = daemon;
+  daemonRef.current = daemon;
   refreshCachedSecrets();
   daemon.configStore.on('change', () => {
     refreshCachedSecrets();

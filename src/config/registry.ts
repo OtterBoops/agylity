@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DEFAULT_DISPATCH_MODEL } from '../shared/models.js';
-import { BACKLOG_CONCURRENCY_VALUES, type PrPolicy } from '../shared/contracts.js';
+import { BACKLOG_CONCURRENCY_VALUES } from '../shared/contracts.js';
 import { DEFAULT_NOTIFICATION_TYPES } from '../shared/notificationKinds.js';
 import {
   AllowedIpRangesSchema,
@@ -883,7 +883,7 @@ export const CONFIG_REGISTRY = [
 type AssertNever<T extends never> = T;
 
 /** Resolves to `never`; anything else is a compile error naming the uncovered key. */
-export type UnregisteredConfigKeys = AssertNever<
+type UnregisteredConfigKeys = AssertNever<
   Exclude<keyof AppConfig, NonNullable<(typeof CONFIG_REGISTRY)[number]['key']>>
 >;
 
@@ -897,13 +897,16 @@ for (const entry of CONFIG_REGISTRY) {
 
 export const BUILTIN_DEFAULTS: AppConfig = configDefaults as AppConfig;
 
-const CONFIG_FIELD_SCHEMAS = configFieldSchemas as Record<keyof AppConfig, z.ZodTypeAny>;
+const CONFIG_FIELD_SCHEMAS = configFieldSchemas as Record<
+  Exclude<keyof AppConfig, UnregisteredConfigKeys>,
+  z.ZodTypeAny
+>;
 
 export const CONFIG_KEY_ENV_NAMES: Partial<Record<keyof AppConfig, string>> = Object.fromEntries(
   CONFIG_REGISTRY.flatMap((entry) =>
     entry.key !== undefined && entry.env !== undefined ? [[entry.key, entry.env]] : []
   )
-) as Partial<Record<keyof AppConfig, string>>;
+);
 
 export const ENV_TO_CONFIG_KEY: Record<string, keyof AppConfig> = Object.fromEntries(
   CONFIG_REGISTRY.flatMap((entry) =>
@@ -1012,20 +1015,3 @@ export const validateConfigOverridePatch = (
   }
   return validated;
 };
-
-export {
-  DEFAULT_BACKLOG_CONCURRENCY,
-  DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
-  DEFAULT_MILESTONE_HOURS,
-  DEFAULT_QUOTA_BURN_MAX_HOURS,
-  DestinationsJsonSchema,
-  DestinationsSchema,
-  NotificationDestinationSchema,
-  NotificationTypesSchema,
-  PrPolicyEnum,
-  RepositoriesJsonSchema,
-  booleanEnv,
-  milestoneHoursEnv,
-} from './env.js';
-export type { NotificationTypes, PoolGroupPolicies, RepositoryEntry } from './env.js';
-export type { PrPolicy };

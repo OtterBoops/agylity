@@ -370,7 +370,7 @@ Agylity uses zero external database dependencies, relying exclusively on Node 26
 ## 9. Verification Commands & Test Invariants
 
 - **Full Compilation:** `npm run build` (builds Preact client via Vite into `dist/web/public` and compiles TypeScript daemon via `tsc`).
-- **Format & Lint:** `npm run lint` runs `prettier --check . && eslint frontend/src`; `npm run format` runs `eslint --fix frontend/src && prettier --write .`. Pretty-printed markdown and SVG are checked by prettier, so a hand-edited file that skips `npm run format` fails CI.
+- **Format & Lint:** `npm run lint` runs `prettier --check . && eslint src frontend/src tests scripts`; `npm run lint:deadcode` runs `knip` over both workspaces; `npm run format` runs `eslint --fix src frontend/src tests scripts && prettier --write .`. ESLint carries the type-checked `typescript-eslint` bug and async rules plus a curated `eslint-plugin-sonarjs` bug-pattern set, and the canonical Tailwind rules on `frontend/src`. Pretty-printed markdown and SVG are checked by prettier, so a hand-edited file that skips `npm run format` fails CI.
 - **Typecheck:** `npm run typecheck` runs `tsc --noEmit`, then `tsc -p tsconfig.test.json --noEmit`, then `npm --prefix frontend run typecheck`. All three must pass; the test tsconfig is separate and a source-only check hides test-file type errors.
 - **Test Suite Execution:** `npm test` runs Node 26 native test runner (`node --no-warnings --import tsx --test tests/**/*.test.ts`).
 - **Test Suite Handle Hygiene & Isolation:**

@@ -27,9 +27,8 @@ const isSendableChannel = (channel: unknown): channel is SendableChannel =>
   channel !== null &&
   typeof (channel as SendableChannel).send === 'function';
 
-export { renderQuotaEmbed, renderDispatchEmbed } from '../discord/embeds.js';
+export { renderQuotaEmbed } from '../discord/embeds.js';
 export { createRepoSelectMenu, createDispatchModal } from '../discord/components.js';
-export type { CreateDispatchModalOptions } from '../discord/components.js';
 export { TaskPromptSchema } from '../discord/commands.js';
 export type { DiscordNotifierOptions } from '../discord/types.js';
 
@@ -124,19 +123,20 @@ export class DiscordNotifier implements Notifier {
 
   // Retention caps stay getters so a later config change still applies to these deps.
   private interactionDeps(): DiscordInteractionDeps {
-    const self = this;
+    const readMaxActiveInteractions = (): number => this.maxActiveInteractions;
+    const readInteractionRetention = (): number => this.interactionRetentionMs;
     return {
       config: this.config,
       options: this.options,
       activeInteractions: this.activeInteractions,
       activeSubmissions: this.activeSubmissions,
       get maxActiveInteractions(): number {
-        return self.maxActiveInteractions;
+        return readMaxActiveInteractions();
       },
       get interactionRetentionMs(): number {
-        return self.interactionRetentionMs;
+        return readInteractionRetention();
       },
-      verifyOwnerBinding: (interaction: any) => self.verifyOwnerBinding(interaction),
+      verifyOwnerBinding: (interaction: any) => this.verifyOwnerBinding(interaction),
     };
   }
 
@@ -171,12 +171,10 @@ export class DiscordNotifier implements Notifier {
 
     if (!this.interactionListenerBound && typeof this.client.on === 'function') {
       this.interactionListenerBound = true;
-      this.client.on('interactionCreate', async (interaction: any) => {
-        try {
-          await this.handleInteraction(interaction);
-        } catch (err: any) {
+      this.client.on('interactionCreate', (interaction: any) => {
+        void this.handleInteraction(interaction).catch((err: any) => {
           logger.child('notify:discord').error('Interaction handler error: %s', err.message);
-        }
+        });
       });
     }
 

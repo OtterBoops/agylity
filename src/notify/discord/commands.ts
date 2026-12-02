@@ -57,11 +57,11 @@ export const registerSlashCommands = async (config: ResolvedConfig): Promise<voi
     if (config.discordGuildId) {
       await rest.put(
         Routes.applicationGuildCommands(config.discordClientId, config.discordGuildId),
-        { body: commands as any }
+        { body: commands }
       );
     } else {
       await rest.put(Routes.applicationCommands(config.discordClientId), {
-        body: commands as any,
+        body: commands,
       });
     }
     logger

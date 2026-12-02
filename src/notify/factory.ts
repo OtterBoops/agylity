@@ -173,8 +173,8 @@ export const createNotifier = async (
     config = configOrOptions as ResolvedConfig;
     options = maybeOptions;
   } else {
-    config = { ...BUILTIN_DEFAULTS, destinations: [] } as ResolvedConfig;
-    options = configOrOptions as NotifierOptions | undefined;
+    config = { ...BUILTIN_DEFAULTS, destinations: [] };
+    options = configOrOptions;
   }
 
   const channels = normalizeChannelNames(channelOrConfig.split(','));

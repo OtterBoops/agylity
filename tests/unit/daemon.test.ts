@@ -26,10 +26,14 @@ class NotifierStub implements Notifier {
     this.initialized = true;
   }
   async notifyQuotaAlert(_alert: QuotaAlert): Promise<DeliveryOutcome> {
+    void _alert;
     return { delivered: true, results: {} };
   }
-  async notifyDispatchStatus(_status: DispatchStatusUpdate): Promise<void> {}
+  async notifyDispatchStatus(_status: DispatchStatusUpdate): Promise<void> {
+    void _status;
+  }
   async notifyInfo(_notice: InfoNotice): Promise<DeliveryOutcome | void> {
+    void _notice;
     return { delivered: true, results: {} };
   }
   async shutdown(): Promise<void> {}
@@ -856,7 +860,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     class ToggleNotifier extends NotifierStub {
       public delivered = true;
       public calls = 0;
-      override async notifyQuotaAlert(_alert: QuotaAlert): Promise<DeliveryOutcome> {
+      override async notifyQuotaAlert(): Promise<DeliveryOutcome> {
         this.calls++;
         return this.delivered
           ? { delivered: true, results: { console: { success: true } } }
@@ -1590,7 +1594,7 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
     let alertCalls = 0;
 
     class SuppressedNotifier extends NotifierStub {
-      override async notifyQuotaAlert(_alert: QuotaAlert): Promise<DeliveryOutcome> {
+      override async notifyQuotaAlert(): Promise<DeliveryOutcome> {
         alertCalls += 1;
         return { delivered: false, suppressed: true, results: {} };
       }

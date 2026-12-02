@@ -1190,7 +1190,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
 
         const rejected = await post({ scheduleMode: 'pre-reset' });
         assert.equal(rejected.status, 400);
-        const rejectedBody = (await rejected.json()) as { error?: string };
+        const rejectedBody = await rejected.json<{ error?: string }>();
         assert.equal(typeof rejectedBody.error, 'string');
 
         const listed = await ky.get(`${base}/api/tasks`, { retry: 0 }).json<any>();
@@ -1267,7 +1267,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         ] as Array<[string, unknown]>) {
           const res = await post(cascade);
           assert.equal(res.status, 400, `${label} must be a 400, got ${res.status}`);
-          const body = (await res.json()) as { error?: string };
+          const body = await res.json<{ error?: string }>();
           assert.equal(typeof body.error, 'string', `${label} must explain the rejection`);
         }
 
@@ -5111,7 +5111,7 @@ describe('Web: Antigravity CLI version reporting', () => {
       const originalFetch = globalThis.fetch;
       let capturedAuth: string | null = null;
       let ghCliCalls = 0;
-      globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      globalThis.fetch = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const req = input instanceof Request ? input : new Request(input, init);
         capturedAuth = req.headers.get('authorization');
         return new Response(
@@ -5130,7 +5130,7 @@ describe('Web: Antigravity CLI version reporting', () => {
           ]),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
-      }) as typeof fetch;
+      };
 
       try {
         const result = await listOpenIssues(
@@ -5160,11 +5160,11 @@ describe('Web: Antigravity CLI version reporting', () => {
 
     it('falls back to the gh CLI when the authenticated REST call fails', async () => {
       const originalFetch = globalThis.fetch;
-      globalThis.fetch = (async () =>
+      globalThis.fetch = async () =>
         new Response(JSON.stringify({ message: 'Bad credentials' }), {
           status: 401,
           headers: { 'content-type': 'application/json' },
-        })) as typeof fetch;
+        });
 
       let ghArgs: readonly string[] = [];
       try {
@@ -5198,10 +5198,10 @@ describe('Web: Antigravity CLI version reporting', () => {
     it('reports a reason when no GitHub token is configured and the gh CLI is unavailable', async () => {
       const originalFetch = globalThis.fetch;
       let restCalls = 0;
-      globalThis.fetch = (async () => {
+      globalThis.fetch = async () => {
         restCalls++;
         return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
-      }) as typeof fetch;
+      };
       const { logger, warns } = makeLoggerStub();
 
       try {
@@ -5228,11 +5228,11 @@ describe('Web: Antigravity CLI version reporting', () => {
 
     it('reports both REST and gh CLI errors when both fail with a token', async () => {
       const originalFetch = globalThis.fetch;
-      globalThis.fetch = (async () =>
+      globalThis.fetch = async () =>
         new Response(JSON.stringify({ message: 'Bad credentials' }), {
           status: 401,
           headers: { 'content-type': 'application/json' },
-        })) as typeof fetch;
+        });
 
       try {
         const result = await listOpenIssues(
@@ -5622,10 +5622,12 @@ describe('Request body reading', () => {});
 describe('Request body reading', () => {
   it('reads a body that arrived while the handler was busy', async () => {
     const received: string[] = [];
-    const server = http.createServer(async (req, res) => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      received.push(await readBody(req));
-      res.writeHead(200).end('ok');
+    const server = http.createServer((req, res) => {
+      void (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        received.push(await readBody(req));
+        res.writeHead(200).end('ok');
+      })();
     });
 
     try {
@@ -5903,7 +5905,7 @@ describe('Control plane: audited regressions', () => {
         throwHttpErrors: false,
       });
       assert.equal(conflictRes.status, 409);
-      const conflictBody = (await conflictRes.json()) as { code?: string };
+      const conflictBody = await conflictRes.json<{ code?: string }>();
       assert.equal(conflictBody.code, 'ORIGIN_NOT_DISPATCHABLE');
     } finally {
       await closeWebServer(started.server);

@@ -26,7 +26,6 @@ export {
   ALL_EFFORTS,
   CANONICAL_AGY_MODELS,
   CATALOG_BY_ID,
-  DEFAULT_DISPATCH_MODEL,
   DEFAULT_MODEL_BY_POOL_GROUP,
   isOrchestratorModelId,
   modelSupportsEffort,
@@ -40,7 +39,6 @@ export type { AgyModelCatalogEntry, ReasoningEffort };
 import type {
   BacklogStatus,
   CascadeHop,
-  RoutineEligibilityState,
   RoutineEligibilityStatus,
   ScheduleMode,
   TaskStatus,
@@ -50,7 +48,6 @@ import type {
 export type {
   BacklogStatus,
   CascadeHop,
-  RoutineEligibilityState,
   RoutineEligibilityStatus,
   ScheduleMode,
   TaskStatus,

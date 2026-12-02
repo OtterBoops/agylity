@@ -379,7 +379,7 @@ describe('Notification destinations: composite config updates', () => {
       destinations,
       notificationWebhookUrl: 'https://global.test',
       discordToken: 'global-token',
-    } as any);
+    });
 
     const webhookConfig = seen['webhook:a']?.at(-1);
     assert.equal(webhookConfig?.notificationWebhookUrl, 'https://instance-a.test');
@@ -388,7 +388,7 @@ describe('Notification destinations: composite config updates', () => {
     assert.equal(discordConfig?.discordToken, 'instance-token');
     assert.equal(discordConfig?.discordNotificationChannelId, '42');
 
-    await composite.updateConfig({ discordOwnerUserId: 'owner-9' } as any);
+    await composite.updateConfig({ discordOwnerUserId: 'owner-9' });
 
     const webhookAfterOwner = seen['webhook:a']?.at(-1);
     assert.equal(webhookAfterOwner?.discordOwnerUserId, 'owner-9');

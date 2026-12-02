@@ -179,7 +179,7 @@ export const writeConfigEnvelope = async (
     if (isHTTPError(err)) {
       let body: { error?: unknown } | null = null;
       try {
-        body = (await err.response.clone().json()) as { error?: unknown } | null;
+        body = await err.response.clone().json<{ error?: unknown } | null>();
       } catch {
         body = null;
       }
@@ -235,7 +235,7 @@ export const getTask = async (id: string): Promise<{ task: SwarmTask; fingerprin
     .get(`tasks/${encodeURIComponent(id)}`)
     .json<SwarmTask & { fingerprint?: string }>();
   const { fingerprint, ...task } = body;
-  return { task: task as SwarmTask, fingerprint };
+  return { task: task, fingerprint };
 };
 
 export const triggerDispatch = (payload: {
@@ -302,28 +302,6 @@ export const revokeRunner = (runnerId: string): Promise<{ success: boolean; revo
   api
     .delete(`runners/${encodeURIComponent(runnerId)}`)
     .json<{ success: boolean; revoked: boolean }>();
-
-export const testNotification = async (
-  channel?: string,
-  overrides?: Record<string, unknown>
-): Promise<{ success: boolean; message: string; channel?: string }> => {
-  try {
-    return await api
-      .post('notify/test', { json: { ...(channel ? { channel } : {}), ...(overrides ?? {}) } })
-      .json<{ success: boolean; message: string; channel?: string }>();
-  } catch (err) {
-    if (isHTTPError(err)) {
-      const body = (await err.response
-        .clone()
-        .json()
-        .catch(() => null)) as { message?: unknown } | null;
-      if (body && typeof body.message === 'string' && body.message) {
-        throw new Error(body.message);
-      }
-    }
-    throw err;
-  }
-};
 
 export const testDestination = async (payload: {
   destinationId?: string;

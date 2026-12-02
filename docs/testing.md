@@ -88,8 +88,11 @@ node --no-warnings --import tsx --test tests/e2e/dispatch.test.ts
 # Typecheck daemon, tests and frontend
 npm run typecheck
 
-# Prettier check + ESLint (incl. canonical Tailwind class sorting)
+# Prettier check + ESLint (bug rules, async rules, canonical Tailwind classes)
 npm run lint
+
+# Dead code and unused-dependency check (Knip, both workspaces)
+npm run lint:deadcode
 
 # Format in place
 npm run format
@@ -98,4 +101,69 @@ npm run format
 npm run build
 ```
 
+`npm run lint` is the single formatting-and-correctness gate. It runs `prettier --check .` first, then `eslint src frontend/src tests scripts`. The ESLint pass loads the type-checked `typescript-eslint` rules, a curated `eslint-plugin-sonarjs` bug-pattern set and, for `frontend/src` only, the canonical-Tailwind rules.
+
+Both rule families are chosen for defects rather than style. Prettier already owns formatting, so a lint rule that only argues about layout duplicates the gate and fights the formatter; what is kept are the checks that catch a wrong branch, a dropped promise, an overwritten element, an empty return value or an unreachable condition.
+
+Three relaxations are deliberate:
+
+- `@typescript-eslint/no-explicit-any` is off. Inbound agy output, Discord events and SQLite rows are untyped boundaries; the type-checked bug rules still run on every value derived from them.
+- `@typescript-eslint/no-misused-promises` skips JSX attributes (`checksVoidReturn.attributes: false`). Preact calls a handler for its effect and discards the returned promise, so an async `onClick` is not a defect.
+- Under `tests/**`, `no-floating-promises` and `require-await` are off. `node:test` registers the promise a test returns, and an async stub with no `await` is the normal shape for matching an async contract.
+
+`npm run lint:deadcode` runs `knip` against both workspaces declared in `knip.json`: the root (`src/`, `scripts/`, `tests/`) and `frontend/`. It fails on a file, export or dependency that no entry point reaches.
+
 Counts drift; `npm test` prints the authoritative `tests` / `suites` totals.
+
+---
+
+## 5. Static Analysis & Security Scanning
+
+Three workflows under `.github/workflows/` extend the local suite into CI. None of them installs a runtime package; ESLint, Knip and Semgrep are dev-time or CI-only tools.
+
+### CI verification (`docker-publish.yml`)
+
+The `verify` job runs on every push to `main` and every pull request, with documentation-only changes filtered out by `paths-ignore`. After installing both workspaces it runs:
+
+| Step                       | Command                                                                                                                                                                      |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lint, Tailwind & dead code | `npx prettier --check .`, `npx eslint src frontend/src tests scripts` and `npm run lint:deadcode`, started concurrently and all waited on so one failure cannot mask another |
+| Typecheck                  | `npm run typecheck`                                                                                                                                                          |
+| Client bundle              | `npm run build:client`, required by the web UI tests                                                                                                                         |
+| Tests                      | `npm test`                                                                                                                                                                   |
+
+Pull requests additionally run `npm audit --omit=dev` before the lint step, so a production dependency advisory fails the build.
+
+### Security scanning (`security-scan.yml`)
+
+| Job       | Tool                                               | Output                                          |
+| :-------- | :------------------------------------------------- | :---------------------------------------------- |
+| `codeql`  | CodeQL `javascript-typescript`, `build-mode: none` | Code scanning results                           |
+| `semgrep` | Semgrep OSS, `--config p/default`, `--metrics=off` | `semgrep.sarif`, uploaded as category `semgrep` |
+
+`build-mode: none` lets CodeQL analyse the JavaScript and TypeScript sources without a compile step. Both jobs hold `contents: read` and `security-events: write`. The workflow triggers on pull requests to `main`, pushes to `main`, a weekly cron (`0 5 * * 1`) and manual dispatch; the cron sweep catches advisories published after the last pull request merged.
+
+### Automated triage (`auto-triage.yml`)
+
+A weekly cron (`0 7 * * 1`, scheduled before the base-image refresh so new findings are queued first) plus manual dispatch with a `dry_run` boolean input that defaults to `true`. The job holds `contents: read` and `issues: write`. It installs dependencies, collects a Prettier check and JSON reports from ESLint, Knip and Semgrep — each `continue-on-error`, so one failing tool cannot abort collection — then runs `scripts/triage-findings.ts` with the three report paths and, when the input is set, `--dry-run`.
+
+### Issue triage (`scripts/triage-findings.ts`)
+
+The triage script turns tool reports into deduplicated GitHub issues.
+
+| Tool    | Collection command                                         | Normalised rule id                                           |
+| :------ | :--------------------------------------------------------- | :----------------------------------------------------------- |
+| ESLint  | `npx eslint src frontend/src --format json`                | `message.ruleId`, or `parse-error` on a fatal parse          |
+| Knip    | `npx knip --reporter json --no-progress --no-config-hints` | issue category (`unused-file`, `exports`, `dependencies`, …) |
+| Semgrep | `semgrep scan --config p/default --json --metrics=off`     | `check_id`                                                   |
+
+Every finding is normalised to `tool`, `ruleId`, `file`, `line` and `message`, with report paths relativised to `--root` so the same file fingerprints identically on a developer machine and in CI. A missing report is skipped with a log line rather than treated as an error.
+
+- **Fingerprint**: `tool:ruleId:file`, with whitespace collapsed to `-`. The line number is not part of the fingerprint, so a finding that merely moves keeps its identity.
+- **Deduplication**: existing issues labelled `hermes-fix` or `manual-review` are scanned for a hidden `<!-- hermes-fix-fingerprint: … -->` marker; a matching fingerprint is skipped. Scanning both labels means a sensitive finding routed to manual review is not refiled every week.
+- **Cap**: at most three new issues per run by default; `--max-issues <n>` overrides it, and the number skipped by the cap is logged.
+- **Routing**: a finding whose path segments tokenise to a sensitive word — `auth`, `session`, `password`, `secret`, `credential`, `token`, `crypto`, `cipher`, `encrypt`, `decrypt`, `hash`, `hmac`, `jwt`, `key`, `tls`, `ssl`, `migration`, `env` and their variants — is labelled `manual-review`, because a human must approve any change in an auth, crypto, migration or environment file. Everything else is labelled `hermes-fix` for automated remediation.
+- **Issue body**: a tool/rule/file/line table, the message in a fenced block (truncated at 4000 characters), a reproduce command for the owning tool, a routing note and the hidden fingerprint marker. The title is `[<tool>] <ruleId> in <file>`, truncated at 120 characters.
+- **Dry run**: `--dry-run` prints the planned issues and the duplicate/capped counts without constructing the GitHub client, so no API request is made.
+
+Other flags: `--eslint`, `--knip` and `--semgrep` set the report paths (defaults `eslint-report.json`, `knip-report.json`, `semgrep-report.json`), `--repo <owner/name>` defaults to `GITHUB_REPOSITORY`, and `GITHUB_TOKEN` is required unless `--dry-run` is set.

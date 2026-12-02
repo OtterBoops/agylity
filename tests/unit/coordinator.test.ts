@@ -483,7 +483,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           { maxAttempts: -3 },
           { attemptCount: 2.7 },
         ]) {
-          const updated = queue.updateBacklogTask(row.id, patch as any);
+          const updated = queue.updateBacklogTask(row.id, patch);
           assert.ok(updated);
           assert.ok(
             updated.attemptCount >= 0,
@@ -2388,7 +2388,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       });
 
       try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (runner as any).scheduleAgyUpdateTimer();
         await new Promise((resolve) => setTimeout(resolve, 25));
         assert.equal(updates, 0);
@@ -4056,7 +4055,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(coordinator.queue.getRoutineTask(failing.id)?.lastTaskId, firstRun[0]!.id);
 
         // A cancel inside the cycle stops it just the same
-        await coordinator.queue.updateRoutineTask(failing.id, { enabled: false });
+        coordinator.queue.updateRoutineTask(failing.id, { enabled: false });
         const cancelled = coordinator.queue.createRoutineTask({
           title: 'Claude Cancel Stop',
           prompt: 'Cancel once',
@@ -4773,7 +4772,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.ok(first.taskId, 'the first attempt must enqueue a swarm task');
 
         // The attempt failed: the origin row goes back to pending with the failure recorded.
-        await coordinator.reportTaskStatus(first.taskId!, {
+        await coordinator.reportTaskStatus(first.taskId, {
           status: 'failed',
           error: 'runner crashed',
         });
@@ -4781,10 +4780,10 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(pendingRow?.status, 'pending');
         assert.equal(pendingRow?.lastError, 'runner crashed');
 
-        const finished = coordinator.queue.getTask(first.taskId!);
+        const finished = coordinator.queue.getTask(first.taskId);
         assert.equal(finished?.status, 'failed');
 
-        const retry = await coordinator.retryTask(finished!);
+        const retry = await coordinator.retryTask(finished);
         assert.equal(retry.success, true);
         assert.ok(retry.taskId);
         assert.notEqual(retry.taskId, first.taskId);
@@ -4794,11 +4793,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(row?.swarmTaskId, retry.taskId);
         assert.equal(row?.lastError, undefined);
 
-        const retriedTask = coordinator.queue.getTask(retry.taskId!);
+        const retriedTask = coordinator.queue.getTask(retry.taskId);
         assert.equal(retriedTask?.tier, 'backlog');
         assert.equal(retriedTask?.originId, backlog.id);
         // The finished run is left exactly as it ended.
-        assert.equal(coordinator.queue.getTask(first.taskId!)?.status, 'failed');
+        assert.equal(coordinator.queue.getTask(first.taskId)?.status, 'failed');
       } finally {
         store.close();
         cleanup();
@@ -4836,15 +4835,15 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(first.success, true);
         assert.ok(first.taskId, 'the first run must enqueue a swarm task');
 
-        await coordinator.reportTaskStatus(first.taskId!, { status: 'completed' });
+        await coordinator.reportTaskStatus(first.taskId, { status: 'completed' });
 
         const resetTime = '2026-11-09T01:30:44Z';
         coordinator.queue.updateRoutineTask(routine.id, {
-          lastTaskId: first.taskId!,
+          lastTaskId: first.taskId,
           lastTriggeredResetTime: resetTime,
         });
 
-        const retry = await coordinator.retryTask(coordinator.queue.getTask(first.taskId!)!);
+        const retry = await coordinator.retryTask(coordinator.queue.getTask(first.taskId)!);
         assert.equal(retry.success, true);
         assert.ok(retry.taskId);
         assert.notEqual(retry.taskId, first.taskId);
@@ -4854,7 +4853,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         // A retry is a new run in the same cycle, not a new cycle.
         assert.equal(row?.lastTriggeredResetTime, resetTime);
 
-        const retriedTask = coordinator.queue.getTask(retry.taskId!);
+        const retriedTask = coordinator.queue.getTask(retry.taskId);
         assert.equal(retriedTask?.tier, 'routine');
         assert.equal(retriedTask?.originId, routine.id);
       } finally {
@@ -5292,7 +5291,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           timeoutMs: 0,
         });
         assert.ok(claimed, 'a queued backlog task must be claimable');
-        assert.equal(claimed?.id, spawned[0]!.id);
+        assert.equal(claimed?.id, spawned[0].id);
         assert.equal(claimed?.tier, 'backlog');
         assert.equal(claimed?.scheduleMode, 'immediate');
         assert.equal(claimed?.status, 'claimed');
@@ -5344,14 +5343,14 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         db.getRawDb()
           .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
-          .run(pastIso, respawned[0]!.id);
+          .run(pastIso, respawned[0].id);
         const claimed = await coordinator.pollForTask({
           runnerId: 'runner-backlog',
           timeoutMs: 0,
         });
         assert.equal(claimed, null);
 
-        const lazilyAborted = coordinator.queue.getTask(respawned[0]!.id);
+        const lazilyAborted = coordinator.queue.getTask(respawned[0].id);
         assert.equal(lazilyAborted?.status, 'aborted');
         assert.match(lazilyAborted?.error ?? '', /queue window/);
         assert.doesNotMatch(lazilyAborted?.error ?? '', /weekly/i);

@@ -84,7 +84,7 @@ export const startWebServer = async (
   return new Promise((resolve, reject) => {
     let settled = false;
 
-    const errorHandler = (err: any) => {
+    const errorHandler = (err: Error) => {
       if (!settled) {
         settled = true;
         server.removeListener('listening', listeningHandler);
@@ -96,7 +96,7 @@ export const startWebServer = async (
       if (!settled) {
         settled = true;
         server.removeListener('error', errorHandler);
-        const addr = server.address() as net.AddressInfo | string | null;
+        const addr = server.address();
         const actualPort = typeof addr === 'object' && addr !== null ? addr.port : port;
         const actualHost = typeof addr === 'object' && addr !== null ? addr.address : host;
         log.info('Web server listening on http://%s:%d', actualHost, actualPort);

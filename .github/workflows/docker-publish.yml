@@ -96,13 +96,20 @@ jobs:
         if: github.event_name == 'pull_request'
         run: npm audit --omit=dev
 
-      - name: Lint & Tailwind Canonicalization Check
+      - name: Lint, Tailwind & Dead Code Check
         run: |
           npx prettier --check . &
           p1=$!
-          npx eslint frontend/src &
+          npx eslint src frontend/src tests scripts &
           p2=$!
-          wait "$p1" && wait "$p2"
+          npm run lint:deadcode &
+          p3=$!
+          # Wait on every job unconditionally so one failing check cannot hide the other two.
+          status=0
+          wait "$p1" || status=1
+          wait "$p2" || status=1
+          wait "$p3" || status=1
+          exit "$status"
 
       - name: TypeScript Typecheck
         run: npm run typecheck

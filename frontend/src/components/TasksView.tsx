@@ -464,7 +464,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     setBulkNote(`${ok} retried · ${refused} refused · ${gone} gone`);
     setBulkBusy(false);
     setSelectedIds(new Set());
-    await loadExecutions();
+    loadExecutions();
     onRefresh?.();
   };
 
@@ -496,7 +496,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     setBulkNote(`${aborted} aborted · ${paused} backlog paused`);
     setBulkBusy(false);
     setSelectedIds(new Set());
-    await loadExecutions();
+    loadExecutions();
     await loadBacklog();
     onRefresh?.();
   };

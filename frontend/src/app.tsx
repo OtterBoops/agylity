@@ -156,12 +156,12 @@ export const App = () => {
         if (health.authRequired && !getAuthToken()) {
           setIsLocked(true);
         } else {
-          fetchAll();
+          void fetchAll();
         }
       })
       .catch(() => {
         if (!mounted) return;
-        fetchAll();
+        void fetchAll();
       })
       .finally(() => {
         if (mounted) setIsCheckingAuth(false);
@@ -244,7 +244,7 @@ export const App = () => {
   const handleManualRefresh = () => {
     if (refreshCooldown > 0 || isRefreshing) return;
     setIsRefreshing(true);
-    fetchAll(true).finally(() => {
+    void fetchAll(true).finally(() => {
       setIsRefreshing(false);
       setRefreshCooldown(2);
     });
@@ -286,7 +286,7 @@ export const App = () => {
           verifyCommand: payload.verifyCommand,
           priorityOrder: payload.priorityOrder,
         };
-        if (payload.id) await updateBacklogTask(payload.id, body as any);
+        if (payload.id) await updateBacklogTask(payload.id, body);
         else await createBacklogTask(body as any);
       } else {
         const body = {
@@ -300,7 +300,7 @@ export const App = () => {
           triggerBeforeResetHours: payload.triggerBeforeResetHours,
           minHeadroomPercent: payload.minHeadroomPercent,
         };
-        if (payload.id) await updateRoutine(payload.id, body as any);
+        if (payload.id) await updateRoutine(payload.id, body);
         else await createRoutine(body as any);
       }
       setComposerDirty(false);
@@ -335,7 +335,7 @@ export const App = () => {
       <ControlPlaneGate
         onAuthenticated={() => {
           setIsLocked(false);
-          fetchAll();
+          void fetchAll();
         }}
       />
     );

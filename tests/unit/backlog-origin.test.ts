@@ -39,7 +39,7 @@ const makeStore = (
   const store: BacklogOriginStore = {
     getBacklogTask: () => state,
     updateBacklogTask: (_id, patch) => {
-      patches.push(patch as Record<string, unknown>);
+      patches.push(patch);
       if (!state) return undefined;
       state = { ...state, ...(patch as Partial<BacklogTaskRecord>) };
       return state;

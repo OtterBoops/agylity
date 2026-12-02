@@ -152,7 +152,7 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
       const updated = coordinator.queue.updateBacklogTask(created.id, {
         cascade: 'gemini-4-hydrogen' as any,
         attemptCount: 'nope' as any,
-      } as any);
+      });
       // A single id is one hop, and a garbage value falls back to the hop a string still names.
       assert.deepEqual(updated?.cascade, [{ model: 'gemini-4-hydrogen', effort: 'medium' }]);
       assert.equal(updated?.attemptCount, 0);
@@ -431,7 +431,7 @@ describe('Tier lifecycle: HTTP contracts', () => {
         { throwHttpErrors: false }
       );
       assert.equal(blocked.status, 400);
-      const body = (await blocked.json()) as { success: boolean; code?: string };
+      const body = await blocked.json<{ success: boolean; code?: string }>();
       assert.equal(body.success, false);
       assert.equal(body.code, 'TELEMETRY_UNAVAILABLE');
 
@@ -481,12 +481,12 @@ describe('Tier lifecycle: HTTP contracts', () => {
         },
       });
       assert.equal(res.status, 200);
-      const body = (await res.json()) as {
+      const body = await res.json<{
         success: boolean;
         status?: string;
         code?: string;
         taskId?: string;
-      };
+      }>();
       assert.equal(body.success, true);
       assert.equal(body.status, 'queued');
       assert.equal(body.code, 'QUOTA_BURN_QUEUED');
@@ -710,7 +710,7 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
         }
       );
       assert.equal(first.status, 200);
-      const firstBody = (await first.json()) as { taskId: string };
+      const firstBody = await first.json<{ taskId: string }>();
       assert.equal(coordinator.queue.getBacklogTask(created.id)?.attemptCount, 1);
       assert.ok(coordinator.queue.getTask(firstBody.taskId)?.expiresAt);
 
@@ -719,7 +719,7 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
         { throwHttpErrors: false }
       );
       assert.equal(second.status, 200);
-      const secondBody = (await second.json()) as { taskId: string };
+      const secondBody = await second.json<{ taskId: string }>();
       assert.notEqual(secondBody.taskId, firstBody.taskId);
       assert.equal(coordinator.queue.listActiveBacklogTasks().length, 2);
       assert.equal(coordinator.queue.getBacklogTask(created.id)?.attemptCount, 1);
@@ -807,7 +807,7 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
         { throwHttpErrors: false }
       );
       assert.equal(res.status, 409);
-      const body = (await res.json()) as { code?: string };
+      const body = await res.json<{ code?: string }>();
       assert.equal(body.code, 'ORIGIN_NOT_DISPATCHABLE');
       assert.equal(coordinator.queue.listActiveBacklogTasks().length, 0);
     } finally {

@@ -533,7 +533,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
 
       await notifier.handleInteraction(interaction);
 
-      const reply = (interaction.state.editedData ?? interaction.state.replyData) as any;
+      const reply = interaction.state.editedData ?? interaction.state.replyData;
       assert.ok(reply.embeds);
       assert.equal(reply.embeds.length, 1);
       assert.ok(reply.components);
@@ -574,7 +574,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       await notifier.handleInteraction(interaction);
 
       assert.ok(interaction.state.modalShown);
-      const modalData = (interaction.state.modalShown as any).toJSON();
+      const modalData = interaction.state.modalShown.toJSON();
       assert.equal(modalData.custom_id, 'modal_dispatch');
       assert.equal(modalData.title, 'Dispatch Task');
 
@@ -611,7 +611,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
 
       await notifier.handleInteraction(select);
 
-      const modalData = (select.state.modalShown as any).toJSON();
+      const modalData = select.state.modalShown.toJSON();
       assert.equal(modalData.custom_id, 'modal_dispatch::claude');
 
       // The operator re-picks the repository inside the modal; the alert's pool group rides along.
@@ -658,7 +658,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
 
       assert.equal(interaction.state.deferred, false, 'the modal must be shown before any defer');
       assert.equal(interaction.state.replied, false);
-      const modalData = (interaction.state.modalShown as any).toJSON();
+      const modalData = interaction.state.modalShown.toJSON();
       assert.equal(modalData.custom_id, 'modal_dispatch');
       assert.equal(modalData.title, 'Dispatch Task');
 
@@ -702,7 +702,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
 
       await notifier.handleInteraction(interaction);
 
-      const modalData = (interaction.state.modalShown as any).toJSON();
+      const modalData = interaction.state.modalShown.toJSON();
       const repoSelect = modalData.components[0].component;
       const preselected = repoSelect.options.filter((option: any) => option.default === true);
       assert.equal(preselected.length, 1);
@@ -1247,7 +1247,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         status: 'completed',
         repositoryName: 'repo-x',
         message: 'task-b finished with 3 commits',
-      } as DispatchStatusUpdate);
+      });
 
       assert.deepEqual(editsA, [], 'task-b must not reuse the message task-a owns');
       assert.equal(notifier.activeInteractions.has('task-a'), true);
@@ -2143,7 +2143,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
           taskId: 'x',
           issueUrls,
           timestamp: new Date().toISOString(),
-        } as DispatchStatusUpdate).fields?.find((field) => field.name === 'Deliverables')?.value;
+        }).fields?.find((field) => field.name === 'Deliverables')?.value;
 
       const longUrl = `https://github.com/otterboops/an-extremely-long-repository-name-for-testing/issues/12345`;
       assert.equal(deliverables([longUrl]), undefined);

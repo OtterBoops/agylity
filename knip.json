@@ -1,0 +1,14 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.ts", "tests/**/*.test.ts", "src/shared/contracts.ts"],
+      "project": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
+    },
+    "frontend": {
+      "entry": ["src/types.ts"],
+      "project": ["src/**/*.{ts,tsx,css}"]
+    }
+  },
+  "ignoreExportsUsedInFile": true
+}

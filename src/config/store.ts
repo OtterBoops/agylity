@@ -58,7 +58,7 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
   public getAllOverrides(): Partial<AppConfig> {
     return Object.fromEntries(
       Object.entries(this.database.getAll()).map(([k, v]) => [normalizeKey(k), v])
-    ) as Partial<AppConfig>;
+    );
   }
 
   public getAll(): Record<string, unknown> {
@@ -152,7 +152,7 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
 
     const envSpelling = envSpellingOf(normKey);
     const sqliteVal =
-      this.database.get(normKey as string) ??
+      this.database.get(normKey) ??
       (envSpelling && envSpelling !== normKey ? this.database.get(envSpelling) : undefined) ??
       (normKey !== key ? this.database.get(key) : undefined);
     if (sqliteVal !== undefined && sqliteVal !== null) {
@@ -172,15 +172,15 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
   }
 
   public setOverride<K extends keyof AppConfig>(key: K | string, value: unknown): void {
-    const normKey = normalizeKey(key as string);
-    const prev = this.get(normKey as string);
+    const normKey = normalizeKey(key);
+    const prev = this.get(normKey);
     // A destination instance carries its own secrets, so they are encrypted here rather than by the
     // whole-value `isSecretKey` path that covers a single string knob.
     const storedValue =
       normKey === 'destinations' && Array.isArray(value)
         ? encryptDestinationSecrets(DestinationsSchema.parse(value), this.database.getMasterKey())
         : value;
-    this.database.set(normKey as string, storedValue);
+    this.database.set(normKey, storedValue);
     const envSpelling = envSpellingOf(normKey);
     if (envSpelling && envSpelling !== normKey) {
       this.database.delete(envSpelling);
@@ -201,19 +201,19 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
   }
 
   public removeOverride<K extends keyof AppConfig>(key: K | string): void {
-    const normKey = normalizeKey(key as string);
-    const prev = this.get(normKey as string);
-    this.database.delete(normKey as string);
+    const normKey = normalizeKey(key);
+    const prev = this.get(normKey);
+    this.database.delete(normKey);
     const envSpelling = envSpellingOf(normKey);
     if (envSpelling && envSpelling !== normKey) {
       this.database.delete(envSpelling);
     }
     if (normKey !== key) {
-      this.database.delete(key as string);
+      this.database.delete(key);
     }
 
     const resolved = this.resolveConfig();
-    const currentVal = this.get(normKey as string);
+    const currentVal = this.get(normKey);
     this.emit('change', {
       key: normKey,
       previousValue: prev,
@@ -246,5 +246,3 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
     this.database.close();
   }
 }
-
-export default ConfigStore;

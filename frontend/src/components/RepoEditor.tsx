@@ -51,7 +51,7 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
       }
     } else if (trimmed.includes('/')) {
       const parts = trimmed.split('/');
-      derivedId = parts[1] || parts[0]!;
+      derivedId = parts[1] || parts[0];
       derivedName = trimmed;
       cloneUrl = `https://github.com/${trimmed}.git`;
     } else {

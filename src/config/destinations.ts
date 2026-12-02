@@ -27,11 +27,6 @@ export const destinationChannelName = (destination: {
   type: NotificationDestinationType;
 }): string => `${destination.type}:${destination.id}`;
 
-export const generateDestinationId = (
-  type: NotificationDestinationType,
-  random = () => Math.random().toString(36).slice(2, 10)
-): string => `${type}-${random()}`;
-
 export interface DestinationInputs {
   destinations?: NotificationDestination[] | undefined;
   notificationChannels?: readonly string[] | undefined;
@@ -191,7 +186,7 @@ export const encryptDestinationSecrets = (
       value &&
       typeof value === 'object' &&
       !Array.isArray(value) &&
-      Object.keys(value as Record<string, unknown>).length > 0
+      Object.keys(value).length > 0
     ) {
       return encryptSecret(`${SECRET_JSON_MARKER}${JSON.stringify(value)}`, masterKey);
     }

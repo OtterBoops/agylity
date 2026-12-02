@@ -48,7 +48,7 @@ export const ConnectionInspectorModal = ({
 
   useEffect(() => {
     let mounted = true;
-    fetchLatestRelease().then((rel) => {
+    void fetchLatestRelease().then((rel) => {
       if (!mounted) return;
       if (rel && isNewerVersion(APP_VERSION, rel.latest)) {
         setUpdateInfo({
@@ -66,7 +66,7 @@ export const ConnectionInspectorModal = ({
   useEffect(() => {
     if (!isOpen) return;
     let mounted = true;
-    checkHealth().then((health) => {
+    void checkHealth().then((health) => {
       if (!mounted) return;
       setAgyVersion(health.agyVersion ?? null);
     });

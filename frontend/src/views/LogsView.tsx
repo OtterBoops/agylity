@@ -38,12 +38,12 @@ export const LogsView = () => {
             lastId.current = 0;
             setEntries(data.entries.slice(-MAX_LINES));
             if (data.entries.length > 0) {
-              lastId.current = data.entries[data.entries.length - 1]!.id;
+              lastId.current = data.entries[data.entries.length - 1].id;
             }
             return;
           }
           if (data.entries.length > 0) {
-            lastId.current = data.entries[data.entries.length - 1]!.id;
+            lastId.current = data.entries[data.entries.length - 1].id;
             setEntries((prev) => {
               const existingIds = new Set(prev.map((e) => e.id));
               const newEntries = data.entries.filter((e) => !existingIds.has(e.id));

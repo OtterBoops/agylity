@@ -18,8 +18,9 @@
     "dev:runner": "tsx --no-warnings --env-file-if-exists=.env src/runner-cli.ts",
     "start": "node --no-warnings --env-file-if-exists=.env dist/index.js",
     "start:runner": "node --no-warnings --env-file-if-exists=.env dist/runner-cli.js",
-    "lint": "prettier --check . && eslint frontend/src",
-    "format": "eslint --fix frontend/src && prettier --write .",
+    "lint": "prettier --check . && eslint src frontend/src tests scripts",
+    "lint:deadcode": "knip --no-config-hints",
+    "format": "eslint --fix src frontend/src tests scripts && prettier --write .",
     "test": "node --no-warnings --import tsx --test tests/**/*.test.ts",
     "docs:config": "tsx scripts/gen-config-docs.ts",
     "docs:api": "tsx --no-warnings scripts/gen-api-docs.ts",
@@ -32,13 +33,15 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
-    "@typescript-eslint/parser": "^8.72.1",
     "eslint": "^10.13.0",
     "eslint-plugin-better-tailwindcss": "^4.10.0",
+    "eslint-plugin-sonarjs": "^4.2.3",
+    "knip": "^6.50.0",
     "prettier": "^3.9.10",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.19.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0"
   }
 }

@@ -480,7 +480,7 @@ export const UnifiedTaskComposer = ({
       <details
         class="rounded-lg border border-pine-highlight bg-pine-base/40"
         open={advancedOpen}
-        onToggle={(event) => setAdvancedOpen((event.currentTarget as HTMLDetailsElement).open)}
+        onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
       >
         <summary class="cursor-pointer px-3 py-2 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden">
           Advanced Overrides

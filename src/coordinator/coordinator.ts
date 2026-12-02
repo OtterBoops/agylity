@@ -593,17 +593,17 @@ export class Coordinator {
     return spawned;
   }
 
-  public async triggerEligibleRoutines(snapshots: QuotaSnapshot[]): Promise<SwarmTask[]> {
+  public triggerEligibleRoutines(snapshots: QuotaSnapshot[]): Promise<SwarmTask[]> {
     const resolved = this.configStore.resolveConfig();
     if (!resolved.coordinatorEnabled || resolved.routinesEnabled === false) {
-      return [];
+      return Promise.resolve([]);
     }
 
     const routines = this.orderRoutineCandidates(
       this.queue.listRoutineTasks().filter((t) => t.enabled)
     );
     if (routines.length === 0 || snapshots.length === 0) {
-      return [];
+      return Promise.resolve([]);
     }
 
     const spawned: SwarmTask[] = [];
@@ -739,7 +739,7 @@ export class Coordinator {
       spawned.push(task);
     }
 
-    return spawned;
+    return Promise.resolve(spawned);
   }
 
   public heartbeatTask(

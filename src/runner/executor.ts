@@ -45,13 +45,8 @@ import {
   sumAgyTelemetry,
   type TaskExecutionTelemetry,
 } from './cascade.js';
-export type { CapacityContinuationContext, TaskExecutionTelemetry } from './cascade.js';
-export {
-  buildCapacityContinuationPrompt,
-  isCapacityExhaustedOutput,
-  parseAgyTelemetry,
-  sumAgyTelemetry,
-} from './cascade.js';
+export type { TaskExecutionTelemetry } from './cascade.js';
+export { isCapacityExhaustedOutput, parseAgyTelemetry, sumAgyTelemetry } from './cascade.js';
 import {
   combineOutput,
   type ExecDeps,
@@ -61,7 +56,6 @@ import {
   spawnFromExecFileFn,
 } from './exec.js';
 export type { SpawnFn } from './exec.js';
-export { defaultKillProcessTree, spawnFromExecFileFn } from './exec.js';
 import { AGYLITY_FOOTER_MARKER, buildPrompt } from './prompt.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
 import {
@@ -904,8 +898,9 @@ export class TaskExecutor {
       created.push({ url, title, createdAt });
     }
 
+    created.sort((left, right) => left.createdAt - right.createdAt);
+
     return created
-      .sort((left, right) => left.createdAt - right.createdAt)
       .slice(0, ISSUE_DELIVERABLE_MAX_URLS)
       .map((entry) => ({ url: entry.url, title: entry.title }));
   }
@@ -996,7 +991,9 @@ export class TaskExecutor {
       capturedOutput = redactGitSecrets(agent.output, [githubToken]);
       capturedTelemetryRaw = agent.lastStdout;
       telemetry = agent.telemetry;
-      if (agent.failure) throw agent.failure;
+      if (agent.failure) {
+        throw agent.failure instanceof Error ? agent.failure : new Error(String(agent.failure));
+      }
 
       // Read the agent's own untracked files before verification, so its artifacts cannot be committed.
       const agentUntracked = await this.listUntracked(cwd);

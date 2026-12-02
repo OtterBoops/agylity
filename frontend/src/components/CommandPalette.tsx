@@ -356,7 +356,7 @@ export const CommandPalette = ({
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (filtered[selectedIndex]) {
-          filtered[selectedIndex]!.action();
+          filtered[selectedIndex].action();
         }
       }
     };

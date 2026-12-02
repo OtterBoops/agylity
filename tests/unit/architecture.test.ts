@@ -162,7 +162,7 @@ describe('Ambient environment access', () => {
         // An assignment writes the environment; only a read can be a second source of truth.
         if (
           source
-            .slice(match.index! + match[0].length)
+            .slice(match.index + match[0].length)
             .trimStart()
             .startsWith('=')
         )

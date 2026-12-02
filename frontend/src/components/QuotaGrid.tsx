@@ -74,10 +74,10 @@ export const QuotaGrid = ({
   );
 
   // The grid shows one cell per pool group, so a pool this plan does not include still appears.
-  const presentPoolGroups = new Set<PoolGroup>(quota.map((pool) => pool.poolGroup as PoolGroup));
+  const presentPoolGroups = new Set<PoolGroup>(quota.map((pool) => pool.poolGroup));
   const poolsPerGroup = new Map<PoolGroup, number>();
   for (const pool of quota) {
-    const group = pool.poolGroup as PoolGroup;
+    const group = pool.poolGroup;
     poolsPerGroup.set(group, (poolsPerGroup.get(group) ?? 0) + 1);
   }
   const absentPoolGroups =
@@ -165,7 +165,7 @@ export const QuotaGrid = ({
         const poolDisplayName = pool.displayName || pool.poolGroup || pool.poolId;
         // The card is one bucket: a group holding several pools is named by the bucket, a single
         // pool by its codename alone.
-        const poolGroupKey = pool.poolGroup as PoolGroup;
+        const poolGroupKey = pool.poolGroup;
         const poolCardTitle =
           (poolsPerGroup.get(poolGroupKey) ?? 1) > 1
             ? `${poolDisplayName} pool`

@@ -1,5 +1,5 @@
 import { createStore } from './store';
-import { getConfig, writeConfigEnvelope, deleteConfigOverride } from '../api';
+import { getConfig, writeConfigEnvelope } from '../api';
 import { ALL_SETTINGS_FIELDS, normalizeModelId, toDisplay } from '../config/fields';
 import type { ConfigData } from '../types';
 
@@ -162,30 +162,6 @@ const submitWrite = async (
   }
 };
 
-export const saveConfigOverrides = async (
-  overrides: Record<string, unknown>
-): Promise<ConfigWriteResult> => {
-  const currentOverrides = configStore.getState().config.overrides ?? {};
-  const set: Record<string, unknown> = {};
-  const clear: string[] = [];
-  const savedKeys: string[] = [];
-
-  for (const [key, value] of Object.entries(overrides ?? {})) {
-    if (value === undefined) continue;
-    savedKeys.push(key);
-    if (value === null || value === '') {
-      if (Object.hasOwn(currentOverrides, key)) clear.push(key);
-      continue;
-    }
-    set[key] = value;
-  }
-
-  if (Object.keys(set).length === 0 && clear.length === 0) {
-    return { success: true, cleared: [], ...configStore.getState().config };
-  }
-  return submitWrite(set, clear, savedKeys);
-};
-
 export const saveDrafts = async (keys?: string[]): Promise<ConfigWriteResult> => {
   const state = configStore.getState();
   const scope = dirtyKeys(state.config).filter((key) => !keys || keys.includes(key));
@@ -230,19 +206,4 @@ export const saveDrafts = async (keys?: string[]): Promise<ConfigWriteResult> =>
     return { success: true, cleared: [], ...state.config };
   }
   return submitWrite(set, clear, savedKeys);
-};
-
-export const removeConfigOverride = async (key: string): Promise<{ success: boolean }> => {
-  configStore.setState((prev) => ({ ...prev, saving: true, error: null }));
-  try {
-    const res = await deleteConfigOverride(key);
-    clearDraft(key);
-    await refreshConfig();
-    configStore.setState((prev) => ({ ...prev, saving: false, error: null }));
-    return res;
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    configStore.setState((prev) => ({ ...prev, saving: false, error: message }));
-    throw err;
-  }
 };

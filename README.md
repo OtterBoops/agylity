@@ -61,6 +61,7 @@ npm run dev:client
 
 # Verification & production build
 npm run lint
+npm run lint:deadcode
 npm run typecheck
 npm test
 npm run build && npm start

@@ -127,7 +127,7 @@ const runDispatchE2e = async (): Promise<void> => {
       options?: Record<string, unknown>
     ) => {
       if (file === 'git') {
-        const res = await defaultExecFileAsync(file, args as string[], options as any);
+        const res = await defaultExecFileAsync(file, args, options);
         return {
           stdout: String(res.stdout),
           stderr: String(res.stderr),
@@ -158,7 +158,7 @@ const runDispatchE2e = async (): Promise<void> => {
           stderr: '',
         };
       }
-      const res = await defaultExecFileAsync(file, args as string[], options as any);
+      const res = await defaultExecFileAsync(file, args, options);
       return {
         stdout: String(res.stdout),
         stderr: String(res.stderr),

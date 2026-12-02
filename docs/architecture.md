@@ -173,7 +173,7 @@ Agylity enforces a minimalist runtime footprint to eliminate supply-chain vulner
   - `discord.js`: Rock-solid Discord gateway interactions and UI components.
   - `ky`: Lightweight HTTP client for Connect-RPC endpoints.
   - `zod`: Schema validation and type inference across configs and RPC payloads.
-- **Development Tooling**: `typescript`, `@types/node`, `tsx`, plus `eslint`, `prettier` and the Tailwind CSS v4 toolchain used by the frontend build. None of it ships in the runtime image.
+- **Development Tooling**: `typescript`, `@types/node`, `tsx`, plus `eslint` (with `typescript-eslint` and `eslint-plugin-sonarjs`), `knip`, `prettier` and the Tailwind CSS v4 toolchain used by the frontend build. None of it ships in the runtime image.
 - **Zero Third-Party Primitives**:
   - **Cryptographic Security at Rest**: Native `node:crypto` AES-256-GCM authenticated encryption. Sensitive tokens (Discord Bot Tokens, CSRF headers, webhook secrets) are encrypted before writing to SQLite and masked across all REST endpoints.
   - **Embedded Persistence**: Native Node 26 `node:sqlite` (`DatabaseSync`) in WAL mode.

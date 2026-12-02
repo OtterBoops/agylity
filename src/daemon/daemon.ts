@@ -275,7 +275,7 @@ export class AgylityDaemon {
           onQuotaRequested: async (): Promise<QuotaSnapshot[]> => {
             return await quotaClient.fetchQuota();
           },
-          onOwnerDiscovered: async (ownerId: string): Promise<void> => {
+          onOwnerDiscovered: (ownerId: string): void => {
             const currentConfig = configStore.resolveConfig();
             if (!currentConfig.discordOwnerUserId) {
               configStore.setOverride('discordOwnerUserId', ownerId);
@@ -620,7 +620,7 @@ export class AgylityDaemon {
       clearInterval(this.agyUpdateTimer);
       this.agyUpdateTimer = null;
     }
-    if (!(intervalHours > 0)) {
+    if (intervalHours <= 0) {
       this.logger.info('Periodic agy update disabled (agyUpdateIntervalHours=0)');
       return;
     }

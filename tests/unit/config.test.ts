@@ -84,7 +84,7 @@ describe('Zod Configuration Schema & Preprocessors', () => {
       /Forbidden configuration key/
     );
     assert.throws(
-      () => validateConfigOverridePatch({ defaultDispatchEffort: 'invalid-effort' as any }),
+      () => validateConfigOverridePatch({ defaultDispatchEffort: 'invalid-effort' }),
       /Invalid option: expected one of/
     );
     // The evaluator ignores an empty window list, so a patch must not be able to store one.
@@ -726,7 +726,8 @@ describe('CONFIG_REGISTRY (single source of config truth)', () => {
     const secretKeys = CONFIG_REGISTRY.flatMap((entry) =>
       entry.key !== undefined && entry.secret ? [entry.key] : []
     );
-    assert.deepEqual([...CANONICAL_SECRET_CONFIG_KEYS].sort(), secretKeys.sort());
+    const sortedSecrets = secretKeys.toSorted();
+    assert.deepEqual([...CANONICAL_SECRET_CONFIG_KEYS].sort(), sortedSecrets);
     for (const [key, env] of Object.entries(SECRET_CONFIG_KEY_ENV_NAMES)) {
       assert.equal(CONFIG_KEY_ENV_NAMES[key as keyof typeof CONFIG_KEY_ENV_NAMES], env);
     }

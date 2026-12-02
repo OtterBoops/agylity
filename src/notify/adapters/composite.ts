@@ -248,7 +248,7 @@ export class CompositeNotifier implements Notifier {
     this.lastConfig = { ...this.lastConfig, ...newConfig };
 
     if (newConfig.destinations !== undefined) {
-      await this.syncDestinations(newConfig.destinations as NotificationDestination[]);
+      await this.syncDestinations(newConfig.destinations);
       // Each adapter already took its own instance config; a second pass with the top-level legacy
       // fields would overwrite its token/url/pingOwner with whatever the global config says.
       return;

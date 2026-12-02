@@ -567,7 +567,7 @@ export class RemoteSwarmRunner {
       clearTimeout(this.agyUpdateTimer);
       this.agyUpdateTimer = null;
     }
-    if (!(this.agyUpdateIntervalHours > 0)) return;
+    if (this.agyUpdateIntervalHours <= 0) return;
 
     // setTimeout overflows above 2^31-1 ms and fires immediately, so the delay is clamped.
     const intervalMs = Math.min(this.agyUpdateIntervalHours * 3600 * 1000, 2_147_483_647);

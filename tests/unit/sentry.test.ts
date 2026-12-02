@@ -721,8 +721,8 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       // but one short probe is not enough to retire them.
       assert.deepEqual(manager.reconcilePools(['gemini']), []);
       assert.deepEqual(manager.reconcilePools(['gemini']), []);
-      const removed = manager.reconcilePools(['gemini']);
-      assert.deepEqual(removed.sort(), ['claude', 'gemini:hydrogen-wtu']);
+      const removed = manager.reconcilePools(['gemini']).sort();
+      assert.deepEqual(removed, ['claude', 'gemini:hydrogen-wtu']);
       // An empty notice is not a notice: it must be dropped, not rendered as a shell.
       assert.equal(manager.getEarlyResetNotice(), null);
 
@@ -779,7 +779,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           { before: '2026-11-26T10:00:00Z|1' },
         ]) {
           const page = manager.listAlertEvents(options);
-          assert.ok(page.events.length >= 0);
+          assert.ok(page.events.length <= 3, 'a page cannot exceed the ledger');
           assert.ok(page.nextBefore === null || typeof page.nextBefore === 'string');
           for (const event of page.events) {
             assert.ok(Number.isFinite(event.id));
@@ -1530,7 +1530,8 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       // Most urgent is 3
       assert.equal(result.alert.milestoneHours, 3);
       // Superseded are 24 and 12
-      assert.deepEqual(result.supersededMilestones.sort(), [12, 24]);
+      const superseded = result.supersededMilestones.toSorted();
+      assert.deepEqual(superseded, [12, 24]);
     });
 
     it('evaluates snapshots and integrates with SentryStateManager seamlessly', () => {
@@ -1674,7 +1675,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
 
     it('fails closed when the CLI can only report models, not quota', async () => {
       // Mock execFileFn simulating successful CLI output
-      const mockExecFile = async (_cmd: string, _args: readonly string[]) => {
+      const mockExecFile = async () => {
         return {
           stdout: JSON.stringify({
             status: 'SUCCESS',
@@ -1700,7 +1701,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         enableCliFallback: true,
         enableProcessDiscovery: false,
         timeoutMs: 500,
-        execFileFn: mockExecFile as any,
+        execFileFn: mockExecFile,
       });
 
       // Detected pools are reported as unknown rather than invented at 100% headroom,
@@ -1722,7 +1723,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         enableCliFallback: true,
         enableProcessDiscovery: false,
         timeoutMs: 500,
-        execFileFn: mockFailingExec as any,
+        execFileFn: mockFailingExec,
       });
 
       await assert.rejects(
@@ -1769,7 +1770,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         enableProcessDiscovery: false,
         timeoutMs: 500,
         cachedSnapshotProvider: cachedProvider,
-        execFileFn: mockExecFile as any,
+        execFileFn: mockExecFile,
       });
 
       const snapshots = await client.fetchQuota();
@@ -2241,9 +2242,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       };
 
       // `constructor` is an inherited member of a plain object, not a pool alias.
-      const snapshots = snapshotsFromSentryState(
-        state as unknown as Parameters<typeof snapshotsFromSentryState>[0]
-      );
+      const snapshots = snapshotsFromSentryState(state);
       assert.deepEqual(snapshots, []);
     });
 
@@ -2342,7 +2341,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           csrfToken: 'test-token',
           timeoutMs: 1000,
           enableCliFallback: false,
-          execFileFn: mockExecFile as any,
+          execFileFn: mockExecFile,
         });
 
         // 1. fetchQuota returns immediately without blocking
@@ -2378,7 +2377,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         enableCliFallback: true,
         enableProcessDiscovery: false,
         timeoutMs: 200,
-        execFileFn: mockExecFile as any,
+        execFileFn: mockExecFile,
       });
 
       // 1. Initial attempt fails with AUTH_REQUIRED and actionable text
@@ -2477,7 +2476,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           csrfToken: 'test-token',
           timeoutMs: 1000,
           enableCliFallback: false,
-          execFileFn: mockExecFile as any,
+          execFileFn: mockExecFile,
         });
 
         const snapshots = await client.fetchQuota();
@@ -2491,7 +2490,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           csrfToken: 'test-token',
           timeoutMs: 1000,
           enableCliFallback: false,
-          execFileFn: mockExecFile as any,
+          execFileFn: mockExecFile,
         });
         const bareSnapshots = await withoutStatus.fetchQuota();
         assert.equal(bareSnapshots.length, 1);
@@ -2531,7 +2530,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         enableProcessDiscovery: false,
         timeoutMs: 300,
         cachedSnapshotProvider: cachedProvider,
-        execFileFn: mockExecFile as any,
+        execFileFn: mockExecFile,
       });
 
       const snapshots = await client.fetchQuota();
@@ -2567,7 +2566,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         return { stdout: '', stderr: '' };
       };
 
-      const discovered = await discoverWindowsLanguageServer(mockExec as any);
+      const discovered = await discoverWindowsLanguageServer(mockExec);
       assert.ok(discovered);
       assert.equal(discovered.csrfToken, 'abc123secret');
       assert.ok(discovered.ports?.includes(60643));

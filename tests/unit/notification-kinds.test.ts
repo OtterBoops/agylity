@@ -32,10 +32,7 @@ describe('Notifications: type registry and per-type switches', () => {
     for (const entry of NOTIFICATION_KINDS) {
       assert.ok(entry.label.length > 0, entry.kind);
       assert.ok(entry.description.length > 0, entry.kind);
-      assert.equal(
-        DEFAULT_NOTIFICATION_TYPES[entry.kind as keyof typeof DEFAULT_NOTIFICATION_TYPES],
-        entry.defaultEnabled
-      );
+      assert.equal(DEFAULT_NOTIFICATION_TYPES[entry.kind], entry.defaultEnabled);
     }
   });
 

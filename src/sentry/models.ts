@@ -165,14 +165,12 @@ export const deriveOverageEnabled = (
   return (typeof flex === 'number' && flex > 0) || canBuy === true;
 };
 
-const QuotaAlertSchema = z.object({
-  pool: QuotaSnapshotSchema,
-  milestoneHours: z.number(),
-  remainingPercentage: z.number(),
-  triggeredAt: z.string(),
-});
-
-export type QuotaAlert = z.infer<typeof QuotaAlertSchema>;
+export type QuotaAlert = {
+  pool: QuotaSnapshot;
+  milestoneHours: number;
+  remainingPercentage: number;
+  triggeredAt: string;
+};
 
 export interface QuotaClient {
   fetchQuota(force?: boolean): Promise<QuotaSnapshot[]>;
@@ -219,7 +217,7 @@ export const computeBurnProjection = (input: {
 
   const elapsedHours = elapsedMs / (1000 * 60 * 60);
   const burnRatePerHour = (first.remainingFraction - last.remainingFraction) / elapsedHours;
-  if (!(burnRatePerHour > BURN_MIN_RATE_PER_HOUR)) return undefined;
+  if (burnRatePerHour <= BURN_MIN_RATE_PER_HOUR) return undefined;
 
   const hoursUntilReset = calculateHoursUntilReset(input.resetTime, nowMs);
   const projectedFraction = last.remainingFraction - burnRatePerHour * hoursUntilReset;
@@ -243,8 +241,10 @@ const POOL_GROUP_ORDER: Record<PoolGroup, number> = {
 };
 
 /** Gemini pools always render before Claude ones, wherever a snapshot list is assembled. */
-const sortByPoolGroup = (snapshots: QuotaSnapshot[]): QuotaSnapshot[] =>
+const sortByPoolGroup = (snapshots: QuotaSnapshot[]): QuotaSnapshot[] => {
   snapshots.sort((a, b) => POOL_GROUP_ORDER[a.poolGroup] - POOL_GROUP_ORDER[b.poolGroup]);
+  return snapshots;
+};
 
 /** The weekly bucket and its live countdown come from one place: every pool reports that window. */
 const weeklyBucketFor = (

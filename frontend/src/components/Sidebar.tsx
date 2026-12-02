@@ -165,7 +165,7 @@ export const Sidebar = ({
 
   useEffect(() => {
     let mounted = true;
-    checkHealth().then((health) => {
+    void checkHealth().then((health) => {
       if (!mounted) return;
       setBuild({
         channel: resolveBuildChannel(health.buildChannel),
@@ -183,7 +183,7 @@ export const Sidebar = ({
     let mounted = true;
     if (build.channel === 'main' && build.commit) {
       const current = build.commit;
-      fetchLatestMainCommit(current).then((latest) => {
+      void fetchLatestMainCommit(current).then((latest) => {
         if (!mounted || !latest || !isNewerMainCommit(current, latest.sha)) return;
         setUpdateInfo({
           hasUpdate: true,
@@ -193,7 +193,7 @@ export const Sidebar = ({
         });
       });
     } else {
-      fetchLatestRelease().then((rel) => {
+      void fetchLatestRelease().then((rel) => {
         if (!mounted || !rel || !isNewerVersion(APP_VERSION, rel.latest)) return;
         setUpdateInfo({
           hasUpdate: true,

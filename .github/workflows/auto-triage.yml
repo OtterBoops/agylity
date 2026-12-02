@@ -1,0 +1,79 @@
+name: Security Triage
+
+on:
+  schedule:
+    # Runs before the weekly base-image refresh so new findings are queued first.
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print planned issues without calling the GitHub API'
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  triage:
+    name: Collect Findings & File Issues
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      - name: Install Root & Client Dependencies
+        run: |
+          npm ci --no-audit --no-fund &
+          p1=$!
+          npm --prefix frontend ci --no-audit --no-fund &
+          p2=$!
+          wait "$p1" && wait "$p2"
+
+      - name: Prettier Check
+        continue-on-error: true
+        run: npx prettier --check .
+
+      - name: Collect ESLint Report
+        continue-on-error: true
+        run: npx eslint src frontend/src --format json --output-file "$RUNNER_TEMP/eslint-report.json"
+
+      - name: Collect Knip Report
+        continue-on-error: true
+        run: npx knip --reporter json --no-progress --no-config-hints > "$RUNNER_TEMP/knip-report.json"
+
+      - name: Install Semgrep
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet semgrep
+
+      - name: Collect Semgrep Report
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/semgrep/bin/semgrep" scan --config p/default \
+            --json --output "$RUNNER_TEMP/semgrep-report.json" --metrics=off
+
+      - name: File Triage Issues
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npx tsx scripts/triage-findings.ts \
+            --eslint "$RUNNER_TEMP/eslint-report.json" \
+            --knip "$RUNNER_TEMP/knip-report.json" \
+            --semgrep "$RUNNER_TEMP/semgrep-report.json" \
+            --root "$GITHUB_WORKSPACE" \
+            ${{ inputs.dry_run && '--dry-run' || '' }}

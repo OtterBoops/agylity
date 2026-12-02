@@ -114,7 +114,7 @@ export const defaultExecFileAsync: ExecFileAsyncFn = (
         const overflow = new Error(`Command output exceeded ${maxBuffer} bytes: ${file}`);
         overflow.name = 'RangeError';
         (overflow as ExecFileFailure).code = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
-        settle(overflow as ExecFileFailure);
+        settle(overflow);
         return;
       }
       sink.push(chunk);

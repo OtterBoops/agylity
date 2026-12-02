@@ -248,8 +248,7 @@ describe('Dashboard client: runner polling', () => {
   it('surfaces a failed poll instead of reporting an empty fleet', async () => {
     const api = await importClient('../../frontend/src/api.ts');
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async () =>
-      new Response('{"error":"boom"}', { status: 500 })) as unknown as typeof fetch;
+    globalThis.fetch = async () => new Response('{"error":"boom"}', { status: 500 });
 
     try {
       await assert.rejects(api.getRunners(), 'a 500 must not read as "no runners registered"');

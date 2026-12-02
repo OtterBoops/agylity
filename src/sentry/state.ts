@@ -19,14 +19,7 @@ import {
 
 // The state file's payload types are declared once in the shared wire contracts; the schemas below
 // validate the stored shape and the frontend reads the same declaration.
-export type {
-  BurnSample,
-  EarlyResetNotice,
-  EarlyResetPool,
-  ProbeSource,
-  SentryAlertState,
-  SentryPoolState,
-};
+export type { EarlyResetNotice, EarlyResetPool, ProbeSource, SentryAlertState, SentryPoolState };
 
 /** The stored pool shape is the wire pool shape, under the name the state file has always used. */
 type PoolState = SentryPoolState;
@@ -36,11 +29,10 @@ import {
   normalizeMilestoneKey,
   type AlertEventPage,
   type ListAlertEventsOptions,
-  type RecordAlertEventInput,
 } from './store.js';
 
 export { normalizeMilestoneKey };
-export type { AlertEventPage, ListAlertEventsOptions, RecordAlertEventInput };
+export type { AlertEventPage, ListAlertEventsOptions };
 
 const SAMPLE_MIN_INTERVAL_MS = 10 * 60_000;
 const SAMPLE_MIN_DELTA = 0.01;
@@ -313,8 +305,8 @@ export class SentryStateManager {
     }
   }
 
-  async load(): Promise<SentryAlertState> {
-    return this.getState();
+  load(): Promise<SentryAlertState> {
+    return Promise.resolve(this.getState());
   }
 
   async save(): Promise<void> {

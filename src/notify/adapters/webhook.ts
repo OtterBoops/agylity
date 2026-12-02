@@ -182,16 +182,19 @@ export class WebhookNotifier implements Notifier {
     this.options = options;
   }
 
-  async initialize(): Promise<void> {
+  initialize(): Promise<void> {
     this.initialized = true;
+    return Promise.resolve();
   }
 
-  async shutdown(): Promise<void> {
+  shutdown(): Promise<void> {
     this.initialized = false;
+    return Promise.resolve();
   }
 
-  async updateConfig(newConfig: Partial<ResolvedConfig>): Promise<void> {
+  updateConfig(newConfig: Partial<ResolvedConfig>): Promise<void> {
     this.config = { ...this.config, ...newConfig };
+    return Promise.resolve();
   }
 
   async notifyQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome> {
@@ -264,7 +267,7 @@ export class WebhookNotifier implements Notifier {
       content: textMsg,
       text: textMsg,
       embeds: [embed],
-      data: { ...status } as Record<string, unknown>,
+      data: { ...status },
     };
 
     try {
@@ -284,7 +287,7 @@ export class WebhookNotifier implements Notifier {
       text: textMsg,
       message: textMsg,
       embeds: [embed],
-      data: { ...notice } as Record<string, unknown>,
+      data: { ...notice },
     };
 
     try {

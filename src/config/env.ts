@@ -8,11 +8,7 @@ export {
   DEFAULT_QUOTA_BURN_MAX_HOURS,
 } from '../shared/defaults.js';
 import { isValidIpRange } from '../net/ip.js';
-import {
-  NOTIFICATION_DESTINATION_TYPES,
-  PR_POLICY_VALUES,
-  type PrPolicy,
-} from '../shared/contracts.js';
+import { NOTIFICATION_DESTINATION_TYPES, PR_POLICY_VALUES } from '../shared/contracts.js';
 import { LEGACY_POOL_GROUPS } from '../shared/models.js';
 import {
   DEFAULT_NOTIFICATION_TYPES,
@@ -148,8 +144,6 @@ export const NotificationTypesSchema = z
   .transform((value) => ({ ...DEFAULT_NOTIFICATION_TYPES, ...value }))
   .default(DEFAULT_NOTIFICATION_TYPES);
 
-export type NotificationTypes = z.infer<typeof NotificationTypesSchema>;
-
 export const DEFAULT_POOL_GROUP_POLICIES: PoolGroupPolicies = {
   gemini: { alertsEnabled: true, dispatchEnabled: true },
   claude: { alertsEnabled: false, dispatchEnabled: false },
@@ -171,7 +165,6 @@ export const RepositoriesJsonSchema = z.preprocess((val) => {
 
 // The values and the union live in the shared wire contracts; this schema only validates env input.
 export const PrPolicyEnum = z.enum(PR_POLICY_VALUES);
-export type { PrPolicy };
 
 export const NotificationChannelEnum = z.enum(['discord', 'webhook', 'none']);
 export type NotificationChannelType = z.infer<typeof NotificationChannelEnum>;
