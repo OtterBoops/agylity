@@ -302,8 +302,9 @@ jobs:
       - name: Resolve Release Slug
         if: startsWith(github.ref, 'refs/tags/')
         id: release_slug
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.ref_name }}"
           git fetch --force --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}" || true
           if [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null)" = "tag" ]; then
             RAW_TITLE=$(git for-each-ref "refs/tags/${TAG}" --format='%(contents:subject)')

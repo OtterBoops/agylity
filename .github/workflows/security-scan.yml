@@ -1,20 +1,25 @@
-name: Security Scan
+name: Security Scan & Triage
 
 on:
   pull_request:
     branches:
       - main
-  push:
-    branches:
-      - main
+  release:
+    types:
+      - published
   schedule:
-    # Weekly sweep catches advisories published after the last pull request merged.
+    # Weekly sweep catches advisories published after the last pull request or release.
     - cron: '0 5 * * 1'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print planned triage issues without calling the GitHub API'
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -57,7 +62,10 @@ jobs:
       - name: Scan
         run: |
           "$RUNNER_TEMP/semgrep/bin/semgrep" scan --config p/default \
-            --sarif --output semgrep.sarif --metrics=off
+            --exclude-rule yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag \
+            --sarif-output=semgrep.sarif \
+            --json-output=semgrep-report.json \
+            --metrics=off
 
       - name: Upload SARIF
         if: ${{ hashFiles('semgrep.sarif') != '' }}
@@ -65,3 +73,72 @@ jobs:
         with:
           sarif_file: semgrep.sarif
           category: semgrep
+
+      - name: Upload JSON Report for Triage
+        if: ${{ github.event_name != 'pull_request' && hashFiles('semgrep-report.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: semgrep-report
+          path: semgrep-report.json
+          retention-days: 1
+
+  triage:
+    name: Collect Findings & File Issues
+    needs: [semgrep]
+    # Never file persistent GitHub issues from unmerged PR branches.
+    if: ${{ always() && needs.semgrep.result != 'cancelled' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+
+      - name: Install Root & Client Dependencies
+        run: |
+          npm ci --no-audit --no-fund &
+          p1=$!
+          npm --prefix frontend ci --no-audit --no-fund &
+          p2=$!
+          wait "$p1" && wait "$p2"
+
+      - name: Download Semgrep Report
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: semgrep-report
+          path: ${{ runner.temp }}
+
+      - name: Collect ESLint Report
+        continue-on-error: true
+        run: npx eslint src frontend/src --format json --output-file "$RUNNER_TEMP/eslint-report.json"
+
+      - name: Collect Knip Report
+        continue-on-error: true
+        run: npx knip --reporter json --no-progress --no-config-hints > "$RUNNER_TEMP/knip-report.json"
+
+      - name: File Triage Issues
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(
+            --eslint "$RUNNER_TEMP/eslint-report.json"
+            --knip "$RUNNER_TEMP/knip-report.json"
+            --semgrep "$RUNNER_TEMP/semgrep-report.json"
+            --root "$GITHUB_WORKSPACE"
+          )
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          npx tsx scripts/triage-findings.ts "${args[@]}"

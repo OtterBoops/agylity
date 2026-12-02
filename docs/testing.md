@@ -119,7 +119,7 @@ Counts drift; `npm test` prints the authoritative `tests` / `suites` totals.
 
 ## 5. Static Analysis & Security Scanning
 
-Three workflows under `.github/workflows/` extend the local suite into CI. None of them installs a runtime package; ESLint, Knip and Semgrep are dev-time or CI-only tools.
+Two workflows under `.github/workflows/` extend the local suite into CI. None of them installs a runtime package; ESLint, Knip and Semgrep are dev-time or CI-only tools.
 
 ### CI verification (`docker-publish.yml`)
 
@@ -134,18 +134,15 @@ The `verify` job runs on every push to `main` and every pull request, with docum
 
 Pull requests additionally run `npm audit --omit=dev` before the lint step, so a production dependency advisory fails the build.
 
-### Security scanning (`security-scan.yml`)
+### Security scanning & triage (`security-scan.yml`)
 
-| Job       | Tool                                               | Output                                          |
-| :-------- | :------------------------------------------------- | :---------------------------------------------- |
-| `codeql`  | CodeQL `javascript-typescript`, `build-mode: none` | Code scanning results                           |
-| `semgrep` | Semgrep OSS, `--config p/default`, `--metrics=off` | `semgrep.sarif`, uploaded as category `semgrep` |
+| Job       | Tool                                                               | Output                                                                       |
+| :-------- | :----------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| `codeql`  | CodeQL `javascript-typescript`, `build-mode: none`                 | Code scanning results                                                        |
+| `semgrep` | Semgrep OSS, `--config p/default`, `--metrics=off`                 | `semgrep.sarif` (category `semgrep`) + `semgrep-report.json` artifact        |
+| `triage`  | `scripts/triage-findings.ts` over ESLint, Knip and Semgrep reports | Deduplicated `hermes-fix` / `manual-review` GitHub issues (non-PR runs only) |
 
-`build-mode: none` lets CodeQL analyse the JavaScript and TypeScript sources without a compile step. Both jobs hold `contents: read` and `security-events: write`. The workflow triggers on pull requests to `main`, pushes to `main`, a weekly cron (`0 5 * * 1`) and manual dispatch; the cron sweep catches advisories published after the last pull request merged.
-
-### Automated triage (`auto-triage.yml`)
-
-A weekly cron (`0 7 * * 1`, scheduled before the base-image refresh so new findings are queued first) plus manual dispatch with a `dry_run` boolean input that defaults to `true`. The job holds `contents: read` and `issues: write`. It installs dependencies, collects a Prettier check and JSON reports from ESLint, Knip and Semgrep — each `continue-on-error`, so one failing tool cannot abort collection — then runs `scripts/triage-findings.ts` with the three report paths and, when the input is set, `--dry-run`.
+`build-mode: none` lets CodeQL analyse the JavaScript and TypeScript sources without a compile step. Semgrep excludes `github-actions-mutable-action-tag` so major-version action tags do not drown out code findings, and emits SARIF and JSON in one pass. The workflow triggers on pull requests to `main`, published releases, a weekly cron (`0 5 * * 1`) and manual dispatch (`dry_run` defaults to `true`). On pull requests only `codeql` and `semgrep` run; `triage` runs on releases, scheduled sweeps and manual dispatch so unmerged PRs never file persistent issues.
 
 ### Issue triage (`scripts/triage-findings.ts`)
 
