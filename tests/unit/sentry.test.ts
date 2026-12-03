@@ -3099,6 +3099,29 @@ describe('Epoch-zero reset windows', () => {
       cleanup();
     }
   });
+
+  it('rolls a normal reset cleanly into idle within the 5-minute clock-skew guard window', () => {
+    const { dir, cleanup } = makeTempDir('sentry_epoch_guard_window_');
+    const manager = new SentryStateManager({ db: new AppDatabase(join(dir, 'epoch.db')) });
+    const imminentReset = new Date(NOW_MS + 2 * 60_000).toISOString();
+
+    try {
+      manager.updatePoolQuota('claude', 0.4, imminentReset, NOW_MS - 3600_000);
+      manager.recordMilestoneFired('claude', 24);
+
+      const update = manager.updatePoolQuota('claude', 1, EPOCH_ZERO, NOW_MS);
+      assert.equal(update.cycleRolled, true);
+      assert.equal(update.earlyReset, null);
+
+      const pool = manager.getPoolState('claude');
+      assert.equal(pool?.resetTime, '');
+      assert.deepEqual(pool?.firedMilestones, []);
+      assert.equal(pool?.remainingFraction, 1);
+    } finally {
+      manager.close();
+      cleanup();
+    }
+  });
 });
 
 describe('Connect-RPC client: ANTIGRAVITY_LS_PORT validation', () => {

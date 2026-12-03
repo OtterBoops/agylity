@@ -392,11 +392,14 @@ export class SentryStateManager {
 
     // Normal reset (or idle recovery) into an unused pool with no active window: upstream reports
     // epoch-zero (normalized to '') once the old cycle finishes and the pool sits at 100%.
+    // Shares EARLY_RESET_GUARD_MS with detectEarlyReset so a reset inside the 5-minute clock-skew
+    // window rolls cleanly instead of leaving a 100% pool on an about-to-expire deadline for 1 poll.
     if (
       nextResetMs === null &&
       priorResetMs !== null &&
       remainingFraction >= EARLY_RESET_UNUSED_FRACTION &&
-      (nowMs >= priorResetMs || existing.remainingFraction >= EARLY_RESET_UNUSED_FRACTION)
+      (nowMs >= priorResetMs - EARLY_RESET_GUARD_MS ||
+        existing.remainingFraction >= EARLY_RESET_UNUSED_FRACTION)
     ) {
       existing.resetTime = '';
       existing.remainingFraction = remainingFraction;
