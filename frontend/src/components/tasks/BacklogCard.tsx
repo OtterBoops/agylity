@@ -5,7 +5,8 @@ import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { STATUS_PILL_CLASS, taskCardClass } from './badges';
 import { Icon } from '../Icon';
 import { CardActionButtons } from './CardActionButtons';
-import { modelChainLabel } from './ModelCascadeField';
+import { useModelCatalog } from '../../state/modelCatalogStore';
+import { modelChainLabel, retiredCascadeModels } from './ModelCascadeField';
 
 const backlogStatusBadgeClass = (status: BacklogStatus): string =>
   status === 'completed'
@@ -41,6 +42,8 @@ export const BacklogCard = ({
   onConfirmDelete,
   onCancelDelete,
 }: BacklogCardProps) => {
+  const { models: catalogModels } = useModelCatalog();
+  const retiredModels = retiredCascadeModels(item.cascade, catalogModels);
   const live = item.status === 'dispatched';
   const dispatchable = item.status === 'pending' || item.status === 'failed' || live;
 
@@ -85,6 +88,14 @@ export const BacklogCard = ({
 
       <p class="font-mono text-xs wrap-break-word text-pine-subtle">
         <span class="text-pine-iris">{modelChainLabel(item.cascade)}</span>
+        {retiredModels.length > 0 && (
+          <span
+            title={`Unavailable in live agy models: ${retiredModels.join(', ')}. Dispatch will skip to the next live hop or substitute within the same pool.`}
+            class="ml-1.5 inline-block rounded-sm border border-pine-gold/40 bg-pine-gold/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-gold"
+          >
+            Model retired
+          </span>
+        )}
         {' · '}P{item.priorityOrder}
         {' · '}
         <span

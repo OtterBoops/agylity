@@ -9,7 +9,8 @@ import {
   resolveRoutineEligibility,
   taskCardClass,
 } from './badges';
-import { modelChainLabel } from './ModelCascadeField';
+import { useModelCatalog } from '../../state/modelCatalogStore';
+import { modelChainLabel, retiredCascadeModels } from './ModelCascadeField';
 import { CardActionButtons } from './CardActionButtons';
 
 interface RoutineCardProps {
@@ -44,6 +45,8 @@ export const RoutineCard = ({
   onCancelDelete,
 }: RoutineCardProps) => {
   const [timeFormat] = useTimeFormat();
+  const { models: catalogModels } = useModelCatalog();
+  const retiredModels = retiredCascadeModels(routine.cascade, catalogModels);
   const eligibility = resolveRoutineEligibility(routine);
 
   return (
@@ -85,6 +88,14 @@ export const RoutineCard = ({
 
       <p class="font-mono text-xs wrap-break-word text-pine-subtle">
         <span class="text-pine-iris">{modelChainLabel(routine.cascade)}</span>
+        {retiredModels.length > 0 && (
+          <span
+            title={`Unavailable in live agy models: ${retiredModels.join(', ')}. Dispatch will skip to the next live hop or substitute within the same pool.`}
+            class="ml-1.5 inline-block rounded-sm border border-pine-gold/40 bg-pine-gold/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-gold"
+          >
+            Model retired
+          </span>
+        )}
         {' · '}&le;{routine.triggerBeforeResetHours}h{' · '}&ge;{routine.minHeadroomPercent}%
       </p>
 

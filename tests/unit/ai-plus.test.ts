@@ -118,6 +118,23 @@ describe('AI Plus edge cases', () => {
       );
     });
 
+    it('substitutes a retired orchestrator route onto a live route in the same pool group', () => {
+      const liveCatalog = [
+        ...catalogOf('gemini-4-neon', 'gemini-4-hydrogen'),
+        {
+          id: 'gemini-pro-orchestrator-neon',
+          label: 'Orchestrator (Neon)',
+          poolGroup: 'gemini' as const,
+          defaultEffort: 'medium' as const,
+          supportedEfforts: [] as const,
+        },
+      ];
+      assert.equal(
+        resolveAvailableModelId('gemini-pro-orchestrator-argon', liveCatalog),
+        'gemini-pro-orchestrator-neon'
+      );
+    });
+
     it('picks the newest model in the group and ignores orchestrator routes', () => {
       const catalog = [
         ...catalogOf('gemini-3.8-flash', 'gemini-4-neon'),
@@ -170,6 +187,23 @@ describe('AI Plus edge cases', () => {
       assert.equal(result.allowed, false);
       assert.match(result.reason ?? '', /no telemetry pool/);
       assert.match(result.reason ?? '', /claude-sonnet-5-5 \(claude\)/);
+    });
+
+    it('skips a retired hop in favor of a live fallback hop before substituting within the pool', () => {
+      const liveCatalog = catalogOf('gemini-4-neon', 'gemini-4-hydrogen');
+      const result = evaluateModelPreferenceChain({
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'medium' },
+          { model: 'gemini-4-neon', effort: 'high' },
+        ],
+        pools: [poolSnapshot('gemini')],
+        minHeadroomPercent: 10,
+        catalog: liveCatalog,
+      });
+      assert.equal(result.allowed, true);
+      assert.equal(result.selectedModel, 'gemini-4-neon');
+      assert.equal(result.selectedEffort, 'high');
+      assert.equal(result.selectedHopIndex, 1);
     });
   });
 

@@ -38,6 +38,15 @@ export const modelChainLabel = (cascade: CascadeHop[]): string => {
   return extra > 0 ? `${base} (+${extra})` : base;
 };
 
+export const retiredCascadeModels = (
+  cascade: CascadeHop[],
+  catalog: readonly ModelCatalogEntry[]
+): string[] => {
+  if (catalog.length === 0) return [];
+  const liveIds = new Set(catalog.map((entry) => entry.id));
+  return Array.from(new Set(cascade.map((hop) => hop.model).filter((id) => !liveIds.has(id))));
+};
+
 interface CascadeOption {
   id: string;
   label: string;

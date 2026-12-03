@@ -143,9 +143,16 @@ export const resolveAvailableModelId = (
 ): string => {
   if (catalog.length === 0) return model;
   if (catalog.some((entry) => entry.id === model)) return model;
-  if (isOrchestratorModelId(model)) return model;
   const poolGroup = resolvePoolGroupForModelOrNull(model);
   if (poolGroup === null) return model;
+  if (isOrchestratorModelId(model)) {
+    // A retired orchestrator route may land on another live route in the same pool group,
+    // but is never swapped for a non-orchestrator model.
+    const liveRoute = catalog.find(
+      (entry) => entry.poolGroup === poolGroup && isOrchestratorModelId(entry.id)
+    );
+    return liveRoute ? liveRoute.id : model;
+  }
   return highestAvailableModelForPoolGroup(poolGroup, catalog) ?? model;
 };
 
@@ -465,11 +472,26 @@ export const evaluateModelPreferenceChain = (options: {
   const nowMs = options.nowMs ?? Date.now();
   const rejectionReasons: string[] = [];
 
-  for (const [hopIndex, hop] of hops.entries()) {
-    const resolvedModel = resolveAvailableModelId(
-      resolveConcreteModelId(hop.model, options.defaultModel),
-      options.catalog
-    );
+  // When a live catalog is known, try hops whose configured model is actually served before
+  // substituting retired/withheld hops, so a multi-hop cascade honours its next live fallback.
+  const catalogIds =
+    options.catalog && options.catalog.length > 0
+      ? new Set(options.catalog.map((entry) => entry.id))
+      : null;
+  const indexedHops = hops.map((hop, hopIndex) => ({
+    hop,
+    hopIndex,
+    concrete: resolveConcreteModelId(hop.model, options.defaultModel),
+  }));
+  const orderedHops = catalogIds
+    ? [
+        ...indexedHops.filter((entry) => catalogIds.has(entry.concrete)),
+        ...indexedHops.filter((entry) => !catalogIds.has(entry.concrete)),
+      ]
+    : indexedHops;
+
+  for (const { hop, hopIndex, concrete } of orderedHops) {
+    const resolvedModel = resolveAvailableModelId(concrete, options.catalog);
     const effort = resolveReasoningEffortForModel(resolvedModel, hop.effort);
     const poolGroup = resolvePoolGroupForModelOrNull(resolvedModel);
     if (poolGroup === null) {
