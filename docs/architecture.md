@@ -70,19 +70,13 @@ Frontier models in Antigravity are governed by two distinct limits:
 
 ### 2.2. Resilience & Fallback Hierarchy
 
-1. **Primary Port 60643**: Connect-RPC query to `/RetrieveUserQuotaSummary`.
-2. **Legacy Endpoint Fallback**: Retries `/GetCascadeModelConfigData` if summary endpoint is unsupported.
-3. **Secondary Port 60642**: Automatically retried if port 60643 is unreachable (e.g. after language server restart).
-4. **CLI Introspection Fallback**: If the HTTP RPC service is unreachable, executes:
-   ```bash
-   agy --output-format json models
-   ```
-   Validated against `CliModelsResponseSchema`, preserving previously cached reset deadlines while monitoring available models.
-5. **CLI Quota Fallback**: The same fallback path runs `agy --output-format json -p /usage`, whose `command.data.groups` carry the quota buckets (`remaining_fraction`, `reset_time`) the RPC would have returned. This is what makes a containerised coordinator viable: it has no `language_server` to discover, but it does carry the shared authenticated `agylity-gemini` volume, so the CLI answers with probe source `cli` and the sentry keeps working.
-6. **Listed-but-unavailable models**: a cascade entry carrying `disabled: true` or an empty `quotaInfo: {}`
+1. **Primary CLI Quota Probe**: When no explicit `ANTIGRAVITY_ENDPOINT_URL` or `ANTIGRAVITY_LS_PORT` is configured, Agylity queries `agy --output-format json -p /usage` directly as its primary quota source (`probeSource: 'cli'`), reading `command.data.groups` (`remaining_fraction`, `reset_time`) without probing unreachable local IDE ports.
+2. **Connect-RPC Endpoint (Explicit or Secondary Fallback)**: When `ANTIGRAVITY_ENDPOINT_URL` / `ANTIGRAVITY_LS_PORT` is explicitly configured (or if the primary CLI probe fails), Agylity queries `/RetrieveUserQuotaSummary` on port 60643 (with `/GetCascadeModelConfigData` and port 60642 fallbacks).
+3. **Fail-Loud Offline Handling**: If neither the CLI `/usage` probe nor Connect-RPC returns live quota, the probe fails cleanly (`auth_required` with a 5-minute circuit breaker on CLI auth errors, or `unreachable` on any other error). No synthetic reset windows are invented; the dashboard continues rendering the last confirmed `sentryState` pools while milestone alerts and autonomous dispatch stay paused until live telemetry returns.
+4. **Listed-but-unavailable models**: a cascade entry carrying `disabled: true` or an empty `quotaInfo: {}`
    is skipped, and a `-disabled` model id resolves to no pool. One placeholder the account cannot use must
    not fail the whole probe, and it never contributes a pool.
-7. **Tier-withheld models**: the live `agy models` listing is the authority on what the account may run. A
+5. **Tier-withheld models**: the live `agy models` listing is the authority on what the account may run. A
    configured model missing from it — `gemini-4-hydrogen` on an AI Plus account — resolves to the newest
    model the same pool group still serves (`gemini-3.8-flash`), never to another group's, so the
    dispatch stays charged to the pool it was budgeted against. A group with no live pool stays refused.

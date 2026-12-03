@@ -61,7 +61,6 @@ export const PR_POLICY_VALUES = [
 export const PROBE_SOURCE_VALUES = [
   'connect_rpc',
   'cli',
-  'cli_fallback',
   'unreachable',
   'auth_required',
 ] as const satisfies readonly ProbeSource[];

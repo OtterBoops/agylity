@@ -14,7 +14,7 @@ import type {
   InfoNotice,
   Notifier,
 } from '../../src/notify/types.js';
-import type { QuotaSnapshot } from '../../src/sentry/models.js';
+import type { QuotaClient, QuotaSnapshot } from '../../src/sentry/models.js';
 import { createLogger, logger, type Logger } from '../../src/logs/logger.js';
 import { createDaemon, startDaemon, stopDaemon } from '../../src/index.js';
 
@@ -1731,6 +1731,46 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
       assert.equal(daemon.webServer, undefined);
       assert.equal(daemon.isDbClosed, true);
       assert.equal(daemon.isRunning, false);
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('marks sentry unreachable without firing alerts when CLI /usage fails', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_cli_usage_fail_');
+    const notifiedAlerts: QuotaAlert[] = [];
+    class RecordingNotifier extends NotifierStub {
+      override async notifyQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome> {
+        notifiedAlerts.push(alert);
+        return { delivered: true, results: {} };
+      }
+    }
+    const notifier = new RecordingNotifier();
+
+    const failingClient: QuotaClient = {
+      async fetchQuota() {
+        throw new Error('CLI quota probe failed (transient /usage timeout)');
+      },
+    };
+
+    const daemon = await createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      quotaClient: failingClient,
+      notifier,
+      autoCheckOnStart: false,
+      logger: quietAgyLogger(),
+      config: { webUiEnabled: false },
+    });
+
+    try {
+      const alerts = await daemon.checkQuota();
+      assert.equal(alerts.length, 0);
+      assert.equal(notifiedAlerts.length, 0);
+      const state = daemon.sentryState.getState();
+      assert.equal(state.lastProbeSource, 'unreachable');
+      assert.equal(state.pools.claude, undefined);
     } finally {
       await daemon.shutdown();
       cleanup();

@@ -10,7 +10,6 @@ import {
   type QuotaSnapshot,
   type QuotaClient as IQuotaClient,
   calculateHoursUntilReset,
-  snapshotsFromSentryState,
 } from '../sentry/models.js';
 import { createDaemonNotifier } from '../notify/factory.js';
 import { isValidResetTime, normalizeResetTime } from '../shared/resetTime.js';
@@ -253,9 +252,6 @@ export class AgylityDaemon {
         endpointUrl: resolved.antigravityEndpointUrl,
         csrfToken: resolved.antigravityCsrfToken,
         logger: options.logger ? options.logger.child('sentry') : logger.child('sentry'),
-        cachedSnapshotProvider: () => {
-          return snapshotsFromSentryState(sentryState.getState());
-        },
         overageEnabledProvider: () => configStore.resolveConfig().allowOverage,
       });
 
@@ -493,6 +489,10 @@ export class AgylityDaemon {
     try {
       this.logger.debug('Running scheduled quota evaluation...');
       const snapshots = await this.quotaClient.fetchQuota();
+      const probeSource =
+        typeof this.quotaClient.getLastProbeSource === 'function'
+          ? this.quotaClient.getLastProbeSource()
+          : 'connect_rpc';
       const plan = this.evaluateMilestonePlan(snapshots);
       const alerts = plan.alerts;
       // A refill still unconfirmed leaves the pool on its old cycle, so dispatch reads that.
@@ -556,10 +556,6 @@ export class AgylityDaemon {
         await this.announceEarlyReset(plan.earlyResets);
       }
 
-      const probeSource =
-        typeof this.quotaClient.getLastProbeSource === 'function'
-          ? this.quotaClient.getLastProbeSource()
-          : 'connect_rpc';
       this.sentryState.updateProbe(probeSource);
       this.warnedAuthRequired = false;
       await this.sentryState.save();

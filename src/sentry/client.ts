@@ -1,19 +1,15 @@
 import { existsSync } from 'node:fs';
 import ky from 'ky';
-import { z } from 'zod';
 import { logger, type Logger } from '../logs/logger.js';
 import { defaultExecFileAsync, discoverLocalLanguageServer } from './discovery.js';
 import {
   aggregateQuotaPools,
   aggregateUserQuotaSummary,
-  calculateHoursUntilReset,
   deriveOverageEnabled,
   GetUserStatusResponseSchema,
   LanguageServerResponseSchema,
   RetrieveUserQuotaSummaryResponseSchema,
-  poolGroupForModelConfig,
   type QuotaClient as IQuotaClient,
-  type PoolGroup,
   type QuotaSnapshot,
 } from './models.js';
 
@@ -28,28 +24,6 @@ export class LanguageServerError extends Error {
     this.cause = cause;
   }
 }
-
-const CliModelItemSchema = z.object({
-  id: z.string(),
-  label: z.string().optional(),
-});
-
-const CliModelsResponseSchema = z.object({
-  status: z.string().optional(),
-  command: z
-    .object({
-      name: z.string().optional(),
-      data: z
-        .object({
-          models: z.array(CliModelItemSchema).optional(),
-        })
-        .optional(),
-    })
-    .optional(),
-  models: z.array(CliModelItemSchema).optional(),
-});
-
-type CliModelsResponse = z.infer<typeof CliModelsResponseSchema>;
 
 export const extractCliJsonPayload = (stdout: string): unknown => {
   const trimmed = stdout.trim();
@@ -75,7 +49,6 @@ export interface ConnectRpcQuotaClientOptions {
   agyBinPath?: string;
   enableCliFallback?: boolean;
   enableProcessDiscovery?: boolean;
-  cachedSnapshotProvider?: () => QuotaSnapshot[];
   overageEnabledProvider?: () => boolean;
   minRefreshIntervalMs?: number;
   logger?: Logger;
@@ -154,16 +127,15 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private agyBinPath: string;
   private enableCliFallback: boolean;
   private enableProcessDiscovery: boolean;
+  private hasExplicitRpcTarget: boolean;
   private isCreditsProbing: boolean = false;
-  private cachedSnapshotProvider?: () => QuotaSnapshot[];
   private overageEnabledProvider?: () => boolean;
   private lastKnownSnapshots: QuotaSnapshot[] = [];
   private lastLoggedQuotaSignature?: string;
   private minRefreshIntervalMs: number;
   private lastFetchedAt: number = 0;
   private activeProvider: 'rpc' | 'cli' | 'unknown' = 'unknown';
-  private lastProbeSource: 'connect_rpc' | 'cli' | 'cli_fallback' = 'connect_rpc';
-  private lastFallbackSynthetic = false;
+  private lastProbeSource: 'connect_rpc' | 'cli' = 'connect_rpc';
   private nextRpcProbeAt: number = 0;
   private authBlockedUntil: number = 0;
   private lastAuthErrorMessage?: string;
@@ -197,7 +169,11 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       options.agyBinPath ?? process.env.REMOTE_AGY_BIN_PATH ?? process.env.AGY_BIN_PATH ?? 'agy';
     this.enableCliFallback = options.enableCliFallback ?? true;
     this.enableProcessDiscovery = options.enableProcessDiscovery ?? true;
-    this.cachedSnapshotProvider = options.cachedSnapshotProvider;
+    this.hasExplicitRpcTarget = Boolean(
+      (this.endpointUrl && this.endpointUrl.trim() !== '') ||
+      options.port !== undefined ||
+      parsedEnvPort !== undefined
+    );
     this.overageEnabledProvider = options.overageEnabledProvider;
     this.minRefreshIntervalMs = options.minRefreshIntervalMs ?? 3000;
     this.fetchFn = options.fetchFn;
@@ -234,7 +210,32 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       return this.lastKnownSnapshots;
     }
 
+    const preferCliPrimary = this.enableCliFallback && !this.hasExplicitRpcTarget;
+    let primaryCliError: Error | null = null;
+
+    if (preferCliPrimary) {
+      try {
+        const cliSnapshots = await this.fallbackToCli();
+        if (cliSnapshots && cliSnapshots.length > 0) {
+          return this.recordProbeSuccess(cliSnapshots, 'cli');
+        }
+      } catch (cliErr: unknown) {
+        this.activeProvider = 'unknown';
+        this.nextRpcProbeAt = 0;
+        this.lastFailedAt = Date.now();
+        if (isCliAuthFailure(cliErr)) {
+          throw this.blockOnCliAuthFailure(cliErr);
+        }
+        primaryCliError = cliErr instanceof Error ? cliErr : new Error(String(cliErr));
+        this.logger.debug(
+          'Primary CLI quota probe failed: %s; falling back to Connect-RPC',
+          primaryCliError.message
+        );
+      }
+    }
+
     const shouldProbeRpc =
+      preferCliPrimary ||
       force ||
       this.activeProvider === 'rpc' ||
       this.activeProvider === 'unknown' ||
@@ -290,7 +291,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       } catch {}
     }
 
-    if (this.enableCliFallback) {
+    if (this.enableCliFallback && !preferCliPrimary) {
       this.logger.info('Querying Antigravity CLI (/usage & models) via %s...', this.agyBinPath);
       try {
         const cliSnapshots = await this.fallbackToCli();
@@ -321,9 +322,11 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
 
     this.lastFailedAt = Date.now();
     this.lastProbeError = new LanguageServerError(
-      `Language Server Connect-RPC failed: ${rpcError?.message ?? 'Endpoint unreachable'}`,
+      primaryCliError
+        ? `CLI quota probe failed (${primaryCliError.message}) and Connect-RPC fallback failed (${rpcError?.message ?? 'Endpoint unreachable'})`
+        : `Language Server Connect-RPC failed: ${rpcError?.message ?? 'Endpoint unreachable'}`,
       'LANGUAGE_SERVER_UNAVAILABLE',
-      rpcError
+      primaryCliError ? { cliError: primaryCliError, rpcError } : rpcError
     );
     throw this.lastProbeError;
   }
@@ -335,9 +338,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private recordProbeSuccess(
     snapshots: QuotaSnapshot[],
     provider: 'rpc' | 'cli',
-    source: 'connect_rpc' | 'cli' | 'cli_fallback' = this.lastFallbackSynthetic
-      ? 'cli_fallback'
-      : 'cli'
+    source: 'connect_rpc' | 'cli' = 'cli'
   ): QuotaSnapshot[] {
     this.activeProvider = provider;
     this.lastProbeSource = source;
@@ -389,7 +390,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     return false;
   }
 
-  public getLastProbeSource(): 'connect_rpc' | 'cli' | 'cli_fallback' {
+  public getLastProbeSource(): 'connect_rpc' | 'cli' {
     return this.lastProbeSource;
   }
 
@@ -399,6 +400,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   }): void {
     if (config.antigravityEndpointUrl !== undefined) {
       this.endpointUrl = config.antigravityEndpointUrl;
+      this.hasExplicitRpcTarget = Boolean(this.endpointUrl && this.endpointUrl.trim() !== '');
     }
     if (config.antigravityCsrfToken !== undefined) {
       this.csrfToken = config.antigravityCsrfToken;
@@ -617,157 +619,52 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   }
 
   async fallbackToCli(): Promise<QuotaSnapshot[]> {
-    this.lastFallbackSynthetic = false;
-
-    try {
-      const { stdout: usageStdout } = await this.execFileFn(
-        this.agyBinPath,
-        ['--output-format', 'json', '-p', '/usage'],
-        { timeout: 15000, windowsHide: true }
-      );
-
-      const usageJson = extractCliJsonPayload(usageStdout) as any;
-      if (usageJson?.command?.name === 'usage' && usageJson?.command?.data?.groups) {
-        const remainingCredits = await this.getRemainingCredits();
-
-        const groups = usageJson.command.data.groups.map((g: any) => ({
-          displayName: g.name,
-          description: g.description,
-          buckets: (g.buckets || []).map((b: any) => ({
-            bucketId: b.id,
-            displayName: b.name,
-            description: b.description,
-            window: b.window,
-            remainingFraction: b.remaining_fraction,
-            resetTime: b.reset_time,
-            disabled: b.disabled,
-          })),
-        }));
-
-        const transformed = {
-          response: {
-            groups,
-            description: usageJson.command.data.description,
-          },
-        };
-
-        const parsed = RetrieveUserQuotaSummaryResponseSchema.safeParse(transformed);
-        if (parsed.success) {
-          const snapshots = aggregateUserQuotaSummary(parsed.data, Date.now(), {
-            remainingCredits,
-          });
-          if (snapshots.length > 0) {
-            return snapshots;
-          }
-        }
-      }
-    } catch (usageErr: unknown) {
-      if (isCliAuthFailure(usageErr)) {
-        throw usageErr;
-      }
-      this.logger.debug(
-        'agy -p "/usage" failed: %s; falling back to agy models',
-        errorMessage(usageErr)
-      );
-    }
-
-    this.lastFallbackSynthetic = true;
-
-    const { stdout } = await this.execFileFn(
+    const { stdout: usageStdout } = await this.execFileFn(
       this.agyBinPath,
-      ['--output-format', 'json', 'models'],
-      { timeout: 10000, windowsHide: true }
+      ['--output-format', 'json', '-p', '/usage'],
+      { timeout: 15000, windowsHide: true }
     );
 
-    let parsedCli: CliModelsResponse;
-    try {
-      const json = extractCliJsonPayload(stdout);
-      parsedCli = CliModelsResponseSchema.parse(json);
-    } catch (err: unknown) {
-      throw new LanguageServerError(
-        `Failed to parse CLI models output: ${errorMessage(err)}`,
-        'CLI_PARSE_ERROR'
-      );
-    }
+    const usageJson = extractCliJsonPayload(usageStdout) as any;
+    if (usageJson?.command?.name === 'usage' && usageJson?.command?.data?.groups) {
+      const remainingCredits = await this.getRemainingCredits();
 
-    const rawModels = parsedCli.command?.data?.models ?? parsedCli.models ?? [];
-    if (rawModels.length === 0) {
-      throw new LanguageServerError('CLI returned empty models list', 'CLI_EMPTY_MODELS');
-    }
+      const groups = usageJson.command.data.groups.map((g: any) => ({
+        displayName: g.name,
+        description: g.description,
+        buckets: (g.buckets || []).map((b: any) => ({
+          bucketId: b.id,
+          displayName: b.name,
+          description: b.description,
+          window: b.window,
+          remainingFraction: b.remaining_fraction,
+          resetTime: b.reset_time,
+          disabled: b.disabled,
+        })),
+      }));
 
-    const cached = this.cachedSnapshotProvider?.() ?? this.lastKnownSnapshots;
-    if (cached && cached.length > 0) {
-      const now = Date.now();
-      const modelsByPoolGroup = new Map<PoolGroup, string[]>();
-      for (const m of rawModels) {
-        const resolved = poolGroupForModelConfig({ modelId: m.id, label: m.label || m.id });
-        if (!resolved) continue;
-        const list = modelsByPoolGroup.get(resolved.poolGroup) ?? [];
-        list.push(m.label || m.id);
-        modelsByPoolGroup.set(resolved.poolGroup, list);
-      }
+      const transformed = {
+        response: {
+          groups,
+          description: usageJson.command.data.description,
+        },
+      };
 
-      let regeneratedReset = false;
-      const snapshots = cached.map((s) => {
-        let hoursUntilReset = calculateHoursUntilReset(s.resetTime, now);
-        let resetTime = s.resetTime;
-        if (hoursUntilReset <= 0) {
-          resetTime = new Date(now + 24 * 3600 * 1000).toISOString();
-          hoursUntilReset = 24;
-          regeneratedReset = true;
-        }
-        const cliModels = modelsByPoolGroup.get(s.poolGroup);
-        const models =
-          s.models && s.models.length > 0
-            ? s.models
-            : cliModels && cliModels.length > 0
-              ? [...cliModels].sort()
-              : s.models;
-
-        return {
-          ...s,
-          resetTime,
-          hoursUntilReset: Math.max(0, hoursUntilReset),
-          models,
-        };
-      });
-
-      if (regeneratedReset) {
-        this.logger.warn(
-          'CLI fallback rolled a fresh synthetic reset window; quota telemetry is degraded (no real reset time available)'
-        );
-      }
-      return snapshots;
-    }
-
-    const poolsMap = new Map<
-      PoolGroup,
-      { poolGroup: PoolGroup; displayName: string; models: string[] }
-    >();
-
-    for (const m of rawModels) {
-      const resolved = poolGroupForModelConfig({ modelId: m.id, label: m.label || m.id });
-      if (!resolved) continue;
-
-      const { poolGroup, displayName } = resolved;
-      const label = m.label || m.id;
-
-      if (!poolsMap.has(poolGroup)) {
-        poolsMap.set(poolGroup, {
-          poolGroup,
-          displayName,
-          models: [label],
+      const parsed = RetrieveUserQuotaSummaryResponseSchema.safeParse(transformed);
+      if (parsed.success) {
+        const snapshots = aggregateUserQuotaSummary(parsed.data, Date.now(), {
+          remainingCredits,
         });
-      } else {
-        poolsMap.get(poolGroup)!.models.push(label);
+        if (snapshots.length > 0) {
+          this.logQuotaStatus(snapshots);
+          return snapshots;
+        }
       }
     }
 
-    this.logger.warn(
-      'Quota telemetry is degraded (CLI models-only fallback): %d detected pool(s) reported as unknown, dispatch stays locked',
-      poolsMap.size
+    throw new LanguageServerError(
+      'Antigravity CLI /usage returned no quota pools',
+      'CLI_USAGE_ERROR'
     );
-
-    return [];
   }
 }

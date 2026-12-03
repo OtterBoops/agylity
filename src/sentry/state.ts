@@ -175,6 +175,13 @@ const upgradeLegacyState = (raw: unknown): unknown => {
     });
   }
 
+  if (
+    typeof state.lastProbeSource === 'string' &&
+    !(PROBE_SOURCES as readonly string[]).includes(state.lastProbeSource)
+  ) {
+    state.lastProbeSource = 'unreachable';
+  }
+
   return state;
 };
 
@@ -270,9 +277,11 @@ export class SentryStateManager {
     const state: SentryAlertState = {
       version: 1,
       lastProbeAt: probe.lastProbeAt ?? initial.lastProbeAt,
-      lastProbeSource: probe.lastProbeSource
-        ? (probe.lastProbeSource as ProbeSource)
-        : 'unreachable',
+      lastProbeSource:
+        probe.lastProbeSource &&
+        (PROBE_SOURCES as readonly string[]).includes(probe.lastProbeSource)
+          ? (probe.lastProbeSource as ProbeSource)
+          : 'unreachable',
       pools: upgradeLegacyPoolMap(this.store.readPools()),
     };
     if (probe.authRequired !== undefined) state.authRequired = probe.authRequired;
@@ -325,7 +334,7 @@ export class SentryStateManager {
       this.state.authErrorMessage = authInfo.authErrorMessage;
     } else if (source === 'auth_required') {
       this.state.authRequired = true;
-    } else if (source === 'connect_rpc' || source === 'cli' || source === 'cli_fallback') {
+    } else if (source === 'connect_rpc' || source === 'cli') {
       this.state.authRequired = false;
       this.state.authErrorMessage = undefined;
     }
@@ -380,6 +389,23 @@ export class SentryStateManager {
       };
     }
     this.earlyResetCandidates.delete(poolId);
+
+    // Normal reset (or idle recovery) into an unused pool with no active window: upstream reports
+    // epoch-zero (normalized to '') once the old cycle finishes and the pool sits at 100%.
+    if (
+      nextResetMs === null &&
+      priorResetMs !== null &&
+      remainingFraction >= EARLY_RESET_UNUSED_FRACTION &&
+      (nowMs >= priorResetMs || existing.remainingFraction >= EARLY_RESET_UNUSED_FRACTION)
+    ) {
+      existing.resetTime = '';
+      existing.remainingFraction = remainingFraction;
+      existing.firedMilestones = [];
+      existing.lastAlertSentAt = null;
+      existing.samples = appendSample(undefined, remainingFraction, '', nowMs);
+      this.store.writePool(poolId, existing);
+      return { cycleRolled: true, earlyReset: null };
+    }
 
     if (
       nextResetMs !== null &&

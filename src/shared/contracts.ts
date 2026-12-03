@@ -29,13 +29,7 @@ export const FINISHED_BACKLOG_STATUS_VALUES = ['completed', 'canceled'] as const
 
 export type ScheduleMode = 'immediate' | 'pre_reset';
 
-export const PROBE_SOURCES = [
-  'connect_rpc',
-  'cli',
-  'cli_fallback',
-  'unreachable',
-  'auth_required',
-] as const;
+export const PROBE_SOURCES = ['connect_rpc', 'cli', 'unreachable', 'auth_required'] as const;
 
 export type ProbeSource = (typeof PROBE_SOURCES)[number];
 

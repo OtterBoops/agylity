@@ -1738,20 +1738,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       );
     });
 
-    it('CLI fallback updates hoursUntilReset on cached snapshots if available', async () => {
-      const priorReset = new Date(Date.now() + 5 * 3600 * 1000).toISOString();
-      const cachedProvider = () => [
-        {
-          poolId: 'claude',
-          poolGroup: 'claude' as const,
-          displayName: 'Claude 5.5 / Opus',
-          remainingFraction: 0.42,
-          resetTime: priorReset,
-          hoursUntilReset: 10, // outdated
-          models: ['Claude Sonnet 5.5'],
-        },
-      ];
-
+    it('fails loud when agy /usage returns no quota groups instead of recycling stale cache', async () => {
       const mockExecFile = async () => ({
         stdout: JSON.stringify({
           status: 'SUCCESS',
@@ -1769,18 +1756,16 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         enableCliFallback: true,
         enableProcessDiscovery: false,
         timeoutMs: 500,
-        cachedSnapshotProvider: cachedProvider,
         execFileFn: mockExecFile,
       });
 
-      const snapshots = await client.fetchQuota();
-      assert.equal(snapshots.length, 1);
-      assert.equal(snapshots[0]?.remainingFraction, 0.42);
-      // Recalculated hoursUntilReset should be approximately 5, not stale 10
-      assert.ok(
-        snapshots[0]?.hoursUntilReset !== undefined &&
-          snapshots[0].hoursUntilReset >= 4.9 &&
-          snapshots[0].hoursUntilReset <= 5.1
+      await assert.rejects(
+        () => client.fetchQuota(),
+        (err: unknown) => {
+          assert.ok(err instanceof LanguageServerError);
+          assert.equal(err.code, 'LANGUAGE_SERVER_UNAVAILABLE');
+          return true;
+        }
       );
     });
 
@@ -2500,46 +2485,57 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       }
     });
 
-    it('rolls a fresh synthetic reset for a degraded fallback probe older than 24 hours', async () => {
-      const staleReset = new Date(Date.now() - 25 * 3600 * 1000).toISOString();
-      const cachedProvider = () => [
-        {
-          poolId: 'claude',
-          poolGroup: 'claude' as const,
-          displayName: 'Claude 5.5 / Opus',
-          remainingFraction: 0.42,
-          resetTime: staleReset,
-          hoursUntilReset: 0,
-          models: ['Claude Sonnet 5.5'],
-        },
-      ];
+    it('uses agy CLI /usage as the primary probe when no explicit RPC endpoint is configured', async () => {
+      let fetchCalls = 0;
+      const mockFetch = (async () => {
+        fetchCalls += 1;
+        throw new Error('RPC should not be probed when CLI succeeds');
+      }) as unknown as typeof fetch;
 
-      const mockExecFile = async () => ({
-        stdout: JSON.stringify({
-          status: 'SUCCESS',
-          command: { name: 'models', data: { models: [{ id: 'claude-sonnet-5-5-high' }] } },
-        }),
-        stderr: '',
-      });
+      const mockExecFile = async (_file: string, args: readonly string[]) => {
+        if (args.includes('/usage')) {
+          return {
+            stdout: JSON.stringify({
+              status: 'SUCCESS',
+              command: {
+                name: 'usage',
+                data: {
+                  groups: [
+                    {
+                      name: 'Claude and GPT models',
+                      buckets: [
+                        {
+                          id: '3p-weekly',
+                          name: 'Weekly Limit Remaining',
+                          window: 'weekly',
+                          remaining_fraction: 1,
+                          reset_time: '1970-01-01T00:00:00Z',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            }),
+            stderr: '',
+          };
+        }
+        return { stdout: '{}', stderr: '' };
+      };
 
       const client = new ConnectRpcQuotaClient({
-        port: 59997,
-        fallbackPorts: [59997],
-        csrfToken: 'invalid',
         enableCliFallback: true,
         enableProcessDiscovery: false,
-        timeoutMs: 300,
-        cachedSnapshotProvider: cachedProvider,
+        fetchFn: mockFetch,
         execFileFn: mockExecFile,
       });
 
       const snapshots = await client.fetchQuota();
+      assert.equal(fetchCalls, 0);
+      assert.equal(client.getLastProbeSource(), 'cli');
       assert.equal(snapshots.length, 1);
-      // An elapsed degraded window must not be reported as full headroom
-      assert.equal(snapshots[0]?.remainingFraction, 0.42);
-      // The synthetic reset rolls forward instead of freezing at zero
-      assert.ok((snapshots[0]?.hoursUntilReset ?? 0) > 23);
-      assert.equal(client.getLastProbeSource(), 'cli_fallback');
+      assert.equal(snapshots[0]?.poolId, 'claude');
+      assert.equal(snapshots[0]?.resetTime, '');
     });
 
     it('probes for the CSRF token even when ports were already discovered', async () => {
@@ -3070,6 +3066,29 @@ describe('Epoch-zero reset windows', () => {
       assert.equal(update.earlyReset?.poolId, 'claude');
       assert.equal(update.earlyReset?.previousResetTime, resetTime);
       assert.equal(update.earlyReset?.resetTime, '');
+
+      const pool = manager.getPoolState('claude');
+      assert.equal(pool?.resetTime, '');
+      assert.deepEqual(pool?.firedMilestones, []);
+      assert.equal(pool?.remainingFraction, 1);
+    } finally {
+      manager.close();
+      cleanup();
+    }
+  });
+
+  it('rolls a normal reset cleanly into an idle pool when upstream reports epoch-zero at 100%', () => {
+    const { dir, cleanup } = makeTempDir('sentry_epoch_normal_reset_');
+    const manager = new SentryStateManager({ db: new AppDatabase(join(dir, 'epoch.db')) });
+    const expiredReset = new Date(NOW_MS - 60_000).toISOString();
+
+    try {
+      manager.updatePoolQuota('claude', 0.4, expiredReset, NOW_MS - 3600_000);
+      manager.recordMilestoneFired('claude', 24);
+
+      const update = manager.updatePoolQuota('claude', 1, EPOCH_ZERO, NOW_MS);
+      assert.equal(update.cycleRolled, true);
+      assert.equal(update.earlyReset, null);
 
       const pool = manager.getPoolState('claude');
       assert.equal(pool?.resetTime, '');

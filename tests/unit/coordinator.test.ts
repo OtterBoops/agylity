@@ -1871,9 +1871,8 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         execFileFn: async () => ({ stdout: realAgyStdout, stderr: '' }),
       });
 
-      const snapshots = await client.fallbackToCli();
-      // Detected pools are reported as unknown rather than invented at 100% headroom.
-      assert.equal(snapshots.length, 0);
+      // Models-only output carries no quota buckets, so CLI quota probing fails closed.
+      await assert.rejects(() => client.fallbackToCli(), /no quota pools/);
     });
 
     it('CompositeNotifier preserves NotifierOptions when dynamically activating channels via updateConfig', async () => {

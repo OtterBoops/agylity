@@ -709,7 +709,6 @@
                       "enum": [
                         "connect_rpc",
                         "cli",
-                        "cli_fallback",
                         "unreachable",
                         "auth_required"
                       ]
@@ -3247,7 +3246,6 @@
                           "enum": [
                             "connect_rpc",
                             "cli",
-                            "cli_fallback",
                             "unreachable",
                             "auth_required"
                           ]
