@@ -12,6 +12,15 @@ export interface PublishDeps {
   log: Logger;
 }
 
+/** The PR policy gate's verdict: publish it, settle it quietly, or fail it with a reason. */
+export type PrPolicyOutcome =
+  { kind: 'allow' } | { kind: 'suppress'; detail: string } | { kind: 'reject'; error: string };
+
+export interface PullRequestResult {
+  url?: string;
+  error?: string;
+}
+
 export const discardBranch = async (
   cwd: string,
   baseBranch: string,
@@ -23,6 +32,22 @@ export const discardBranch = async (
     await deps.execFile('git', ['branch', '-D', branchName], { cwd, timeout: 15000 });
   } catch {}
 };
+
+/** Drops what the agent left in the working tree, so a run that may not publish leaves no edits behind. */
+export const discardWorkingTree = async (cwd: string, deps: PublishDeps): Promise<void> => {
+  try {
+    await deps.execFile('git', ['reset', '--hard'], { cwd, timeout: 15000 });
+  } catch {}
+  try {
+    await deps.execFile('git', ['clean', '-fd'], { cwd, timeout: 15000 });
+  } catch {}
+};
+
+/** The sentence a suppressed run reports, shared with the executor's policy short-circuit. */
+export const prPolicySuppressionDetail = (policy: PrPolicy): string =>
+  policy === 'issues_only'
+    ? "[Policy Guard] Autonomous PR suppressed: PR policy is 'issues_only' (no code changes or PRs allowed; report findings as GitHub Issues)."
+    : "[Policy Guard] Autonomous PR suppressed: PR policy is 'none'.";
 
 export const pushTaskBranch = async (
   input: {
@@ -72,7 +97,7 @@ export const openPullRequest = async (
     prompt: string;
   },
   deps: PublishDeps
-): Promise<string | undefined> => {
+): Promise<PullRequestResult> => {
   try {
     // A failover hop is the model that actually wrote the branch, so the footer names that one.
     const effortNote = modelSupportsEffort(input.hop.model)
@@ -90,11 +115,15 @@ export const openPullRequest = async (
       ? rawBody
       : [rawBody, '', '---', agylityFooter(input.tier, input.hop.model, effortNote)].join('\n');
 
+    // A routine is a recurring autonomous run, so its PR waits for review instead of merging.
+    const draft = input.tier === 'routine' ? ['--draft'] : [];
+
     const { stdout: prOut } = await deps.execFile(
       'gh',
       [
         'pr',
         'create',
+        ...draft,
         '--base',
         input.baseBranch,
         '--head',
@@ -111,23 +140,29 @@ export const openPullRequest = async (
       }
     );
     const match = prOut.match(/https:\/\/github\.com\/[^\s]+/);
-    if (!match) return undefined;
+    if (!match) {
+      deps.log.warn(
+        'gh pr create on %s reported no pull request URL: %s',
+        input.branchName,
+        prOut.trim().slice(0, 200)
+      );
+      return { error: `gh pr create printed no pull request URL for ${input.branchName}` };
+    }
     deps.log.info('Created pull request for %s: %s', input.branchName, match[0]);
-    return match[0].trim();
+    return { url: match[0].trim() };
   } catch (prErr: any) {
-    deps.log.warn(
-      'Auto PR creation failed for %s: %s',
-      input.branchName,
-      redactGitSecrets(prErr?.message ?? String(prErr), [input.githubToken])
-    );
-    return undefined;
+    const prErrMsg = redactGitSecrets(prErr?.message ?? String(prErr), [input.githubToken]);
+    deps.log.warn('Auto PR creation failed for %s: %s', input.branchName, prErrMsg);
+    return { error: prErrMsg };
   }
 };
 
 /**
- * Applies the PR policy to a finished branch: returns the suppression detail when the policy keeps
- * the branch off the remote, or null when it may be pushed. Every tier is policed — a human dispatch
- * is a request for this work, not permission to bypass the configured policy.
+ * Applies the PR policy to a finished branch. Every tier is policed — a human dispatch is a request
+ * for this work, not permission to bypass the configured policy.
+ *
+ * `none`/`issues_only` reach the executor's short-circuit before a commit exists, so this gate only
+ * ever sees `all` and `docs_only`; it still answers the other two rather than allowing them.
  */
 export const applyPrPolicy = async (
   input: {
@@ -139,27 +174,27 @@ export const applyPrPolicy = async (
     taskId: string;
   },
   deps: PublishDeps
-): Promise<{ detail: string } | null> => {
-  const suppress = async (detail: string): Promise<{ detail: string }> => {
+): Promise<PrPolicyOutcome> => {
+  const suppress = async (detail: string): Promise<PrPolicyOutcome> => {
     await discardBranch(input.repositoryPath, input.baseBranch, input.branchName, deps);
-    return { detail };
+    return { kind: 'suppress', detail };
+  };
+  const reject = async (error: string): Promise<PrPolicyOutcome> => {
+    await discardBranch(input.repositoryPath, input.baseBranch, input.branchName, deps);
+    return { kind: 'reject', error };
   };
 
   if (input.prPolicy === 'none' || input.prPolicy === 'issues_only') {
-    const detail =
-      input.prPolicy === 'issues_only'
-        ? "[Policy Guard] Autonomous PR suppressed: PR policy is 'issues_only' (no code changes or PRs allowed; report findings as GitHub Issues)."
-        : "[Policy Guard] Autonomous PR suppressed: PR policy is 'none'.";
     deps.log.info(
       'Autonomous PR policy is "%s": suppressing branch push and PR creation for task %s on %s',
       input.prPolicy,
       input.taskId,
       input.branchName
     );
-    return suppress(detail);
+    return suppress(prPolicySuppressionDetail(input.prPolicy));
   }
 
-  if (input.prPolicy !== 'docs_only') return null;
+  if (input.prPolicy !== 'docs_only') return { kind: 'allow' };
 
   let nonDocFiles: string[] = [];
   try {
@@ -180,15 +215,15 @@ export const applyPrPolicy = async (
       diffErr?.message ?? diffErr
     );
     // An uninspectable diff cannot prove the branch is docs-only, so the gate stays shut.
-    return suppress(
-      `[Policy Guard] Autonomous PR suppressed: PR policy is 'docs_only' and the commit diff could not be inspected (${redactGitSecrets(
+    return reject(
+      `[Policy Guard] Run rejected: PR policy is 'docs_only' and the commit diff could not be inspected (${redactGitSecrets(
         diffErr?.message ?? String(diffErr),
         [input.githubToken]
-      )}).`
+      )}). The branch was discarded.`
     );
   }
 
-  if (nonDocFiles.length === 0) return null;
+  if (nonDocFiles.length === 0) return { kind: 'allow' };
 
   deps.log.info(
     'Autonomous PR policy "docs_only" blocked PR for task %s on %s (non-doc files modified: %s)',
@@ -196,7 +231,7 @@ export const applyPrPolicy = async (
     input.branchName,
     nonDocFiles.join(', ')
   );
-  return suppress(
-    `[Policy Guard] Autonomous PR suppressed: PR policy is 'docs_only', so only documentation changes ship. Code modifications must be submitted as GitHub Issues.\nNon-doc files modified: ${nonDocFiles.join(', ')}`
+  return reject(
+    `[Policy Guard] Run rejected: PR policy is 'docs_only', so only documentation changes ship. The branch was discarded; code changes must be submitted as GitHub Issues.\nNon-doc files modified: ${nonDocFiles.join(', ')}`
   );
 };

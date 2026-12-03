@@ -72,6 +72,9 @@ services:
     volumes:
       - agylity-gemini:/home/node/.gemini
       - agylity-runner-data:/data
+      # Warm npm tarball cache: `agy` runs `npm ci` inside an ephemeral cloneUrl checkout on every task,
+      # so a persistent cache keeps those installs off the network.
+      - agylity-npm-cache:/home/node/.npm
       # Optional: Uncomment if you want to cache git clones between tasks instead of cloning fresh.
       # - runner-repos:/repos
 
@@ -79,6 +82,7 @@ services:
       - NODE_ENV=production
       - COORDINATOR_URL=http://agylity:8484
       - RUNNER_STATE_PATH=/data/runner.json
+      - NPM_CONFIG_CACHE=/home/node/.npm
       - RUNNER_NAME=agylity-runner-1
       - RUNNER_TOKEN=${RUNNER_TOKEN}
       # Git identity for task completion commits. Set these to your own GitHub name and noreply
@@ -107,5 +111,7 @@ volumes:
   agylity-gemini:
   # Persistent volume for runner registration token & runner.json state
   agylity-runner-data:
+  # Warm npm tarball cache for `npm ci` runs inside ephemeral task checkouts
+  agylity-npm-cache:
   # Optional cache volume for git repos across runner task executions
   # runner-repos:

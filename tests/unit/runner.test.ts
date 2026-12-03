@@ -1649,7 +1649,8 @@ describe('Runner: commit identity precedence', () => {
 describe('Runner: push, pull request and policy guards', () => {
   const runWithWorkspace = async (
     input: Record<string, unknown>,
-    options: WorkspaceFakeOptions = {}
+    options: WorkspaceFakeOptions = {},
+    executeOptions: { githubToken?: string } = {}
   ) => {
     const { dir, cleanup } = makeTempDir('runner_workspace_');
     const { task, db } = enqueueTask(dir, input);
@@ -1667,7 +1668,7 @@ describe('Runner: push, pull request and policy guards', () => {
     });
 
     try {
-      const result = await executor.execute(task);
+      const result = await executor.execute(task, executeOptions);
       return { result, exec };
     } finally {
       db.close();
@@ -1687,6 +1688,8 @@ describe('Runner: push, pull request and policy guards', () => {
     };
     return { title: flag('--title'), body: flag('--body') };
   };
+  const prCreateCall = (exec: { calls: string[][] }) =>
+    exec.calls.find((entry) => entry[0] === 'gh' && entry[1] === 'pr' && entry[2] === 'create');
 
   it('asks agy for stream-json and renders its progress instead of raw NDJSON', async () => {
     const { dir, cleanup } = makeTempDir('runner_stream_json_');
@@ -1960,7 +1963,7 @@ describe('Runner: push, pull request and policy guards', () => {
   it('names the branch after the resolved title with the GitHub issue prefix stripped', async () => {
     const { result } = await runWithWorkspace(
       { title: '[GH #12] Fix the parser' },
-      { onGh: () => '' }
+      { onGh: () => 'https://github.com/OtterBoops/agylity/pull/12\n' }
     );
 
     assert.equal(result.success, true);
@@ -2032,19 +2035,25 @@ describe('Runner: push, pull request and policy guards', () => {
     );
   });
 
-  it('keeps a successful run successful when only the pull request call fails', async () => {
+  it('fails the run when the pull request cannot be opened, keeping the pushed branch', async () => {
+    const token = 'ghp_pr_lease_secret_24680';
     const { result, exec } = await runWithWorkspace(
       {},
       {
         onGh: () => {
-          throw new Error('gh: not authenticated');
+          throw new Error(`gh: not authenticated for ${token}`);
         },
-      }
+      },
+      { githubToken: token }
     );
 
-    assert.equal(result.success, true);
-    assert.equal(result.prUrl, undefined);
+    assert.equal(result.success, false);
+    assert.match(String(result.branchName), /^agy\//, 'the pushed branch is preserved');
     assert.equal(exec.pushed(), true);
+    assert.match(String(result.error), /could not open a pull request/);
+    assert.match(String(result.error), /not authenticated/);
+    assert.equal(String(result.error).includes(token), false);
+    assert.match(String(result.error), /\[redacted\]/);
   });
 
   it('reports a rejected push as a failed run and names the missing lease', async () => {
@@ -2066,7 +2075,10 @@ describe('Runner: push, pull request and policy guards', () => {
     const previous = process.env.GITHUB_TOKEN;
     process.env.GITHUB_TOKEN = 'ghp_legacy_runner_token_123456';
     try {
-      const { result, exec } = await runWithWorkspace({}, { onGh: () => '' });
+      const { result, exec } = await runWithWorkspace(
+        {},
+        { onGh: () => 'https://github.com/OtterBoops/agylity/pull/18\n' }
+      );
 
       assert.equal(result.success, true);
       const gitCalls = exec.calls.filter((call) => call[0] === 'git');
@@ -2081,16 +2093,19 @@ describe('Runner: push, pull request and policy guards', () => {
     }
   });
 
-  it('suppresses and deletes a docs_only branch that touched code', async () => {
+  it('fails a docs_only run that touched code and names the offending files', async () => {
     const { result, exec } = await runWithWorkspace(
       { tier: 'backlog', prPolicy: 'docs_only' },
-      { diffNameOnly: () => 'src/runner/executor.ts\nREADME.md\n' }
+      { diffNameOnly: () => 'src/runner/executor.ts\nREADME.md\nsrc/web/server.ts\n' }
     );
 
-    assert.equal(result.success, true);
-    assert.equal(result.noChanges, true);
-    assert.match(String(result.output), /docs_only/);
-    assert.match(String(result.output), /src\/runner\/executor\.ts/);
+    assert.equal(result.success, false);
+    assert.equal(result.noChanges, undefined);
+    assert.equal(result.branchName, null);
+    assert.match(String(result.error), /docs_only/);
+    assert.match(String(result.error), /src\/runner\/executor\.ts/);
+    assert.match(String(result.error), /src\/web\/server\.ts/);
+    assert.equal(String(result.error).includes('README.md'), false);
     assert.equal(exec.pushed(), false);
     assert.equal(exec.has('-D'), true);
   });
@@ -2098,7 +2113,10 @@ describe('Runner: push, pull request and policy guards', () => {
   it('lets a documentation-only branch through the docs_only policy', async () => {
     const { result, exec } = await runWithWorkspace(
       { tier: 'backlog', prPolicy: 'docs_only' },
-      { diffNameOnly: () => 'docs/guide.md\nREADME.md\n' }
+      {
+        diffNameOnly: () => 'docs/guide.md\nREADME.md\n',
+        onGh: () => 'https://github.com/OtterBoops/agylity/pull/41\n',
+      }
     );
 
     assert.equal(result.success, true);
@@ -2118,7 +2136,7 @@ describe('Runner: push, pull request and policy guards', () => {
     assert.equal(exec.pushed(), true);
   });
 
-  it('suppresses a docs_only branch when the commit diff cannot be inspected', async () => {
+  it('fails a docs_only run when the commit diff cannot be inspected', async () => {
     const { result, exec } = await runWithWorkspace(
       { tier: 'backlog', prPolicy: 'docs_only' },
       {
@@ -2128,10 +2146,10 @@ describe('Runner: push, pull request and policy guards', () => {
       }
     );
 
-    assert.equal(result.success, true);
-    assert.equal(result.noChanges, true);
-    assert.match(String(result.output), /docs_only/);
-    assert.match(String(result.output), /could not be inspected/);
+    assert.equal(result.success, false);
+    assert.equal(result.branchName, null);
+    assert.match(String(result.error), /docs_only/);
+    assert.match(String(result.error), /could not be inspected/);
     assert.equal(exec.pushed(), false);
     assert.equal(exec.has('-D'), true);
   });
@@ -2188,6 +2206,83 @@ describe('Runner: push, pull request and policy guards', () => {
     assert.match(String(result.output), /PR policy is 'none'/);
     assert.equal(exec.pushed(), false);
     assert.equal(exec.has('-D'), true);
+    // A policy that may not publish never commits: the tree the agent dirtied is dropped instead.
+    assert.equal(
+      exec.calls.some((call) => call[0] === 'git' && call[1] === 'commit'),
+      false
+    );
+    assert.equal(
+      exec.calls.some((call) => call[0] === 'git' && call[1] === 'reset'),
+      true
+    );
+  });
+
+  it('reports the issues an issues_only run filed even when the agent left edits behind', async () => {
+    const duringRun = new Date(Date.now() + 60_000).toISOString();
+    const { result, exec } = await runWithWorkspace(
+      { repositoryName: 'OtterBoops/agylity', prPolicy: 'issues_only' },
+      {
+        status: () => ' M src/a.ts\n?? notes.txt\n',
+        revList: () => '1\n',
+        onGh: (args) =>
+          args[0] === 'issue'
+            ? JSON.stringify([
+                {
+                  number: 31,
+                  title: 'Retry loop spins on a 409',
+                  url: 'https://github.com/OtterBoops/agylity/issues/31',
+                  body: '*Dispatched via Agylity (backlog) — please review carefully.*',
+                  createdAt: duringRun,
+                },
+              ])
+            : '',
+      }
+    );
+
+    assert.equal(result.success, true);
+    assert.deepEqual(result.issueUrls, ['https://github.com/OtterBoops/agylity/issues/31']);
+    assert.equal(result.resolvedTitle, 'Retry loop spins on a 409');
+    assert.equal(result.branchName, null);
+    assert.equal(exec.pushed(), false);
+    assert.equal(
+      exec.calls.some((call) => call[0] === 'git' && call[1] === 'commit'),
+      false
+    );
+    assert.equal(
+      exec.calls.some((call) => call[0] === 'git' && call[1] === 'reset'),
+      true
+    );
+    assert.equal(
+      exec.calls.some((call) => call[0] === 'git' && call[1] === 'clean'),
+      true
+    );
+    assert.match(String(result.output), /\[Policy Guard\] Discarded 2 uncommitted path/);
+  });
+
+  it('opens a routine pull request as a draft and a human tier for review', async () => {
+    const routine = await runWithWorkspace(
+      { tier: 'routine' },
+      { onGh: () => 'https://github.com/OtterBoops/agylity/pull/5\n' }
+    );
+    const routineCall = prCreateCall(routine.exec);
+    assert.ok(routineCall, 'expected a gh pr create invocation');
+    assert.equal(routineCall.includes('--draft'), true);
+
+    const immediate = await runWithWorkspace(
+      { tier: 'immediate' },
+      { onGh: () => 'https://github.com/OtterBoops/agylity/pull/6\n' }
+    );
+    assert.equal(prCreateCall(immediate.exec)?.includes('--draft'), false);
+  });
+
+  it('fails a pushed run whose gh pr create printed no pull request URL', async () => {
+    const { result, exec } = await runWithWorkspace({}, { onGh: () => '' });
+
+    assert.equal(result.success, false);
+    assert.match(String(result.error), /could not open a pull request/);
+    assert.match(String(result.error), /no pull request URL/);
+    assert.match(String(result.branchName), /^agy\//);
+    assert.equal(exec.pushed(), true);
   });
 
   it('applies the policy to an immediate dispatch as well', async () => {
@@ -2200,14 +2295,14 @@ describe('Runner: push, pull request and policy guards', () => {
     assert.equal(exec.has('-D'), true);
   });
 
-  it('gates an immediate dispatch under docs_only when it touched code', async () => {
+  it('fails an immediate dispatch under docs_only when it touched code', async () => {
     const { result, exec } = await runWithWorkspace(
       { prPolicy: 'docs_only' },
       { diffNameOnly: () => 'src/web/server.ts\n' }
     );
 
-    assert.equal(result.success, true);
-    assert.equal(result.noChanges, true);
+    assert.equal(result.success, false);
+    assert.match(String(result.error), /src\/web\/server\.ts/);
     assert.equal(exec.pushed(), false);
     assert.equal(exec.has('-D'), true);
   });
@@ -3790,7 +3885,9 @@ describe('Runner: audited bug regressions', () => {
       });
 
       const result = await executor.execute(task, { githubToken: token });
-      assert.equal(result.success, true);
+      assert.equal(result.success, false);
+      assert.match(String(result.error), /could not open a pull request/);
+      assert.equal(String(result.error).includes(token), false, 'the PR error must be redacted');
       assert.equal(calls.length, 2);
       const handoff = promptOf(calls[1]);
       assert.equal(handoff.includes(token), false, 'continuation prompt must redact githubToken');

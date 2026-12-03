@@ -308,6 +308,23 @@ lets the dashboard link a run back to the item that produced it.
   requested changes on the branch and runs the relevant checks, `docs_only` permits documentation edits
   only, `issues_only` reports findings as GitHub Issues without touching repository files or opening a
   PR, and `none` is read-only analysis with no PR expected.
+- **`none`/`issues_only` never reach a commit**: the executor short-circuits before
+  `commitWorkingTree`, drops whatever the agent left in the working tree (`git reset --hard` then
+  `git clean -fd`, with a warning naming how many paths it discarded), and removes the branch. The
+  `issues_only` path always runs `collectIssueDeliverables` afterwards, so an issue the agent filed is
+  still reported as the deliverable when it also dirtied files it was told not to touch; with no issue
+  and no diff the run reports a success carrying `no_changes` and a `[Policy Guard]` note.
+- **`docs_only` fails closed and says why**: any non-doc path in
+  `git diff --name-only -z <base>..HEAD` discards the branch and settles `success: false` with an
+  `error` listing every offending path — an uninspectable diff rejects the same way — so the dashboard
+  shows a rejection instead of a silent `no_changes`.
+- **A routine pull request is a draft**: `gh pr create` carries `--draft` for `tier: 'routine'` only,
+  because a recurring autonomous run's PR waits for a human to mark it ready. Immediate and backlog
+  tiers open a normal PR.
+- **A failed PR creation fails the run**: `openPullRequest` returns `{ url?, error? }` instead of
+  swallowing the failure. With `autoCreatePr` on, a `gh pr create` error (or a run that prints no URL)
+  settles `success: false`, preserves the already-pushed `branchName` so the work stays reviewable, and
+  carries the redacted `gh` error in `error`.
 - **Autonomy quench**: the autonomous evaluator runs on each quota probe but stays quiet for two hours
   after an `immediate`-tier dispatch (a human started it now). The timestamp lives in `runtime_state`, so a
   redeploy does not re-arm autonomous work.
@@ -437,9 +454,10 @@ and the branch is renamed to `buildContinuationBranchName(task.id, resolvedTitle
 immediately before the push, so the branch slug, the commit subject and the PR title describe the same
 work. An explicit title typed on an immediate or backlog dispatch outranks all of it, and every routine
 run settles this way because the routine's own name is preserved on `origin_title`. A branch that is
-discarded — a zero-diff run, an `issues_only` run that filed its issues, or any policy suppression —
-reports `branchName: null`, which clears `swarm_tasks.branch_name` to `NULL` instead of leaving the row
-pointing at a branch that no longer exists.
+discarded — a zero-diff run, an `issues_only` run that filed its issues, or a policy suppression or
+rejection — reports `branchName: null`, which clears `swarm_tasks.branch_name` to `NULL` instead of
+leaving the row pointing at a branch that no longer exists. A failed pull request is the exception: the
+branch was already pushed, so its name is preserved on the failed run.
 
 The dashboard renders that outcome as a derived status rather than a new one: a `completed` task with
 issue deliverables and no PR shows `Issue Filed` (or `Issues Filed`) in the iris tone, while still

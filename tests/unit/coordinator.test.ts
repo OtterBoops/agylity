@@ -837,6 +837,9 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             ) {
               throw Object.assign(new Error('staged changes'), { code: 1 });
             }
+            if (file === 'gh' && args[0] === 'pr') {
+              return { stdout: 'https://github.com/OtterBoops/agylity/pull/3\n', stderr: '' };
+            }
             return { stdout: 'Task completed cleanly', stderr: '' };
           },
         });
@@ -1214,6 +1217,9 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
               args[2] === '--quiet'
             ) {
               throw Object.assign(new Error('staged changes'), { code: 1 });
+            }
+            if (file === 'gh' && args[0] === 'pr') {
+              return { stdout: 'https://github.com/OtterBoops/agylity/pull/4\n', stderr: '' };
             }
             return { stdout: '', stderr: '' };
           },
@@ -4533,14 +4539,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
 
         const res = await executor.execute(task);
-        assert.equal(res.success, true);
-        assert.equal(res.noChanges, true);
-        assert.ok(
-          res.output.includes(
-            "[Policy Guard] Autonomous PR suppressed: PR policy is 'docs_only', so only"
-          )
-        );
-        assert.ok(res.output.includes('src/auth.ts'));
+        assert.equal(res.success, false);
+        assert.equal(res.noChanges, undefined);
+        assert.equal(res.branchName, null);
+        assert.match(String(res.error), /\[Policy Guard\] Run rejected: PR policy is 'docs_only'/);
+        assert.ok(String(res.error).includes('src/auth.ts'));
         assert.ok(!gitInvocations.some((args) => args.includes('push') && !args.includes('stash')));
         assert.ok(gitInvocations.some((args) => args[0] === 'branch' && args[1] === '-D'));
       } finally {

@@ -22,9 +22,13 @@ import { ensureRepository, type RepositoryDeps } from './repository.js';
 import {
   applyPrPolicy,
   discardBranch,
+  discardWorkingTree,
   openPullRequest,
+  prPolicySuppressionDetail,
   pushTaskBranch,
+  type PrPolicyOutcome,
   type PublishDeps,
+  type PullRequestResult,
 } from './publish.js';
 import {
   commitWorkingTree,
@@ -682,7 +686,7 @@ export class TaskExecutor {
     githubToken: string | undefined,
     title: string,
     capturedOutput: string
-  ): Promise<string | undefined> {
+  ): Promise<PullRequestResult> {
     return openPullRequest(
       {
         repositoryPath: task.repositoryPath,
@@ -700,19 +704,16 @@ export class TaskExecutor {
     );
   }
 
-  private async applyPrPolicy(
+  private gatePrPolicy(
     task: SwarmTask,
     context: {
       branchName: string;
       baseBranch: string;
-      output: string;
       prPolicy: PrPolicy;
-      telemetry: TaskExecutionTelemetry;
-      startMs: number;
       githubToken?: string | undefined;
     }
-  ): Promise<TaskExecutionResult | null> {
-    const suppressed = await applyPrPolicy(
+  ): Promise<PrPolicyOutcome> {
+    return applyPrPolicy(
       {
         repositoryPath: task.repositoryPath,
         branchName: context.branchName,
@@ -722,12 +723,6 @@ export class TaskExecutor {
         taskId: task.id,
       },
       this.publishDeps()
-    );
-    if (!suppressed) return null;
-    return this.noChangesResult(
-      `${context.output}\n\n${suppressed.detail}`,
-      context.startMs,
-      context.telemetry
     );
   }
 
@@ -827,6 +822,118 @@ export class TaskExecutor {
       .map((entry) => ({ url: entry.url, title: entry.title }));
   }
 
+  /** Settles a run on the issues it filed, which is the only deliverable a zero-diff run can carry. */
+  private async settleIssueDeliverable(
+    task: SwarmTask,
+    context: {
+      sinceMs: number;
+      githubToken: string | undefined;
+      settleTitle: boolean;
+      output: string;
+      startMs: number;
+      telemetry: TaskExecutionTelemetry;
+      note?: string | undefined;
+    }
+  ): Promise<TaskExecutionResult | null> {
+    const issues = await this.collectIssueDeliverables(task, context.sinceMs, context.githubToken);
+    if (issues.length === 0) return null;
+
+    const issueUrls = issues.map((issue) => issue.url);
+    const issueTitle =
+      issues.length === 1
+        ? (issues[0]?.title ?? '')
+        : `${issues[0]?.title ?? ''} (+${issues.length - 1})`;
+    this.log.info(
+      'Task %s produced no commits but filed %d GitHub issue(s); reporting them as the deliverable',
+      task.id,
+      issueUrls.length
+    );
+    return {
+      success: true,
+      branchName: null,
+      issueUrls,
+      resolvedTitle: context.settleTitle ? resolveTaskTitle(issueTitle, task.prompt) : undefined,
+      output: [
+        context.output,
+        '',
+        ...(context.note ? [context.note] : []),
+        `[Deliverable] Filed GitHub issues: ${issueUrls.join(' ')}`,
+      ]
+        .join('\n')
+        .trim(),
+      durationMs: Date.now() - context.startMs,
+      ...this.telemetryFields(context.telemetry),
+    };
+  }
+
+  private async strayWorkingTreePaths(cwd: string): Promise<string[]> {
+    try {
+      const status = await this.gitStatusPorcelain(cwd);
+      return status === '' ? [] : status.split('\n').filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Settles a run the PR policy forbids publishing: no commit is taken, the branch is discarded, and
+   * an `issues_only` run still reports the issues it filed even when the agent left edits behind.
+   */
+  private async settleUnpublishedRun(
+    task: SwarmTask,
+    context: {
+      branchName: string;
+      baseBranch: string;
+      output: string;
+      prPolicy: PrPolicy;
+      telemetry: TaskExecutionTelemetry;
+      startMs: number;
+      githubToken: string | undefined;
+      settleTitle: boolean;
+    }
+  ): Promise<TaskExecutionResult> {
+    const cwd = task.repositoryPath;
+    const stray = await this.strayWorkingTreePaths(cwd);
+    if (stray.length > 0) {
+      this.log.warn(
+        'Agent left %d uncommitted path(s) on %s under the "%s" PR policy; discarding them instead of committing',
+        stray.length,
+        context.branchName,
+        context.prPolicy
+      );
+      await discardWorkingTree(cwd, this.publishDeps());
+    }
+    this.log.info(
+      'Autonomous PR policy is "%s": discarding branch %s for task %s without committing',
+      context.prPolicy,
+      context.branchName,
+      task.id
+    );
+    await this.discardBranch(cwd, context.baseBranch, context.branchName);
+
+    if (context.prPolicy === 'issues_only') {
+      const deliverable = await this.settleIssueDeliverable(task, {
+        sinceMs: context.startMs,
+        githubToken: context.githubToken,
+        settleTitle: context.settleTitle,
+        output: context.output,
+        startMs: context.startMs,
+        telemetry: context.telemetry,
+        note:
+          stray.length > 0
+            ? `[Policy Guard] Discarded ${stray.length} uncommitted path(s) the agent left behind.`
+            : undefined,
+      });
+      if (deliverable) return deliverable;
+    }
+
+    return this.noChangesResult(
+      `${context.output}\n\n${prPolicySuppressionDetail(context.prPolicy)}`,
+      context.startMs,
+      context.telemetry
+    );
+  }
+
   public async execute(
     task: SwarmTask,
     options: TaskExecuteOptions = {}
@@ -917,6 +1024,21 @@ export class TaskExecutor {
         throw agent.failure instanceof Error ? agent.failure : new Error(String(agent.failure));
       }
 
+      // These policies never publish code, so committing first would leave a branch to discard and could
+      // bury the issues an issues_only run filed behind a stray edit.
+      if (effectivePrPolicy === 'issues_only' || effectivePrPolicy === 'none') {
+        return await this.settleUnpublishedRun(task, {
+          branchName,
+          baseBranch,
+          output: capturedOutput,
+          prPolicy: effectivePrPolicy,
+          telemetry,
+          startMs,
+          githubToken,
+          settleTitle: !hasExplicitTitleOverride,
+        });
+      }
+
       // Read the agent's own untracked files before committing, so a discarded download cannot slip in.
       const agentUntracked = await this.listUntracked(cwd);
 
@@ -942,32 +1064,15 @@ export class TaskExecutor {
       }
       if (!commit.commitsProduced) {
         await this.discardBranch(cwd, baseBranch, branchName);
-        const issues = await this.collectIssueDeliverables(task, startMs, githubToken);
-        const issueUrls = issues.map((issue) => issue.url);
-        if (issueUrls.length > 0) {
-          const issueTitle =
-            issues.length === 1
-              ? (issues[0]?.title ?? '')
-              : `${issues[0]?.title ?? ''} (+${issues.length - 1})`;
-          if (!hasExplicitTitleOverride) {
-            resolvedTitle = resolveTaskTitle(issueTitle, task.prompt);
-          }
-          this.log.info(
-            'Task %s produced no commits but filed %d GitHub issue(s); reporting them as the deliverable',
-            task.id,
-            issueUrls.length
-          );
-          return {
-            success: true,
-            branchName: null,
-            issueUrls,
-            resolvedTitle,
-            output:
-              `${capturedOutput}\n\n[Deliverable] Filed GitHub issues: ${issueUrls.join(' ')}`.trim(),
-            durationMs: Date.now() - startMs,
-            ...this.telemetryFields(telemetry),
-          };
-        }
+        const deliverable = await this.settleIssueDeliverable(task, {
+          sinceMs: startMs,
+          githubToken,
+          settleTitle: !hasExplicitTitleOverride,
+          output: capturedOutput,
+          startMs,
+          telemetry,
+        });
+        if (deliverable) return deliverable;
         this.log.info(
           'Zero diff produced for task %s; cleaned up local branch %s',
           task.id,
@@ -976,16 +1081,25 @@ export class TaskExecutor {
         return this.noChangesResult(capturedOutput, startMs, telemetry);
       }
 
-      const suppression = await this.applyPrPolicy(task, {
+      const gate = await this.gatePrPolicy(task, {
         branchName,
         baseBranch,
-        output: capturedOutput,
         prPolicy: effectivePrPolicy,
-        telemetry,
-        startMs,
         githubToken,
       });
-      if (suppression) return suppression;
+      if (gate.kind === 'suppress') {
+        return this.noChangesResult(`${capturedOutput}\n\n${gate.detail}`, startMs, telemetry);
+      }
+      if (gate.kind === 'reject') {
+        return {
+          success: false,
+          branchName: null,
+          output: capturedOutput,
+          error: gate.error,
+          durationMs: Date.now() - startMs,
+          ...this.telemetryFields(telemetry),
+        };
+      }
 
       // The work that actually shipped names the task; only a human-typed title outranks it.
       if (!hasExplicitTitleOverride && commit.deliverableTitle) {
@@ -1041,7 +1155,7 @@ export class TaskExecutor {
             ? task.title
             : (commit.deliverableTitle ?? resolvedTitle ?? task.title);
           const prTitle = resolveTaskTitle(prTitleSource, task.prompt, PR_TITLE_MAX_LENGTH);
-          prUrl = await this.openPullRequest(
+          const pr = await this.openPullRequest(
             task,
             finalBranchName,
             baseBranch,
@@ -1050,6 +1164,18 @@ export class TaskExecutor {
             prTitle,
             capturedOutput
           );
+          if (pr.error) {
+            return {
+              success: false,
+              branchName: finalBranchName,
+              resolvedTitle,
+              output: capturedOutput,
+              error: `Pushed ${finalBranchName} but could not open a pull request: ${pr.error}`,
+              durationMs: Date.now() - startMs,
+              ...this.telemetryFields(telemetry),
+            };
+          }
+          prUrl = pr.url;
         }
       }
 

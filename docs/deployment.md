@@ -78,6 +78,7 @@ For homelabs managed via GitOps, Portainer, or Dockge:
        environment:
          - COORDINATOR_URL=http://agylity:8484
          - RUNNER_STATE_PATH=/data/runner.json
+         - NPM_CONFIG_CACHE=/home/node/.npm
          # Set to your own GitHub name and noreply email (avoid placeholder @users.noreply.github.com
          # usernames you do not own, or GitHub will link commits to that account).
          - GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-Agylity Runner}
@@ -87,6 +88,7 @@ For homelabs managed via GitOps, Portainer, or Dockge:
        volumes:
          - agylity-runner-data:/data
          - agylity-gemini:/home/node/.gemini
+         - agylity-npm-cache:/home/node/.npm
        depends_on:
          agylity:
            condition: service_healthy
@@ -95,6 +97,7 @@ For homelabs managed via GitOps, Portainer, or Dockge:
      agylity-data:
      agylity-gemini:
      agylity-runner-data:
+     agylity-npm-cache:
    ```
 3. Deploy the stack.
 4. Mount `agylity-gemini` in **both** services so they share one `agy` login, then authenticate once:
@@ -109,8 +112,11 @@ For homelabs managed via GitOps, Portainer, or Dockge:
 | `agylity-data`        | `/app/data`          | coordinator         | SQLite database `agylity.db` and alert state `state.json`.                                   |
 | `agylity-gemini`      | `/home/node/.gemini` | coordinator, runner | Antigravity CLI credentials. Shared, so a single `agy` login covers both containers.         |
 | `agylity-runner-data` | `/data`              | runner              | `runner.json` (`RUNNER_STATE_PATH=/data/runner.json`): runner id, token and enrolment state. |
+| `agylity-npm-cache`   | `/home/node/.npm`    | runner              | Warm npm tarball cache (`NPM_CONFIG_CACHE=/home/node/.npm`) for agent-run `npm ci`.          |
 
 The runner volume is **`/data`, not `/app/data`**. `RUNNER_STATE_PATH` points at `/data/runner.json`, so a runner volume mounted at `/app/data` loses its registration state on every restart and comes back as an unregistered runner.
+
+`agylity-npm-cache` is optional but pays for itself immediately: a `cloneUrl` task is cloned into ephemeral storage and deleted after the run, so every `npm ci` the agent performs would otherwise refetch every tarball over the network. Mounting a named volume at `/home/node/.npm` and pointing `NPM_CONFIG_CACHE` at it keeps those tarballs warm across tasks. The cache is append-only and safe to delete when a lockfile change makes it stale.
 
 ### 2.2. What Each Image Contains
 
