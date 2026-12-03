@@ -136,31 +136,34 @@ Pull requests additionally run `npm audit --omit=dev` before the lint step, so a
 
 ### Security scanning & triage (`security-scan.yml`)
 
-| Job       | Tool                                                               | Output                                                                       |
-| :-------- | :----------------------------------------------------------------- | :--------------------------------------------------------------------------- |
-| `codeql`  | CodeQL `javascript-typescript`, `build-mode: none`                 | Code scanning results                                                        |
-| `semgrep` | Semgrep OSS, `--config p/default`, `--metrics=off`                 | `semgrep.sarif` (category `semgrep`) + `semgrep-report.json` artifact        |
-| `triage`  | `scripts/triage-findings.ts` over ESLint, Knip and Semgrep reports | Deduplicated `hermes-fix` / `manual-review` GitHub issues (non-PR runs only) |
+| Job       | Tool                                                                        | Output                                                                    |
+| :-------- | :-------------------------------------------------------------------------- | :------------------------------------------------------------------------ |
+| `codeql`  | CodeQL `javascript-typescript`, `build-mode: none`                          | Code scanning results                                                     |
+| `semgrep` | Semgrep OSS, `--config p/default`, `--metrics=off`                          | `semgrep.sarif` (category `semgrep`) + `semgrep-report.json` artifact     |
+| `triage`  | `scripts/triage-findings.ts` over ESLint, Knip, Semgrep and CodeQL findings | Deduplicated `backlog` / `manual-review` GitHub issues (non-PR runs only) |
 
 `build-mode: none` lets CodeQL analyse the JavaScript and TypeScript sources without a compile step. Semgrep excludes `github-actions-mutable-action-tag` so major-version action tags do not drown out code findings, and emits SARIF and JSON in one pass. The workflow triggers on pull requests to `main`, published releases, a weekly cron (`0 5 * * 1`) and manual dispatch (`dry_run` defaults to `true`). On pull requests only `codeql` and `semgrep` run; `triage` runs on releases, scheduled sweeps and manual dispatch so unmerged PRs never file persistent issues.
+
+`triage` waits on both scanning jobs and runs while either can still fail (`always()` plus a `cancelled` guard), because a crashed scanner should not swallow findings from the other. It reads open CodeQL alerts straight from the code-scanning API (`security-events: read`) into `$RUNNER_TEMP/codeql-report.json`; that step is `continue-on-error`, so a missing file is skipped like any other absent report.
 
 ### Issue triage (`scripts/triage-findings.ts`)
 
 The triage script turns tool reports into deduplicated GitHub issues.
 
-| Tool    | Collection command                                         | Normalised rule id                                           |
-| :------ | :--------------------------------------------------------- | :----------------------------------------------------------- |
-| ESLint  | `npx eslint src frontend/src --format json`                | `message.ruleId`, or `parse-error` on a fatal parse          |
-| Knip    | `npx knip --reporter json --no-progress --no-config-hints` | issue category (`unused-file`, `exports`, `dependencies`, …) |
-| Semgrep | `semgrep scan --config p/default --json --metrics=off`     | `check_id`                                                   |
+| Tool    | Collection command                                                                                      | Normalised rule id                                           |
+| :------ | :------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------- |
+| ESLint  | `npx eslint src frontend/src tests scripts --format json`                                               | `message.ruleId`, or `parse-error` on a fatal parse          |
+| Knip    | `npx knip --reporter json --no-progress --no-config-hints`                                              | issue category (`unused-file`, `exports`, `dependencies`, …) |
+| Semgrep | `semgrep scan --config p/default --json --metrics=off`                                                  | `check_id`                                                   |
+| CodeQL  | `gh api "repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&tool_name=CodeQL" --paginate --slurp` | `rule.id`                                                    |
 
 Every finding is normalised to `tool`, `ruleId`, `file`, `line` and `message`, with report paths relativised to `--root` so the same file fingerprints identically on a developer machine and in CI. A missing report is skipped with a log line rather than treated as an error.
 
 - **Fingerprint**: `tool:ruleId:file`, with whitespace collapsed to `-`. The line number is not part of the fingerprint, so a finding that merely moves keeps its identity.
-- **Deduplication**: existing issues labelled `hermes-fix` or `manual-review` are scanned for a hidden `<!-- hermes-fix-fingerprint: … -->` marker; a matching fingerprint is skipped. Scanning both labels means a sensitive finding routed to manual review is not refiled every week.
+- **Deduplication**: existing issues labelled `backlog` or `manual-review` are scanned for a hidden `<!-- triage-fingerprint: … -->` marker; a matching fingerprint is skipped. The legacy `hermes-fix-fingerprint` marker is still recognised. Scanning both labels means a sensitive finding routed to manual review is not refiled every week.
 - **Cap**: at most three new issues per run by default; `--max-issues <n>` overrides it, and the number skipped by the cap is logged.
-- **Routing**: a finding whose path segments tokenise to a sensitive word — `auth`, `session`, `password`, `secret`, `credential`, `token`, `crypto`, `cipher`, `encrypt`, `decrypt`, `hash`, `hmac`, `jwt`, `key`, `tls`, `ssl`, `migration`, `env` and their variants — is labelled `manual-review`, because a human must approve any change in an auth, crypto, migration or environment file. Everything else is labelled `hermes-fix` for automated remediation.
+- **Routing**: a finding whose path segments tokenise to a sensitive word — `auth`, `session`, `password`, `secret`, `credential`, `token`, `crypto`, `cipher`, `encrypt`, `decrypt`, `hash`, `hmac`, `jwt`, `key`, `tls`, `ssl`, `migration`, `env` and their variants — is labelled `manual-review`, because a human must approve any change in an auth, crypto, migration or environment file. Everything else is labelled `backlog` for automated remediation.
 - **Issue body**: a tool/rule/file/line table, the message in a fenced block (truncated at 4000 characters), a reproduce command for the owning tool, a routing note and the hidden fingerprint marker. The title is `[<tool>] <ruleId> in <file>`, truncated at 120 characters.
 - **Dry run**: `--dry-run` prints the planned issues and the duplicate/capped counts without constructing the GitHub client, so no API request is made.
 
-Other flags: `--eslint`, `--knip` and `--semgrep` set the report paths (defaults `eslint-report.json`, `knip-report.json`, `semgrep-report.json`), `--repo <owner/name>` defaults to `GITHUB_REPOSITORY`, and `GITHUB_TOKEN` is required unless `--dry-run` is set.
+Other flags: `--eslint`, `--knip`, `--semgrep` and `--codeql` set the report paths (defaults `eslint-report.json`, `knip-report.json`, `semgrep-report.json`, `codeql-report.json`), `--repo <owner/name>` defaults to `GITHUB_REPOSITORY`, and `GITHUB_TOKEN` is required unless `--dry-run` is set.

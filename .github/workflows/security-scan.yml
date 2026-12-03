@@ -84,13 +84,14 @@ jobs:
 
   triage:
     name: Collect Findings & File Issues
-    needs: [semgrep]
+    needs: [codeql, semgrep]
     # Never file persistent GitHub issues from unmerged PR branches.
-    if: ${{ always() && needs.semgrep.result != 'cancelled' && github.event_name != 'pull_request' }}
+    if: ${{ always() && needs.codeql.result != 'cancelled' && needs.semgrep.result != 'cancelled' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
+      security-events: read
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
@@ -119,9 +120,15 @@ jobs:
           name: semgrep-report
           path: ${{ runner.temp }}
 
+      - name: Collect CodeQL Alerts
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api "repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&tool_name=CodeQL" --paginate --slurp > "$RUNNER_TEMP/codeql-report.json"
+
       - name: Collect ESLint Report
         continue-on-error: true
-        run: npx eslint src frontend/src --format json --output-file "$RUNNER_TEMP/eslint-report.json"
+        run: npx eslint src frontend/src tests scripts --format json --output-file "$RUNNER_TEMP/eslint-report.json"
 
       - name: Collect Knip Report
         continue-on-error: true
@@ -136,6 +143,7 @@ jobs:
             --eslint "$RUNNER_TEMP/eslint-report.json"
             --knip "$RUNNER_TEMP/knip-report.json"
             --semgrep "$RUNNER_TEMP/semgrep-report.json"
+            --codeql "$RUNNER_TEMP/codeql-report.json"
             --root "$GITHUB_WORKSPACE"
           )
           if [ "$DRY_RUN" = "true" ]; then

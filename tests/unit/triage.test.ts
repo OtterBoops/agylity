@@ -11,6 +11,7 @@ import {
   fingerprintFinding,
   normalizeRepoPath,
   parseCliArgs,
+  parseCodeqlReport,
   parseEslintReport,
   parseKnipReport,
   parseSemgrepReport,
@@ -197,6 +198,65 @@ describe('Triage: Semgrep parser', () => {
   });
 });
 
+describe('Triage: CodeQL parser', () => {
+  it('normalises alerts with rule id, location and message', () => {
+    const findings = parseCodeqlReport(
+      [
+        {
+          number: 30,
+          rule: { id: 'js/resource-exhaustion', description: 'Uncontrolled resource consumption' },
+          most_recent_instance: {
+            location: { path: `${ROOT}/src/coordinator/coordinator.ts`, start_line: 1285 },
+            message: { text: 'This call to setTimeout may run with an unbounded delay.' },
+          },
+        },
+      ],
+      ROOT
+    );
+
+    assert.deepEqual(findings, [
+      {
+        tool: 'codeql',
+        ruleId: 'js/resource-exhaustion',
+        file: 'src/coordinator/coordinator.ts',
+        line: 1285,
+        message: 'This call to setTimeout may run with an unbounded delay.',
+      },
+    ]);
+  });
+
+  it('flattens the per-page arrays that --paginate --slurp produces', () => {
+    const findings = parseCodeqlReport([
+      [{ rule: { id: 'js/a' }, most_recent_instance: { location: { path: 'src/a.ts' } } }],
+      [{ rule: { id: 'js/b' }, most_recent_instance: { location: { path: 'src/b.ts' } } }],
+    ]);
+
+    assert.deepEqual(
+      findings.map((entry) => entry.ruleId),
+      ['js/a', 'js/b']
+    );
+  });
+
+  it('falls back for alerts missing a rule, message or location', () => {
+    const findings = parseCodeqlReport([
+      { most_recent_instance: { location: { path: 'src/x.ts' } } },
+      { rule: { id: 'js/y' } },
+      null,
+    ]);
+
+    const parsed = only(findings);
+    assert.equal(parsed.ruleId, 'codeql-alert');
+    assert.equal(parsed.file, 'src/x.ts');
+    assert.equal(parsed.line, 1);
+    assert.match(parsed.message, /CodeQL reported codeql-alert/);
+  });
+
+  it('ignores reports that are not an array of alerts', () => {
+    assert.deepEqual(parseCodeqlReport({}), []);
+    assert.deepEqual(parseCodeqlReport({ alerts: [] }), []);
+  });
+});
+
 describe('Triage: path normalisation and fingerprints', () => {
   it('relativises absolute report paths against the repository root', () => {
     assert.equal(normalizeRepoPath(`${ROOT}/src/x.ts`, ROOT), 'src/x.ts');
@@ -233,7 +293,7 @@ describe('Triage: path normalisation and fingerprints', () => {
 
   it('round-trips the hidden marker from an issue body', () => {
     const body = buildIssueBody(finding());
-    assert.match(body, /<!-- hermes-fix-fingerprint: eslint:no-unused-vars:src\/web\/web\.ts -->/);
+    assert.match(body, /<!-- triage-fingerprint: eslint:no-unused-vars:src\/web\/web\.ts -->/);
     assert.equal(extractFingerprint(body), fingerprintFinding(finding()));
     assert.equal(extractFingerprint('no marker here'), undefined);
     assert.equal(extractFingerprint(null), undefined);
@@ -243,12 +303,19 @@ describe('Triage: path normalisation and fingerprints', () => {
 describe('Triage: dedupe', () => {
   it('collects markers from every existing issue body', () => {
     const issues: ExistingIssueView[] = [
-      { number: 1, body: 'text\n<!-- hermes-fix-fingerprint: eslint:no-x:src/x.ts -->' },
+      { number: 1, body: 'text\n<!-- triage-fingerprint: eslint:no-x:src/x.ts -->' },
       { number: 2, body: null },
       { number: 3, body: 'no marker here' },
     ];
 
     assert.deepEqual([...collectKnownFingerprints(issues)], ['eslint:no-x:src/x.ts']);
+  });
+
+  it('still recognises the legacy hermes-fix-fingerprint marker', () => {
+    assert.equal(
+      extractFingerprint('<!-- hermes-fix-fingerprint: eslint:no-x:src/x.ts -->'),
+      'eslint:no-x:src/x.ts'
+    );
   });
 
   it('skips findings whose fingerprint is already on the tracker', () => {
@@ -330,11 +397,11 @@ describe('Triage: sensitive paths', () => {
     }
   });
 
-  it('routes sensitive findings to manual-review instead of hermes-fix', () => {
+  it('routes sensitive findings to manual-review instead of backlog', () => {
     const ordinary: IssueLabel = classifyFinding(finding({ file: 'src/web/web.ts' }));
     const sensitive: IssueLabel = classifyFinding(finding({ file: 'src/auth/token.ts' }));
 
-    assert.equal(ordinary, 'hermes-fix');
+    assert.equal(ordinary, 'backlog');
     assert.equal(sensitive, 'manual-review');
   });
 
@@ -371,7 +438,7 @@ describe('Triage: planning', () => {
     assert.match(body, /\| 12 \|/);
     assert.match(body, /is assigned a value but never used/);
     assert.match(body, /npx eslint src\/web\/web\.ts/);
-    assert.match(body, /hermes-fix-fingerprint: eslint:no-unused-vars:src\/web\/web\.ts/);
+    assert.match(body, /triage-fingerprint: eslint:no-unused-vars:src\/web\/web\.ts/);
   });
 });
 
@@ -440,6 +507,47 @@ describe('Triage: runTriage', () => {
     assert.equal(result.planned.length, 3);
     assert.ok(lines.some((line) => line.startsWith('[dry-run] would file')));
   });
+
+  it('dedupes, classifies and files CodeQL findings through the shared pipeline', async () => {
+    const findings = parseCodeqlReport(
+      [
+        {
+          rule: { id: 'js/resource-exhaustion' },
+          most_recent_instance: {
+            location: { path: `${ROOT}/src/coordinator/coordinator.ts`, start_line: 1285 },
+          },
+        },
+        {
+          rule: { id: 'js/hardcoded-credentials' },
+          most_recent_instance: { location: { path: `${ROOT}/src/auth/token.ts`, start_line: 9 } },
+        },
+      ],
+      ROOT
+    );
+    const filed: PlannedIssue[] = [];
+
+    const result = await runTriage(
+      findings,
+      {
+        listExistingIssues: async () => [{ number: 1, body: buildIssueBody(findings[0]!) }],
+        fileIssue: async (issue) => {
+          filed.push(issue);
+          return { number: 42 };
+        },
+      },
+      { maxIssues: 5 }
+    );
+
+    assert.equal(result.duplicates.length, 1);
+    assert.deepEqual(
+      filed.map((issue) => issue.label),
+      ['manual-review']
+    );
+    assert.match(
+      filed[0]!.body,
+      /triage-fingerprint: codeql:js\/hardcoded-credentials:src\/auth\/token\.ts/
+    );
+  });
 });
 
 describe('Triage: CLI arguments', () => {
@@ -449,6 +557,7 @@ describe('Triage: CLI arguments', () => {
     assert.equal(options.eslintPath, 'eslint-report.json');
     assert.equal(options.knipPath, 'knip-report.json');
     assert.equal(options.semgrepPath, 'semgrep-report.json');
+    assert.equal(options.codeqlPath, 'codeql-report.json');
     assert.equal(options.maxIssues, 3);
     assert.equal(options.dryRun, false);
     assert.equal(options.root, path.resolve('/repo'));
@@ -463,6 +572,8 @@ describe('Triage: CLI arguments', () => {
         '--knip=b.json',
         '--semgrep',
         'c.json',
+        '--codeql',
+        'd.json',
         '--max-issues',
         '5',
         '--dry-run',
@@ -477,6 +588,7 @@ describe('Triage: CLI arguments', () => {
     assert.equal(options.eslintPath, 'a.json');
     assert.equal(options.knipPath, 'b.json');
     assert.equal(options.semgrepPath, 'c.json');
+    assert.equal(options.codeqlPath, 'd.json');
     assert.equal(options.maxIssues, 5);
     assert.equal(options.dryRun, true);
     assert.equal(options.root, path.resolve('/repo', 'sub'));

@@ -1282,10 +1282,14 @@ export class Coordinator {
       this.bus.on('task:available', onAvailable);
       abortSignal?.addEventListener('abort', onAbort, { once: true });
 
-      timer = setTimeout(() => {
-        cleanup();
-        resolve(null);
-      }, timeoutMs);
+      // CodeQL's resource-exhaustion sanitizer needs a relational bound in this function; Math.* passes taint through.
+      timer = setTimeout(
+        () => {
+          cleanup();
+          resolve(null);
+        },
+        timeoutMs < MAX_POLL_TIMEOUT_MS ? timeoutMs : MAX_POLL_TIMEOUT_MS
+      );
     });
   }
 

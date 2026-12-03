@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-type Tool = 'eslint' | 'knip' | 'semgrep';
-export type IssueLabel = 'hermes-fix' | 'manual-review';
+type Tool = 'eslint' | 'knip' | 'semgrep' | 'codeql';
+export type IssueLabel = 'backlog' | 'manual-review';
 
 export interface Finding {
   tool: Tool;
@@ -49,6 +49,7 @@ export interface CliOptions {
   eslintPath: string;
   knipPath: string;
   semgrepPath: string;
+  codeqlPath: string;
   maxIssues: number;
   dryRun: boolean;
   root: string;
@@ -56,10 +57,10 @@ export interface CliOptions {
 }
 
 const DEFAULT_MAX_ISSUES = 3;
-const FINGERPRINT_MARKER_RE = /<!--\s*hermes-fix-fingerprint:\s*([^\s]+)\s*-->/;
+const FINGERPRINT_MARKER_RE = /<!--\s*(?:triage|hermes-fix)-fingerprint:\s*([^\s]+)\s*-->/;
 
 // manual-review issues carry the same marker; without them the weekly run would refile every sensitive finding.
-const FINGERPRINT_LABELS: readonly IssueLabel[] = ['hermes-fix', 'manual-review'];
+const FINGERPRINT_LABELS: readonly IssueLabel[] = ['backlog', 'manual-review'];
 
 const SENSITIVE_TOKENS: ReadonlySet<string> = new Set([
   'auth',
@@ -257,6 +258,32 @@ export const parseSemgrepReport = (report: unknown, root = ''): Finding[] => {
   return findings;
 };
 
+export const parseCodeqlReport = (report: unknown, root = ''): Finding[] => {
+  if (!Array.isArray(report)) return [];
+  // `gh api --paginate --slurp` yields an array of per-page arrays.
+  const alerts = report.flatMap((entry) => (Array.isArray(entry) ? entry : [entry]));
+  const findings: Finding[] = [];
+  for (const alert of alerts) {
+    if (!isRecord(alert)) continue;
+    const instance = isRecord(alert.most_recent_instance) ? alert.most_recent_instance : {};
+    const location = isRecord(instance.location) ? instance.location : {};
+    const file = asString(location.path);
+    if (!file) continue;
+    const rule = isRecord(alert.rule) ? alert.rule : {};
+    const instanceMessage = isRecord(instance.message) ? instance.message : {};
+    const ruleId = asString(rule.id) ?? 'codeql-alert';
+    const message = asString(instanceMessage.text) ?? asString(rule.description);
+    findings.push({
+      tool: 'codeql',
+      ruleId,
+      file: normalizeRepoPath(file, root),
+      line: asLine(location.start_line) ?? 1,
+      message: message ?? `CodeQL reported ${ruleId}.`,
+    });
+  }
+  return findings;
+};
+
 const fingerprintPart = (value: string): string => value.trim().replace(/\s+/g, '-');
 
 export const fingerprintFinding = (finding: Finding): string =>
@@ -299,7 +326,7 @@ export const sensitivePathMatches = (file: string): string[] => {
 };
 
 export const classifyFinding = (finding: Finding): IssueLabel =>
-  sensitivePathMatches(finding.file).length > 0 ? 'manual-review' : 'hermes-fix';
+  sensitivePathMatches(finding.file).length > 0 ? 'manual-review' : 'backlog';
 
 const shellArgument = (value: string): string =>
   /[\s"']/.test(value) ? JSON.stringify(value) : value;
@@ -312,6 +339,8 @@ const reproduceCommand = (finding: Finding): string => {
       return 'npx knip';
     case 'semgrep':
       return `semgrep scan --config p/default ${shellArgument(finding.file)}`;
+    case 'codeql':
+      return 'gh api repos/{owner}/{repo}/code-scanning/alerts?state=open&tool_name=CodeQL';
   }
 };
 
@@ -325,7 +354,7 @@ export const buildIssueBody = (finding: Finding): string => {
   const routing =
     label === 'manual-review'
       ? `Sensitive path (${sensitive.join(', ')}) — routed to \`manual-review\`; a human must approve any change here.`
-      : 'Routed to `hermes-fix` for automated remediation.';
+      : 'Routed to `backlog` for automated remediation.';
   return [
     '## Automated security triage',
     '',
@@ -349,7 +378,7 @@ export const buildIssueBody = (finding: Finding): string => {
     '',
     routing,
     '',
-    `<!-- hermes-fix-fingerprint: ${fingerprint} -->`,
+    `<!-- triage-fingerprint: ${fingerprint} -->`,
     '',
   ].join('\n');
 };
@@ -454,6 +483,7 @@ export const parseCliArgs = (
     eslintPath: 'eslint-report.json',
     knipPath: 'knip-report.json',
     semgrepPath: 'semgrep-report.json',
+    codeqlPath: 'codeql-report.json',
     maxIssues: DEFAULT_MAX_ISSUES,
     dryRun: false,
     root: path.resolve(cwd),
@@ -477,6 +507,9 @@ export const parseCliArgs = (
         break;
       case '--semgrep':
         options.semgrepPath = takeValue();
+        break;
+      case '--codeql':
+        options.codeqlPath = takeValue();
         break;
       case '--root':
         options.root = path.resolve(cwd, takeValue());
@@ -563,9 +596,9 @@ const createGithubDeps = ({
     try {
       await request('POST', `/repos/${repo}/labels`, {
         name: label,
-        color: label === 'hermes-fix' ? '1D76DB' : 'B60205',
+        color: label === 'backlog' ? '1D76DB' : 'B60205',
         description:
-          label === 'hermes-fix'
+          label === 'backlog'
             ? 'Automated fix eligible; fingerprints are tracked in the issue body'
             : 'Finding in a sensitive path; a human must review it',
       });
@@ -647,6 +680,7 @@ const printUsage = (): void => {
       '  --eslint <path>      ESLint --format json report (default: eslint-report.json)',
       '  --knip <path>        Knip --reporter json report (default: knip-report.json)',
       '  --semgrep <path>     Semgrep --json report (default: semgrep-report.json)',
+      '  --codeql <path>      CodeQL alerts JSON report (default: codeql-report.json)',
       '  --max-issues <n>     Maximum issues filed this run (default: 3)',
       '  --root <path>        Repository root used to relativise report paths (default: cwd)',
       '  --repo <owner/name>  GitHub repository (default: GITHUB_REPOSITORY)',
@@ -706,9 +740,14 @@ const main = async (): Promise<number> => {
     await readFindings('semgrep', options.semgrepPath, (report) =>
       parseSemgrepReport(report, options.root)
     ),
+    await readFindings('codeql', options.codeqlPath, (report) =>
+      parseCodeqlReport(report, options.root)
+    ),
   ];
   if (reports.every((report) => report === undefined)) {
-    throw new Error('No report files were found; pass --eslint, --knip and --semgrep paths.');
+    throw new Error(
+      'No report files were found; pass --eslint, --knip, --semgrep and --codeql paths.'
+    );
   }
 
   const findings = sortFindings(reports.flatMap((report) => report ?? []));
