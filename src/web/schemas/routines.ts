@@ -20,7 +20,6 @@ export const RoutineTaskSchema = z.object({
   prompt: z.string(),
   repositoryId: z.string(),
   cascade: z.array(CascadeHopSchema),
-  verifyCommand: z.string().optional(),
   autoCreatePr: z.boolean(),
   prPolicy: PrPolicySchema.optional(),
   enabled: z.boolean(),
@@ -42,7 +41,6 @@ export const RoutineCreateRequestSchema = z.object({
   prompt: z.string(),
   repositoryId: z.string(),
   cascade: z.array(CascadeHopRequestSchema).optional(),
-  verifyCommand: z.string().optional(),
   autoCreatePr: z.boolean().optional(),
   /** `null` clears the routine's policy and leaves the run to the configured default. */
   prPolicy: PrPolicySchema.nullable().optional(),
@@ -57,7 +55,6 @@ export const RoutinePatchRequestSchema = z.object({
   prompt: z.string().optional(),
   repositoryId: z.string().optional(),
   cascade: z.array(CascadeHopRequestSchema).optional(),
-  verifyCommand: z.string().nullable().optional(),
   autoCreatePr: z.boolean().optional(),
   prPolicy: PrPolicySchema.nullable().optional(),
   enabled: z.boolean().optional(),

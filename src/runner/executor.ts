@@ -58,12 +58,7 @@ import {
 export type { SpawnFn } from './exec.js';
 import { AGYLITY_FOOTER_MARKER, buildPrompt } from './prompt.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
-import {
-  ALLOWED_TEST_RUNNERS,
-  INLINE_CODE_FLAGS,
-  buildContinuationBranchName,
-  normalizePrPolicy,
-} from './policy.js';
+import { buildContinuationBranchName, normalizePrPolicy } from './policy.js';
 
 export interface TaskExecutorOptions {
   agyBinPath?: string;
@@ -119,41 +114,6 @@ export interface TaskExecutionResult {
 const PR_TITLE_MAX_LENGTH = 200;
 const ISSUE_DELIVERABLE_LIMIT = 50;
 const ISSUE_DELIVERABLE_MAX_URLS = 10;
-const VERIFY_TIMEOUT_MS = 10 * 60 * 1000;
-
-const tokenizeCommand = (value: string): string[] => {
-  const tokens: string[] = [];
-  let current = '';
-  let openQuote: '"' | "'" | null = null;
-  let tokenOpen = false;
-  for (const char of value) {
-    if (openQuote) {
-      if (char === openQuote) openQuote = null;
-      else current += char;
-      tokenOpen = true;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      openQuote = char;
-      tokenOpen = true;
-      continue;
-    }
-    if (/\s/.test(char)) {
-      if (tokenOpen) {
-        tokens.push(current);
-        current = '';
-        tokenOpen = false;
-      }
-      continue;
-    }
-    current += char;
-    tokenOpen = true;
-  }
-  if (openQuote) throw new Error(`Verification command has an unterminated ${openQuote} quote`);
-  if (tokenOpen) tokens.push(current);
-  return tokens;
-};
-
 const defaultResolveGithubIdentity = async (
   token: string
 ): Promise<{ name: string; email: string } | undefined> => {
@@ -653,44 +613,6 @@ export class TaskExecutor {
     };
   }
 
-  /** Runs the task's verification command, which must be a bare invocation of an approved runner. */
-  private async runVerification(
-    verifyCommand: string,
-    cwd: string,
-    signal?: AbortSignal
-  ): Promise<void> {
-    const trimmed = verifyCommand.trim();
-    if (/[;&|`$><\r\n]/.test(trimmed)) {
-      throw new Error('Verification command contains illegal shell metacharacters');
-    }
-
-    const [cmd, ...cmdArgs] = tokenizeCommand(trimmed);
-    if (!cmd || !ALLOWED_TEST_RUNNERS.has(cmd)) {
-      throw new Error(
-        `Verification command '${cmd ?? ''}' is not in approved test runner allowlist (${Array.from(
-          ALLOWED_TEST_RUNNERS
-        ).join(', ')})`
-      );
-    }
-    if (cmdArgs.some((arg) => INLINE_CODE_FLAGS.has(arg))) {
-      throw new Error('Verification command must not use an inline-code flag (-e/--eval/-c)');
-    }
-
-    this.log.info('Running verification for %s: %s', cwd, trimmed);
-    const verifyStartedAt = Date.now();
-    try {
-      await this.runStreamedCommand(cmd, cmdArgs, { cwd, timeoutMs: VERIFY_TIMEOUT_MS, signal });
-      this.log.info('Verification passed for %s in %dms', cwd, Date.now() - verifyStartedAt);
-    } catch (verifyErr: any) {
-      const message =
-        verifyErr?.stderr?.trim() ||
-        verifyErr?.stdout?.trim() ||
-        verifyErr?.message ||
-        String(verifyErr);
-      throw new Error(`Verification command failed (${trimmed}): ${message}`);
-    }
-  }
-
   private commitDeps(): CommitDeps {
     return { execFile: this.execFileFn, log: this.log };
   }
@@ -995,11 +917,8 @@ export class TaskExecutor {
         throw agent.failure instanceof Error ? agent.failure : new Error(String(agent.failure));
       }
 
-      // Read the agent's own untracked files before verification, so its artifacts cannot be committed.
+      // Read the agent's own untracked files before committing, so a discarded download cannot slip in.
       const agentUntracked = await this.listUntracked(cwd);
-      if (task.verifyCommand && task.verifyCommand.trim() !== '') {
-        await this.runVerification(task.verifyCommand, cwd, options.signal);
-      }
 
       const commit = await this.commitWorkingTree(
         task,

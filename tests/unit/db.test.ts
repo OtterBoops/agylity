@@ -593,7 +593,6 @@ describe('swarm_tasks schema coverage (TaskQueue round-trip)', () => {
         pushBranch: false,
         autoCreatePr: false,
         expiresAt,
-        verifyCommand: 'npm test',
       });
 
       // claimed_at and heartbeat_at move only on the claim path, so the round-trip has to include it.
@@ -676,7 +675,6 @@ describe('swarm_tasks schema coverage (TaskQueue round-trip)', () => {
           roundTrips('pr_url', task.prUrl, 'https://github.com/OtterBoops/agylity/pull/12'),
         issue_urls_json: () => roundTrips('issue_urls_json', task.issueUrls, issueUrls),
         expires_at: () => roundTrips('expires_at', task.expiresAt, expiresAt),
-        verify_command: () => roundTrips('verify_command', task.verifyCommand, 'npm test'),
         status: () => roundTrips('status', task.status, 'completed'),
         runner_id: () => roundTrips('runner_id', task.runnerId, 'runner-coverage'),
         claimed_at: () => roundTrips('claimed_at', task.claimedAt, claimedAt),

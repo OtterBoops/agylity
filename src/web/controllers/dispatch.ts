@@ -306,7 +306,6 @@ export const handlePostDispatch = async (
     autoCreatePr: typeof payload.autoCreatePr === 'boolean' ? payload.autoCreatePr : true,
     expiresAt: toStringOrUndefined(payload.expiresAt),
     standingTaskId: toStringOrUndefined(payload.standingTaskId),
-    verifyCommand: toStringOrUndefined(payload.verifyCommand),
   });
 
   if (!result.success) {

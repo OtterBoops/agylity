@@ -183,7 +183,7 @@ To remain 100% compliant with Google Cloud Platform Terms of Service, Google Gen
     --settings '{"enableTerminalSandbox":false}' --model <model-id> [--effort <effort>]
   ```
   `--effort` is present only when `modelSupportsEffort(<model-id>)` is true; the instruction footer and the PR body drop their "reasoning" clause on the same condition.
-- Runs `verifyCommand` when the task sets one — a bare invocation of an allowlisted runner (`npm`, `pnpm`, `yarn`, `pytest`, `cargo`, `go`); see §5.
+- The agent verifies its own work in-turn; CI owns the final check, so the runner commits what the agent left behind and never gates the branch on a re-run.
 - Commits, pushes the isolated branch upstream and posts status back to Discord/Web UI.
 - Never commits or pushes directly to `main`.
 
@@ -251,16 +251,7 @@ The runner is a pure outbound pull loop; every failure mode below is deliberatel
 - **Invocation:** `agy -p <prompt> --mode auto --dangerously-skip-permissions --settings '{"enableTerminalSandbox":false}' --model <model-id> [--effort <effort>]`. The settings flag is mandatory in practice: unprivileged containers reject agy's nested Linux namespace sandbox with EPERM on fork/exec. `--effort` is omitted for a model with no effort variants.
 - **Live progress rides on `--output-format stream-json`.** `src/runner/agyStream.ts` (`AgyStreamFormatter`) turns each NDJSON event into the plain text a heartbeat carries: one `[tool] <name>: <param>` line when a tool starts, one `[tool] <name> done (4.2s)` when it finishes, and the agent's step text when a step completes. The final `result.response` is the run's deliverable text, so raw NDJSON never reaches the PR body, the status report or the pane. A binary that rejects the flag is retried once in text mode. `parseAgyTelemetry` unwraps the same events, and the `result` aggregate outranks a step's usage so token totals are the run's, not the last step's.
 
-### 5. Verification Sandbox (`verifyCommand`)
-
-- **Metacharacter Rejection**: Verifications reject shell operators: ``/[;&|`$><\r\n]/``.
-- **Executable Allowlist**: Only sanctioned test invocations may execute:
-  `['npm', 'pnpm', 'yarn', 'pytest', 'cargo', 'go']`. `node` and `npx` are deliberately excluded -
-  with either of them the "allowlist" is arbitrary code execution under the runner's identity.
-- **Inline-Code Rejection**: `-e`, `--eval` and `-c` are rejected for the remaining interpreters.
-- **Quote-Aware Tokens**: the command is tokenised in-process (single and double quotes honoured, no shell, no escapes) so `--grep "two words"` arrives as one argument; an unterminated quote fails the run instead of guessing.
-
-### 6. PR Policy Gate (`PR_POLICY`)
+### 5. PR Policy Gate (`PR_POLICY`)
 
 `PR_POLICY` accepts `docs_only | issues_only | all | none` and defaults to `all`. A task-level `pr_policy` column defaults to `inherit` and overrides the env when set to anything else.
 
@@ -271,7 +262,7 @@ The runner is a pure outbound pull loop; every failure mode below is deliberatel
 - **`none` / `issues_only`:** the branch is discarded (`discardBranch()` returns the copy to the base branch) and, with no issue deliverable, the task reports `success` with `no_changes` and a `[Policy Guard]` note in the output.
 - **`docs_only`:** `git diff --name-only -z <base>..HEAD` (raw paths, so a non-ASCII documentation file is not C-quoted into a false code change) is checked against `isDocumentationFile()`; the branch is discarded when **any** changed file is not documentation. Doc = `.md/.markdown/.mdown/.mkdn/.txt/.rst/.adoc` plus README/LICENSE/NOTICE/CHANGELOG/CODE_OF_CONDUCT-class basenames.
 
-### 7. Task Tiers: Immediate, Backlog, Routine
+### 6. Task Tiers: Immediate, Backlog, Routine
 
 Three tiers, and only the first is human-initiated per run:
 

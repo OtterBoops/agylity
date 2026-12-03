@@ -295,7 +295,6 @@ export class AgylityDaemon {
               requiredLabels: req.requiredLabels,
               allowOverage: req.allowOverage,
               pushBranch: req.pushBranch,
-              verifyCommand: req.verifyCommand,
             });
             return {
               success: disp.success,

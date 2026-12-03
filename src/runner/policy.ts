@@ -89,13 +89,3 @@ export const isDocumentationFile = (filePath: string): boolean => {
 
   return false;
 };
-
-export const ALLOWED_TEST_RUNNERS: ReadonlySet<string> = new Set([
-  'npm',
-  'pnpm',
-  'yarn',
-  'pytest',
-  'cargo',
-  'go',
-]);
-export const INLINE_CODE_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-c']);

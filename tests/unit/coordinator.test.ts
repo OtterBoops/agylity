@@ -1015,46 +1015,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
-    it('rejects disallowed verifyCommand binaries and shell metacharacters', async () => {
-      const { dir, cleanup } = makeTempDir('orch_verify_guard_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
-        const executor = new TaskExecutor({
-          dirExistsFn: () => true,
-          execFileFn: async () => ({ stdout: 'M file.ts\n', stderr: '' }),
-        });
-
-        // Shell metacharacter rejection
-        const task1 = queue.enqueue({
-          repositoryName: 'agylity',
-          repositoryPath: dir,
-          prompt: 'Test command injection',
-          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
-          verifyCommand: 'npm test; rm -rf /',
-        });
-        const res1 = await executor.execute(task1);
-        assert.equal(res1.success, false);
-        assert.ok(res1.error?.includes('metacharacters'));
-
-        // Non-allowlisted binary rejection
-        const task2 = queue.enqueue({
-          repositoryName: 'agylity',
-          repositoryPath: dir,
-          prompt: 'Test unauthorized binary',
-          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
-          verifyCommand: 'bash -c whoami',
-        });
-        const res2 = await executor.execute(task2);
-        assert.equal(res2.success, false);
-        assert.ok(res2.error?.includes('allowlist'));
-      } finally {
-        db.close();
-        cleanup();
-      }
-    });
-
     it('passes the leased token via extraheader during clone and redacts it on failure', async () => {
       const { dir, cleanup } = makeTempDir('orch_clone_guard_');
       const db = new AppDatabase(path.join(dir, 'test.db'));

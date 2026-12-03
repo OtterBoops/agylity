@@ -56,7 +56,6 @@ export const SwarmTaskSchema = z.object({
   prUrl: z.string().optional(),
   issueUrls: z.array(z.string()).optional(),
   expiresAt: z.string().optional(),
-  verifyCommand: z.string().optional(),
   status: TaskStatusSchema,
   runnerId: z.string().optional(),
   claimedAt: z.string().optional(),
@@ -119,7 +118,6 @@ export const DispatchRequestSchema = z.object({
   autoCreatePr: z.boolean().optional(),
   expiresAt: z.string().optional(),
   standingTaskId: z.string().optional(),
-  verifyCommand: z.string().optional(),
 });
 
 /** A refusal is this same body with `success: false` and a 4xx status instead of 200. */

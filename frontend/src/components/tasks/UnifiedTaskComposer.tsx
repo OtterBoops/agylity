@@ -17,7 +17,6 @@ type ComposerMode = 'run' | 'backlog' | 'routine';
 
 const INHERIT_PR_POLICY_HINT = 'inherit — the PR policy in Settings applies at dispatch time';
 
-/** `verifyCommand` is absent when blank; an edit that must clear it passes `null` through. */
 export type ComposerPayload =
   | {
       mode: 'run';
@@ -28,7 +27,6 @@ export type ComposerPayload =
       cascade: CascadeHop[];
       prPolicy: PrPolicy;
       autoCreatePr: boolean;
-      verifyCommand?: string;
       scheduleMode: 'immediate';
     }
   | {
@@ -39,7 +37,6 @@ export type ComposerPayload =
       prompt: string;
       cascade: CascadeHop[];
       autoCreatePr: boolean;
-      verifyCommand?: string | null;
       priorityOrder: number;
     }
   | {
@@ -51,7 +48,6 @@ export type ComposerPayload =
       cascade: CascadeHop[];
       prPolicy: PrPolicy | null;
       autoCreatePr: boolean;
-      verifyCommand?: string | null;
       triggerBeforeResetHours: number;
       minHeadroomPercent: number;
     };
@@ -145,9 +141,6 @@ export const UnifiedTaskComposer = ({
         : startMode === 'routine'
           ? null
           : 'docs_only'));
-  const seedVerify = (backlog?.verifyCommand ?? routine?.verifyCommand ?? task?.verifyCommand ?? '')
-    .toString()
-    .trim();
   const seedPriority = backlog?.priorityOrder ?? 0;
   const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? task?.repositoryId ?? '';
   const seedTitle = backlog?.title ?? routine?.title ?? task?.title ?? '';
@@ -161,13 +154,10 @@ export const UnifiedTaskComposer = ({
   const [prompt, setPrompt] = useState(seedPrompt);
   const [cascade, setCascade] = useState<CascadeHop[]>(seedCascade);
   const [prPolicy, setPrPolicy] = useState<PrPolicy | null>(seedPrPolicy);
-  const [verifyCommand, setVerifyCommand] = useState(seedVerify);
   const [priority, setPriority] = useState(String(seedPriority));
   const [triggerHours, setTriggerHours] = useState(seedTriggerHours);
   const [minHeadroom, setMinHeadroom] = useState(seedMinHeadroom);
-  const [advancedOpen, setAdvancedOpen] = useState(
-    Boolean(initial && (seedVerify !== '' || seedPriority !== 0))
-  );
+  const [advancedOpen, setAdvancedOpen] = useState(Boolean(initial && seedPriority !== 0));
 
   const isLocked = lockedMode !== null;
   const isEditing = Boolean(backlog || routine);
@@ -179,7 +169,6 @@ export const UnifiedTaskComposer = ({
     prompt,
     cascade,
     prPolicy,
-    verifyCommand,
     priority,
     triggerHours,
     minHeadroom,
@@ -192,7 +181,6 @@ export const UnifiedTaskComposer = ({
       seedPrompt,
       seedCascade,
       seedPrPolicy,
-      seedVerify,
       String(seedPriority),
       seedTriggerHours,
       seedMinHeadroom,
@@ -234,11 +222,6 @@ export const UnifiedTaskComposer = ({
     if (submitDisabled) return;
     const cleanTitle = title.trim();
     const cleanPrompt = prompt.trim();
-    const trimmedVerify = verifyCommand.trim();
-    // undefined keeps a stored command on PATCH; null is the value that clears it.
-    const cleanVerify: string | undefined = trimmedVerify || undefined;
-    const verifyPatch: string | null | undefined =
-      trimmedVerify === '' && isEditing && seedVerify !== '' ? null : cleanVerify;
     const chain: CascadeHop[] = cascade.length > 0 ? cascade : defaultChain();
     const repositoryName =
       repoOptions.find((repo) => repo.id === repositoryId)?.name ?? repositoryId;
@@ -253,7 +236,6 @@ export const UnifiedTaskComposer = ({
         cascade: chain,
         prPolicy: prPolicy ?? 'docs_only',
         autoCreatePr: prPolicy !== 'none',
-        verifyCommand: cleanVerify,
         scheduleMode: 'immediate',
       });
       return;
@@ -268,7 +250,6 @@ export const UnifiedTaskComposer = ({
         prompt: cleanPrompt,
         cascade: chain,
         autoCreatePr: prPolicy !== 'none',
-        verifyCommand: verifyPatch,
         priorityOrder: parseBounded(priority, 0, 9999) ?? 0,
       });
       return;
@@ -283,7 +264,6 @@ export const UnifiedTaskComposer = ({
       cascade: chain,
       prPolicy,
       autoCreatePr: prPolicy !== 'none',
-      verifyCommand: verifyPatch,
       triggerBeforeResetHours: triggerHoursValue ?? 4,
       minHeadroomPercent: minHeadroomValue ?? 10,
     });
@@ -477,33 +457,16 @@ export const UnifiedTaskComposer = ({
         </p>
       </div>
 
-      <details
-        class="rounded-lg border border-pine-highlight bg-pine-base/40"
-        open={advancedOpen}
-        onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-      >
-        <summary class="cursor-pointer px-3 py-2 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden">
-          Advanced Overrides
-        </summary>
-        <div class="grid grid-cols-1 gap-4 border-t border-pine-highlight p-3 md:grid-cols-2">
-          <div class="flex flex-col gap-1.5">
-            <label for="composer-verify-command" class={labelClass}>
-              Verify Command
-            </label>
-            <input
-              id="composer-verify-command"
-              name="verifyCommand"
-              type="text"
-              autoComplete="off"
-              class={`font-mono ${fieldClass}`}
-              placeholder="npm test"
-              value={verifyCommand}
-              onInput={(event) => setVerifyCommand((event.target as HTMLInputElement).value)}
-            />
-            <p class={hintClass}>Runs after the agent finishes; an allowlisted command only.</p>
-          </div>
-
-          {mode === 'backlog' && (
+      {mode === 'backlog' && (
+        <details
+          class="rounded-lg border border-pine-highlight bg-pine-base/40"
+          open={advancedOpen}
+          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+        >
+          <summary class="cursor-pointer px-3 py-2 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden">
+            Advanced Overrides
+          </summary>
+          <div class="grid grid-cols-1 gap-4 border-t border-pine-highlight p-3">
             <div class="flex flex-col gap-1.5">
               <label for="composer-priority" class={labelClass}>
                 Priority (lower runs first)
@@ -521,9 +484,9 @@ export const UnifiedTaskComposer = ({
                 onInput={(event) => setPriority((event.target as HTMLInputElement).value)}
               />
             </div>
-          )}
-        </div>
-      </details>
+          </div>
+        </details>
+      )}
 
       {error && (
         <p

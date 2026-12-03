@@ -346,9 +346,6 @@ export const ExecutionInspectorContent = ({
             <DetailItem label="PR Policy">
               {live.prPolicy ? PR_POLICY_SHORT_LABELS[live.prPolicy] : 'Inherited'}
             </DetailItem>
-            <DetailItem label="Verify Command" span>
-              {live.verifyCommand || '\u2014'}
-            </DetailItem>
           </div>
         </div>
 

@@ -47,7 +47,6 @@ export interface DispatchRequest {
   requiredLabels?: string[];
   allowOverage?: boolean;
   pushBranch?: boolean;
-  verifyCommand?: string;
 }
 
 export interface DispatchResult {

@@ -185,7 +185,6 @@ export interface SwarmTask {
   prUrl?: string;
   issueUrls?: string[];
   expiresAt?: string;
-  verifyCommand?: string;
   status: TaskStatus;
   runnerId?: string;
   claimedAt?: string;
@@ -207,7 +206,6 @@ export interface BacklogTaskRecord {
   prompt: string;
   repositoryId: string;
   cascade: CascadeHop[];
-  verifyCommand?: string;
   autoCreatePr: boolean;
   priorityOrder: number;
   status: BacklogStatus;
@@ -245,7 +243,6 @@ export interface RoutineTaskRecord {
   prompt: string;
   repositoryId: string;
   cascade: CascadeHop[];
-  verifyCommand?: string;
   autoCreatePr: boolean;
   prPolicy?: PrPolicy;
   enabled: boolean;

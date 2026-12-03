@@ -73,7 +73,6 @@ export interface EnqueueTaskInput {
   pushBranch?: boolean;
   autoCreatePr?: boolean;
   expiresAt?: string;
-  verifyCommand?: string;
 }
 
 interface ClaimTaskOptions {
@@ -339,8 +338,8 @@ export class TaskQueue {
         created_at, updated_at, repository_id, repository_name, repository_path,
         clone_url, default_branch, prompt, requested_by, pr_policy, schedule_mode,
         required_labels_json, model, candidate_models_json, pool_group, effort, allow_overage,
-        push_branch, auto_create_pr, expires_at, verify_command, spawn_spent_attempt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        push_branch, auto_create_pr, expires_at, spawn_spent_attempt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -371,7 +370,6 @@ export class TaskQueue {
         pushBranch ? 1 : 0,
         autoCreatePr ? 1 : 0,
         input.expiresAt ?? null,
-        input.verifyCommand ?? null,
         bitFlag(spawnSpentAttempt)
       );
   }
@@ -1058,7 +1056,6 @@ export class TaskQueue {
       prUrl: row.pr_url ? String(row.pr_url) : undefined,
       issueUrls: parseIssueUrls(row.issue_urls_json),
       expiresAt: row.expires_at ? String(row.expires_at) : undefined,
-      verifyCommand: row.verify_command ? String(row.verify_command) : undefined,
       status: (row.status as TaskStatus) || 'queued',
       runnerId: row.runner_id ? String(row.runner_id) : undefined,
       claimedAt: row.claimed_at ? String(row.claimed_at) : undefined,
@@ -1119,7 +1116,6 @@ export class TaskQueue {
     prompt: string;
     repositoryId: string;
     cascade?: readonly CascadeHop[];
-    verifyCommand?: string;
     autoCreatePr?: boolean;
     priorityOrder?: number;
     maxAttempts?: number;
@@ -1140,10 +1136,10 @@ export class TaskQueue {
         .prepare(
           `INSERT INTO backlog_tasks (
           id, task_number, title, prompt, repository_id, models_json,
-          verify_command, auto_create_pr, priority_order, status,
+          auto_create_pr, priority_order, status,
           attempt_count, max_attempts, github_issue_number, github_issue_url,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)`
         )
         .run(
           id,
@@ -1152,7 +1148,6 @@ export class TaskQueue {
           input.prompt.trim(),
           input.repositoryId.trim(),
           JSON.stringify(cascade),
-          input.verifyCommand ?? null,
           autoCreatePr,
           priorityOrder,
           maxAttempts,
@@ -1173,7 +1168,6 @@ export class TaskQueue {
       prompt: string;
       repositoryId: string;
       cascade: CascadeHop[];
-      verifyCommand: string | null;
       autoCreatePr: boolean;
       priorityOrder: number;
       status: BacklogStatus;
@@ -1193,7 +1187,6 @@ export class TaskQueue {
     const prompt = coerceTrimmedString(patch.prompt, existing.prompt);
     const repositoryId = coerceTrimmedString(patch.repositoryId, existing.repositoryId);
     const cascade = coerceCascade(patch.cascade ?? existing.cascade, existing.cascade[0]?.model);
-    const verifyCommand = coerceNullableString(patch.verifyCommand, existing.verifyCommand ?? null);
     const autoCreatePr = bitFlag(
       typeof patch.autoCreatePr === 'boolean' ? patch.autoCreatePr : existing.autoCreatePr
     );
@@ -1223,7 +1216,6 @@ export class TaskQueue {
              prompt = ?,
              repository_id = ?,
              models_json = ?,
-             verify_command = ?,
              auto_create_pr = ?,
              priority_order = ?,
              status = ?,
@@ -1241,7 +1233,6 @@ export class TaskQueue {
         prompt,
         repositoryId,
         JSON.stringify(cascade),
-        verifyCommand,
         autoCreatePr,
         priorityOrder,
         status,
@@ -1278,7 +1269,6 @@ export class TaskQueue {
       prompt: String(r.prompt),
       repositoryId: String(r.repository_id),
       cascade: coerceCascade(readJsonColumn<unknown>(r.models_json || '[]', [])),
-      verifyCommand: r.verify_command ? String(r.verify_command) : undefined,
       autoCreatePr: r.auto_create_pr !== 0,
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
@@ -1326,7 +1316,6 @@ export class TaskQueue {
     prompt: string;
     repositoryId: string;
     cascade?: readonly CascadeHop[];
-    verifyCommand?: string;
     autoCreatePr?: boolean;
     prPolicy?: PrPolicy | null;
     enabled?: boolean;
@@ -1351,9 +1340,9 @@ export class TaskQueue {
         .prepare(
           `INSERT INTO routine_tasks (
           id, task_number, title, prompt, repository_id, models_json,
-          verify_command, auto_create_pr, pr_policy, enabled, sort_order,
+          auto_create_pr, pr_policy, enabled, sort_order,
           trigger_before_reset_hours, min_headroom_percent, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           id,
@@ -1362,7 +1351,6 @@ export class TaskQueue {
           input.prompt.trim(),
           input.repositoryId.trim(),
           JSON.stringify(cascade),
-          input.verifyCommand ?? null,
           autoCreatePr,
           prPolicy,
           enabled,
@@ -1384,7 +1372,6 @@ export class TaskQueue {
       prompt: string;
       repositoryId: string;
       cascade: CascadeHop[];
-      verifyCommand: string | null;
       autoCreatePr: boolean;
       prPolicy: PrPolicy | null;
       enabled: boolean;
@@ -1404,7 +1391,6 @@ export class TaskQueue {
     const prompt = coerceTrimmedString(patch.prompt, existing.prompt);
     const repositoryId = coerceTrimmedString(patch.repositoryId, existing.repositoryId);
     const cascade = coerceCascade(patch.cascade ?? existing.cascade, existing.cascade[0]?.model);
-    const verifyCommand = coerceNullableString(patch.verifyCommand, existing.verifyCommand ?? null);
     const autoCreatePr = bitFlag(
       typeof patch.autoCreatePr === 'boolean' ? patch.autoCreatePr : existing.autoCreatePr
     );
@@ -1435,7 +1421,6 @@ export class TaskQueue {
              prompt = ?,
              repository_id = ?,
              models_json = ?,
-             verify_command = ?,
              auto_create_pr = ?,
              pr_policy = ?,
              enabled = ?,
@@ -1453,7 +1438,6 @@ export class TaskQueue {
         prompt,
         repositoryId,
         JSON.stringify(cascade),
-        verifyCommand,
         autoCreatePr,
         prPolicy,
         enabled,

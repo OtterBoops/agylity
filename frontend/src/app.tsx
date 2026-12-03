@@ -272,7 +272,6 @@ export const App = () => {
           cascade: payload.cascade,
           prPolicy: payload.prPolicy,
           autoCreatePr: payload.autoCreatePr,
-          verifyCommand: payload.verifyCommand,
           scheduleMode: payload.scheduleMode,
         });
         if (!res.success) throw new Error(res.error || 'Dispatch refused');
@@ -283,11 +282,10 @@ export const App = () => {
           repositoryId: payload.repositoryId,
           cascade: payload.cascade,
           autoCreatePr: payload.autoCreatePr,
-          verifyCommand: payload.verifyCommand,
           priorityOrder: payload.priorityOrder,
         };
         if (payload.id) await updateBacklogTask(payload.id, body);
-        else await createBacklogTask(body as any);
+        else await createBacklogTask(body);
       } else {
         const body = {
           title: payload.title,
@@ -296,7 +294,6 @@ export const App = () => {
           cascade: payload.cascade,
           prPolicy: payload.prPolicy,
           autoCreatePr: payload.autoCreatePr,
-          verifyCommand: payload.verifyCommand,
           triggerBeforeResetHours: payload.triggerBeforeResetHours,
           minHeadroomPercent: payload.minHeadroomPercent,
         };

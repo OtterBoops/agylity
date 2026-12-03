@@ -110,7 +110,6 @@ interface DispatchTaskRequest {
   autoCreatePr?: boolean;
   expiresAt?: string;
   standingTaskId?: string;
-  verifyCommand?: string;
 }
 
 interface DispatchTaskResponse {
@@ -567,7 +566,6 @@ export class Coordinator {
                 catalog: this.activeModelCatalog(),
               }),
               autoCreatePr: nextBacklog.autoCreatePr,
-              verifyCommand: nextBacklog.verifyCommand,
             },
             { id: nextBacklog.id, attemptCount: nextBacklog.attemptCount + 1 }
           );
@@ -715,7 +713,6 @@ export class Coordinator {
         cascade,
         autoCreatePr: rt.autoCreatePr,
         prPolicy: rt.prPolicy ?? resolved.prPolicy,
-        verifyCommand: rt.verifyCommand,
         // The routine's own window and headroom floor already gated this spawn, so the queue must not
         // re-litigate it against the global burn window; the reset deadline still bounds the wait.
         scheduleMode: 'immediate',
@@ -1019,7 +1016,6 @@ export class Coordinator {
       pushBranch: req.pushBranch ?? true,
       autoCreatePr: req.autoCreatePr ?? true,
       expiresAt,
-      verifyCommand: req.verifyCommand,
     };
 
     // Queueing behind a live run is not a retry, so it inherits the spent attempt.
@@ -1110,7 +1106,6 @@ export class Coordinator {
       allowOverage: task.allowOverage,
       pushBranch: task.pushBranch,
       autoCreatePr: task.autoCreatePr,
-      verifyCommand: task.verifyCommand,
     });
 
     if (result.success && result.taskId && task.tier === 'routine' && task.originId) {

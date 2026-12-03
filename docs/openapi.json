@@ -2492,9 +2492,6 @@
                   },
                   "standingTaskId": {
                     "type": "string"
-                  },
-                  "verifyCommand": {
-                    "type": "string"
                   }
                 },
                 "required": [
@@ -3639,9 +3636,6 @@
                           "expiresAt": {
                             "type": "string"
                           },
-                          "verifyCommand": {
-                            "type": "string"
-                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -4041,9 +4035,6 @@
                               }
                             },
                             "expiresAt": {
-                              "type": "string"
-                            },
-                            "verifyCommand": {
                               "type": "string"
                             },
                             "status": {
@@ -4486,9 +4477,6 @@
                         "expiresAt": {
                           "type": "string"
                         },
-                        "verifyCommand": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -4830,9 +4818,6 @@
                           }
                         },
                         "expiresAt": {
-                          "type": "string"
-                        },
-                        "verifyCommand": {
                           "type": "string"
                         },
                         "status": {
@@ -5212,9 +5197,6 @@
                         "expiresAt": {
                           "type": "string"
                         },
-                        "verifyCommand": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -5561,9 +5543,6 @@
                           }
                         },
                         "expiresAt": {
-                          "type": "string"
-                        },
-                        "verifyCommand": {
                           "type": "string"
                         },
                         "status": {
@@ -5873,9 +5852,6 @@
                         "expiresAt": {
                           "type": "string"
                         },
-                        "verifyCommand": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -6222,9 +6198,6 @@
                           }
                         },
                         "expiresAt": {
-                          "type": "string"
-                        },
-                        "verifyCommand": {
                           "type": "string"
                         },
                         "status": {
@@ -6732,9 +6705,6 @@
                         "expiresAt": {
                           "type": "string"
                         },
-                        "verifyCommand": {
-                          "type": "string"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -7034,9 +7004,6 @@
                       }
                     },
                     "expiresAt": {
-                      "type": "string"
-                    },
-                    "verifyCommand": {
                       "type": "string"
                     },
                     "status": {
@@ -7464,9 +7431,6 @@
                                   "additionalProperties": false
                                 }
                               },
-                              "verifyCommand": {
-                                "type": "string"
-                              },
                               "autoCreatePr": {
                                 "type": "boolean"
                               },
@@ -7781,9 +7745,6 @@
                                   "additionalProperties": false
                                 }
                               },
-                              "verifyCommand": {
-                                "type": "string"
-                              },
                               "autoCreatePr": {
                                 "type": "boolean"
                               },
@@ -8080,9 +8041,6 @@
                           "additionalProperties": false
                         }
                       },
-                      "verifyCommand": {
-                        "type": "string"
-                      },
                       "autoCreatePr": {
                         "type": "boolean"
                       },
@@ -8283,9 +8241,6 @@
                       ]
                     }
                   },
-                  "verifyCommand": {
-                    "type": "string"
-                  },
                   "autoCreatePr": {
                     "type": "boolean"
                   },
@@ -8352,9 +8307,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "verifyCommand": {
-                      "type": "string"
                     },
                     "autoCreatePr": {
                       "type": "boolean"
@@ -9000,9 +8952,6 @@
                         "additionalProperties": false
                       }
                     },
-                    "verifyCommand": {
-                      "type": "string"
-                    },
                     "autoCreatePr": {
                       "type": "boolean"
                     },
@@ -9212,12 +9161,6 @@
                       ]
                     }
                   },
-                  "verifyCommand": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
                   "autoCreatePr": {
                     "type": "boolean"
                   },
@@ -9279,9 +9222,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "verifyCommand": {
-                      "type": "string"
                     },
                     "autoCreatePr": {
                       "type": "boolean"
@@ -9700,9 +9640,6 @@
                           "additionalProperties": false
                         }
                       },
-                      "verifyCommand": {
-                        "type": "string"
-                      },
                       "autoCreatePr": {
                         "type": "boolean"
                       },
@@ -9914,9 +9851,6 @@
                       ]
                     }
                   },
-                  "verifyCommand": {
-                    "type": "string"
-                  },
                   "autoCreatePr": {
                     "type": "boolean"
                   },
@@ -10005,9 +9939,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "verifyCommand": {
-                      "type": "string"
                     },
                     "autoCreatePr": {
                       "type": "boolean"
@@ -10689,9 +10620,6 @@
                         "additionalProperties": false
                       }
                     },
-                    "verifyCommand": {
-                      "type": "string"
-                    },
                     "autoCreatePr": {
                       "type": "boolean"
                     },
@@ -10937,12 +10865,6 @@
                       ]
                     }
                   },
-                  "verifyCommand": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
                   "autoCreatePr": {
                     "type": "boolean"
                   },
@@ -11026,9 +10948,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "verifyCommand": {
-                      "type": "string"
                     },
                     "autoCreatePr": {
                       "type": "boolean"

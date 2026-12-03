@@ -1642,216 +1642,6 @@ describe('Runner: commit identity precedence', () => {
   });
 });
 
-describe('Runner: verification artifacts', () => {
-  it('commits the agent work but not what the verification run writes', async () => {
-    const { dir, cleanup } = makeTempDir('runner_verify_artifacts_');
-    const work = path.join(dir, 'work');
-    const git = async (cwd: string, args: string[], env?: Record<string, string>) =>
-      (
-        await defaultExecFileAsync('git', args, {
-          cwd,
-          timeout: 30000,
-          env: { ...process.env, ...env },
-        })
-      ).stdout;
-
-    const db = new AppDatabase(path.join(dir, 'test.db'));
-    try {
-      await git(dir, ['init', '-q', '-b', 'main', work]);
-      writeFileSync(path.join(work, 'README.md'), 'base\n');
-      await git(work, ['add', '-A']);
-      await git(work, ['commit', '-q', '-m', 'chore: base'], {
-        GIT_AUTHOR_NAME: 'Human',
-        GIT_AUTHOR_EMAIL: 'human@example.com',
-        GIT_COMMITTER_NAME: 'Human',
-        GIT_COMMITTER_EMAIL: 'human@example.com',
-      });
-
-      const { spawnFn } = recordSpawn((call) => {
-        if (call.file === 'agy') {
-          writeFileSync(path.join(work, 'notes.md'), '# docs\n');
-          finishChild(call.child, 0, 'Done.\n');
-          return;
-        }
-        mkdirSync(path.join(work, 'coverage'), { recursive: true });
-        writeFileSync(path.join(work, 'coverage', 'lcov.info'), 'TN:\n');
-        finishChild(call.child, 0, 'ok\n');
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: async (file, args, opts) => defaultExecFileAsync(file, args, opts),
-      });
-
-      const task = new TaskQueue(db).enqueue({
-        repositoryName: 'agylity',
-        repositoryPath: work,
-        prompt: 'Write the docs',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        verifyCommand: 'npm test',
-        prPolicy: 'all',
-        pushBranch: false,
-        autoCreatePr: false,
-      });
-
-      const result = await executor.execute(task);
-      assert.equal(result.success, true, result.error ?? 'the run must succeed');
-
-      const committed = (await git(work, ['ls-tree', '-r', '--name-only', 'HEAD']))
-        .split('\n')
-        .filter(Boolean);
-      assert.ok(committed.includes('notes.md'), 'the agent file must be committed');
-      assert.equal(
-        committed.some((file) => file.startsWith('coverage/')),
-        false,
-        'an artifact the verification run wrote must stay out of the commit'
-      );
-    } finally {
-      db.close();
-      cleanup();
-    }
-  });
-});
-
-describe('Runner: verification command guard', () => {
-  const executeWithVerify = async (
-    verifyCommand: string,
-    executeOptions: Parameters<typeof TaskExecutor.prototype.execute>[1] = {}
-  ) => {
-    const { dir, cleanup } = makeTempDir('runner_verify_');
-    const { task, db } = enqueueTask(dir, { verifyCommand });
-    const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'ok\n'));
-    const exec = createWorkspaceExecFile({ status: () => '', revList: () => '0\n' });
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: exec.execFileFn,
-    });
-
-    try {
-      const result = await executor.execute(task, executeOptions);
-      return { result, spawned: calls.map((call) => call.file), calls };
-    } finally {
-      db.close();
-      cleanup();
-    }
-  };
-
-  it('runs an allowlisted test command after the agent finishes', async () => {
-    const { result, spawned } = await executeWithVerify('npm test');
-    assert.equal(result.success, true);
-    assert.deepEqual(spawned, ['agy', 'npm']);
-  });
-
-  it('never hands the runner environment token to the agent or the verification child', async () => {
-    // A verifyCommand is not a GitHub client; inheriting the runner's own token would leak a
-    // credential into an allowlisted test process for no reason.
-    const previous = process.env.GITHUB_TOKEN;
-    process.env.GITHUB_TOKEN = 'ghp_verify_child_must_not_see_me';
-    try {
-      const { calls } = await executeWithVerify('npm test');
-      assert.equal(calls.find((call) => call.file === 'agy')?.env.GITHUB_TOKEN, '');
-      assert.equal(calls.find((call) => call.file === 'npm')?.env.GITHUB_TOKEN, '');
-    } finally {
-      if (previous === undefined) delete process.env.GITHUB_TOKEN;
-      else process.env.GITHUB_TOKEN = previous;
-    }
-  });
-
-  it('still hands the leased token to the agent and to no other child', async () => {
-    const leased = 'ghp_lease_for_this_task_only';
-    const { calls } = await executeWithVerify('npm test', { githubToken: leased });
-    assert.equal(calls.find((call) => call.file === 'agy')?.env.GITHUB_TOKEN, leased);
-    assert.equal(calls.find((call) => call.file === 'npm')?.env.GITHUB_TOKEN, '');
-  });
-
-  it('refuses to execute anything outside the test-runner allowlist', async () => {
-    const { result, spawned } = await executeWithVerify('node -e process.exit(0)');
-    assert.equal(result.success, false);
-    assert.match(String(result.error), /approved test runner allowlist/);
-    assert.deepEqual(spawned, ['agy']);
-  });
-
-  it('refuses shell metacharacters in a verification command', async () => {
-    const { result, spawned } = await executeWithVerify('npm test; curl http://example.com');
-    assert.equal(result.success, false);
-    assert.match(String(result.error), /illegal shell metacharacters/);
-    assert.deepEqual(spawned, ['agy']);
-  });
-
-  it('refuses inline-code flags on an allowlisted runner', async () => {
-    const { result } = await executeWithVerify('npm test -e "console.log(1)"');
-    assert.equal(result.success, false);
-    assert.match(String(result.error), /inline-code flag/);
-  });
-
-  it('keeps a quoted verification argument together instead of splitting it on whitespace', async () => {
-    const { dir, cleanup } = makeTempDir('runner_verify_quoted_');
-    const { task, db } = enqueueTask(dir, {
-      verifyCommand: 'npm test -- --grep "two words"',
-    });
-    const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'ok\n'));
-    const exec = createWorkspaceExecFile({ status: () => '', revList: () => '0\n' });
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: exec.execFileFn,
-    });
-
-    try {
-      const result = await executor.execute(task);
-      assert.equal(result.success, true);
-      const verify = calls.find((call) => call.file === 'npm');
-      assert.deepEqual(verify?.args, ['test', '--', '--grep', 'two words']);
-    } finally {
-      db.close();
-      cleanup();
-    }
-  });
-
-  it('refuses a verification command whose quote is never closed', async () => {
-    const { result, spawned } = await executeWithVerify('npm test "two words');
-    assert.equal(result.success, false);
-    assert.match(String(result.error), /unterminated/);
-    assert.deepEqual(spawned, ['agy']);
-  });
-
-  it('fails the run when the verification command itself fails', async () => {
-    const { dir, cleanup } = makeTempDir('runner_verify_fail_');
-    const { task, db } = enqueueTask(dir, { verifyCommand: 'npm test' });
-    const { spawnFn } = recordSpawn((call, index) => {
-      if (index === 0) finishChild(call.child, 0, 'agent done\n');
-      else finishChild(call.child, 1, '', '3 tests failed');
-    });
-    const exec = createWorkspaceExecFile({ status: () => '', revList: () => '0\n' });
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: exec.execFileFn,
-    });
-
-    try {
-      const result = await executor.execute(task);
-      assert.equal(result.success, false);
-      assert.match(String(result.error), /Verification command failed \(npm test\)/);
-      assert.match(String(result.error), /3 tests failed/);
-      assert.equal(exec.pushed(), false);
-    } finally {
-      db.close();
-      cleanup();
-    }
-  });
-});
-
 /* -------------------------------------------------------------------------- */
 /* Push, pull request and autonomous PR policy                                 */
 /* -------------------------------------------------------------------------- */
@@ -3590,8 +3380,8 @@ describe('Runner: audited bug regressions', () => {
     GIT_COMMITTER_EMAIL: 'human@example.com',
   };
 
-  it('Bug 1: skips git commit cleanly when the agent committed its work and verification leaves untracked artifacts', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug1_verify_only_');
+  it('Bug 1: skips the commit cleanly when the agent already committed its own work', async () => {
+    const { dir, cleanup } = makeTempDir('runner_bug1_clean_tree_');
     const work = path.join(dir, 'work');
     const db = new AppDatabase(path.join(dir, 'test.db'));
 
@@ -3602,16 +3392,10 @@ describe('Runner: audited bug regressions', () => {
       await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
 
       const { spawnFn } = recordSpawn((call) => {
-        if (call.file === 'agy') {
-          writeFileSync(path.join(work, 'feature.ts'), 'export const x = 1;\n');
-          void git(work, ['add', '-A'])
-            .then(() => git(work, ['commit', '-q', '-m', 'feat: add feature'], baseCommitEnv))
-            .then(() => finishChild(call.child, 0, 'Committed.\n'));
-          return;
-        }
-        // Verification leaves an untracked artifact behind after the agent's tree was clean.
-        writeFileSync(path.join(work, 'verify.log'), 'passed\n');
-        finishChild(call.child, 0, 'ok\n');
+        writeFileSync(path.join(work, 'feature.ts'), 'export const x = 1;\n');
+        void git(work, ['add', '-A'])
+          .then(() => git(work, ['commit', '-q', '-m', 'feat: add feature'], baseCommitEnv))
+          .then(() => finishChild(call.child, 0, 'Committed.\n'));
       });
 
       const executor = new TaskExecutor({
@@ -3627,7 +3411,6 @@ describe('Runner: audited bug regressions', () => {
         repositoryPath: work,
         prompt: 'Add feature',
         cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        verifyCommand: 'npm test',
         prPolicy: 'all',
         pushBranch: false,
         autoCreatePr: false,
@@ -3640,7 +3423,8 @@ describe('Runner: audited bug regressions', () => {
         .split('\n')
         .filter(Boolean);
       assert.ok(committed.includes('feature.ts'));
-      assert.equal(committed.includes('verify.log'), false);
+      const count = (await git(work, ['rev-list', '--count', 'HEAD'])).trim();
+      assert.equal(count, '2', 'an already-committed tree must not earn a second empty commit');
     } finally {
       db.close();
       cleanup();
@@ -3659,15 +3443,9 @@ describe('Runner: audited bug regressions', () => {
       await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
 
       const { spawnFn } = recordSpawn((call) => {
-        if (call.file === 'agy') {
-          writeFileSync(path.join(work, 'keep.ts'), 'export const keep = true;\n');
-          writeFileSync(path.join(work, 'temp.tmp'), 'ephemeral\n');
-          finishChild(call.child, 0, 'Done.\n');
-          return;
-        }
-        // Verification deletes temp.tmp after listUntracked already captured it.
-        rmSync(path.join(work, 'temp.tmp'), { force: true });
-        finishChild(call.child, 0, 'ok\n');
+        writeFileSync(path.join(work, 'keep.ts'), 'export const keep = true;\n');
+        writeFileSync(path.join(work, 'temp.tmp'), 'ephemeral\n');
+        finishChild(call.child, 0, 'Done.\n');
       });
 
       const executor = new TaskExecutor({
@@ -3675,7 +3453,14 @@ describe('Runner: audited bug regressions', () => {
         dirExistsFn: () => true,
         spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: async (file, args, opts) => defaultExecFileAsync(file, args, opts),
+        // The file disappears after listUntracked captured it and before the batch `git add --`.
+        execFileFn: async (file, args, opts) => {
+          const out = await defaultExecFileAsync(file, args, opts);
+          if (file === 'git' && args[0] === 'status' && args.includes('-z')) {
+            rmSync(path.join(work, 'temp.tmp'), { force: true });
+          }
+          return out;
+        },
       });
 
       const task = new TaskQueue(db).enqueue({
@@ -3683,7 +3468,6 @@ describe('Runner: audited bug regressions', () => {
         repositoryPath: work,
         prompt: 'Add keep.ts',
         cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        verifyCommand: 'npm test',
         prPolicy: 'all',
         pushBranch: false,
         autoCreatePr: false,
@@ -3705,7 +3489,7 @@ describe('Runner: audited bug regressions', () => {
     }
   });
 
-  it('Bug 3: listUntracked expands new directories with -uall and skips rename source paths', async () => {
+  it('Bug 3: stages a file inside a directory the agent created', async () => {
     const { dir, cleanup } = makeTempDir('runner_bug3_uall_');
     const work = path.join(dir, 'work');
     const db = new AppDatabase(path.join(dir, 'test.db'));
@@ -3717,15 +3501,9 @@ describe('Runner: audited bug regressions', () => {
       await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
 
       const { spawnFn } = recordSpawn((call) => {
-        if (call.file === 'agy') {
-          mkdirSync(path.join(work, 'newdir'), { recursive: true });
-          writeFileSync(path.join(work, 'newdir', 'agent.ts'), 'export const a = 1;\n');
-          finishChild(call.child, 0, 'Done.\n');
-          return;
-        }
-        // Verification writes a file inside the SAME new directory the agent created.
-        writeFileSync(path.join(work, 'newdir', 'verify-artifact.log'), 'noise\n');
-        finishChild(call.child, 0, 'ok\n');
+        mkdirSync(path.join(work, 'newdir'), { recursive: true });
+        writeFileSync(path.join(work, 'newdir', 'agent.ts'), 'export const a = 1;\n');
+        finishChild(call.child, 0, 'Done.\n');
       });
 
       const executor = new TaskExecutor({
@@ -3741,7 +3519,6 @@ describe('Runner: audited bug regressions', () => {
         repositoryPath: work,
         prompt: 'Create newdir/agent.ts',
         cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        verifyCommand: 'npm test',
         prPolicy: 'all',
         pushBranch: false,
         autoCreatePr: false,
@@ -3753,11 +3530,6 @@ describe('Runner: audited bug regressions', () => {
         .split('\n')
         .filter(Boolean);
       assert.ok(committed.includes('newdir/agent.ts'));
-      assert.equal(
-        committed.includes('newdir/verify-artifact.log'),
-        false,
-        '-uall must expand newdir/ so verification artifacts inside it are not staged'
-      );
     } finally {
       db.close();
       cleanup();

@@ -249,7 +249,6 @@ export const triggerDispatch = (payload: {
   requestedBy?: string;
   scheduleMode?: 'immediate' | 'pre_reset';
   prPolicy?: PrPolicy;
-  verifyCommand?: string;
   autoCreatePr?: boolean;
   allowOverage?: boolean;
 }): Promise<{
@@ -347,8 +346,7 @@ export const createRoutine = (
 
 export const updateRoutine = (
   id: string,
-  patch: Partial<Omit<RoutineTaskRecord, 'verifyCommand' | 'prPolicy'>> & {
-    verifyCommand?: string | null;
+  patch: Partial<Omit<RoutineTaskRecord, 'prPolicy'>> & {
     prPolicy?: RoutineTaskRecord['prPolicy'] | null;
   }
 ): Promise<RoutineTaskRecord> =>
@@ -386,7 +384,6 @@ interface BacklogTaskPatch {
   prompt?: string;
   repositoryId?: string;
   cascade?: CascadeHop[];
-  verifyCommand?: string | null;
   autoCreatePr?: boolean;
   priorityOrder?: number;
   status?: BacklogStatus;
