@@ -47,7 +47,7 @@ export interface ConnectRpcQuotaClientOptions {
   timeoutMs?: number;
   fallbackPorts?: number[];
   agyBinPath?: string;
-  enableCliFallback?: boolean;
+  enableCli?: boolean;
   enableProcessDiscovery?: boolean;
   overageEnabledProvider?: () => boolean;
   minRefreshIntervalMs?: number;
@@ -125,7 +125,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private timeoutMs: number;
   private fallbackPorts: number[];
   private agyBinPath: string;
-  private enableCliFallback: boolean;
+  private enableCli: boolean;
   private enableProcessDiscovery: boolean;
   private hasExplicitRpcTarget: boolean;
   private isCreditsProbing: boolean = false;
@@ -167,7 +167,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       options.fallbackPorts ?? (this.port === 60643 ? [60643, 60642] : [this.port, 60643, 60642]);
     this.agyBinPath =
       options.agyBinPath ?? process.env.REMOTE_AGY_BIN_PATH ?? process.env.AGY_BIN_PATH ?? 'agy';
-    this.enableCliFallback = options.enableCliFallback ?? true;
+    this.enableCli = options.enableCli ?? true;
     this.enableProcessDiscovery = options.enableProcessDiscovery ?? true;
     this.hasExplicitRpcTarget = Boolean(
       (this.endpointUrl && this.endpointUrl.trim() !== '') ||
@@ -210,12 +210,12 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       return this.lastKnownSnapshots;
     }
 
-    const preferCliPrimary = this.enableCliFallback && !this.hasExplicitRpcTarget;
+    const preferCliPrimary = this.enableCli && !this.hasExplicitRpcTarget;
     let primaryCliError: Error | null = null;
 
     if (preferCliPrimary) {
       try {
-        const cliSnapshots = await this.fallbackToCli();
+        const cliSnapshots = await this.probeViaCli();
         if (cliSnapshots && cliSnapshots.length > 0) {
           return this.recordProbeSuccess(cliSnapshots, 'cli');
         }
@@ -241,9 +241,9 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       this.activeProvider === 'unknown' ||
       Date.now() >= this.nextRpcProbeAt;
 
-    if (!shouldProbeRpc && this.enableCliFallback) {
+    if (!shouldProbeRpc && this.enableCli) {
       try {
-        const cliSnapshots = await this.fallbackToCli();
+        const cliSnapshots = await this.probeViaCli();
         if (cliSnapshots && cliSnapshots.length > 0) {
           return this.recordProbeSuccess(cliSnapshots, 'cli');
         }
@@ -291,10 +291,10 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       } catch {}
     }
 
-    if (this.enableCliFallback && !preferCliPrimary) {
-      this.logger.info('Querying Antigravity CLI (/usage & models) via %s...', this.agyBinPath);
+    if (this.enableCli && !preferCliPrimary) {
+      this.logger.info('Querying Antigravity CLI (/usage) via %s...', this.agyBinPath);
       try {
-        const cliSnapshots = await this.fallbackToCli();
+        const cliSnapshots = await this.probeViaCli();
         if (cliSnapshots && cliSnapshots.length > 0) {
           this.nextRpcProbeAt = Date.now() + 15 * 60 * 1000;
           this.logger.info('Retrieved %d model pools via Antigravity CLI', cliSnapshots.length);
@@ -310,9 +310,9 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
         }
 
         const cliError = cliErr instanceof Error ? cliErr : new Error(String(cliErr));
-        this.logger.error('CLI fallback failed: %s', cliError.message);
+        this.logger.error('CLI quota probe failed: %s', cliError.message);
         this.lastProbeError = new LanguageServerError(
-          `Language Server Connect-RPC failed (${rpcError?.message ?? 'unknown'}) and CLI fallback failed (${cliError.message})`,
+          `Language Server Connect-RPC failed (${rpcError?.message ?? 'unknown'}) and CLI quota probe failed (${cliError.message})`,
           'LANGUAGE_SERVER_UNAVAILABLE',
           { rpcError, cliError }
         );
@@ -618,7 +618,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     return undefined;
   }
 
-  async fallbackToCli(): Promise<QuotaSnapshot[]> {
+  async probeViaCli(): Promise<QuotaSnapshot[]> {
     const { stdout: usageStdout } = await this.execFileFn(
       this.agyBinPath,
       ['--output-format', 'json', '-p', '/usage'],

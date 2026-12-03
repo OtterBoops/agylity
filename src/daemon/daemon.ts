@@ -468,7 +468,7 @@ export class AgylityDaemon {
   }
 
   public async checkQuota(): Promise<QuotaAlert[]> {
-    // One probe at a time: the agy CLI fallback must never read an install mid-update.
+    // One probe at a time: the agy CLI probe must never read an install mid-update.
     if (this.probeInFlight || this.agyUpdateInFlight) {
       this.logger.debug('Skipping quota evaluation; a probe or agy update is already running');
       return [];

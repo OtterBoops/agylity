@@ -134,7 +134,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         fetchFn: async () => {
           throw new Error('Connect-RPC connection reset by peer');
         },
-        enableCliFallback: false,
+        enableCli: false,
         enableProcessDiscovery: false,
       });
 
@@ -1154,7 +1154,7 @@ describe('Daemon: idle-only agy update', () => {
     try {
       const updating = daemon.runScheduledAgyUpdate();
       assert.deepEqual(await daemon.checkQuota(), []);
-      assert.equal(quotaCalls, 0, 'the CLI fallback must not run against an install mid-update');
+      assert.equal(quotaCalls, 0, 'the CLI probe must not run against an install mid-update');
       assert.equal(await daemon.runScheduledAgyUpdate(), false, 'ticks must not stack');
 
       updateGate.resolve();

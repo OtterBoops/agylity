@@ -1581,7 +1581,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
   // ==========================================
   // 4. Connect-RPC Quota Client & Fallbacks
   // ==========================================
-  describe('4. Connect-RPC Client & CLI Fallback', () => {
+  describe('4. CLI Quota Probe & Connect-RPC Client', () => {
     let mockServer: Server;
     let mockPort: number;
     let lastReceivedHeaders: Record<string, string | string[] | undefined> = {};
@@ -1646,7 +1646,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const client = new ConnectRpcQuotaClient({
         port: mockPort,
         csrfToken: 'valid-test-token',
-        enableCliFallback: false,
+        enableCli: false,
         enableProcessDiscovery: false,
       });
 
@@ -1664,7 +1664,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         port: 59999,
         fallbackPorts: [59999, mockPort],
         csrfToken: 'valid-test-token',
-        enableCliFallback: false,
+        enableCli: false,
         enableProcessDiscovery: false,
         timeoutMs: 1000,
       });
@@ -1698,7 +1698,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         port: 59999, // unreachable
         fallbackPorts: [59999],
         csrfToken: 'invalid',
-        enableCliFallback: true,
+        enableCli: true,
         enableProcessDiscovery: false,
         timeoutMs: 500,
         execFileFn: mockExecFile,
@@ -1720,7 +1720,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         port: 59999,
         fallbackPorts: [59999],
         csrfToken: 'invalid',
-        enableCliFallback: true,
+        enableCli: true,
         enableProcessDiscovery: false,
         timeoutMs: 500,
         execFileFn: mockFailingExec,
@@ -1753,7 +1753,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const client = new ConnectRpcQuotaClient({
         port: 59999,
         fallbackPorts: [59999],
-        enableCliFallback: true,
+        enableCli: true,
         enableProcessDiscovery: false,
         timeoutMs: 500,
         execFileFn: mockExecFile,
@@ -1846,7 +1846,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           endpointUrl: `http://127.0.0.1:${port}`,
           csrfToken: 'test-token',
           timeoutMs: 1000,
-          enableCliFallback: false,
+          enableCli: false,
         });
 
         const snapshots = await client.fetchQuota();
@@ -2325,7 +2325,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           endpointUrl: `http://127.0.0.1:${port}`,
           csrfToken: 'test-token',
           timeoutMs: 1000,
-          enableCliFallback: false,
+          enableCli: false,
           execFileFn: mockExecFile,
         });
 
@@ -2359,7 +2359,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const client = new ConnectRpcQuotaClient({
         port: 59998,
         fallbackPorts: [59998],
-        enableCliFallback: true,
+        enableCli: true,
         enableProcessDiscovery: false,
         timeoutMs: 200,
         execFileFn: mockExecFile,
@@ -2460,7 +2460,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           endpointUrl: `http://127.0.0.1:${port}`,
           csrfToken: 'test-token',
           timeoutMs: 1000,
-          enableCliFallback: false,
+          enableCli: false,
           execFileFn: mockExecFile,
         });
 
@@ -2474,7 +2474,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           endpointUrl: `http://127.0.0.1:${port}`,
           csrfToken: 'test-token',
           timeoutMs: 1000,
-          enableCliFallback: false,
+          enableCli: false,
           execFileFn: mockExecFile,
         });
         const bareSnapshots = await withoutStatus.fetchQuota();
@@ -2524,7 +2524,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       };
 
       const client = new ConnectRpcQuotaClient({
-        enableCliFallback: true,
+        enableCli: true,
         enableProcessDiscovery: false,
         fetchFn: mockFetch,
         execFileFn: mockExecFile,
@@ -3111,7 +3111,7 @@ describe('Connect-RPC client: ANTIGRAVITY_LS_PORT validation', () => {
   const portOf = (raw: string): { port: number; fallbackPorts: number[] } => {
     process.env.ANTIGRAVITY_LS_PORT = raw;
     const client = new ConnectRpcQuotaClient({
-      enableCliFallback: false,
+      enableCli: false,
       enableProcessDiscovery: false,
     });
     const self = client as unknown as { port: number; fallbackPorts: number[] };

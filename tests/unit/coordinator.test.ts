@@ -1867,12 +1867,12 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
       const client = new ConnectRpcQuotaClient({
         enableProcessDiscovery: false,
-        enableCliFallback: true,
+        enableCli: true,
         execFileFn: async () => ({ stdout: realAgyStdout, stderr: '' }),
       });
 
       // Models-only output carries no quota buckets, so CLI quota probing fails closed.
-      await assert.rejects(() => client.fallbackToCli(), /no quota pools/);
+      await assert.rejects(() => client.probeViaCli(), /no quota pools/);
     });
 
     it('CompositeNotifier preserves NotifierOptions when dynamically activating channels via updateConfig', async () => {

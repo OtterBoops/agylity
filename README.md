@@ -15,7 +15,7 @@ Google Antigravity gives you generous rolling quotas across **Claude**, **Gemini
 
 **Agylity** solves both. Running 24/7 on a Raspberry Pi, homelab box, or VPS, it watches both quota buckets, alerts your channels before headroom expires, and acts as an emergency brake against paid overages — while coordinating backlog work and maintenance routines across isolated swarm runners.
 
-- **Dual-Bucket Quota Sentry**: Tracks 5-hour rolling throttles and weekly budgets via Language Server Connect-RPC (with headless CLI fallback).
+- **Dual-Bucket Quota Sentry**: Tracks 5-hour rolling throttles and weekly budgets via the Antigravity CLI (`/usage`, with Language Server Connect-RPC support for local IDE setups).
 - **Wallet Protection Shield**: Enforces `MIN_DISPATCH_HEADROOM_PERCENT` (default `10%`, or `0%` on flat-tier accounts to burn quota down to the last drop).
 - **3-Tier Coordinator & Swarm Runners**: Orchestrates immediate dispatches, backlog items, and pre-reset routines across pull-based runners (`src/runner/`) without opening inbound ports.
 - **Config with Common Sense**: Three-tier fallback (`SQLite Overrides` → `.env` → `Defaults`) with AES-256-GCM encrypted secrets, live UI edits, and silent-by-default multi-channel alerts (`discord`, `webhook`).
