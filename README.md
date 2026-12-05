@@ -76,4 +76,4 @@ npm run build && npm start
 
 Built with **[Vite](https://vite.dev/)**, **[Preact](https://preactjs.com/)**, **[Tailwind CSS](https://tailwindcss.com/)**, **[Discord.js](https://discord.js.org/)**, and **[Rosé Pine](https://rosepinetheme.com/)** (the best color palette on the internet).
 
-[PolyForm Noncommercial License 1.0.0](./LICENSE) © [OtterBoops](https://github.com/OtterBoops). Free for personal homelabs, noncommercial hacking, and learning; commercial hosting or SaaS wrapping is strictly prohibited.
+[PolyForm Noncommercial License 1.0.0](./LICENSE). Free for personal homelabs, noncommercial hacking, and learning; commercial hosting or SaaS wrapping is strictly prohibited.
