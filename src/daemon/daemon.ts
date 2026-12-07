@@ -342,9 +342,11 @@ export class AgylityDaemon {
       ));
 
     // One warning per boot: a ping that can never render is a silent misconfiguration otherwise.
-    const unresolvedPing = resolved.destinations.some(
-      (destination) => destination.enabled && destination.pingOwner
-    );
+    const pingsPossible =
+      resolved.notificationPingsEnabled !== false && resolved.notificationPingEvents.length > 0;
+    const unresolvedPing =
+      pingsPossible &&
+      resolved.destinations.some((destination) => destination.enabled && destination.pingOwner);
     if (unresolvedPing && !resolved.discordOwnerUserId) {
       (options.logger ? options.logger.child('notify') : logger.child('notify')).warn(
         'A notification destination pings the owner but DISCORD_OWNER_USER_ID is unset; mentions are skipped until it is configured.'

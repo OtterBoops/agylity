@@ -7,6 +7,7 @@ import {
   orderRoutineCandidates,
   routineLimits,
   routineMayTriggerAgain,
+  routineSpawnTargets,
   type RoutinePolicyDeps,
 } from './routinePolicy.js';
 import { type PrPolicy } from '../shared/contracts.js';
@@ -748,36 +749,57 @@ export class Coordinator {
         calculateEffectiveHeadroomPercent(targetPool) ?? 0
       );
 
-      let target;
-      try {
-        target = this.repositoryTarget(resolved, rt.repositoryId);
-      } catch (targetErr) {
-        this.log.warn(
-          'Skipping routine task #%d: %s',
-          rt.taskNumber,
-          targetErr instanceof Error ? targetErr.message : String(targetErr)
+      const selection = routineSpawnTargets(rt);
+      const repositories = selection.repositoryIds.filter(
+        (repositoryId) => !this.queue.hasActiveTaskForOriginRepo(rt.id, repositoryId)
+      );
+      if (repositories.length === 0) {
+        this.log.debug(
+          'Routine #%d: every target repository already has an active run',
+          rt.taskNumber
         );
         continue;
       }
 
-      const task = this.queue.enqueue({
-        repositoryId: rt.repositoryId,
-        ...target,
-        prompt: rt.prompt,
-        title: rt.title,
-        tier: 'routine',
-        originId: rt.id,
-        originNumber: rt.taskNumber,
-        originTitle: rt.title,
-        cascade,
-        autoCreatePr: rt.autoCreatePr,
-        prPolicy: rt.prPolicy ?? resolved.prPolicy,
-        // The routine's own window and headroom floor already gated this spawn, so the queue must not
-        // re-litigate it against the global burn window; the reset deadline still bounds the wait.
-        scheduleMode: 'immediate',
-        expiresAt: this.preResetExpiry(targetPool),
-        requestedBy: `routine:${rt.id}`,
-      });
+      const tasks: SwarmTask[] = [];
+      for (const repositoryId of repositories) {
+        let target;
+        try {
+          target = this.repositoryTarget(resolved, repositoryId);
+        } catch (targetErr) {
+          this.log.warn(
+            'Skipping routine task #%d on %s: %s',
+            rt.taskNumber,
+            repositoryId,
+            targetErr instanceof Error ? targetErr.message : String(targetErr)
+          );
+          continue;
+        }
+
+        tasks.push(
+          this.queue.enqueue({
+            repositoryId,
+            ...target,
+            prompt: rt.prompt,
+            title: rt.title,
+            tier: 'routine',
+            originId: rt.id,
+            originNumber: rt.taskNumber,
+            originTitle: rt.title,
+            cascade,
+            autoCreatePr: rt.autoCreatePr,
+            prPolicy: rt.prPolicy ?? resolved.prPolicy,
+            // The routine's own window and headroom floor already gated this spawn, so the queue must
+            // not re-litigate it against the global burn window; the deadline still bounds the wait.
+            scheduleMode: 'immediate',
+            expiresAt: this.preResetExpiry(targetPool),
+            requestedBy: `routine:${rt.id}`,
+          })
+        );
+      }
+
+      const firstTask = tasks[0];
+      if (firstTask === undefined) continue;
 
       const burnedPoolKey = targetPool.poolId || targetPool.poolGroup;
       this.queue.updateRoutineTask(rt.id, {
@@ -786,7 +808,8 @@ export class Coordinator {
           ...(rt.lastTriggeredCycles ?? {}),
           [burnedPoolKey]: targetPool.resetTime,
         },
-        lastTaskId: task.id,
+        lastTaskId: firstTask.id,
+        ...(selection.nextCursor !== rt.repoCursor ? { repoCursor: selection.nextCursor } : {}),
       });
 
       void this.burnKick
@@ -801,10 +824,73 @@ export class Coordinator {
           this.log.warn('Burn-kick announcement failed for %s: %s', targetPool.poolGroup, kickErr)
         );
 
-      spawned.push(task);
+      spawned.push(...tasks);
     }
 
     return Promise.resolve(spawned);
+  }
+
+  /** Manual run: one task per targeted repository, skipping repos that already hold a live run. */
+  public async triggerRoutineRun(rt: RoutineTaskRecord): Promise<DispatchTaskResponse> {
+    const resolved = this.configStore.resolveConfig();
+    const selection = routineSpawnTargets(rt);
+    const repositories = selection.repositoryIds.filter(
+      (repositoryId) => !this.queue.hasActiveTaskForOriginRepo(rt.id, repositoryId)
+    );
+    if (repositories.length === 0) {
+      return {
+        success: false,
+        repo: rt.repositoryId,
+        error: `Routine task ${rt.id} already has an active run on every target repository`,
+        code: 'ORIGIN_NOT_DISPATCHABLE',
+      };
+    }
+
+    const results: DispatchTaskResponse[] = [];
+    for (const repositoryId of repositories) {
+      results.push(
+        await this.dispatch({
+          repositoryId,
+          prompt: rt.prompt,
+          title: rt.title,
+          tier: 'routine',
+          originId: rt.id,
+          originNumber: rt.taskNumber,
+          originTitle: rt.title,
+          cascade: rt.cascade,
+          autoCreatePr: rt.autoCreatePr,
+          prPolicy: rt.prPolicy ?? resolved.prPolicy,
+          scheduleMode: 'immediate',
+          requestedBy: `routine:${rt.id}`,
+        })
+      );
+    }
+
+    const dispatched = results.filter(
+      (result): result is DispatchTaskResponse & { taskId: string } =>
+        result.success && result.taskId !== undefined
+    );
+    const primary = dispatched[0] ?? results[0];
+    const first = dispatched[0];
+    if (first) {
+      const patch: Parameters<TaskQueue['updateRoutineTask']>[1] = { lastTaskId: first.taskId };
+      const pool = this.getActivePools().find(
+        (candidate) =>
+          candidate.poolGroup === first.poolGroup || candidate.poolId === first.poolGroup
+      );
+      if (pool?.resetTime) {
+        // A manual trigger burns the same per-pool cycle stamp the coordinator honours.
+        patch.lastTriggeredResetTime = pool.resetTime;
+        patch.lastTriggeredCycles = {
+          ...(rt.lastTriggeredCycles ?? {}),
+          [pool.poolId || pool.poolGroup]: pool.resetTime,
+        };
+      }
+      if (selection.nextCursor !== rt.repoCursor) patch.repoCursor = selection.nextCursor;
+      this.queue.updateRoutineTask(rt.id, patch);
+    }
+
+    return primary ?? { success: false, repo: rt.repositoryId, error: 'No dispatch was attempted' };
   }
 
   public heartbeatTask(

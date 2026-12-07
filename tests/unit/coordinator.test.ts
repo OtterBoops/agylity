@@ -6018,4 +6018,175 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
   });
+
+  describe('15. Multi-Repository Routine Scheduling', () => {
+    const multiRepoFixture = () => {
+      const { dir, cleanup } = makeTempDir('orch_routine_multi_repo_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+      const configStore = new ConfigStore(db, {
+        coordinatorEnabled: true,
+        defaultDispatchModel: 'claude-sonnet-5-5',
+        poolGroupPolicies: {
+          claude: { alertsEnabled: true, dispatchEnabled: true },
+          gemini: { alertsEnabled: true, dispatchEnabled: true },
+        },
+        repositories: [
+          { id: 'repo-a', name: 'OtterBoops/repo-a', path: dir, defaultBranch: 'main' },
+          { id: 'repo-b', name: 'OtterBoops/repo-b', path: dir, defaultBranch: 'main' },
+          { id: 'repo-c', name: 'OtterBoops/repo-c', path: dir, defaultBranch: 'main' },
+        ],
+      });
+      return { db, cleanup, coordinator: new Coordinator({ configStore }) };
+    };
+
+    // A live deadline: the spawned runs expire with their reset window, so a claim would reap a
+    // past-dated fixture before the concurrency case could exercise it.
+    const liveResetTime = (): string => new Date(Date.now() + 10 * 3600_000).toISOString();
+
+    const liveSnapshot = (resetTime: string): QuotaSnapshot => ({
+      poolId: 'claude',
+      poolGroup: 'claude',
+      displayName: 'claude models',
+      remainingFraction: 0.5,
+      resetTime,
+      hoursUntilReset: 10,
+      models: ['Claude Sonnet'],
+    });
+
+    it('spawns a first_only routine on its first repository only', async () => {
+      const { db, cleanup, coordinator } = multiRepoFixture();
+      try {
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'First Only',
+          prompt: 'Sweep the first repository',
+          repositoryIds: ['repo-a', 'repo-b'],
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+          triggerBeforeResetHours: 12,
+        });
+
+        const spawned = await coordinator.triggerEligibleRoutines([liveSnapshot(liveResetTime())]);
+
+        assert.equal(spawned.length, 1);
+        assert.equal(spawned[0]!.repositoryId, 'repo-a');
+        assert.equal(spawned[0]!.originId, rt.id);
+        const stored = coordinator.queue.getRoutineTask(rt.id)!;
+        assert.equal(stored.repoStrategy, 'first_only');
+        assert.equal(stored.repoCursor, 0);
+        assert.deepEqual(stored.repositoryIds, ['repo-a', 'repo-b']);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('rotates a round_robin routine across repositories between runs in one reset cycle', async () => {
+      const { db, cleanup, coordinator } = multiRepoFixture();
+      try {
+        const resetTime = liveResetTime();
+        const snapshots = [liveSnapshot(resetTime)];
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'Round Robin',
+          prompt: 'Rotate across repositories',
+          repositoryIds: ['repo-a', 'repo-b'],
+          repoStrategy: 'round_robin',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+          triggerBeforeResetHours: 12,
+        });
+
+        const first = await coordinator.triggerEligibleRoutines(snapshots);
+        assert.equal(first.length, 1);
+        assert.equal(first[0]!.repositoryId, 'repo-a');
+        assert.equal(coordinator.queue.getRoutineTask(rt.id)!.repoCursor, 1);
+
+        // Completion re-arms the same reset cycle, and the cursor moves the next run onward.
+        await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
+
+        const second = await coordinator.triggerEligibleRoutines(snapshots);
+        assert.equal(second.length, 1);
+        assert.equal(second[0]!.repositoryId, 'repo-b');
+        assert.equal(second[0]!.originId, rt.id);
+        assert.equal(coordinator.queue.getRoutineTask(rt.id)!.repoCursor, 2);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('fans a parallel routine out to every repository and holds the next tick until they settle', async () => {
+      const { db, cleanup, coordinator } = multiRepoFixture();
+      try {
+        const snapshots = [liveSnapshot(liveResetTime())];
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'Parallel',
+          prompt: 'Sweep every repository',
+          repositoryIds: ['repo-a', 'repo-b'],
+          repoStrategy: 'parallel',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+          triggerBeforeResetHours: 12,
+        });
+
+        const spawned = await coordinator.triggerEligibleRoutines(snapshots);
+        assert.equal(spawned.length, 2);
+        assert.equal(
+          spawned.every((task) => task.originId === rt.id),
+          true
+        );
+        assert.deepEqual(
+          spawned.map((task) => task.repositoryId),
+          ['repo-a', 'repo-b']
+        );
+        assert.equal(new Set(spawned.map((task) => task.id)).size, 2);
+
+        // Both runs are still queued, so the routine-level gate keeps the next tick empty.
+        assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('claims parallel runs concurrently while stacked runs on one repository wait their turn', async () => {
+      const { db, cleanup, coordinator } = multiRepoFixture();
+      try {
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'Parallel Claims',
+          prompt: 'Claim both repositories at once',
+          repositoryIds: ['repo-a', 'repo-b'],
+          repoStrategy: 'parallel',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+          triggerBeforeResetHours: 12,
+        });
+
+        const spawned = await coordinator.triggerEligibleRoutines([liveSnapshot(liveResetTime())]);
+        assert.equal(spawned.length, 2);
+
+        const claimed1 = coordinator.queue.claimNext({ runnerId: 'runner-1' });
+        const claimed2 = coordinator.queue.claimNext({ runnerId: 'runner-2' });
+        assert.ok(claimed1, 'runner 1 must claim one of the parallel runs');
+        assert.ok(claimed2, 'runner 2 must claim the other parallel run');
+        assert.notEqual(claimed1.id, claimed2.id);
+        assert.deepEqual([claimed1.repositoryId, claimed2.repositoryId].sort(), [
+          'repo-a',
+          'repo-b',
+        ]);
+
+        // A second run stacked on an already-claimed repository must wait for that repository.
+        const stacked = coordinator.queue.enqueue({
+          repositoryId: claimed1.repositoryId,
+          repositoryName: claimed1.repositoryName,
+          tier: 'routine',
+          originId: rt.id,
+          prompt: 'Stacked run on the busy repository',
+          scheduleMode: 'immediate',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+        });
+
+        assert.equal(coordinator.queue.claimNext({ runnerId: 'runner-3' }), null);
+        assert.equal(coordinator.queue.getTask(stacked.id)?.status, 'queued');
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+  });
 });

@@ -13,6 +13,8 @@ import { type ResolvedConfig } from '../../config/types.js';
 import { BUILTIN_DEFAULTS } from '../../config/registry.js';
 import { logger } from '../../logs/logger.js';
 import { normalizeStep, isTerminalStep } from '../embeds/formatters.js';
+import { shouldPingOwner } from '../pings.js';
+import type { NotificationPingEvent } from '../../shared/pingEvents.js';
 import { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_DISPLAY_NAMES } from '../../sentry/models.js';
 import {
   buildQuotaAlertEmbed,
@@ -26,6 +28,7 @@ interface WebhookPayload {
   timestamp: string;
   data: Record<string, unknown>;
   content?: string;
+  allowed_mentions?: { users: string[] };
   text?: string;
   message?: string;
   username?: string;
@@ -202,6 +205,10 @@ export class WebhookNotifier implements Notifier {
     return Promise.resolve();
   }
 
+  private pingsOwner(event?: NotificationPingEvent): boolean {
+    return shouldPingOwner(this.config, this.config.webhookPingOwner, event);
+  }
+
   async notifyQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome> {
     const poolName = alert.pool.displayName || alert.pool.poolId || 'Quota Pool';
     const percent = alert.remainingPercentage;
@@ -211,7 +218,7 @@ export class WebhookNotifier implements Notifier {
     );
     const embed = buildQuotaAlertEmbed(alert, {
       ownerUserId: this.config.discordOwnerUserId,
-      pingOwner: this.config.webhookPingOwner !== false,
+      pingOwner: this.pingsOwner('quota_alert'),
       baseUrl: this.config.baseUrl,
     });
 
@@ -321,7 +328,7 @@ export class WebhookNotifier implements Notifier {
       '[Notice] Agylity Notification Test — Quota milestone simulation: Claude and GPT models is at 25% with 3h before reset.';
     const embed = buildTestAlertEmbed(undefined, {
       ownerUserId: this.config.discordOwnerUserId,
-      pingOwner: this.config.webhookPingOwner !== false,
+      pingOwner: this.pingsOwner(),
       baseUrl: this.config.baseUrl,
     });
 
@@ -383,17 +390,17 @@ export class WebhookNotifier implements Notifier {
     const url = this.getWebhookUrl();
     if (!url) throw new Error('No webhook URL is configured for this channel');
 
-    const outgoingPayload: any = { ...payload };
-    const isOwnerAlertEvent =
-      outgoingPayload.event === 'quota_alert' || outgoingPayload.event === 'test_ping';
+    const outgoingPayload: WebhookPayload = { ...payload };
     const hasEmbeds = Array.isArray(outgoingPayload.embeds) && outgoingPayload.embeds.length > 0;
     if (isDiscordWebhook(url) && hasEmbeds) {
       const ownerId = this.config.discordOwnerUserId?.trim();
-      if (isOwnerAlertEvent && this.config.webhookPingOwner !== false && ownerId) {
+      const pingsOwner =
+        outgoingPayload.event === 'test_ping'
+          ? this.pingsOwner()
+          : this.pingsOwner(outgoingPayload.event);
+      if (pingsOwner && ownerId) {
         outgoingPayload.content = `<@${ownerId}>`;
-        outgoingPayload.allowed_mentions = {
-          users: [ownerId],
-        };
+        outgoingPayload.allowed_mentions = { users: [ownerId] };
       } else {
         // Discord renders both content and embeds, so strip content to avoid a double post.
         delete outgoingPayload.content;

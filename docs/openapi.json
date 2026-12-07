@@ -9613,6 +9613,23 @@
                       "repositoryId": {
                         "type": "string"
                       },
+                      "repositoryIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "repoStrategy": {
+                        "type": "string",
+                        "enum": [
+                          "first_only",
+                          "round_robin",
+                          "parallel"
+                        ]
+                      },
+                      "repoCursor": {
+                        "type": "number"
+                      },
                       "cascade": {
                         "type": "array",
                         "items": {
@@ -9721,6 +9738,9 @@
                       "title",
                       "prompt",
                       "repositoryId",
+                      "repositoryIds",
+                      "repoStrategy",
+                      "repoCursor",
                       "cascade",
                       "autoCreatePr",
                       "enabled",
@@ -9826,6 +9846,20 @@
                   "repositoryId": {
                     "type": "string"
                   },
+                  "repositoryIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "repoStrategy": {
+                    "type": "string",
+                    "enum": [
+                      "first_only",
+                      "round_robin",
+                      "parallel"
+                    ]
+                  },
                   "cascade": {
                     "type": "array",
                     "items": {
@@ -9883,8 +9917,7 @@
                 },
                 "required": [
                   "title",
-                  "prompt",
-                  "repositoryId"
+                  "prompt"
                 ]
               }
             }
@@ -9912,6 +9945,23 @@
                     },
                     "repositoryId": {
                       "type": "string"
+                    },
+                    "repositoryIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "repoStrategy": {
+                      "type": "string",
+                      "enum": [
+                        "first_only",
+                        "round_robin",
+                        "parallel"
+                      ]
+                    },
+                    "repoCursor": {
+                      "type": "number"
                     },
                     "cascade": {
                       "type": "array",
@@ -10021,6 +10071,9 @@
                     "title",
                     "prompt",
                     "repositoryId",
+                    "repositoryIds",
+                    "repoStrategy",
+                    "repoCursor",
                     "cascade",
                     "autoCreatePr",
                     "enabled",
@@ -10593,6 +10646,23 @@
                     "repositoryId": {
                       "type": "string"
                     },
+                    "repositoryIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "repoStrategy": {
+                      "type": "string",
+                      "enum": [
+                        "first_only",
+                        "round_robin",
+                        "parallel"
+                      ]
+                    },
+                    "repoCursor": {
+                      "type": "number"
+                    },
                     "cascade": {
                       "type": "array",
                       "items": {
@@ -10701,6 +10771,9 @@
                     "title",
                     "prompt",
                     "repositoryId",
+                    "repositoryIds",
+                    "repoStrategy",
+                    "repoCursor",
                     "cascade",
                     "autoCreatePr",
                     "enabled",
@@ -10840,6 +10913,20 @@
                   "repositoryId": {
                     "type": "string"
                   },
+                  "repositoryIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "repoStrategy": {
+                    "type": "string",
+                    "enum": [
+                      "first_only",
+                      "round_robin",
+                      "parallel"
+                    ]
+                  },
                   "cascade": {
                     "type": "array",
                     "items": {
@@ -10921,6 +11008,23 @@
                     },
                     "repositoryId": {
                       "type": "string"
+                    },
+                    "repositoryIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "repoStrategy": {
+                      "type": "string",
+                      "enum": [
+                        "first_only",
+                        "round_robin",
+                        "parallel"
+                      ]
+                    },
+                    "repoCursor": {
+                      "type": "number"
                     },
                     "cascade": {
                       "type": "array",
@@ -11030,6 +11134,9 @@
                     "title",
                     "prompt",
                     "repositoryId",
+                    "repositoryIds",
+                    "repoStrategy",
+                    "repoCursor",
                     "cascade",
                     "autoCreatePr",
                     "enabled",

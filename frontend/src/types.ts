@@ -25,6 +25,7 @@ export type {
   QuotaSnapshot,
   RoutineEligibilityState,
   RoutineEligibilityStatus,
+  RoutineRepoStrategy,
   RoutineTaskRecord,
   RunnerRegistrationTokenResult,
   RunnerSystemInfo,

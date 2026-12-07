@@ -5,6 +5,7 @@ import type {
   ProbeSource,
   PrPolicy,
   RoutineEligibilityState,
+  RoutineRepoStrategy,
   ScheduleMode,
   TaskStatus,
   TaskTier,
@@ -84,6 +85,12 @@ export const ROUTINE_ELIGIBILITY_STATE_VALUES = [
   'no_telemetry',
 ] as const satisfies readonly RoutineEligibilityState[];
 
+export const ROUTINE_REPO_STRATEGY_VALUES = [
+  'first_only',
+  'round_robin',
+  'parallel',
+] as const satisfies readonly RoutineRepoStrategy[];
+
 export const TaskStatusSchema = z.enum(TASK_STATUS_VALUES);
 export const BacklogStatusSchema = z.enum(BACKLOG_STATUS_VALUES);
 export const TaskTierSchema = z.enum(TASK_TIER_VALUES);
@@ -94,6 +101,7 @@ export const PrPolicySchema = z.enum(PR_POLICY_VALUES);
 export const ProbeSourceSchema = z.enum(PROBE_SOURCE_VALUES);
 export const LogLevelSchema = z.enum(LOG_LEVEL_VALUES);
 export const RoutineEligibilityStateSchema = z.enum(ROUTINE_ELIGIBILITY_STATE_VALUES);
+export const RoutineRepoStrategySchema = z.enum(ROUTINE_REPO_STRATEGY_VALUES);
 
 /** Every non-2xx body the control plane emits: `code` and `message` appear only where present. */
 export const ErrorResponseSchema = z.object({

@@ -10,8 +10,8 @@ import {
 import type { WebServerOptions } from '../types.js';
 import { cascadeFromBody, resolveCoordinator } from './dispatch.js';
 import { DEFAULT_QUOTA_BURN_MAX_HOURS, PrPolicyEnum } from '../../config/env.js';
-import { type PrPolicy } from '../../shared/contracts.js';
-import { PR_POLICY_VALUES } from '../../shared/contracts.js';
+import { type PrPolicy, type RoutineRepoStrategy } from '../../shared/contracts.js';
+import { PR_POLICY_VALUES, ROUTINE_REPO_STRATEGY_VALUES } from '../../shared/contracts.js';
 import {
   isPlainJsonObject,
   rejectUnknownPatchKeys,
@@ -22,6 +22,8 @@ const ROUTINE_PATCH_FIELDS = [
   'title',
   'prompt',
   'repositoryId',
+  'repositoryIds',
+  'repoStrategy',
   'cascade',
   'autoCreatePr',
   'prPolicy',
@@ -30,6 +32,73 @@ const ROUTINE_PATCH_FIELDS = [
   'triggerBeforeResetHours',
   'minHeadroomPercent',
 ] as const;
+
+const REPO_STRATEGIES: ReadonlySet<string> = new Set(ROUTINE_REPO_STRATEGY_VALUES);
+
+interface RoutineTargetPatch {
+  repositoryIds?: string[];
+  repoStrategy?: RoutineRepoStrategy;
+}
+
+// `repositoryIds` supersedes `repositoryId`, but the legacy key is still accepted so an older client
+// keeps working; both collapse to one deduped list whose first entry is the stored repository_id.
+const parseRoutineTargets = (
+  body: any,
+  options: { required: boolean }
+): { ok: true; value: RoutineTargetPatch } | { ok: false; error: string } => {
+  const rawIds = body?.repositoryIds;
+  let repositoryIds: string[] | undefined;
+  if (rawIds !== undefined) {
+    if (!Array.isArray(rawIds) || rawIds.some((entry) => typeof entry !== 'string')) {
+      return { ok: false, error: 'repositoryIds must be an array of repository ids' };
+    }
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const entry of rawIds as string[]) {
+      const id = entry.trim();
+      if (id === '') continue;
+      const key = id.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ids.push(id);
+    }
+    if (ids.length === 0) {
+      return { ok: false, error: 'repositoryIds must name at least one repository' };
+    }
+    repositoryIds = ids;
+  }
+
+  const rawRepositoryId = body?.repositoryId;
+  if (
+    rawRepositoryId !== undefined &&
+    (typeof rawRepositoryId !== 'string' || rawRepositoryId.trim() === '')
+  ) {
+    return { ok: false, error: 'repositoryId must be a non-empty string' };
+  }
+
+  if (options.required && repositoryIds === undefined && rawRepositoryId === undefined) {
+    return {
+      ok: false,
+      error: 'title, prompt, and repositoryId are required for routine task',
+    };
+  }
+
+  const rawStrategy = body?.repoStrategy;
+  if (rawStrategy !== undefined && !REPO_STRATEGIES.has(rawStrategy)) {
+    return {
+      ok: false,
+      error: `repoStrategy must be ${ROUTINE_REPO_STRATEGY_VALUES.map((value) => `'${value}'`).join(', ')}`,
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      ...(repositoryIds === undefined ? {} : { repositoryIds }),
+      ...(rawStrategy === undefined ? {} : { repoStrategy: rawStrategy as RoutineRepoStrategy }),
+    },
+  };
+};
 
 const parseOptionalPrPolicy = (
   raw: unknown
@@ -96,10 +165,15 @@ export const handleRoutineTasks = async (
     const prompt = typeof payload?.prompt === 'string' ? payload.prompt.trim() : '';
     const repositoryId =
       typeof payload?.repositoryId === 'string' ? payload.repositoryId.trim() : '';
-    if (!title || !prompt || !repositoryId) {
+    if (!title || !prompt) {
       return sendJson(res, 400, {
         error: 'title, prompt, and repositoryId are required for routine task',
       });
+    }
+
+    const targets = parseRoutineTargets(payload, { required: true });
+    if (!targets.ok) {
+      return sendJson(res, 400, { error: targets.error });
     }
 
     const limitError = validateRoutineLimits(payload);
@@ -119,7 +193,12 @@ export const handleRoutineTasks = async (
     const created = coordinator.queue.createRoutineTask({
       title,
       prompt,
-      repositoryId,
+      ...(targets.value.repositoryIds
+        ? { repositoryIds: targets.value.repositoryIds }
+        : { repositoryId }),
+      ...(targets.value.repoStrategy === undefined
+        ? {}
+        : { repoStrategy: targets.value.repoStrategy }),
       cascade: cascadeParse.cascade,
       autoCreatePr: payload.autoCreatePr !== false,
       prPolicy: policyParsed.value,
@@ -165,42 +244,7 @@ export const handleRoutineTaskById = async (
       });
     }
 
-    const resolved = options.configStore.resolveConfig();
-
-    const dispatchRes = await coordinator.dispatch({
-      repositoryId: rt.repositoryId,
-      prompt: rt.prompt,
-      title: rt.title,
-      tier: 'routine',
-      originId: rt.id,
-      originNumber: rt.taskNumber,
-      originTitle: rt.title,
-      cascade: rt.cascade,
-      autoCreatePr: rt.autoCreatePr,
-      prPolicy: rt.prPolicy ?? resolved.prPolicy,
-      scheduleMode: 'immediate',
-      requestedBy: `routine:${rt.id}`,
-    });
-
-    if (dispatchRes.success && dispatchRes.taskId) {
-      const pool = coordinator
-        .getActivePools()
-        .find((p) => p.poolGroup === dispatchRes.poolGroup || p.poolId === dispatchRes.poolGroup);
-      if (pool?.resetTime) {
-        // A manual trigger burns the same per-pool cycle stamp the coordinator honours.
-        const burnedPoolKey = pool.poolId || pool.poolGroup;
-        coordinator.queue.updateRoutineTask(rt.id, {
-          lastTaskId: dispatchRes.taskId,
-          lastTriggeredResetTime: pool.resetTime,
-          lastTriggeredCycles: {
-            ...(rt.lastTriggeredCycles ?? {}),
-            [burnedPoolKey]: pool.resetTime,
-          },
-        });
-      } else {
-        coordinator.queue.updateRoutineTask(rt.id, { lastTaskId: dispatchRes.taskId });
-      }
-    }
+    const dispatchRes = await coordinator.triggerRoutineRun(rt);
 
     return sendJson(res, dispatchRefusalStatus(dispatchRes.code), dispatchRes);
   }
@@ -240,13 +284,18 @@ export const handleRoutineTaskById = async (
       patch.prPolicy = policyParsed.value;
     }
 
+    const targets = parseRoutineTargets(patch, { required: false });
+    if (!targets.ok) {
+      return sendJson(res, 400, { error: targets.error });
+    }
+
     if ('cascade' in patch) {
       const cascadeParse = cascadeFromBody(patch.cascade, options);
       if (!cascadeParse.ok) return sendJson(res, 400, { error: cascadeParse.error });
       patch.cascade = cascadeParse.cascade;
     }
 
-    const updated = coordinator.queue.updateRoutineTask(id, patch);
+    const updated = coordinator.queue.updateRoutineTask(id, { ...patch, ...targets.value });
     if (!updated) return sendJson(res, 404, { error: `Routine task ${id} not found` });
     return sendJson(res, 200, {
       ...updated,

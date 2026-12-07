@@ -11,10 +11,15 @@ import { DEFAULT_DISPATCH_MODEL } from '../shared/models.js';
 import { readJsonColumn } from '../storage/json.js';
 import { RunnerRegistry } from './runnerRegistry.js';
 import { settleBacklogOrigin } from './backlogOrigin.js';
-import { HEARTBEAT_TAIL_BYTES, PR_POLICY_VALUES } from '../shared/contracts.js';
+import {
+  HEARTBEAT_TAIL_BYTES,
+  PR_POLICY_VALUES,
+  ROUTINE_REPO_STRATEGY_VALUES,
+} from '../shared/contracts.js';
 import type {
   BacklogTaskRecord,
   PrPolicy,
+  RoutineRepoStrategy,
   RoutineTaskRecord,
   RunnerRegistrationTokenResult,
   RunnerSystemInfo,
@@ -160,6 +165,40 @@ const PR_POLICY_SET: ReadonlySet<string> = new Set(PR_POLICY_VALUES);
 // An unrecognised policy string must never be stored, or it would read as "no restriction".
 const coercePrPolicy = (value: unknown): PrPolicy | undefined =>
   typeof value === 'string' && PR_POLICY_SET.has(value) ? (value as PrPolicy) : undefined;
+
+const REPO_STRATEGY_SET: ReadonlySet<string> = new Set(ROUTINE_REPO_STRATEGY_VALUES);
+
+// An unknown strategy would have to guess how many runs to spawn, so it falls back to the
+// single-target default the schema declares.
+const coerceRepoStrategy = (value: unknown, fallback: RoutineRepoStrategy): RoutineRepoStrategy =>
+  typeof value === 'string' && REPO_STRATEGY_SET.has(value)
+    ? (value as RoutineRepoStrategy)
+    : fallback;
+
+// Order is the caller's; duplicates and blanks are not, because the first entry becomes
+// `repository_id` and every later reader resolves the target from there.
+const coerceRepositoryIds = (value: unknown, fallback: readonly string[] = []): string[] => {
+  const entries = Array.isArray(value) ? value : fallback;
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const entry of entries) {
+    if (typeof entry !== 'string') continue;
+    const id = entry.trim();
+    if (id === '') continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ids.push(id);
+  }
+  return ids;
+};
+
+const parseRepositoryIds = (raw: unknown, repositoryId: string): string[] => {
+  const stored = coerceRepositoryIds(readJsonColumn<unknown>(raw, []));
+  if (stored.length > 0) return stored;
+  const fallback = repositoryId.trim();
+  return fallback === '' ? [] : [fallback];
+};
 
 const coerceBacklogStatus = (value: unknown, fallback: BacklogStatus): BacklogStatus => {
   if (value === undefined) return fallback;
@@ -475,6 +514,18 @@ export class TaskQueue {
     return row?.active === 1;
   }
 
+  /** The per-repository half of the origin guard, so a `parallel` fan-out cannot double up on one repo. */
+  public hasActiveTaskForOriginRepo(originId: string, repositoryId: string): boolean {
+    const row = this.rawDb
+      .prepare(
+        `SELECT 1 AS active FROM swarm_tasks
+         WHERE origin_id = ? AND repository_id = ? AND status NOT IN (${TERMINAL_STATUS_SQL})
+         LIMIT 1`
+      )
+      .get(originId, repositoryId) as { active?: number } | undefined;
+    return row?.active === 1;
+  }
+
   // Counted over the same terminal set the reconciler settles on so an inline status list can never drift.
   public countActiveBacklogTasks(): number {
     const row = this.rawDb
@@ -613,15 +664,18 @@ export class TaskQueue {
         )
         .all() as Array<Record<string, any>>;
 
-      const activeOrigins = new Set(
+      // Keyed per (origin, repository) rather than per origin: a `parallel` routine run fans out one
+      // task per repo, and those must execute concurrently across runners while stacked runs on the
+      // same repo still wait their turn.
+      const activeOriginKeys = new Set(
         (
           this.rawDb
             .prepare(
-              `SELECT DISTINCT origin_id FROM swarm_tasks
+              `SELECT DISTINCT origin_id, repository_id FROM swarm_tasks
                WHERE origin_id IS NOT NULL AND status IN ('claimed', 'executing')`
             )
-            .all() as Array<{ origin_id: string }>
-        ).map((row) => row.origin_id)
+            .all() as Array<{ origin_id: string; repository_id: string }>
+        ).map((row) => `${row.origin_id}\u0000${row.repository_id}`)
       );
 
       const now = new Date().toISOString();
@@ -638,10 +692,10 @@ export class TaskQueue {
           }
         }
 
-        // Serialize stacked runs of the same origin (e.g. a routine triggered multiple times):
-        // at most one claimed/executing task per origin_id at a time so concurrent runners do not
-        // duplicate the same investigation from the same base commit.
-        if (task.originId && activeOrigins.has(task.originId)) {
+        // Serialize stacked runs of the same routine on the same repository: at most one
+        // claimed/executing task per (origin, repository) so concurrent runners do not duplicate the
+        // same investigation from the same base commit.
+        if (task.originId && activeOriginKeys.has(`${task.originId}\u0000${task.repositoryId}`)) {
           continue;
         }
 
@@ -1314,7 +1368,11 @@ export class TaskQueue {
     taskNumber?: number;
     title: string;
     prompt: string;
-    repositoryId: string;
+    repositoryIds?: readonly string[];
+    /** Legacy single-target form; folded into `repositoryIds` when that list is absent. */
+    repositoryId?: string;
+    repoStrategy?: RoutineRepoStrategy;
+    repoCursor?: number;
     cascade?: readonly CascadeHop[];
     autoCreatePr?: boolean;
     prPolicy?: PrPolicy | null;
@@ -1332,6 +1390,16 @@ export class TaskQueue {
     const sortOrder = coerceNumber(input.sortOrder, 0);
     const triggerHours = coerceNumber(input.triggerBeforeResetHours, DEFAULT_QUOTA_BURN_MAX_HOURS);
     const minHeadroom = coerceNumber(input.minHeadroomPercent, 10);
+    const repositoryIds = coerceRepositoryIds(
+      input.repositoryIds,
+      input.repositoryId === undefined ? [] : [input.repositoryId]
+    );
+    const primaryRepositoryId = repositoryIds[0];
+    if (primaryRepositoryId === undefined) {
+      throw new Error('A routine task requires at least one non-empty repositoryId');
+    }
+    const repoStrategy = coerceRepoStrategy(input.repoStrategy, 'first_only');
+    const repoCursor = Math.max(0, Math.trunc(coerceNumber(input.repoCursor, 0)));
 
     this.inTransaction(() => {
       const taskNumber = input.taskNumber ?? this.nextTaskNumber('routine_tasks');
@@ -1339,17 +1407,21 @@ export class TaskQueue {
       this.rawDb
         .prepare(
           `INSERT INTO routine_tasks (
-          id, task_number, title, prompt, repository_id, models_json,
+          id, task_number, title, prompt, repository_id, repository_ids_json,
+          repo_strategy, repo_cursor, models_json,
           auto_create_pr, pr_policy, enabled, sort_order,
           trigger_before_reset_hours, min_headroom_percent, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           id,
           taskNumber,
           input.title.trim(),
           input.prompt.trim(),
-          input.repositoryId.trim(),
+          primaryRepositoryId,
+          JSON.stringify(repositoryIds),
+          repoStrategy,
+          repoCursor,
           JSON.stringify(cascade),
           autoCreatePr,
           prPolicy,
@@ -1371,6 +1443,9 @@ export class TaskQueue {
       title: string;
       prompt: string;
       repositoryId: string;
+      repositoryIds: string[];
+      repoStrategy: RoutineRepoStrategy;
+      repoCursor: number;
       cascade: CascadeHop[];
       autoCreatePr: boolean;
       prPolicy: PrPolicy | null;
@@ -1389,7 +1464,17 @@ export class TaskQueue {
     const now = new Date().toISOString();
     const title = coerceTrimmedString(patch.title, existing.title);
     const prompt = coerceTrimmedString(patch.prompt, existing.prompt);
-    const repositoryId = coerceTrimmedString(patch.repositoryId, existing.repositoryId);
+    // `repositoryIds` is the source of truth; a legacy `repositoryId` patch replaces the whole list so
+    // the two can never disagree about which repository the routine targets first.
+    const fallbackIds =
+      patch.repositoryId === undefined
+        ? existing.repositoryIds
+        : [coerceTrimmedString(patch.repositoryId, existing.repositoryId)];
+    const candidates = coerceRepositoryIds(patch.repositoryIds, fallbackIds);
+    const repositoryIds = candidates.length > 0 ? candidates : existing.repositoryIds;
+    const repositoryId = repositoryIds[0] ?? existing.repositoryId;
+    const repoStrategy = coerceRepoStrategy(patch.repoStrategy, existing.repoStrategy);
+    const repoCursor = Math.max(0, Math.trunc(coerceNumber(patch.repoCursor, existing.repoCursor)));
     const cascade = coerceCascade(patch.cascade ?? existing.cascade, existing.cascade[0]?.model);
     const autoCreatePr = bitFlag(
       typeof patch.autoCreatePr === 'boolean' ? patch.autoCreatePr : existing.autoCreatePr
@@ -1420,6 +1505,9 @@ export class TaskQueue {
          SET title = ?,
              prompt = ?,
              repository_id = ?,
+             repository_ids_json = ?,
+             repo_strategy = ?,
+             repo_cursor = ?,
              models_json = ?,
              auto_create_pr = ?,
              pr_policy = ?,
@@ -1437,6 +1525,9 @@ export class TaskQueue {
         title,
         prompt,
         repositoryId,
+        JSON.stringify(repositoryIds),
+        repoStrategy,
+        repoCursor,
         JSON.stringify(cascade),
         autoCreatePr,
         prPolicy,
@@ -1459,8 +1550,12 @@ export class TaskQueue {
   }
 
   private mapRowToRoutineTask(r: Record<string, any>): RoutineTaskRecord {
+    const repositoryId = String(r.repository_id);
     return {
       ...this.mapSharedTaskColumns(r),
+      repositoryIds: parseRepositoryIds(r.repository_ids_json, repositoryId),
+      repoStrategy: coerceRepoStrategy(r.repo_strategy, 'first_only'),
+      repoCursor: Math.max(0, Math.trunc(Number(r.repo_cursor ?? 0))),
       prPolicy: r.pr_policy && r.pr_policy !== 'inherit' ? (r.pr_policy as PrPolicy) : undefined,
       enabled: r.enabled !== 0,
       sortOrder: Number(r.sort_order ?? 0),

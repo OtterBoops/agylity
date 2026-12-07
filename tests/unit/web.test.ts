@@ -6375,4 +6375,163 @@ describe('Control plane: audited regressions', () => {
       cleanup();
     }
   });
+
+  describe('Multi-repository routine targeting', () => {
+    it('accepts repositoryIds with a repoStrategy and reports both back', async () => {
+      const { dir, cleanup } = makeTempDir('web_routine_multi_repo_post_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        const res = await ky.post(`${base}/api/routines`, {
+          json: {
+            title: 'Parallel sweep',
+            prompt: 'Sweep every repository',
+            repositoryIds: ['agylity', 'repo-b'],
+            repoStrategy: 'parallel',
+          },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 201);
+        const body = await res.json<any>();
+        assert.equal(body.repositoryId, 'agylity');
+        assert.deepEqual(body.repositoryIds, ['agylity', 'repo-b']);
+        assert.equal(body.repoStrategy, 'parallel');
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('folds a legacy repositoryId into a one-element list with the first_only default', async () => {
+      const { dir, cleanup } = makeTempDir('web_routine_multi_repo_legacy_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        const res = await ky.post(`${base}/api/routines`, {
+          json: { title: 'Legacy', prompt: 'Sweep one repository', repositoryId: 'agylity' },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 201);
+        const body = await res.json<any>();
+        assert.equal(body.repositoryId, 'agylity');
+        assert.deepEqual(body.repositoryIds, ['agylity']);
+        assert.equal(body.repoStrategy, 'first_only');
+        assert.equal(body.repoCursor, 0);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('rejects an empty or non-string repositoryIds and an unknown repoStrategy', async () => {
+      const { dir, cleanup } = makeTempDir('web_routine_multi_repo_reject_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        const rejected: Array<Record<string, unknown>> = [
+          { title: 'Empty list', prompt: 'P', repositoryIds: [] },
+          { title: 'Mixed list', prompt: 'P', repositoryIds: ['ok', 5] },
+          { title: 'Bad strategy', prompt: 'P', repositoryId: 'agylity', repoStrategy: 'bogus' },
+        ];
+        for (const body of rejected) {
+          const res = await ky.post(`${base}/api/routines`, {
+            json: body,
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(
+            res.status,
+            400,
+            `POST ${JSON.stringify(body)} must be a 400, got ${res.status}`
+          );
+        }
+
+        const list = await ky.get(`${base}/api/routines`, { retry: 0 }).json<any[]>();
+        assert.deepEqual(list, [], 'a rejected POST must not leave a routine row behind');
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('retargets an existing routine through a PATCH and refuses an empty repositoryIds', async () => {
+      const { dir, cleanup } = makeTempDir('web_routine_multi_repo_patch_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        const created = await ky
+          .post(`${base}/api/routines`, {
+            json: { title: 'Retarget', prompt: 'P', repositoryId: 'agylity' },
+            retry: 0,
+          })
+          .json<any>();
+        const url = `${base}/api/routines/${created.id}`;
+
+        const patchedRes = await ky.patch(url, {
+          json: { repositoryIds: ['repo-b', 'repo-c'] },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(patchedRes.status, 200);
+        const patched = await patchedRes.json<any>();
+        assert.equal(patched.repositoryId, 'repo-b');
+        assert.deepEqual(patched.repositoryIds, ['repo-b', 'repo-c']);
+
+        const emptyRes = await ky.patch(url, {
+          json: { repositoryIds: [] },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(emptyRes.status, 400);
+
+        const unchanged = await ky.get(url, { retry: 0 }).json<any>();
+        assert.deepEqual(unchanged.repositoryIds, ['repo-b', 'repo-c']);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+  });
 });

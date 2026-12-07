@@ -230,12 +230,22 @@ export interface RoutineEligibilityStatus {
   detail: string;
 }
 
+/** How a routine picks among its repositories: one run on the first, one rotating, or one each. */
+export const ROUTINE_REPO_STRATEGY_VALUES = ['first_only', 'round_robin', 'parallel'] as const;
+
+export type RoutineRepoStrategy = (typeof ROUTINE_REPO_STRATEGY_VALUES)[number];
+
 export interface RoutineTaskRecord {
   id: string;
   taskNumber: number;
   title: string;
   prompt: string;
+  /** Mirrors `repositoryIds[0]`; every pre-multi-repo reader still resolves its target from here. */
   repositoryId: string;
+  repositoryIds: string[];
+  repoStrategy: RoutineRepoStrategy;
+  /** Rotating index into `repositoryIds`, advanced only by a `round_robin` spawn. */
+  repoCursor: number;
   cascade: CascadeHop[];
   autoCreatePr: boolean;
   prPolicy?: PrPolicy;

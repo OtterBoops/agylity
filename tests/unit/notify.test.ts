@@ -24,6 +24,7 @@ import {
   sanitizeWebhookUrl,
   sanitizeErrorMessage,
 } from '../../src/notify/adapters/webhook.js';
+import { shouldPingOwner } from '../../src/notify/pings.js';
 import { createMemorySink } from '../e2e/harness/index.js';
 import { logger } from '../../src/logs/logger.js';
 import {
@@ -2601,5 +2602,283 @@ describe('DiscordNotifier: diagnostic logging on delivery failure', () => {
     } finally {
       detach();
     }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Owner pings: global master switch, per-event list, per-destination toggle   */
+/* -------------------------------------------------------------------------- */
+
+describe('Owner ping gating', () => {
+  const sampleAlert: QuotaAlert = {
+    pool: {
+      poolId: 'claude',
+      poolGroup: 'claude',
+      displayName: 'Claude',
+      remainingFraction: 0.2,
+      resetTime: new Date(Date.now() + 3 * 3600 * 1000).toISOString(),
+      hoursUntilReset: 3,
+      models: ['Claude'],
+    },
+    milestoneHours: 3,
+    remainingPercentage: 20,
+    triggeredAt: new Date().toISOString(),
+  };
+
+  it('needs the master switch, the destination flag and the event list together', () => {
+    const on = { notificationPingsEnabled: true, notificationPingEvents: ['quota_alert'] as const };
+
+    assert.equal(shouldPingOwner(on, true, 'quota_alert'), true);
+    assert.equal(shouldPingOwner(on, true, 'dispatch_status'), false);
+    assert.equal(
+      shouldPingOwner({ ...on, notificationPingsEnabled: false }, true, 'quota_alert'),
+      false
+    );
+    assert.equal(shouldPingOwner(on, false, 'quota_alert'), false);
+    assert.equal(shouldPingOwner({ notificationPingsEnabled: true }, true, 'quota_alert'), true);
+    assert.equal(shouldPingOwner({ notificationPingsEnabled: true }, true, 'info_notice'), false);
+  });
+
+  it('treats a test ping as the two switches only, ignoring the event list', () => {
+    const emptyEvents = { notificationPingsEnabled: true, notificationPingEvents: [] as const };
+
+    assert.equal(shouldPingOwner(emptyEvents, true), true);
+    assert.equal(shouldPingOwner(emptyEvents, false), false);
+    assert.equal(shouldPingOwner({ ...emptyEvents, notificationPingsEnabled: false }, true), false);
+  });
+
+  describe('Discord adapter', () => {
+    const captureDiscord = (sent: any[]) => ({
+      channels: {
+        fetch: async () => ({
+          id: 'chan-alerts',
+          isTextBased: () => true,
+          send: async (payload: any) => {
+            sent.push(payload);
+            return { id: `msg-${sent.length}` };
+          },
+        }),
+      },
+    });
+
+    const buildNotifier = (config: Record<string, unknown>, sent: any[]) => {
+      const notifier = new DiscordNotifier(
+        {
+          discordNotificationChannelId: 'chan-alerts',
+          discordOwnerUserId: '141254861575553024',
+          ...config,
+        },
+        { client: captureDiscord(sent) }
+      );
+      notifier.initialized = true;
+      return notifier;
+    };
+
+    it('mentions the owner on a dispatch embed once dispatch_status is opted in', async () => {
+      const sent: any[] = [];
+      const notifier = buildNotifier({ notificationPingEvents: ['dispatch_status'] }, sent);
+
+      await notifier.notifyDispatchStatus({
+        taskId: 'task-ping',
+        status: 'completed',
+        repositoryName: 'repo-1',
+      });
+
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].content, '<@141254861575553024>');
+      assert.deepEqual(sent[0].allowedMentions, { users: ['141254861575553024'] });
+      assert.equal(sent[0].embeds?.length, 1);
+    });
+
+    it('leaves the dispatch embed silent by default and when the master switch is off', async () => {
+      const byDefault: any[] = [];
+      await buildNotifier({}, byDefault).notifyDispatchStatus({
+        taskId: 'task-default',
+        status: 'completed',
+        repositoryName: 'repo-1',
+      });
+      assert.equal(byDefault[0].content, undefined);
+      assert.equal(byDefault[0].allowedMentions, undefined);
+
+      const muted: any[] = [];
+      await buildNotifier(
+        { notificationPingsEnabled: false, notificationPingEvents: ['dispatch_status'] },
+        muted
+      ).notifyDispatchStatus({
+        taskId: 'task-muted',
+        status: 'completed',
+        repositoryName: 'repo-1',
+      });
+      assert.equal(muted[0].content, undefined);
+      assert.equal(muted[0].allowedMentions, undefined);
+    });
+
+    it('honours a per-destination pingOwner: false over an opted-in event', async () => {
+      const sent: any[] = [];
+      await buildNotifier(
+        { notificationPingEvents: ['dispatch_status'], discordPingOwner: false },
+        sent
+      ).notifyDispatchStatus({
+        taskId: 'task-dest',
+        status: 'completed',
+        repositoryName: 'repo-1',
+      });
+
+      assert.equal(sent[0].content, undefined);
+      assert.equal(sent[0].allowedMentions, undefined);
+    });
+
+    it('mentions the owner on an info notice only when info_notice is opted in', async () => {
+      const opted: any[] = [];
+      await buildNotifier({ notificationPingEvents: ['info_notice'] }, opted).notifyInfo({
+        kind: 'burn_kick',
+        title: 'Pre-reset burn started',
+        message: 'Routine #1 entered the pre-reset window.',
+      });
+      assert.equal(opted[0].content, '<@141254861575553024>');
+
+      const byDefault: any[] = [];
+      await buildNotifier({}, byDefault).notifyInfo({
+        kind: 'burn_kick',
+        title: 'Pre-reset burn started',
+        message: 'Routine #1 entered the pre-reset window.',
+      });
+      assert.equal(byDefault[0].content, undefined);
+      assert.equal(byDefault[0].allowedMentions, undefined);
+    });
+
+    it('suppresses a quota alert mention when the event list is empty', async () => {
+      const sent: any[] = [];
+      await buildNotifier({ notificationPingEvents: [] }, sent).notifyQuotaAlert(sampleAlert);
+
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].content, undefined);
+      assert.equal(sent[0].allowedMentions, undefined);
+    });
+
+    it('still pings a test notification with an empty event list, and not when muted', async () => {
+      const sent: any[] = [];
+      const result = await buildNotifier({ notificationPingEvents: [] }, sent).testNotification();
+      assert.equal(result.success, true);
+      assert.equal(sent[0].content, '<@141254861575553024>');
+
+      const muted: any[] = [];
+      await buildNotifier({ notificationPingsEnabled: false }, muted).testNotification();
+      assert.equal(muted[0].content, undefined);
+      assert.equal(muted[0].allowedMentions, undefined);
+    });
+  });
+
+  describe('Webhook adapter', () => {
+    const DISCORD_WEBHOOK = 'https://discord.com/api/webhooks/123456789/token-abc';
+
+    const captureFetch = () => {
+      const bodies: any[] = [];
+      const previous = globalThis.fetch;
+      globalThis.fetch = (async (input: any) => {
+        const request = input instanceof Request ? input : new Request(String(input));
+        bodies.push(JSON.parse(await request.text()));
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }) as typeof fetch;
+      return { bodies, restore: () => (globalThis.fetch = previous) };
+    };
+
+    const notifyWith = async (
+      config: Record<string, unknown>,
+      run: (notifier: WebhookNotifier) => Promise<unknown>
+    ) => {
+      const capture = captureFetch();
+      try {
+        const notifier = new WebhookNotifier({
+          notificationWebhookUrl: DISCORD_WEBHOOK,
+          discordOwnerUserId: '141254861575553024',
+          ...config,
+        });
+        await run(notifier);
+        return capture.bodies;
+      } finally {
+        capture.restore();
+      }
+    };
+
+    it('pings a quota alert by default and silences every event when globally muted', async () => {
+      const onByDefault = await notifyWith({}, (n) => n.notifyQuotaAlert(sampleAlert));
+      assert.equal(onByDefault[0].content, '<@141254861575553024>');
+      assert.deepEqual(onByDefault[0].allowed_mentions, { users: ['141254861575553024'] });
+
+      const muted = await notifyWith({ notificationPingsEnabled: false }, (n) =>
+        n.notifyQuotaAlert(sampleAlert)
+      );
+      assert.equal(muted[0].content, undefined);
+      assert.equal(muted[0].allowed_mentions, undefined);
+      assert.equal(muted[0].embeds?.length, 1);
+    });
+
+    it('pings a dispatch embed only when dispatch_status is opted in', async () => {
+      const byDefault = await notifyWith({}, (n) =>
+        n.notifyDispatchStatus({ status: 'completed', taskId: 'task-1' })
+      );
+      assert.equal(byDefault[0].content, undefined);
+      assert.equal(byDefault[0].allowed_mentions, undefined);
+
+      const opted = await notifyWith({ notificationPingEvents: ['dispatch_status'] }, (n) =>
+        n.notifyDispatchStatus({ status: 'completed', taskId: 'task-1' })
+      );
+      assert.equal(opted[0].content, '<@141254861575553024>');
+      assert.deepEqual(opted[0].allowed_mentions, { users: ['141254861575553024'] });
+    });
+
+    it('mentions the owner on an info notice only when info_notice is opted in', async () => {
+      const byDefault = await notifyWith({}, (n) =>
+        n.notifyInfo({
+          kind: 'burn_kick',
+          title: 'Burn started',
+          message: 'Routine #1 is running.',
+        })
+      );
+      // Discord renders the embed too, so the plain-text content is dropped rather than doubled.
+      assert.equal(byDefault[0].content, undefined);
+      assert.equal(byDefault[0].allowed_mentions, undefined);
+      assert.equal(byDefault[0].embeds?.length, 1);
+
+      const opted = await notifyWith({ notificationPingEvents: ['info_notice'] }, (n) =>
+        n.notifyInfo({
+          kind: 'burn_kick',
+          title: 'Burn started',
+          message: 'Routine #1 is running.',
+        })
+      );
+      assert.equal(opted[0].content, '<@141254861575553024>');
+    });
+
+    it('honours a per-destination pingOwner: false over an opted-in event', async () => {
+      const bodies = await notifyWith(
+        {
+          notificationPingsEnabled: true,
+          notificationPingEvents: ['quota_alert'],
+          webhookPingOwner: false,
+        },
+        (n) => n.notifyQuotaAlert(sampleAlert)
+      );
+
+      assert.equal(bodies[0].content, undefined);
+      assert.equal(bodies[0].allowed_mentions, undefined);
+    });
+
+    it('pings a test notification regardless of the event list, but not when muted', async () => {
+      const byDefault = await notifyWith({ notificationPingEvents: [] }, (n) =>
+        n.testNotification()
+      );
+      assert.equal(byDefault[0].content, '<@141254861575553024>');
+
+      const muted = await notifyWith({ notificationPingsEnabled: false }, (n) =>
+        n.testNotification()
+      );
+      assert.equal(muted[0].content, undefined);
+      assert.equal(muted[0].allowed_mentions, undefined);
+    });
   });
 });

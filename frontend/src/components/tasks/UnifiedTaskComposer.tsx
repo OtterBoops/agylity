@@ -7,6 +7,7 @@ import type {
   BacklogTaskRecord,
   CascadeHop,
   PrPolicy,
+  RoutineRepoStrategy,
   RoutineTaskRecord,
   SwarmTask,
 } from '../../types';
@@ -43,6 +44,8 @@ export type ComposerPayload =
       mode: 'routine';
       id?: string;
       repositoryId: string;
+      repositoryIds: string[];
+      repoStrategy: RoutineRepoStrategy;
       title: string;
       prompt: string;
       cascade: CascadeHop[];
@@ -79,6 +82,12 @@ const MODE_LABELS: Record<ComposerMode, string> = {
 };
 
 const MODES: ComposerMode[] = ['run', 'backlog', 'routine'];
+
+const REPO_STRATEGY_OPTIONS: Array<{ value: RoutineRepoStrategy; label: string; hint: string }> = [
+  { value: 'first_only', label: 'First only', hint: 'Every run targets the first repository.' },
+  { value: 'round_robin', label: 'Round robin', hint: 'Each run advances to the next repository.' },
+  { value: 'parallel', label: 'Parallel', hint: 'One run per repository, all at once.' },
+];
 
 const fieldClass =
   'w-full rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text transition-colors outline-none focus:border-pine-iris';
@@ -143,6 +152,15 @@ export const UnifiedTaskComposer = ({
           : 'docs_only'));
   const seedPriority = backlog?.priorityOrder ?? 0;
   const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? task?.repositoryId ?? '';
+  // Checkbox order is the target order, so the array is seeded whole rather than filtered later.
+  const seedRepositoryIds: string[] = routine?.repositoryIds?.length
+    ? [...routine.repositoryIds]
+    : routine?.repositoryId
+      ? [routine.repositoryId]
+      : singleRepoId
+        ? [singleRepoId]
+        : [];
+  const seedRepoStrategy: RoutineRepoStrategy = routine?.repoStrategy ?? 'first_only';
   const seedTitle = backlog?.title ?? routine?.title ?? task?.title ?? '';
   const seedPrompt = backlog?.prompt ?? routine?.prompt ?? task?.prompt ?? '';
   const seedTriggerHours = String(routine?.triggerBeforeResetHours ?? 4);
@@ -150,6 +168,8 @@ export const UnifiedTaskComposer = ({
 
   const [mode, setMode] = useState<ComposerMode>(startMode);
   const [repositoryId, setRepositoryId] = useState(seedRepo || singleRepoId);
+  const [repositoryIds, setRepositoryIds] = useState<string[]>(seedRepositoryIds);
+  const [repoStrategy, setRepoStrategy] = useState<RoutineRepoStrategy>(seedRepoStrategy);
   const [title, setTitle] = useState(seedTitle);
   const [prompt, setPrompt] = useState(seedPrompt);
   const [cascade, setCascade] = useState<CascadeHop[]>(seedCascade);
@@ -165,6 +185,8 @@ export const UnifiedTaskComposer = ({
   // Compared as a fingerprint so a re-created cascade array does not read as an edit.
   const draftFingerprint = JSON.stringify([
     repositoryId,
+    repositoryIds,
+    repoStrategy,
     title,
     prompt,
     cascade,
@@ -177,6 +199,8 @@ export const UnifiedTaskComposer = ({
   const [seedFingerprint] = useState(() =>
     JSON.stringify([
       seedRepo || singleRepoId,
+      seedRepositoryIds,
+      seedRepoStrategy,
       seedTitle,
       seedPrompt,
       seedCascade,
@@ -195,17 +219,32 @@ export const UnifiedTaskComposer = ({
     repositoryId === '' || repositories.some((repo) => repo.id === repositoryId)
       ? repositories
       : [...repositories, { id: repositoryId, name: `${repositoryId} (not in config)` }];
+  // A remembered target that has since left the config must stay checkable, or saving silently drops it.
+  const routineRepoOptions = [
+    ...repositories,
+    ...repositoryIds
+      .filter((id) => !repositories.some((repo) => repo.id === id))
+      .map((id) => ({ id, name: `${id} (not in config)` })),
+  ];
 
   const triggerHoursValue = parseBounded(triggerHours, 1, 24);
   const minHeadroomValue = parseBounded(minHeadroom, 1, 90);
   const routineBoundsValid = triggerHoursValue !== null && minHeadroomValue !== null;
-  const ready = repositoryId !== '' && title.trim() !== '' && prompt.trim() !== '';
+  const primaryRepoId = repositoryIds[0] ?? '';
+  const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
+  const ready = repositorySelected && title.trim() !== '' && prompt.trim() !== '';
   const priorityValid = parseBounded(priority, 0, 9999) !== null;
   const submitDisabled =
     submitting ||
     !ready ||
     (mode === 'routine' && !routineBoundsValid) ||
     (mode === 'backlog' && !priorityValid);
+
+  const toggleRepository = (id: string) => {
+    setRepositoryIds((current) =>
+      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]
+    );
+  };
 
   const submitLabel = submitting
     ? 'Saving...'
@@ -258,7 +297,9 @@ export const UnifiedTaskComposer = ({
     onSubmit({
       mode: 'routine',
       id: routine?.id,
-      repositoryId,
+      repositoryId: primaryRepoId,
+      repositoryIds,
+      repoStrategy,
       title: cleanTitle,
       prompt: cleanPrompt,
       cascade: chain,
@@ -311,32 +352,64 @@ export const UnifiedTaskComposer = ({
       </div>
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div class="flex flex-col gap-1.5">
-          <label for="composer-repository" class={labelClass}>
-            Repository
-          </label>
-          <div class="relative">
-            <select
-              id="composer-repository"
-              name="repositoryId"
-              class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
-              value={repositoryId}
-              onChange={(event) => setRepositoryId((event.target as HTMLSelectElement).value)}
-              required
-            >
-              <option value="">Select a repository</option>
-              {repoOptions.map((repo) => (
-                <option key={repo.id} value={repo.id}>
-                  {repo.name}
-                </option>
-              ))}
-            </select>
-            <Icon
-              icon={faChevronDown}
-              class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
-            />
+        {mode === 'routine' ? (
+          <div class="flex flex-col gap-1.5">
+            <label for="composer-repo-strategy" class={labelClass}>
+              Repository Strategy
+            </label>
+            <div class="relative">
+              <select
+                id="composer-repo-strategy"
+                name="repoStrategy"
+                class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
+                value={repoStrategy}
+                onChange={(event) =>
+                  setRepoStrategy((event.target as HTMLSelectElement).value as RoutineRepoStrategy)
+                }
+              >
+                {REPO_STRATEGY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <Icon
+                icon={faChevronDown}
+                class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
+              />
+            </div>
+            <p class={hintClass}>
+              {REPO_STRATEGY_OPTIONS.find((option) => option.value === repoStrategy)?.hint}
+            </p>
           </div>
-        </div>
+        ) : (
+          <div class="flex flex-col gap-1.5">
+            <label for="composer-repository" class={labelClass}>
+              Repository
+            </label>
+            <div class="relative">
+              <select
+                id="composer-repository"
+                name="repositoryId"
+                class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
+                value={repositoryId}
+                onChange={(event) => setRepositoryId((event.target as HTMLSelectElement).value)}
+                required
+              >
+                <option value="">Select a repository</option>
+                {repoOptions.map((repo) => (
+                  <option key={repo.id} value={repo.id}>
+                    {repo.name}
+                  </option>
+                ))}
+              </select>
+              <Icon
+                icon={faChevronDown}
+                class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
+              />
+            </div>
+          </div>
+        )}
 
         <div class="flex flex-col gap-1.5">
           <label for="composer-title" class={labelClass}>
@@ -354,6 +427,41 @@ export const UnifiedTaskComposer = ({
             required
           />
         </div>
+
+        {mode === 'routine' && (
+          <fieldset class="flex flex-col gap-1.5 md:col-span-2">
+            <legend class={labelClass}>Target Repositories</legend>
+            <div class="max-h-48 overflow-y-auto rounded-lg border border-pine-highlight bg-pine-overlay">
+              {routineRepoOptions.length === 0 ? (
+                <p class="px-3 py-2 text-xs text-pine-subtle">No repositories configured.</p>
+              ) : (
+                routineRepoOptions.map((repo) => {
+                  const checked = repositoryIds.includes(repo.id);
+                  return (
+                    <label
+                      key={repo.id}
+                      class="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-pine-text transition-colors hover:bg-pine-highlight/30"
+                    >
+                      <input
+                        type="checkbox"
+                        class="size-3.5 shrink-0 cursor-pointer accent-pine-iris"
+                        checked={checked}
+                        onChange={() => toggleRepository(repo.id)}
+                      />
+                      <span class="min-w-0 truncate">{repo.name}</span>
+                      {primaryRepoId === repo.id && (
+                        <span class="ml-auto shrink-0 rounded-sm bg-pine-base px-1.5 py-0.5 font-mono text-[10px] font-bold whitespace-nowrap text-pine-iris">
+                          primary
+                        </span>
+                      )}
+                    </label>
+                  );
+                })
+              )}
+            </div>
+            <p class={hintClass}>Check order sets the primary target: the first one checked.</p>
+          </fieldset>
+        )}
 
         <div class="md:col-span-2">
           <ModelCascadeField

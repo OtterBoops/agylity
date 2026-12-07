@@ -72,6 +72,45 @@ export const routineMayTriggerAgain = (
   return (ROUTINE_CYCLE_REARM_STATUSES as readonly string[]).includes(previous.status);
 };
 
+export interface RoutineSpawnSelection {
+  /** Repositories this spawn round targets; empty when the routine declares no usable target. */
+  repositoryIds: string[];
+  /** Value to persist after the spawn: `round_robin` advances it, the other strategies keep it. */
+  nextCursor: number;
+}
+
+/** The repositories a routine targets, falling back to the legacy single-id column. */
+export const routineRepositoryIds = (rt: RoutineTaskRecord): string[] => {
+  const ids = (rt.repositoryIds ?? []).map((id) => id.trim()).filter((id) => id !== '');
+  if (ids.length > 0) return ids;
+  const legacy = (rt.repositoryId ?? '').trim();
+  return legacy === '' ? [] : [legacy];
+};
+
+export const routineSpawnTargets = (rt: RoutineTaskRecord): RoutineSpawnSelection => {
+  const ids = routineRepositoryIds(rt);
+  const cursor = Math.max(0, Math.trunc(rt.repoCursor ?? 0));
+  if (ids.length === 0) return { repositoryIds: [], nextCursor: cursor };
+
+  switch (rt.repoStrategy) {
+    case 'round_robin': {
+      const selected = ids[cursor % ids.length];
+      return selected === undefined
+        ? { repositoryIds: [], nextCursor: cursor }
+        : { repositoryIds: [selected], nextCursor: cursor + 1 };
+    }
+    case 'parallel':
+      return { repositoryIds: ids, nextCursor: cursor };
+    case 'first_only':
+    default: {
+      const first = ids[0];
+      return first === undefined
+        ? { repositoryIds: [], nextCursor: cursor }
+        : { repositoryIds: [first], nextCursor: cursor };
+    }
+  }
+};
+
 export const orderRoutineCandidates = (
   routines: RoutineTaskRecord[],
   deps: RoutinePolicyDeps

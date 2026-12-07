@@ -97,6 +97,9 @@ const ROUTINE_TASK_COLUMNS: readonly ColumnSpec[] = [
   { name: 'title', ddl: 'title TEXT NOT NULL' },
   { name: 'prompt', ddl: 'prompt TEXT NOT NULL' },
   { name: 'repository_id', ddl: 'repository_id TEXT NOT NULL' },
+  { name: 'repository_ids_json', ddl: 'repository_ids_json TEXT' },
+  { name: 'repo_strategy', ddl: "repo_strategy TEXT NOT NULL DEFAULT 'first_only'" },
+  { name: 'repo_cursor', ddl: 'repo_cursor INTEGER NOT NULL DEFAULT 0' },
   { name: 'models_json', ddl: "models_json TEXT NOT NULL DEFAULT '[]'" },
   { name: 'auto_create_pr', ddl: 'auto_create_pr INTEGER NOT NULL DEFAULT 1' },
   { name: 'pr_policy', ddl: "pr_policy TEXT NOT NULL DEFAULT 'inherit'" },
@@ -464,6 +467,38 @@ const addSpawnSpentAttemptColumn = (db: DatabaseSync): void => {
   db.exec('ALTER TABLE swarm_tasks ADD COLUMN spawn_spent_attempt INTEGER NOT NULL DEFAULT 0');
 };
 
+// A routine that predates multi-repo targeting carries its one repo on `repository_id`, so the JSON
+// list is seeded from it; a NULL list would otherwise read as "no target" and never dispatch.
+const addRoutineMultiRepoColumns = (db: DatabaseSync): void => {
+  if (!tableExists(db, 'routine_tasks')) return;
+  if (!tableHasColumn(db, 'routine_tasks', 'repository_ids_json')) {
+    db.exec('ALTER TABLE routine_tasks ADD COLUMN repository_ids_json TEXT');
+  }
+  if (!tableHasColumn(db, 'routine_tasks', 'repo_strategy')) {
+    db.exec(
+      "ALTER TABLE routine_tasks ADD COLUMN repo_strategy TEXT NOT NULL DEFAULT 'first_only'"
+    );
+  }
+  if (!tableHasColumn(db, 'routine_tasks', 'repo_cursor')) {
+    db.exec('ALTER TABLE routine_tasks ADD COLUMN repo_cursor INTEGER NOT NULL DEFAULT 0');
+  }
+
+  const rows = db
+    .prepare(
+      "SELECT rowid AS row_id, repository_id AS repo FROM routine_tasks WHERE repository_ids_json IS NULL OR repository_ids_json = ''"
+    )
+    .all() as Array<{ row_id?: number; repo?: unknown }>;
+  const update = db.prepare('UPDATE routine_tasks SET repository_ids_json = ? WHERE rowid = ?');
+  for (const row of rows) {
+    const repositoryId = typeof row.repo === 'string' ? row.repo.trim() : '';
+    if (repositoryId === '') continue;
+    update.run(JSON.stringify([repositoryId]), Number(row.row_id));
+  }
+  if (rows.length > 0) {
+    logger.info('Migration v11: seeded repository_ids_json for %d routine(s)', rows.length);
+  }
+};
+
 const LEGACY_NOTIFICATION_KEYS = [
   'discordToken',
   'discordClientId',
@@ -667,6 +702,13 @@ const MIGRATIONS: readonly Migration[] = [
     name: 'v10_notification_destinations',
     up: (db) => {
       migrateLegacyNotificationSettings(db);
+    },
+  },
+  {
+    version: 11,
+    name: 'v11_routine_multi_repo',
+    up: (db) => {
+      addRoutineMultiRepoColumns(db);
     },
   },
 ];

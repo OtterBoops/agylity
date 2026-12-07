@@ -13,6 +13,12 @@ import {
   DEFAULT_NOTIFICATION_TYPES,
   NOTIFICATION_KINDS,
 } from '../../../src/shared/notificationKinds.ts';
+import {
+  DEFAULT_NOTIFICATION_PING_EVENTS,
+  NOTIFICATION_PING_EVENTS,
+  NOTIFICATION_PING_EVENT_VALUES,
+  type NotificationPingEvent,
+} from '../../../src/shared/pingEvents.ts';
 
 interface NotificationsViewProps {
   config: ConfigData;
@@ -108,6 +114,19 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
   const [pendingKind, setPendingKind] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  const serverPingsEnabled = config.resolved?.notificationPingsEnabled !== false;
+  const serverPingEvents = useMemo<NotificationPingEvent[]>(() => {
+    const raw = config.resolved?.notificationPingEvents;
+    return Array.isArray(raw)
+      ? NOTIFICATION_PING_EVENT_VALUES.filter((event) => raw.includes(event))
+      : [...DEFAULT_NOTIFICATION_PING_EVENTS];
+  }, [config.resolved?.notificationPingEvents]);
+  const pingsSignature = JSON.stringify([serverPingsEnabled, serverPingEvents]);
+
+  const [pingsEnabled, setPingsEnabled] = useState(serverPingsEnabled);
+  const [pingEvents, setPingEvents] = useState<NotificationPingEvent[]>(serverPingEvents);
+  const [pendingPing, setPendingPing] = useState<string | null>(null);
+
   const isDirty = JSON.stringify(draft) !== JSON.stringify(baseline);
   const dirtyRef = useRef(isDirty);
   dirtyRef.current = isDirty;
@@ -122,6 +141,11 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
   useEffect(() => {
     setTypes(serverTypes);
   }, [typesSignature]);
+
+  useEffect(() => {
+    setPingsEnabled(serverPingsEnabled);
+    setPingEvents(serverPingEvents);
+  }, [pingsSignature]);
 
   const updateDestination = (id: string, patch: Partial<NotificationDestination>) =>
     setDraft((prev) => prev.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)));
@@ -153,6 +177,47 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
       );
     } finally {
       setPendingKind(null);
+    }
+  };
+
+  const handleTogglePings = async (next: boolean) => {
+    setPingsEnabled(next);
+    setPendingPing('master');
+    try {
+      await updateConfig({ notificationPingsEnabled: next });
+      pushSuccessToast(
+        next ? 'Owner pings enabled' : 'Owner pings muted',
+        next ? 'Enabled events mention the owner again.' : 'No destination mentions the owner.'
+      );
+      onSaved();
+    } catch (err: any) {
+      setPingsEnabled(!next);
+      pushErrorToast('Could not update owner pings', err?.message || 'Failed to save owner pings');
+    } finally {
+      setPendingPing(null);
+    }
+  };
+
+  const handleTogglePingEvent = async (event: NotificationPingEvent, next: boolean) => {
+    const previous = pingEvents;
+    const label = NOTIFICATION_PING_EVENTS.find((entry) => entry.event === event)?.label ?? event;
+    const updated = NOTIFICATION_PING_EVENT_VALUES.filter((value) =>
+      value === event ? next : previous.includes(value)
+    );
+    setPingEvents(updated);
+    setPendingPing(event);
+    try {
+      await updateConfig({ notificationPingEvents: updated });
+      pushSuccessToast(
+        next ? `${label} ping enabled` : `${label} ping muted`,
+        next ? `${label} will mention the owner.` : `${label} stay silent.`
+      );
+      onSaved();
+    } catch (err: any) {
+      setPingEvents(previous);
+      pushErrorToast('Could not update owner pings', err?.message || 'Failed to save owner pings');
+    } finally {
+      setPendingPing(null);
     }
   };
 
@@ -278,6 +343,51 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
         </div>
       </section>
 
+      <section class="flex flex-col gap-3">
+        <div>
+          <h2 class="text-base font-bold text-pine-text">Owner pings</h2>
+          <p class="mt-0.5 text-xs text-pine-subtle">
+            A ping adds an owner mention to a delivery. Turning one off never stops the
+            notification.
+          </p>
+        </div>
+
+        <div class="overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface">
+          <div class="flex items-center justify-between gap-4 p-4">
+            <div class="min-w-0">
+              <h3 class="text-sm font-semibold text-pine-text">Ping the owner</h3>
+              <p class="text-xs text-pine-subtle">Master switch for every destination.</p>
+            </div>
+            <ToggleSwitch
+              checked={pingsEnabled}
+              disabled={pendingPing === 'master'}
+              onChange={(next) => void handleTogglePings(next)}
+              label="Owner pings"
+            />
+          </div>
+          {NOTIFICATION_PING_EVENTS.map((entry) => {
+            const enabled = pingEvents.includes(entry.event);
+            return (
+              <div
+                key={entry.event}
+                class="flex items-center justify-between gap-4 border-t border-pine-highlight p-4"
+              >
+                <div class="min-w-0">
+                  <h3 class="text-sm font-semibold text-pine-text">{entry.label}</h3>
+                  <p class="text-xs text-pine-subtle">{entry.description}</p>
+                </div>
+                <ToggleSwitch
+                  checked={enabled}
+                  disabled={!pingsEnabled || pendingPing === entry.event}
+                  onChange={(next) => void handleTogglePingEvent(entry.event, next)}
+                  label={`${entry.label} owner pings`}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       <form onSubmit={handleSaveDestinations} autoComplete="off" class="flex flex-col gap-4">
         <div class="flex flex-wrap items-end justify-between gap-3">
           <div class="min-w-0">
@@ -333,6 +443,7 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
                 onTogglePingOwner={() =>
                   updateDestination(destination.id, { pingOwner: !destination.pingOwner })
                 }
+                pingsSuppressed={!pingsEnabled}
                 onSendTest={() => void handleTest(destination)}
                 isTesting={testingId === destination.id}
                 onRemove={() => handleRemove(destination.id)}

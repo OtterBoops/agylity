@@ -11,6 +11,11 @@ import { isValidIpRange } from '../net/ip.js';
 import { NOTIFICATION_DESTINATION_TYPES, PR_POLICY_VALUES } from '../shared/contracts.js';
 import { LEGACY_POOL_GROUPS } from '../shared/models.js';
 import {
+  DEFAULT_NOTIFICATION_PING_EVENTS,
+  NOTIFICATION_PING_EVENT_VALUES,
+  type NotificationPingEvent,
+} from '../shared/pingEvents.js';
+import {
   DEFAULT_NOTIFICATION_TYPES,
   NOTIFICATION_KIND_VALUES,
   type NotificationKind,
@@ -210,6 +215,26 @@ export const NotificationChannelsSchema = z.preprocess((val) => {
   }
   return [];
 }, z.array(NotificationChannelEnum).default([]));
+
+export const NotificationPingEventsSchema = z.preprocess(
+  (val) => {
+    if (Array.isArray(val)) return val.map((entry) => String(entry).trim().toLowerCase());
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed === '') return [];
+      return trimmed
+        .split(',')
+        .map((entry) => entry.trim().toLowerCase())
+        .filter(Boolean);
+    }
+    return val;
+  },
+  z
+    .array(
+      z.enum(NOTIFICATION_PING_EVENT_VALUES as [NotificationPingEvent, ...NotificationPingEvent[]])
+    )
+    .default([...DEFAULT_NOTIFICATION_PING_EVENTS])
+);
 
 export const WebhookHeadersSchema = z.string().transform((raw, ctx) => {
   let decoded: unknown;

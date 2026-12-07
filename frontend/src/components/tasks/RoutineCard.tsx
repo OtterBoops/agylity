@@ -15,7 +15,7 @@ import { CardActionButtons } from './CardActionButtons';
 
 interface RoutineCardProps {
   routine: RoutineTaskRecord;
-  repositoryLabel: string;
+  repositoryLabels: string[];
   lastTask?: SwarmTask;
   highlighted: boolean;
   busy: boolean;
@@ -29,9 +29,15 @@ interface RoutineCardProps {
   onCancelDelete: () => void;
 }
 
+const REPO_STRATEGY_LABELS: Record<RoutineTaskRecord['repoStrategy'], string> = {
+  first_only: 'First only',
+  round_robin: 'Round robin',
+  parallel: 'Parallel',
+};
+
 export const RoutineCard = ({
   routine,
-  repositoryLabel,
+  repositoryLabels,
   lastTask,
   highlighted,
   busy,
@@ -48,6 +54,10 @@ export const RoutineCard = ({
   const { models: catalogModels } = useModelCatalog();
   const retiredModels = retiredCascadeModels(routine.cascade, catalogModels);
   const eligibility = resolveRoutineEligibility(routine);
+  const primaryRepoLabel = repositoryLabels[0] ?? '';
+  const extraRepoLabels = repositoryLabels.slice(1);
+  // A single-repo routine on the default strategy reads exactly as it did before multi-repo.
+  const showStrategy = repositoryLabels.length > 1 || routine.repoStrategy !== 'first_only';
 
   return (
     <article id={`task-row-${routine.id}`} onClick={onEdit} class={taskCardClass(highlighted)}>
@@ -58,7 +68,15 @@ export const RoutineCard = ({
           </span>
           <span class="flex min-w-0 items-center gap-1 font-mono text-xs text-pine-subtle">
             <Icon icon={faCodeBranch} class="size-3 shrink-0 text-pine-muted" />
-            <span class="min-w-0 truncate">{repositoryLabel}</span>
+            <span class="min-w-0 truncate">{primaryRepoLabel}</span>
+            {extraRepoLabels.length > 0 && (
+              <span
+                title={`Also targets: ${extraRepoLabels.join(', ')}`}
+                class="shrink-0 rounded-sm bg-pine-overlay px-1.5 whitespace-nowrap"
+              >
+                +{extraRepoLabels.length}
+              </span>
+            )}
           </span>
         </div>
         <span
@@ -86,17 +104,23 @@ export const RoutineCard = ({
         {routine.prompt}
       </p>
 
-      <p class="font-mono text-xs wrap-break-word text-pine-subtle">
-        <span class="text-pine-iris">{modelChainLabel(routine.cascade)}</span>
+      <p class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-pine-subtle">
+        {showStrategy && (
+          <span class="whitespace-nowrap">
+            {REPO_STRATEGY_LABELS[routine.repoStrategy] ?? routine.repoStrategy}
+          </span>
+        )}
+        <span class="whitespace-nowrap text-pine-iris">{modelChainLabel(routine.cascade)}</span>
         {retiredModels.length > 0 && (
           <span
             title={`Unavailable in live agy models: ${retiredModels.join(', ')}. Dispatch will skip to the next live hop or substitute within the same pool.`}
-            class="ml-1.5 inline-block rounded-sm border border-pine-gold/40 bg-pine-gold/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-gold"
+            class="inline-block rounded-sm border border-pine-gold/40 bg-pine-gold/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-gold"
           >
             Model retired
           </span>
         )}
-        {' · '}&le;{routine.triggerBeforeResetHours}h{' · '}&ge;{routine.minHeadroomPercent}%
+        <span class="whitespace-nowrap">&le;{routine.triggerBeforeResetHours}h</span>
+        <span class="whitespace-nowrap">&ge;{routine.minHeadroomPercent}%</span>
       </p>
 
       <div class="mt-auto flex items-center justify-between gap-2 border-t border-pine-highlight/40 pt-2.5">

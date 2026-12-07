@@ -18,6 +18,8 @@ interface NotificationChannelCardProps {
   onLabelChange: (label: string) => void;
   onToggleEnabled: () => void;
   onTogglePingOwner: () => void;
+  /** The global master switch is off, so this destination's own toggle cannot take effect. */
+  pingsSuppressed?: boolean;
   onSendTest: () => void;
   isTesting: boolean;
   onRemove: () => void;
@@ -35,6 +37,7 @@ export const NotificationChannelCard = ({
   onLabelChange,
   onToggleEnabled,
   onTogglePingOwner,
+  pingsSuppressed = false,
   onSendTest,
   isTesting,
   onRemove,
@@ -91,9 +94,14 @@ export const NotificationChannelCard = ({
           <div class="flex items-center gap-2">
             <span class="text-xs font-medium text-pine-subtle">Ping owner</span>
             <ToggleSwitch
-              checked={destination.pingOwner}
+              checked={destination.pingOwner && !pingsSuppressed}
+              disabled={pingsSuppressed}
               onChange={onTogglePingOwner}
-              label={`${destination.pingOwner ? 'Disable' : 'Enable'} owner mention for ${name}`}
+              label={
+                pingsSuppressed
+                  ? 'Owner pings are switched off above'
+                  : `${destination.pingOwner ? 'Disable' : 'Enable'} owner mention for ${name}`
+              }
               size="sm"
             />
           </div>

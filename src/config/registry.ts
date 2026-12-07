@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DEFAULT_DISPATCH_MODEL } from '../shared/models.js';
 import { BACKLOG_CONCURRENCY_VALUES } from '../shared/contracts.js';
 import { DEFAULT_NOTIFICATION_TYPES } from '../shared/notificationKinds.js';
+import { DEFAULT_NOTIFICATION_PING_EVENTS } from '../shared/pingEvents.js';
 import {
   AllowedIpRangesSchema,
   DEFAULT_BACKLOG_CONCURRENCY,
@@ -13,6 +14,7 @@ import {
   DestinationsSchema,
   NotificationChannelEnum,
   NotificationChannelsSchema,
+  NotificationPingEventsSchema,
   NotificationTypesSchema,
   PoolGroupPoliciesSchema,
   PrPolicyEnum,
@@ -203,6 +205,34 @@ export const CONFIG_REGISTRY = [
     overrideSchema: z.boolean(),
     description:
       'Whether the webhook destination mentions the owner. Only Discord webhook URLs can render `<@ID>`; every other endpoint receives the payload untouched. UI-only \u2014 no environment variable.',
+  },
+  {
+    group: 'notifications',
+    type: 'boolean',
+    defaultLabel: 'true',
+    example: 'set',
+    key: 'notificationPingsEnabled',
+    value: true,
+    overrideSchema: z.boolean(),
+    env: 'NOTIFICATION_PINGS_ENABLED',
+    envSchema: booleanEnv,
+    invalidReason: 'invalid boolean value',
+    description:
+      'Master switch for owner `<@ID>` mentions. Off means no destination pings for any event, whatever its own `pingOwner` toggle says; delivery itself is unchanged.',
+  },
+  {
+    group: 'notifications',
+    type: 'string',
+    defaultLabel: 'quota_alert',
+    example: 'comment',
+    key: 'notificationPingEvents',
+    value: [...DEFAULT_NOTIFICATION_PING_EVENTS],
+    overrideSchema: NotificationPingEventsSchema,
+    env: 'NOTIFICATION_PING_EVENTS',
+    envSchema: NotificationPingEventsSchema,
+    invalidReason: 'expected a comma-separated list of quota_alert, dispatch_status, info_notice',
+    description:
+      "Comma-separated events that may mention the owner: `quota_alert`, `dispatch_status`, `info_notice`. Empty pings on no event. Each still needs the master switch above and the destination's own `pingOwner` toggle; test notifications only honour those two.",
   },
   {
     group: 'notifications',

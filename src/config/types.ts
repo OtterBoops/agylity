@@ -1,5 +1,6 @@
 import type { BacklogConcurrency, NotificationDestination, PrPolicy } from '../shared/contracts.js';
 import type { NotificationKind } from '../shared/notificationKinds.js';
+import type { NotificationPingEvent } from '../shared/pingEvents.js';
 import type { NotificationChannelType, PoolGroupPolicies, RepositoryEntry } from './env.js';
 
 export interface AppConfig {
@@ -8,6 +9,9 @@ export interface AppConfig {
   /** Push destination instances. Absent falls back to bootstrapping from the legacy fields below. */
   destinations?: NotificationDestination[];
   notificationTypes: Record<NotificationKind, boolean>;
+  /** Master switch for owner `<@ID>` mentions; delivery is unaffected either way. */
+  notificationPingsEnabled: boolean;
+  notificationPingEvents: NotificationPingEvent[];
   notificationWebhookUrl?: string;
   webhookSecret?: string;
   webhookCustomHeaders?: Record<string, string>;

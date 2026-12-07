@@ -808,7 +808,10 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
                   <RoutineCard
                     key={routine.id}
                     routine={routine}
-                    repositoryLabel={repoLabel(routine.repositoryId)}
+                    repositoryLabels={(routine.repositoryIds?.length
+                      ? routine.repositoryIds
+                      : [routine.repositoryId]
+                    ).map(repoLabel)}
                     lastTask={latestRoutineRun(routine)}
                     highlighted={highlightedId === routine.id}
                     busy={routineActionId === routine.id}
