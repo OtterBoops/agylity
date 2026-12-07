@@ -17,6 +17,7 @@ import type {
 import type { QuotaClient, QuotaSnapshot } from '../../src/sentry/models.js';
 import { createLogger, logger, type Logger } from '../../src/logs/logger.js';
 import { createDaemon, startDaemon, stopDaemon } from '../../src/index.js';
+import { quotaRefreshWindowMs } from '../../src/daemon/daemon.js';
 
 /** Console is logging now, so tests carry their own no-op notifier base. */
 class NotifierStub implements Notifier {
@@ -366,6 +367,37 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         );
       } finally {
         detach();
+        await daemon.shutdown();
+        cleanup();
+      }
+    });
+
+    it('derives ConnectRpcQuotaClient minRefreshIntervalMs from quotaCheckIntervalSeconds', async () => {
+      const { dir, cleanup } = makeTempDir('daemon_quota_refresh_window_');
+      const dbPath = path.join(dir, 'test.db');
+      const statePath = path.join(dir, 'state.json');
+
+      const daemon = await createDaemon({
+        dbPath,
+        statePath,
+        autoCheckOnStart: false,
+        logger: quietAgyLogger(),
+        config: {
+          webUiEnabled: false,
+          quotaCheckIntervalSeconds: 120,
+        },
+      });
+
+      try {
+        assert.equal((daemon.quotaClient as any).minRefreshIntervalMs, quotaRefreshWindowMs(120));
+        assert.equal((daemon.quotaClient as any).minRefreshIntervalMs, 118000);
+
+        daemon.configStore.setOverride('quotaCheckIntervalSeconds', 60);
+        await settle();
+
+        assert.equal((daemon.quotaClient as any).minRefreshIntervalMs, quotaRefreshWindowMs(60));
+        assert.equal((daemon.quotaClient as any).minRefreshIntervalMs, 58000);
+      } finally {
         await daemon.shutdown();
         cleanup();
       }

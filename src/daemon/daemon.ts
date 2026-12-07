@@ -71,6 +71,11 @@ const buildEarlyResetNotice = (pools: EarlyResetPool[], detectedAt: string): Inf
   return notice;
 };
 
+// Two seconds inside the tick, so a timer that fires a millisecond early still finds its own probe
+// in the cache instead of spawning a second `agy` for the same window.
+export const quotaRefreshWindowMs = (intervalSeconds: number | undefined): number =>
+  Math.max(3000, Math.max(15, intervalSeconds ?? 60) * 1000 - 2000);
+
 export interface AgylityDaemonOptions {
   configStore?: ConfigStore;
   config?: Partial<ResolvedConfig>;
@@ -175,7 +180,10 @@ export class AgylityDaemon {
             this.notifier.updateConfig?.(resolvedConfig)
           );
           await this.syncComponent('quota client', () =>
-            this.quotaClient.updateConfig?.(resolvedConfig)
+            this.quotaClient.updateConfig?.({
+              ...resolvedConfig,
+              minRefreshIntervalMs: quotaRefreshWindowMs(resolvedConfig.quotaCheckIntervalSeconds),
+            })
           );
           await this.syncComponent('sentry evaluator', () =>
             this.sentryEvaluator.updateConfig?.({
@@ -251,6 +259,7 @@ export class AgylityDaemon {
       new ConnectRpcQuotaClient({
         endpointUrl: resolved.antigravityEndpointUrl,
         csrfToken: resolved.antigravityCsrfToken,
+        minRefreshIntervalMs: quotaRefreshWindowMs(resolved.quotaCheckIntervalSeconds),
         logger: options.logger ? options.logger.child('sentry') : logger.child('sentry'),
         overageEnabledProvider: () => configStore.resolveConfig().allowOverage,
       });

@@ -76,7 +76,14 @@ Frontier models in Antigravity are governed by two distinct limits:
 4. **Listed-but-unavailable models**: a cascade entry carrying `disabled: true` or an empty `quotaInfo: {}`
    is skipped, and a `-disabled` model id resolves to no pool. One placeholder the account cannot use must
    not fail the whole probe, and it never contributes a pool.
-5. **Tier-withheld models**: the live `agy models` listing is the authority on what the account may run. A
+5. **One probe owner**: the scheduled sentry loop is the only component that probes on a timer, and
+   `ConnectRpcQuotaClient` coalesces every caller arriving while a probe is in flight onto that one
+   promise, so a dashboard poll, a Discord `/quota` and a timer tick cannot spawn three `agy` processes.
+   Its `minRefreshIntervalMs` is derived from `QUOTA_CHECK_INTERVAL_SECONDS` (interval minus two seconds,
+   floored at 3s) so a tick landing a millisecond early still finds its own probe in the cache, and
+   `GET /api/quota` answers from `sentryState` unless the caller passes `?refresh=1` or no probe has
+   ever completed.
+6. **Tier-withheld models**: the live `agy models` listing is the authority on what the account may run. A
    configured model missing from it — `gemini-4-hydrogen` on an AI Plus account — resolves to the newest
    model the same pool group still serves (`gemini-3.8-flash`), never to another group's, so the
    dispatch stays charged to the pool it was budgeted against. A group with no live pool stays refused.

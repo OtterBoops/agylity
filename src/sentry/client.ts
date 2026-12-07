@@ -134,6 +134,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private lastLoggedQuotaSignature?: string;
   private minRefreshIntervalMs: number;
   private lastFetchedAt: number = 0;
+  private inFlightFetch: Promise<QuotaSnapshot[]> | null = null;
   private activeProvider: 'rpc' | 'cli' | 'unknown' = 'unknown';
   private lastProbeSource: 'connect_rpc' | 'cli' = 'connect_rpc';
   private nextRpcProbeAt: number = 0;
@@ -182,34 +183,54 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
 
   async fetchQuota(force = false): Promise<QuotaSnapshot[]> {
     if (force) {
-      this.authBlockedUntil = 0;
-      this.lastAuthErrorMessage = undefined;
-      this.lastFailedAt = 0;
-      this.lastProbeError = undefined;
+      this.clearFailureState();
+    } else {
+      this.throwIfCoolingDown();
+      if (this.hasFreshCache()) return this.lastKnownSnapshots;
     }
 
-    if (!force && Date.now() < this.authBlockedUntil && this.lastAuthErrorMessage) {
+    // Everyone who arrives while a probe is running rides that one, so a burst of HTTP, Discord and
+    // timer callers cannot spawn a parallel `agy` process each.
+    if (this.inFlightFetch) return this.inFlightFetch;
+
+    const probe = this.probeQuota(force);
+    this.inFlightFetch = probe;
+    try {
+      return await probe;
+    } finally {
+      if (this.inFlightFetch === probe) this.inFlightFetch = null;
+    }
+  }
+
+  private clearFailureState(): void {
+    this.authBlockedUntil = 0;
+    this.lastAuthErrorMessage = undefined;
+    this.lastFailedAt = 0;
+    this.lastProbeError = undefined;
+  }
+
+  private throwIfCoolingDown(): void {
+    if (Date.now() < this.authBlockedUntil && this.lastAuthErrorMessage) {
       throw new LanguageServerError(this.lastAuthErrorMessage, 'AUTH_REQUIRED');
     }
-
     if (
-      !force &&
       this.lastProbeError &&
       Date.now() - this.lastFailedAt < ConnectRpcQuotaClient.PROBE_FAILURE_COOLDOWN_MS
     ) {
       throw this.lastProbeError;
     }
+  }
 
-    if (
-      !force &&
+  private hasFreshCache(): boolean {
+    return (
       this.minRefreshIntervalMs > 0 &&
       Array.isArray(this.lastKnownSnapshots) &&
       this.lastKnownSnapshots.length > 0 &&
       Date.now() - this.lastFetchedAt < this.minRefreshIntervalMs
-    ) {
-      return this.lastKnownSnapshots;
-    }
+    );
+  }
 
+  private async probeQuota(force: boolean): Promise<QuotaSnapshot[]> {
     const preferCliPrimary = this.enableCli && !this.hasExplicitRpcTarget;
     let primaryCliError: Error | null = null;
 
@@ -397,7 +418,11 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   public updateConfig(config: {
     antigravityEndpointUrl?: string;
     antigravityCsrfToken?: string;
+    minRefreshIntervalMs?: number;
   }): void {
+    if (config.minRefreshIntervalMs !== undefined) {
+      this.minRefreshIntervalMs = config.minRefreshIntervalMs;
+    }
     if (config.antigravityEndpointUrl !== undefined) {
       this.endpointUrl = config.antigravityEndpointUrl;
       this.hasExplicitRpcTarget = Boolean(this.endpointUrl && this.endpointUrl.trim() !== '');

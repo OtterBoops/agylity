@@ -4,7 +4,11 @@ import { logger } from '../../logs/logger.js';
 import type { WebServerOptions } from '../types.js';
 import type { PoolGroup, QuotaSnapshot } from '../../sentry/models.js';
 import { computeBurnProjection, snapshotsFromSentryState } from '../../sentry/models.js';
-import { createInitialState, type SentryStateManager } from '../../sentry/state.js';
+import {
+  createInitialState,
+  type SentryAlertState,
+  type SentryStateManager,
+} from '../../sentry/state.js';
 
 const withCatalogModels = (
   snapshots: QuotaSnapshot[],
@@ -43,6 +47,16 @@ const withStoredProjections = (
   });
 };
 
+/**
+ * A state that has never finished a probe is byte-identical to `createInitialState` (empty pools,
+ * `unreachable`), which is the only case the route may probe for. `lastProbeAt` cannot tell them
+ * apart because the initial state stamps it.
+ */
+const hasProbeState = (state: SentryAlertState): boolean =>
+  state.authRequired === true ||
+  Object.keys(state.pools ?? {}).length > 0 ||
+  state.lastProbeSource !== 'unreachable';
+
 export const handleGetQuota = async (
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -53,9 +67,19 @@ export const handleGetQuota = async (
 
   try {
     let snapshots: QuotaSnapshot[] = [];
-    if (options.quotaClient) {
-      // ?refresh=1 forces a probe; otherwise a manual refresh can be served the 30s cache.
-      const force = new URL(req.url ?? '/', 'http://localhost').searchParams.get('refresh') === '1';
+    const force = new URL(req.url ?? '/', 'http://localhost').searchParams.get('refresh') === '1';
+    const stored = options.sentryState?.getState();
+
+    if (!force && options.sentryState && stored && hasProbeState(stored)) {
+      if (stored.authRequired) {
+        return sendJson(res, 401, {
+          error: 'Authentication Required',
+          code: 'AUTH_REQUIRED',
+        });
+      }
+      snapshots = withStoredProjections(snapshotsFromSentryState(stored), options.sentryState);
+    } else if (options.quotaClient) {
+      // The scheduled sentry loop owns probing; only ?refresh=1 or a never-probed state probes here.
       const probed = await options.quotaClient.fetchQuota(force);
       snapshots = options.sentryState ? withStoredProjections(probed, options.sentryState) : probed;
     } else if (options.sentryState) {

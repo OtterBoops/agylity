@@ -323,6 +323,220 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       }
     });
 
+    it('GET /api/quota serves stored sentry snapshots without probing', async () => {
+      const { dir, cleanup } = makeTempDir('web_test_quota_stored_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date().toISOString(),
+        lastProbeSource: 'cli',
+        pools: {
+          claude: {
+            resetTime: new Date(Date.now() + 20 * 3600 * 1000).toISOString(),
+            remainingFraction: 0.61,
+            firedMilestones: [],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+
+      let probes = 0;
+      const spyQuotaClient: QuotaClient = {
+        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+          probes += 1;
+          return [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude 3.5 Sonnet',
+              remainingFraction: 0.11,
+              resetTime: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 18.0,
+              models: ['claude-3-5-sonnet'],
+            },
+          ];
+        },
+      };
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          sentryState,
+          quotaClient: spyQuotaClient,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+
+        const quotas = await ky
+          .get(`http://127.0.0.1:${started.port}/api/quota`)
+          .json<QuotaSnapshot[]>();
+        assert.equal(quotas.length, 1);
+        assert.equal(quotas[0]?.poolId, 'claude');
+        assert.equal(quotas[0]?.remainingFraction, 0.61);
+        assert.equal(probes, 0, 'a stored probe state must not be re-probed');
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('GET /api/quota?refresh=1 forces a live probe despite stored state', async () => {
+      const { dir, cleanup } = makeTempDir('web_test_quota_refresh_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date().toISOString(),
+        lastProbeSource: 'cli',
+        pools: {
+          claude: {
+            resetTime: new Date(Date.now() + 20 * 3600 * 1000).toISOString(),
+            remainingFraction: 0.61,
+            firedMilestones: [],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+
+      let probes = 0;
+      const spyQuotaClient: QuotaClient = {
+        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+          probes += 1;
+          return [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude 3.5 Sonnet',
+              remainingFraction: 0.11,
+              resetTime: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 18.0,
+              models: ['claude-3-5-sonnet'],
+            },
+          ];
+        },
+      };
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          sentryState,
+          quotaClient: spyQuotaClient,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+
+        const quotas = await ky
+          .get(`http://127.0.0.1:${started.port}/api/quota?refresh=1`)
+          .json<QuotaSnapshot[]>();
+        assert.equal(quotas.length, 1);
+        assert.equal(quotas[0]?.poolId, 'claude');
+        assert.equal(quotas[0]?.remainingFraction, 0.11);
+        assert.equal(probes, 1);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('GET /api/quota returns 401 AUTH_REQUIRED from stored state without probing', async () => {
+      const { dir, cleanup } = makeTempDir('web_test_quota_auth_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date().toISOString(),
+        lastProbeSource: 'cli',
+        authRequired: true,
+        pools: {},
+      });
+
+      let probes = 0;
+      const spyQuotaClient: QuotaClient = {
+        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+          probes += 1;
+          return [];
+        },
+      };
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          sentryState,
+          quotaClient: spyQuotaClient,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+
+        const res = await ky.get(`http://127.0.0.1:${started.port}/api/quota`, {
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 401);
+        const body = await res.json<any>();
+        assert.equal(body.code, 'AUTH_REQUIRED');
+        assert.equal(probes, 0);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('GET /api/quota probes when the sentry state has never completed one', async () => {
+      const { dir, cleanup } = makeTempDir('web_test_quota_unprobed_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+
+      let probes = 0;
+      const spyQuotaClient: QuotaClient = {
+        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+          probes += 1;
+          return [
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini Flash',
+              remainingFraction: 0.44,
+              resetTime: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 6,
+              models: ['gemini-3-8-flash'],
+            },
+          ];
+        },
+      };
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          sentryState,
+          quotaClient: spyQuotaClient,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+
+        const quotas = await ky
+          .get(`http://127.0.0.1:${started.port}/api/quota`)
+          .json<QuotaSnapshot[]>();
+        assert.equal(quotas.length, 1);
+        assert.equal(quotas[0]?.remainingFraction, 0.44);
+        assert.equal(probes, 1);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
     it('GET /api/quota synthesizes snapshots from SentryStateManager when client is omitted', async () => {
       const { dir, cleanup } = makeTempDir('web_test_quota_fallback_');
       const store = new ConfigStore(path.join(dir, 'test.db'), {});

@@ -64,6 +64,7 @@ description: >-
 - **Non-Blocking Telemetry & Hidden Execution:**
   - Background stale-while-revalidate credits probing (`getRemainingCredits`) updates cached credit balances without blocking quota queries.
   - On Windows, local CLI commands execute via PowerShell with `-WindowStyle Hidden` and `windowsHide: true`, eliminating focus stealing and flashing terminal windows.
+  - **Single probe owner (no duplicate `agy` spawns):** the scheduled sentry tick is the only timer that probes. `ConnectRpcQuotaClient.fetchQuota()` coalesces concurrent callers onto one in-flight promise, and the daemon derives its `minRefreshIntervalMs` from `quotaCheckIntervalSeconds` (`interval - 2000ms`, floored at 3s) so an early tick hits cache instead of spawning a second CLI. `GET /api/quota` serves `sentryState` directly unless called with `?refresh=1` (or no probe has completed yet) — never add a route or handler that calls `fetchQuota(false)` on a request path.
 - **Single-Post Webhook Invariant:**
   - Discord and generic webhooks render clean rich embeds without duplicating text content (`delete outgoingPayload.content`).
   - Intermediate runner progress heartbeats (`executing`, polling) are suppressed from webhooks, delivering discrete initial dispatch and final completion embeds with elapsed duration metrics.

@@ -1769,6 +1769,65 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       );
     });
 
+    it('coalesces concurrent fetchQuota calls into a single CLI probe', async () => {
+      let usageProbeCount = 0;
+      const mockExecFile = async (_file: string, args: readonly string[]) => {
+        if (!args.includes('/usage')) {
+          return {
+            stdout: JSON.stringify({ command: { data: { remaining_credits: 42 } } }),
+            stderr: '',
+          };
+        }
+
+        usageProbeCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return {
+          stdout: JSON.stringify({
+            status: 'SUCCESS',
+            command: {
+              name: 'usage',
+              data: {
+                groups: [
+                  {
+                    name: 'Gemini Models',
+                    description: '',
+                    buckets: [
+                      {
+                        id: 'gemini-weekly',
+                        name: 'Weekly Limit Remaining',
+                        window: 'weekly',
+                        remaining_fraction: 0.73,
+                        reset_time: new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString(),
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          }),
+          stderr: '',
+        };
+      };
+
+      const client = new ConnectRpcQuotaClient({
+        enableCli: true,
+        enableProcessDiscovery: false,
+        execFileFn: mockExecFile,
+      });
+
+      const [first, second, third] = await Promise.all([
+        client.fetchQuota(),
+        client.fetchQuota(),
+        client.fetchQuota(),
+      ]);
+
+      assert.deepEqual(first, second);
+      assert.deepEqual(first, third);
+      assert.equal(first.length, 1);
+      assert.equal(first[0]?.remainingFraction, 0.73);
+      assert.equal(usageProbeCount, 1);
+    });
+
     it('successfully queries RetrieveUserQuotaSummary Connect-RPC endpoint with weekly eval target', async () => {
       const nowMs = Date.now();
       const mockQuotaSummary = {
