@@ -289,12 +289,22 @@ export class DiscordNotifier implements Notifier {
         if (this.options.onOwnerDiscovered) {
           try {
             await this.options.onOwnerDiscovered(guild.ownerId);
-          } catch {}
+          } catch (err: any) {
+            logger
+              .child('notify:discord')
+              .warn(
+                'onOwnerDiscovered callback failed for guild %s: %s',
+                guild.name || guild.id,
+                err.message
+              );
+          }
         }
         return guild.ownerId;
       }
     } catch (err: any) {
-      logger.child('notify:discord').debug('Could not auto-discover guild owner: %s', err.message);
+      logger
+        .child('notify:discord')
+        .warn('Could not auto-discover Discord guild owner: %s', err.message);
     }
 
     return undefined;
@@ -372,7 +382,16 @@ export class DiscordNotifier implements Notifier {
         // A blank relay is rejected by Discord as an empty message, so it falls back to the step.
         const msg = (status.message?.trim() || `Step: ${step}`).slice(0, 2000);
         await interaction.editReply({ content: msg });
-      } catch {}
+      } catch (err: any) {
+        logger
+          .child('notify:discord')
+          .warn(
+            'notifyDispatchStatus: interaction.editReply failed for task %s in channel %s: %s',
+            status.taskId,
+            interaction.channelId,
+            err.message
+          );
+      }
       const st = normalizeStep(status);
       if (isTerminalStep(st)) {
         if (taskKey && this.activeInteractions.get(taskKey) === interaction) {
@@ -402,7 +421,15 @@ export class DiscordNotifier implements Notifier {
 
       const embed = renderDispatchEmbed(status, this.config.baseUrl);
       await channel.send({ embeds: [embed] });
-    } catch {}
+    } catch (err: any) {
+      logger
+        .child('notify:discord')
+        .warn(
+          'notifyDispatchStatus: channel.send failed for Discord channel %s: %s',
+          channelId,
+          err.message
+        );
+    }
   }
 
   async notifyInfo(notice: InfoNotice): Promise<DeliveryOutcome> {

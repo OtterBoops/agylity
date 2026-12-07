@@ -1,11 +1,14 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { readJsonColumn } from '../storage/json.js';
+import { logger } from '../logs/logger.js';
 import type {
   RunnerRegistrationTokenResult,
   RunnerSystemInfo,
   SwarmRunnerRecord,
 } from '../shared/contracts.js';
+
+const log = logger.child('coordinator:runners');
 
 export class RegistrationTokenError extends Error {}
 
@@ -296,11 +299,23 @@ export class RunnerRegistry {
   public pruneOldRunners(maxOfflineAgeMs = 10 * 60 * 1000): void {
     try {
       const cutoff = new Date(Date.now() - maxOfflineAgeMs).toISOString();
-      this.rawDb
+      const doomed = this.rawDb
+        .prepare(
+          "SELECT runner_id, name FROM swarm_runners WHERE status = 'offline' AND token_hash IS NULL AND last_seen_at < ?"
+        )
+        .all(cutoff) as Array<{ runner_id: unknown; name: unknown }>;
+      const result = this.rawDb
         .prepare(
           "DELETE FROM swarm_runners WHERE status = 'offline' AND token_hash IS NULL AND last_seen_at < ?"
         )
-        .run(cutoff);
+        .run(cutoff) as { changes?: number };
+      if ((result.changes ?? 0) > 0) {
+        log.info(
+          'Pruned %d stale offline runner(s): %s',
+          doomed.length,
+          doomed.map((row) => `${String(row.name)} (${String(row.runner_id)})`).join(', ')
+        );
+      }
     } catch {}
   }
 

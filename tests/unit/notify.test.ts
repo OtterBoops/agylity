@@ -24,6 +24,8 @@ import {
   sanitizeWebhookUrl,
   sanitizeErrorMessage,
 } from '../../src/notify/adapters/webhook.js';
+import { createMemorySink } from '../e2e/harness/index.js';
+import { logger } from '../../src/logs/logger.js';
 import {
   buildDispatchStatusEmbed,
   buildInfoNoticeEmbed,
@@ -2418,6 +2420,186 @@ describe('DiscordNotifier: reconnect and concurrency', () => {
     } finally {
       releaseLogin();
       await notifier.shutdown();
+    }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Diagnostic logging: Discord adapter delivery failures                      */
+/* -------------------------------------------------------------------------- */
+
+describe('DiscordNotifier: diagnostic logging on delivery failure', () => {
+  const repoConfig = {
+    repositories: [{ id: 'repo-1', name: 'Repo One', path: '/opt/repo1', defaultBranch: 'main' }],
+  };
+
+  it('warns when interaction.editReply fails in notifyDispatchStatus', async () => {
+    const sink = createMemorySink();
+    const detach = logger.addSink(sink.sink);
+    try {
+      const interaction = createMockInteraction({
+        taskPrompt: 'Continuation run',
+        customId: 'modal_dispatch:repo-1',
+      });
+      interaction.editReply = async () => {
+        throw new Error('Unknown interaction: 10062');
+      };
+
+      const notifier = new DiscordNotifier(repoConfig, {
+        onDispatchRequested: async () => ({
+          success: true,
+          taskId: 'task-edit-fail',
+          branchName: 'agy/x',
+          durationMs: 5,
+        }),
+      });
+      // Put the interaction on the active map so notifyDispatchStatus relays to it.
+      notifier.activeInteractions.set('task-edit-fail', interaction);
+
+      await notifier.notifyDispatchStatus({
+        taskId: 'task-edit-fail',
+        status: 'completed',
+        repositoryName: 'repo-1',
+        message: 'done',
+      });
+      await notifier.shutdown();
+
+      const warns = sink.records.filter((record) => record.level === 'warn');
+      assert.ok(
+        warns.some(
+          (record) =>
+            record.formatted.includes('editReply') &&
+            record.formatted.includes('task-edit-fail') &&
+            record.formatted.includes('channel-sentry-1') &&
+            record.formatted.includes('10062')
+        ),
+        'expected a warn naming editReply, the task id, the channel id, and a short error'
+      );
+    } finally {
+      detach();
+    }
+  });
+
+  it('warns when channel.send fails in notifyDispatchStatus', async () => {
+    const sink = createMemorySink();
+    const detach = logger.addSink(sink.sink);
+    try {
+      const mockClient = {
+        on: () => {},
+        channels: {
+          fetch: async () => ({
+            id: 'chan-alerts',
+            isTextBased: () => true,
+            send: async () => {
+              throw new Error('403 Forbidden');
+            },
+          }),
+        },
+      } as unknown as never;
+
+      const notifier = new DiscordNotifier(
+        { discordToken: 'test-token', discordNotificationChannelId: 'chan-alerts' },
+        { client: mockClient }
+      );
+      notifier.initialized = true;
+
+      await notifier.notifyDispatchStatus({
+        taskId: 'task-send-fail',
+        status: 'completed',
+        repositoryName: 'repo-1',
+      });
+      await notifier.shutdown();
+
+      const warns = sink.records.filter((record) => record.level === 'warn');
+      assert.ok(
+        warns.some(
+          (record) =>
+            record.formatted.includes('channel.send') &&
+            record.formatted.includes('chan-alerts') &&
+            record.formatted.includes('403 Forbidden')
+        ),
+        'expected a warn naming channel.send, the channel id, and a short error'
+      );
+      // The message body must never appear in a log record.
+      assert.ok(
+        !warns.some((record) => record.formatted.includes('Continuation ready')),
+        'no message body logged'
+      );
+    } finally {
+      detach();
+    }
+  });
+
+  it('warns when Discord guild owner discovery fails', async () => {
+    const sink = createMemorySink();
+    const detach = logger.addSink(sink.sink);
+    try {
+      // A synchronous throw from fetch() escapes the per-call .catch(() => null) guards
+      // and reaches the outer owner-discovery handler.
+      const mockClient = {
+        guilds: {
+          fetch: () => {
+            throw new Error('gateway unavailable');
+          },
+        },
+      } as unknown as never;
+
+      const notifier = new DiscordNotifier(
+        { discordNotificationChannelId: 'chan-x' },
+        { client: mockClient }
+      );
+
+      const owner = await notifier.resolveOwnerUserId();
+      assert.equal(owner, undefined);
+
+      const warns = sink.records.filter((record) => record.level === 'warn');
+      assert.ok(
+        warns.some(
+          (record) =>
+            record.formatted.includes('Could not auto-discover Discord guild owner') &&
+            record.formatted.includes('gateway unavailable')
+        ),
+        'expected a warn for the swallowed owner-discovery failure'
+      );
+    } finally {
+      detach();
+    }
+  });
+
+  it('warns when the onOwnerDiscovered callback fails but still returns the owner', async () => {
+    const sink = createMemorySink();
+    const detach = logger.addSink(sink.sink);
+    try {
+      const mockClient = {
+        guilds: { fetch: async () => ({ first: () => ({ ownerId: 'owner-1' }) }) },
+      } as unknown as never;
+      const onOwnerDiscoveredCalls: string[] = [];
+      const notifier = new DiscordNotifier(
+        { discordNotificationChannelId: 'chan-x' },
+        {
+          client: mockClient,
+          onOwnerDiscovered: async (ownerId: string) => {
+            onOwnerDiscoveredCalls.push(ownerId);
+            throw new Error('hook rejected');
+          },
+        }
+      );
+
+      const owner = await notifier.resolveOwnerUserId();
+      assert.equal(owner, 'owner-1');
+      assert.deepEqual(onOwnerDiscoveredCalls, ['owner-1']);
+
+      const warns = sink.records.filter((record) => record.level === 'warn');
+      assert.ok(
+        warns.some(
+          (record) =>
+            record.formatted.includes('onOwnerDiscovered callback failed') &&
+            record.formatted.includes('hook rejected')
+        ),
+        'expected a warn for the swallowed onOwnerDiscovered failure'
+      );
+    } finally {
+      detach();
     }
   });
 });

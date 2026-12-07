@@ -1808,4 +1808,45 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
       cleanup();
     }
   });
+
+  it('logs a warning when sentry state cannot be saved after a probe failure', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_save_fail_');
+    const dbPath = path.join(dir, 'test.db');
+    const statePath = path.join(dir, 'state.json');
+    const sentryState = new SentryStateManager(statePath);
+    sentryState.save = async () => {
+      throw new Error('disk full');
+    };
+    const memory = createMemorySink();
+    const failingClient: QuotaClient = {
+      async fetchQuota() {
+        throw new Error('probe exploded');
+      },
+      getLastProbeSource: () => 'connect_rpc',
+    };
+    const daemon = await createDaemon({
+      dbPath,
+      statePath,
+      quotaClient: failingClient,
+      sentryState,
+      notifier: new NotifierStub(),
+      autoCheckOnStart: false,
+      logger: createLogger({ namespace: 'daemon-test', minLevel: 'debug', sinks: [memory.sink] }),
+      config: { webUiEnabled: false },
+    });
+
+    try {
+      await daemon.checkQuota();
+      const warns = memory.records.filter((r) => r.level === 'warn').map((r) => r.formatted);
+      assert.ok(
+        warns.some((m) =>
+          m.includes('Could not persist sentry state after probe failure: disk full')
+        ),
+        'expected the state-persistence warning\n' + warns.join('\n')
+      );
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
 });

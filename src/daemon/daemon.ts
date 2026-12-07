@@ -586,7 +586,12 @@ export class AgylityDaemon {
       }
       try {
         await this.sentryState.save();
-      } catch {}
+      } catch (saveErr: any) {
+        this.logger.warn(
+          'Could not persist sentry state after probe failure: %s',
+          saveErr?.message ?? saveErr
+        );
+      }
       return [];
     } finally {
       try {

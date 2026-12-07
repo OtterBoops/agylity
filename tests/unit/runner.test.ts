@@ -7,11 +7,12 @@ import http from 'node:http';
 import type net from 'node:net';
 import type { ChildProcess } from 'node:child_process';
 import path from 'node:path';
-import { makeTempDir } from '../e2e/harness/index.js';
+import { createMemorySink, makeTempDir } from '../e2e/harness/index.js';
 import { createLogger } from '../../src/logs/logger.js';
 import { AppDatabase } from '../../src/storage/db.js';
 import { TaskQueue, type SwarmTask } from '../../src/coordinator/queue.js';
 import { buildPullRequestBody } from '../../src/runner/prompt.js';
+import { discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
 import {
   hasCoAuthorTrailer,
   isUnownedIdentity,
@@ -4033,6 +4034,181 @@ describe('Runner: audited bug regressions', () => {
         'flushed UTF-8 tail must appear in the command error / output'
       );
     } finally {
+      db.close();
+      cleanup();
+    }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Diagnostic logging: publish discard paths                                  */
+/* -------------------------------------------------------------------------- */
+
+describe('Runner: diagnostic logging on publish discard', () => {
+  it('warns once per failed git command in discardBranch and still attempts both commands', async () => {
+    const sink = createMemorySink();
+    const log = createLogger({ minLevel: 'debug' });
+    const detach = log.addSink(sink.sink);
+    const calls: string[][] = [];
+    const execFile = async (
+      _file: string,
+      args: readonly string[]
+    ): Promise<{ stdout: string; stderr: string }> => {
+      calls.push(args as string[]);
+      throw new Error('fatal: not a git repository');
+    };
+    try {
+      await discardBranch('agylity/task-repo', 'main', 'antigravity/feature-x', {
+        execFile,
+        log,
+      });
+      assert.equal(calls.length, 2, 'the branch -D attempt still runs after checkout fails');
+      const warns = sink.records.filter((record) => record.level === 'warn');
+      assert.equal(warns.length, 2, 'one warn per failed git command');
+      assert.ok(
+        warns.some(
+          (record) =>
+            record.formatted.includes('checkout') &&
+            record.formatted.includes('main') &&
+            record.formatted.includes('antigravity/feature-x')
+        ),
+        'the checkout warn names the base branch and the discarded branch'
+      );
+      assert.ok(
+        warns.some(
+          (record) =>
+            record.formatted.includes('branch -D') &&
+            record.formatted.includes('antigravity/feature-x')
+        ),
+        'the branch -D warn names the command and branch'
+      );
+      for (const record of warns) {
+        assert.ok(!record.formatted.includes('github.com'), 'no remote URL is logged');
+        assert.ok(!record.formatted.includes('x-access-token'), 'no credential is logged');
+      }
+    } finally {
+      detach();
+    }
+  });
+
+  it('warns once per failed git command in discardWorkingTree', async () => {
+    const sink = createMemorySink();
+    const log = createLogger({ minLevel: 'debug' });
+    const detach = log.addSink(sink.sink);
+    const execFile = async (): Promise<{ stdout: string; stderr: string }> => {
+      throw new Error('fatal: detected dubious ownership in repository');
+    };
+    try {
+      await discardWorkingTree('agylity/task-repo', {
+        execFile: execFile,
+        log,
+      });
+      const warns = sink.records.filter((record) => record.level === 'warn');
+      assert.equal(warns.length, 2, 'one warn per failed git command');
+      assert.ok(
+        warns.some((record) => record.formatted.includes('reset --hard')),
+        'reset --hard failure is warned'
+      );
+      assert.ok(
+        warns.some((record) => record.formatted.includes('clean -fd')),
+        'clean -fd failure is warned'
+      );
+      for (const record of warns) {
+        assert.ok(
+          record.formatted.includes('agylity/task-repo'),
+          'warn names the working tree the command ran in'
+        );
+      }
+    } finally {
+      detach();
+    }
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Diagnostic logging: runner status response parsing                         */
+/* -------------------------------------------------------------------------- */
+
+describe('Runner: diagnostic logging on coordinator status responses', () => {
+  it('logs debug with the task id when a 200 status response body is not JSON', async () => {
+    const { dir, cleanup } = makeTempDir('runner_status_parse_');
+    const { task, db } = enqueueTask(dir);
+    const sink = createMemorySink();
+    const log = createLogger({ minLevel: 'debug' });
+    const detach = log.addSink(sink.sink);
+
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const send = (status: number, payload: string): void => {
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(payload);
+        };
+        if (req.url === '/api/runners/register') {
+          send(
+            200,
+            JSON.stringify({
+              runner: {
+                runnerId: 'runner-1',
+                name: 'runner-1',
+                labels: [],
+                repositories: [],
+                systemInfo: {},
+                enabled: true,
+                status: 'idle',
+                registeredAt: new Date().toISOString(),
+              },
+              runnerToken: 'agyr_run_exchanged',
+            })
+          );
+          return;
+        }
+        if (req.url === '/api/tasks/poll') {
+          send(200, JSON.stringify({ task }));
+          return;
+        }
+        if (req.url?.endsWith(`/api/tasks/${encodeURIComponent(task.id)}/status`)) {
+          // HTTP 200 with a body that is not JSON: the parse is swallowed but diagnosed.
+          send(200, '{not valid json');
+          return;
+        }
+        send(404, 'not found');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const runner = new RemoteSwarmRunner({
+        coordinatorUrl: baseUrl,
+        runnerToken: 'agyr_run_test',
+        runnerStatePath: path.join(dir, 'runner.json'),
+        executor: {
+          execute: async () => ({ success: true, output: '', durationMs: 1 }),
+        } as unknown as TaskExecutor,
+        execFileFn: async () => ({ stdout: '', stderr: '' }),
+        logger: log,
+      });
+      const claimed = await runner.pollOnce();
+      assert.equal(claimed?.id, task.id);
+      const debugs = sink.records.filter((record) => record.level === 'debug');
+      assert.ok(
+        debugs.some(
+          (record) =>
+            record.formatted.includes(task.id) && record.formatted.includes('no parseable JSON')
+        ),
+        'expected a debug record naming the task and the unparseable body'
+      );
+      assert.ok(
+        !debugs.some((record) => record.formatted.includes('{not valid json')),
+        'the response body itself must never be logged'
+      );
+    } finally {
+      detach();
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
       db.close();
       cleanup();
     }

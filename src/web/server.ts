@@ -153,6 +153,15 @@ export const closeWebServer = async (server: http.Server): Promise<void> => {
       ]);
       if (timer) clearTimeout(timer);
     }
+
+    if (inFlight.size > 0) {
+      logger
+        .child('web')
+        .warn(
+          'Shutdown drain deadline expired with %d request(s) still in flight; destroying their sockets',
+          inFlight.size
+        );
+    }
   }
 
   const sockets = SERVER_STATE.get(server)?.sockets;

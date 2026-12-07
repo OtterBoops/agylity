@@ -420,6 +420,15 @@ export const handleSyncGithubBacklog = async (
     }
   }
 
+  if (importedCount > 0 || canceledCount > 0 || failedRepos.length > 0) {
+    options.logger?.info?.(
+      'GitHub backlog sync: imported %d issue(s), canceled %d row(s), failed %d repo(s)',
+      importedCount,
+      canceledCount,
+      failedRepos.length
+    );
+  }
+
   return sendJson(res, 200, {
     success: failedRepos.length === 0,
     importedCount,

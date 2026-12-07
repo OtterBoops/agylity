@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import ky from 'ky';
-import { makeTempDir } from '../e2e/harness/index.js';
+import { makeTempDir, createMemorySink } from '../e2e/harness/index.js';
 import { ConfigStore } from '../../src/config/store.js';
 import { startWebServer, closeWebServer } from '../../src/web/server.js';
 import {
@@ -19,6 +19,7 @@ import {
   modelSupportsEffort,
   resolveReasoningEffortForModel,
 } from '../../src/coordinator/models.js';
+import { createLogger } from '../../src/logs/logger.js';
 
 const jsonEnvelope = (models: Array<{ id: string; label?: string; disabled?: boolean }>): string =>
   JSON.stringify({
@@ -369,6 +370,25 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
       provider.getModels();
       provider.getModels();
       assert.equal(calls, afterFailure);
+    });
+
+    it('logs the refresh debug line with model count and elapsed ms', async () => {
+      const memory = createMemorySink();
+      const provider = new DynamicModelCatalog({
+        execFileFn: async () => ({ stdout: jsonEnvelope(LIVE_MODELS), stderr: '' }),
+        ttlMs: 60_000,
+        logger: createLogger({
+          namespace: 'catalog-test',
+          minLevel: 'debug',
+          sinks: [memory.sink],
+        }),
+      });
+      await provider.refreshModels();
+      const lines = memory.records.filter((r) => r.level === 'debug').map((r) => r.formatted);
+      assert.ok(
+        lines.some((m) => /Model catalog refreshed from agy models: \d+ models in \d+ms/.test(m)),
+        'expected the refresh debug line\n' + lines.join('\n')
+      );
     });
 
     it('does not re-probe while a fresh catalog is cached', () => {

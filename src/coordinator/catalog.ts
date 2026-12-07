@@ -218,6 +218,7 @@ export class DynamicModelCatalog implements ModelCatalogProvider {
   }
 
   private async query(): Promise<AgyModelCatalogEntry[]> {
+    const startedAt = Date.now();
     const { stdout } = await this.execFileFn(
       this.agyBinPath,
       ['--output-format', 'json', 'models'],
@@ -241,6 +242,11 @@ export class DynamicModelCatalog implements ModelCatalogProvider {
     }
 
     this.cached = grouped.models;
+    this.log.debug(
+      'Model catalog refreshed from agy models: %d models in %dms',
+      this.cached.length,
+      Date.now() - startedAt
+    );
     return this.cached;
   }
 }

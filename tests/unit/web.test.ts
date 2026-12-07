@@ -4,7 +4,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import ky from 'ky';
-import { makeTempDir } from '../e2e/harness/index.js';
+import { makeTempDir, createMemorySink } from '../e2e/harness/index.js';
 import { ConfigStore } from '../../src/config/store.js';
 import { CONFIG_REGISTRY } from '../../src/config/registry.js';
 import { AppDatabase } from '../../src/storage/db.js';
@@ -27,6 +27,7 @@ import {
   resolveBuildChannel,
 } from '../../src/shared/build.js';
 import type { Logger } from '../../src/logs/logger.js';
+import { logger, DefaultLogger } from '../../src/logs/logger.js';
 import { AGYLITY_VERSION } from '../../src/version.js';
 
 type BacklogStatusValue = 'pending' | 'dispatched' | 'completed' | 'failed' | 'canceled' | 'paused';
@@ -2651,6 +2652,118 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           clearAuthFailures(ip, 'control');
         }
         if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+  });
+
+  describe('9b. Security diagnostics', () => {
+    it('logs the runner-route lockout, control-plane 401s and oversized-body rejections', async () => {
+      const { dir, cleanup } = makeTempDir('web_test_security_logs_');
+      const runnerIp = '203.0.113.91';
+      const controlIp = '203.0.113.92';
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        runnerSharedSecret: 'runner-shared-secret-991',
+        webUiAuthToken: 'control-token-991',
+        webUiAuthExemptLocalhost: false,
+        trustedProxies: true,
+      });
+      let server: http.Server | undefined;
+      const previousLevel = logger.getLevel();
+      const previousSinks = (logger as DefaultLogger).getSinks();
+      const memory = createMemorySink();
+      logger.setLevel('debug');
+      logger.setSinks([memory.sink]);
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        for (let i = 0; i < 10; i++) {
+          await ky.post(`${base}/api/tasks/poll`, {
+            headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
+            json: {},
+            retry: 0,
+            throwHttpErrors: false,
+          });
+        }
+        const locked = await ky.post(`${base}/api/tasks/poll`, {
+          headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
+          json: {},
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(locked.status, 429);
+
+        const control = await ky.get(`${base}/api/quota`, {
+          headers: { 'x-forwarded-for': controlIp, Authorization: 'Bearer wrong' },
+          throwHttpErrors: false,
+        });
+        assert.equal(control.status, 401);
+
+        const oversized = await ky.post(`${base}/api/config`, {
+          body: JSON.stringify({ largeData: 'x'.repeat(65 * 1024) }),
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer control-token-991',
+          },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(oversized.status, 413);
+
+        const lines = memory.records.map((record) => `${record.level} ${record.formatted}`);
+        assert.ok(
+          lines.some(
+            (line) => line.startsWith('warn') && line.includes('Runner route lockout active')
+          ),
+          'a runner-route lockout must be logged with its IP'
+        );
+        assert.ok(
+          lines.some(
+            (line) =>
+              line.startsWith('warn') &&
+              line.includes('Rejected unauthorized runner token') &&
+              line.includes(runnerIp)
+          ),
+          'a runner 401 must be logged with the peer IP, never the token'
+        );
+        assert.ok(
+          lines.some(
+            (line) => line.startsWith('warn') && line.includes('Runner auth lockout engaged')
+          ),
+          'the runner auth lockout must be logged when the failure threshold trips'
+        );
+        assert.ok(
+          lines.some(
+            (line) =>
+              line.startsWith('debug') &&
+              line.includes('Rejected control-plane request') &&
+              line.includes(controlIp)
+          ),
+          'each control-plane 401 must be logged at debug, not only the aggregate warn'
+        );
+        assert.ok(
+          lines.some(
+            (line) => line.startsWith('warn') && line.includes('Rejected oversized request body')
+          ),
+          'a 413 must be logged without the rejected body'
+        );
+      } finally {
+        for (const ip of [runnerIp, controlIp]) {
+          clearAuthFailures(ip, 'runner');
+          clearAuthFailures(ip, 'control');
+        }
+        if (server) await closeWebServer(server);
+        logger.setSinks(previousSinks);
+        logger.setLevel(previousLevel);
         store.close();
         cleanup();
       }
@@ -5321,10 +5434,11 @@ describe('Web: Antigravity CLI version reporting', () => {
         const pendingRow = create('[GH #12] Pending', 12);
 
         const mockRes = createMockResponse();
+        const { logger, infos } = makeLoggerStub();
         await handleSyncGithubBacklog(
           {} as http.IncomingMessage,
           mockRes.res,
-          { configStore: store, coordinator },
+          { configStore: store, coordinator, logger },
           'POST',
           {
             listOpenIssues: async () => ({ ok: true, truncated: false, issues: [] }),
@@ -5334,6 +5448,10 @@ describe('Web: Antigravity CLI version reporting', () => {
         assert.equal(mockRes.getStatus(), 200);
         // Finished rows are history, so only the live pending row is canceled.
         assert.equal(mockRes.getBody().canceledCount, 1);
+        assert.equal(infos.length, 1);
+        assert.match(String(infos[0]?.[0]), /GitHub backlog sync/);
+        // printf args: imported, canceled, failed repos.
+        assert.equal(infos[0]?.[2], 1);
 
         const completedAfter = coordinator.queue.getBacklogTask(completedRow.id);
         assert.equal(completedAfter?.status, 'completed');
@@ -5351,10 +5469,13 @@ describe('Web: Antigravity CLI version reporting', () => {
 
     const makeLoggerStub = () => {
       const warns: unknown[][] = [];
+      const infos: unknown[][] = [];
       const logger = {
         namespace: undefined,
         debug: () => {},
-        info: () => {},
+        info: (...args: unknown[]) => {
+          infos.push(args);
+        },
         warn: (...args: unknown[]) => {
           warns.push(args);
         },
@@ -5367,7 +5488,7 @@ describe('Web: Antigravity CLI version reporting', () => {
         clearSinks: () => {},
         setSinks: () => {},
       } as unknown as Logger;
-      return { logger, warns };
+      return { logger, warns, infos };
     };
 
     it('uses the authenticated GitHub REST API when a token is supplied', async () => {

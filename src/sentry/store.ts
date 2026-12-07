@@ -6,6 +6,7 @@ import type {
   EarlyResetNotice,
   SentryPoolState,
 } from '../shared/contracts.js';
+import { logger } from '../logs/logger.js';
 
 // Alert history and pool state are wire payloads, so their shapes come from the shared contracts.
 export type { AlertEvent, AlertEventPage };
@@ -56,8 +57,12 @@ const parseJsonObject = <T>(raw: unknown, fallback: T): T => {
   }
 };
 
+const log = logger.child('sentry:store');
+
 const retentionCutoff = (days: number): string =>
   new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+
+const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export class SentryStore {
   private readonly db: DatabaseSync;
@@ -164,7 +169,9 @@ export class SentryStore {
     try {
       const parsed = JSON.parse(String(row.pools_json));
       if (Array.isArray(parsed)) pools = parsed as EarlyResetNotice['pools'];
-    } catch {}
+    } catch (err: unknown) {
+      log.warn('Failed to parse early reset notice pools_json: %s', errorMessage(err));
+    }
     return { detectedAt: String(row.detected_at), pools };
   }
 

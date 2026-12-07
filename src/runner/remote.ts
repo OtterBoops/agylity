@@ -692,7 +692,12 @@ export class RemoteSwarmRunner {
         try {
           const parsed = await res.json<{ leaseOk?: boolean }>();
           return parsed?.leaseOk !== false;
-        } catch {
+        } catch (err: any) {
+          this.log.debug(
+            'Status response for task %s had no parseable JSON body: %s',
+            taskId,
+            err?.message ?? String(err)
+          );
           return true;
         }
       } catch (err: any) {

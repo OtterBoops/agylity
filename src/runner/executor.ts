@@ -267,11 +267,24 @@ export class TaskExecutor {
 
     try {
       statusShort = await this.gitStatusPorcelain(cwd);
-    } catch {}
+    } catch (err: any) {
+      this.log.debug(
+        'Partial-work inspection: git status failed in %s: %s',
+        cwd,
+        err?.message ?? String(err)
+      );
+    }
 
     try {
       aheadOfBase = await this.countCommitsAhead(cwd, baseBranch);
-    } catch {}
+    } catch (err: any) {
+      this.log.debug(
+        'Partial-work inspection: countCommitsAhead against %s failed in %s: %s',
+        baseBranch,
+        cwd,
+        err?.message ?? String(err)
+      );
+    }
 
     const dirty = statusShort !== '' || aheadOfBase > 0;
     if (dirty) {
@@ -281,7 +294,13 @@ export class TaskExecutor {
           timeout: 15000,
         });
         diffStat = stdout.trim();
-      } catch {}
+      } catch (err: any) {
+        this.log.debug(
+          'Partial-work inspection: git diff --stat failed in %s: %s',
+          cwd,
+          err?.message ?? String(err)
+        );
+      }
     }
 
     return { dirty, statusShort, diffStat };

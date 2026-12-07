@@ -27,8 +27,10 @@ import {
 import { SentryStateManager, normalizeMilestoneKey } from '../../src/sentry/state.js';
 import { QuotaEvaluator } from '../../src/sentry/evaluator.js';
 import { AppDatabase } from '../../src/storage/db.js';
+import { SentryStore } from '../../src/sentry/store.js';
+import { createLogger, logger } from '../../src/logs/logger.js';
 import { upgradePoolGroupId } from '../../src/shared/models.js';
-import { makeTempDir } from '../e2e/harness/index.js';
+import { makeTempDir, createMemorySink } from '../e2e/harness/index.js';
 import {
   ConnectRpcQuotaClient,
   LanguageServerError,
@@ -3231,5 +3233,164 @@ describe('Reset-time shape validation', () => {
     assert.equal(isValidResetTime(' 2026-05-01T00:00:00Z '), true);
     assert.equal(normalizeResetTime(' 2026-05-01T00:00:00Z '), '2026-05-01T00:00:00Z');
     assert.equal(normalizeResetTime(' 1970-01-01T00:00:00Z '), '');
+  });
+});
+
+describe('Sentry diagnostic logging', () => {
+  const farFuture = new Date(Date.now() + 8 * 3600 * 1000).toISOString();
+
+  const usageEnvelope = (): string =>
+    JSON.stringify({
+      status: 'SUCCESS',
+      command: {
+        name: 'usage',
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              description: '',
+              buckets: [
+                {
+                  id: 'gemini-weekly',
+                  name: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remaining_fraction: 0.73,
+                  reset_time: farFuture,
+                  disabled: false,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+  const creditsEnvelope = JSON.stringify({ command: { data: { remaining_credits: 7 } } });
+
+  it('logs the CLI /usage spawn with elapsed ms on success and failure', async () => {
+    const memory = createMemorySink();
+    const failingClient = new ConnectRpcQuotaClient({
+      enableCli: true,
+      enableProcessDiscovery: false,
+      timeoutMs: 500,
+      logger: createLogger({ namespace: 'sentry-test', minLevel: 'debug', sinks: [memory.sink] }),
+      execFileFn: async () => {
+        throw new Error('agy: command not found');
+      },
+    });
+    await assert.rejects(() => failingClient.fetchQuota());
+    const failing = memory.records.filter((r) => r.level === 'debug').map((r) => r.formatted);
+    assert.ok(
+      failing.some((m) => m.includes('CLI /usage spawn failed after')),
+      'expected a spawn-failure debug line with elapsed ms\n' + failing.join('\n')
+    );
+    assert.ok(
+      failing.some((m) => m.includes('command not found')),
+      'expected the spawn error message (no argv/token)\n' + failing.join('\n')
+    );
+
+    memory.clear();
+    let releaseUsage: (() => void) | undefined;
+    const usageStarted = new Promise<void>((resolve) => {
+      releaseUsage = resolve;
+    });
+    let usageCalls = 0;
+    const successClient = new ConnectRpcQuotaClient({
+      enableCli: true,
+      enableProcessDiscovery: false,
+      logger: createLogger({ namespace: 'sentry-test', minLevel: 'debug', sinks: [memory.sink] }),
+      execFileFn: async (_file: string, args: readonly string[]) => {
+        if (!args.includes('/usage')) {
+          return { stdout: creditsEnvelope, stderr: '' };
+        }
+        usageCalls += 1;
+        await usageStarted;
+        return { stdout: usageEnvelope(), stderr: '' };
+      },
+    });
+
+    const first = successClient.fetchQuota();
+    const joined = Promise.all([successClient.fetchQuota(), successClient.fetchQuota()]);
+    releaseUsage!();
+    const [firstRes] = await Promise.all([first, joined]);
+    assert.equal(usageCalls, 1, 'concurrent fetchQuota calls must share one probe');
+    assert.equal(firstRes?.length, 1);
+
+    // A follow-up call within the refresh window is served from cache.
+    await successClient.fetchQuota();
+
+    const lines = memory.records.filter((r) => r.level === 'debug').map((r) => r.formatted);
+    assert.ok(
+      lines.some((m) => m.includes('CLI /usage spawn succeeded in')),
+      'expected a spawn-success debug line with elapsed ms\n' + lines.join('\n')
+    );
+    assert.ok(
+      lines.some((m) =>
+        m.includes('Quota probe already in flight; coalescing onto the shared probe')
+      ),
+      'expected a coalesced-hit debug line\n' + lines.join('\n')
+    );
+    assert.ok(
+      lines.some((m) => /Quota cache hit: serving 1 snapshot\(s\) \d+ms old/.test(m)),
+      'expected a cache-hit debug line with model count and staleness\n' + lines.join('\n')
+    );
+  });
+
+  it('logs the updated credit balance after a successful /credits parse', async () => {
+    const memory = createMemorySink();
+    const client = new ConnectRpcQuotaClient({
+      enableCli: true,
+      enableProcessDiscovery: false,
+      logger: createLogger({ namespace: 'sentry-test', minLevel: 'debug', sinks: [memory.sink] }),
+      execFileFn: async (_file: string, args: readonly string[]) => {
+        if (args.includes('/usage')) {
+          return { stdout: usageEnvelope(), stderr: '' };
+        }
+        return { stdout: creditsEnvelope, stderr: '' };
+      },
+    });
+    await client.fetchQuota();
+    await client.getRemainingCredits();
+    const lines = memory.records.filter((r) => r.level === 'debug').map((r) => r.formatted);
+    assert.ok(
+      lines.some(
+        (m) => m.includes('CLI /credits probe succeeded in') && m.includes('remaining credits: 7')
+      ),
+      'expected credits debug line with elapsed ms and balance\n' + lines.join('\n')
+    );
+  });
+
+  it('warns once when early_reset_notice pools_json fails to parse', async () => {
+    const { dir, cleanup } = makeTempDir('sentry_store_');
+    const dbPath = join(dir, 'test.db');
+    const db = new AppDatabase(dbPath);
+    try {
+      const raw = db.getRawDb();
+      raw
+        .prepare('INSERT INTO early_reset_notice (id, detected_at, pools_json) VALUES (1, ?, ?)')
+        .run(new Date().toISOString(), '{not valid json');
+      const memory = createMemorySink();
+      const removeSink = logger.addSink(memory.sink);
+      try {
+        const store = new SentryStore(raw);
+        const notice = store.readEarlyResetNotice();
+        assert.ok(notice, 'expected a notice row to be returned');
+        assert.deepEqual(notice.pools, []);
+        const warns = memory.records.filter((r) => r.level === 'warn').map((r) => r.formatted);
+        assert.ok(
+          warns.some((m) => m.includes('Failed to parse early reset notice pools_json')),
+          'expected the pools_json parse warning\n' + warns.join('\n')
+        );
+        assert.ok(
+          !warns.some((m) => m.includes('{not valid json')),
+          'the malformed raw JSON must not be logged\n' + warns.join('\n')
+        );
+      } finally {
+        removeSink();
+      }
+    } finally {
+      db.close();
+      cleanup();
+    }
   });
 });

@@ -254,8 +254,28 @@ export class Coordinator {
     if (expiredQueued.length > 0) {
       this.log.info('Reaped %d unclaimed queued task(s) past their deadline', expiredQueued.length);
     }
+    const onlineBefore = this.queue.runners
+      .listRunners()
+      .filter((runner) => runner.status !== 'offline')
+      .map((runner) => runner.runnerId);
     const expiredTasks = this.queue.reapStaleClaims();
     this.reconcileBacklogOrigins();
+    if (onlineBefore.length > 0) {
+      const stillOnline = new Set(
+        this.queue.runners
+          .listRunners()
+          .filter((runner) => runner.status !== 'offline')
+          .map((runner) => runner.runnerId)
+      );
+      const markedOffline = onlineBefore.filter((runnerId) => !stillOnline.has(runnerId));
+      if (markedOffline.length > 0) {
+        this.log.info(
+          'Marked %d runner(s) offline after a missed heartbeat: %s',
+          markedOffline.length,
+          markedOffline.join(', ')
+        );
+      }
+    }
     if (expiredTasks.length > 0) {
       this.log.info('Reaped %d expired runner task lease(s)', expiredTasks.length);
       for (const t of expiredTasks) {
@@ -502,10 +522,22 @@ export class Coordinator {
       if (activeCount < maxActiveBacklog) {
         const candidates = this.queue.listEligibleBacklogTasks();
         for (const nextBacklog of candidates) {
-          if (activeCount >= maxActiveBacklog) break;
+          if (activeCount >= maxActiveBacklog) {
+            this.log.debug(
+              'Backlog dispatch paused: %d active task(s) fill the %d-slot limit',
+              activeCount,
+              maxActiveBacklog
+            );
+            break;
+          }
 
           const repoKey = nextBacklog.repositoryId.toLowerCase();
           if (concurrencyMode === 'per_repo' && activeRepos.has(repoKey)) {
+            this.log.debug(
+              'Skipping backlog task #%d: %s already has an active backlog task',
+              nextBacklog.taskNumber,
+              nextBacklog.repositoryId
+            );
             continue;
           }
 
@@ -523,6 +555,11 @@ export class Coordinator {
             !modelChoice.selectedModel ||
             modelChoice.selectedEffort === undefined
           ) {
+            this.log.debug(
+              'Skipping backlog task #%d: %s',
+              nextBacklog.taskNumber,
+              modelChoice.reason ?? 'no candidate model is dispatchable'
+            );
             continue;
           }
 
@@ -638,6 +675,12 @@ export class Coordinator {
         const hoursUntilReset = poolHoursUntilReset(pool, Date.now());
 
         if (!resetTime || hoursUntilReset === null || hoursUntilReset <= 0) {
+          this.log.debug(
+            'Routine #%d: skipping hop %s on %s (no reset window left)',
+            rt.taskNumber,
+            concreteModel,
+            poolGroup
+          );
           continue;
         }
 
@@ -647,11 +690,27 @@ export class Coordinator {
         }
 
         if (hoursUntilReset > triggerHours) {
+          this.log.debug(
+            'Routine #%d: skipping hop %s on %s (reset in %sh, outside the %dh window)',
+            rt.taskNumber,
+            concreteModel,
+            poolGroup,
+            hoursUntilReset.toFixed(1),
+            triggerHours
+          );
           continue;
         }
 
         const headroom = calculateEffectiveHeadroomPercent(pool);
         if (headroom === null || headroom < minHeadroom) {
+          this.log.debug(
+            'Routine #%d: skipping hop %s on %s (headroom %s below the %d%% floor)',
+            rt.taskNumber,
+            concreteModel,
+            poolGroup,
+            headroom === null ? 'unknown' : `${headroom}%`,
+            minHeadroom
+          );
           continue;
         }
 
@@ -1204,6 +1263,11 @@ export class Coordinator {
         systemInfo: pollReq.systemInfo,
         eligibilityCheck: (candidate) => {
           if (pollReq.leaseGithubTasks === false && isGithubRemoteTask(candidate)) {
+            this.log.debug(
+              'Runner %s cannot lease task %s: coordinator holds no GitHub token',
+              pollReq.runnerId,
+              candidate.id
+            );
             pollReq.onLeaseBlocked?.(candidate, 'missing_github_token');
             return { allowed: false };
           }
@@ -1341,6 +1405,7 @@ export class Coordinator {
       issueNumber,
       label,
       token: resolved.githubToken,
+      logger: this.log,
     });
     if (outcome === 'failed') {
       this.log.warn(

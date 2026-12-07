@@ -117,6 +117,9 @@ export const handleRequest = async (
 
     // A runner credential is brute-forceable too, so it keeps its own lockout counter.
     if (routeAuth === 'runner' && isIpRateLimited(clientIp, 'runner')) {
+      logger
+        .child('security')
+        .warn('Runner route lockout active for IP: %s (path: %s)', clientIp, pathname);
       return sendRateLimited(res);
     }
 
@@ -140,6 +143,9 @@ export const handleRequest = async (
             .warn('Rate limit threshold engaged for IP: %s (10 failed auth attempts)', clientIp);
           return sendRateLimited(res);
         }
+        logger
+          .child('security')
+          .debug('Rejected control-plane request from IP: %s (path: %s)', clientIp, pathname);
         return sendJson(res, 401, { error: 'Unauthorized: Invalid or missing Bearer token' });
       }
 
@@ -184,6 +190,8 @@ export const handleRequest = async (
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not Found');
   } catch (err: any) {
     if (err instanceof PayloadTooLargeError || err?.statusCode === 413) {
+      // The message carries the configured byte limit, never the rejected body.
+      logger.child('web').warn('Rejected oversized request body: %s', err?.message ?? 'HTTP 413');
       sendPayloadTooLarge(req, res, err?.message);
       return;
     }

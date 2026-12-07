@@ -1,19 +1,25 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import ky from 'ky';
+import { logger, type Logger } from '../logs/logger.js';
 
 const execFileAsync = promisify(execFile);
+
+const moduleLog = logger.child('coordinator:github');
 
 export interface RemoveIssueLabelParams {
   repoSlug: string;
   issueNumber: number;
   label: string;
   token?: string;
+  logger?: Logger;
   execFileFn?: typeof execFileAsync;
   fetchFn?: typeof fetch;
 }
 
 export type RemoveIssueLabelResult = 'rest' | 'cli' | 'failed';
+
+const describeError = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 export const removeIssueLabel = async (
   params: RemoveIssueLabelParams
@@ -21,6 +27,7 @@ export const removeIssueLabel = async (
   const { repoSlug, issueNumber, label } = params;
   const token = params.token?.trim();
   const run = params.execFileFn ?? execFileAsync;
+  const log = params.logger ?? moduleLog;
 
   if (token) {
     const request = params.fetchFn ? ky.create({ fetch: params.fetchFn }) : ky;
@@ -41,12 +48,24 @@ export const removeIssueLabel = async (
       if (response.ok) return 'rest';
       // GitHub answers 404 for a missing label and for a repo the token cannot see; only the body
       // separates the two, and the CLI may still have access to the repo.
-      if (response.status === 404) {
-        const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
-        if (body?.message === 'Label does not exist') return 'rest';
-      }
-    } catch {
+      const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
+      const message = typeof body?.message === 'string' ? body.message : undefined;
+      if (response.status === 404 && message === 'Label does not exist') return 'rest';
+      log.warn(
+        'GitHub label removal failed with HTTP %d for %s#%d: %s',
+        response.status,
+        repoSlug,
+        issueNumber,
+        message ?? 'no message in body'
+      );
+    } catch (err) {
       // A dead REST call is not a reason to give up.
+      log.warn(
+        'GitHub label removal request for %s#%d threw: %s',
+        repoSlug,
+        issueNumber,
+        describeError(err)
+      );
     }
   }
 
@@ -60,7 +79,8 @@ export const removeIssueLabel = async (
       }
     );
     return 'cli';
-  } catch {
+  } catch (err) {
+    log.warn('gh issue edit failed for %s#%d: %s', repoSlug, issueNumber, describeError(err));
     return 'failed';
   }
 };

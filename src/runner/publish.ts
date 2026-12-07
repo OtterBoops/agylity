@@ -29,18 +29,47 @@ export const discardBranch = async (
 ): Promise<void> => {
   try {
     await deps.execFile('git', ['checkout', baseBranch], { cwd, timeout: 15000 });
+  } catch (err: any) {
+    deps.log.warn(
+      'git checkout %s failed while discarding branch %s in %s: %s',
+      baseBranch,
+      branchName,
+      cwd,
+      redactGitSecrets(err?.message ?? String(err))
+    );
+  }
+  try {
     await deps.execFile('git', ['branch', '-D', branchName], { cwd, timeout: 15000 });
-  } catch {}
+  } catch (err: any) {
+    deps.log.warn(
+      'git branch -D failed for branch %s while discarding it in %s: %s',
+      branchName,
+      cwd,
+      redactGitSecrets(err?.message ?? String(err))
+    );
+  }
 };
 
 /** Drops what the agent left in the working tree, so a run that may not publish leaves no edits behind. */
 export const discardWorkingTree = async (cwd: string, deps: PublishDeps): Promise<void> => {
   try {
     await deps.execFile('git', ['reset', '--hard'], { cwd, timeout: 15000 });
-  } catch {}
+  } catch (err: any) {
+    deps.log.warn(
+      'git reset --hard failed while discarding the working tree in %s: %s',
+      cwd,
+      redactGitSecrets(err?.message ?? String(err))
+    );
+  }
   try {
     await deps.execFile('git', ['clean', '-fd'], { cwd, timeout: 15000 });
-  } catch {}
+  } catch (err: any) {
+    deps.log.warn(
+      'git clean -fd failed while discarding untracked files in %s: %s',
+      cwd,
+      redactGitSecrets(err?.message ?? String(err))
+    );
+  }
 };
 
 /** The sentence a suppressed run reports, shared with the executor's policy short-circuit. */

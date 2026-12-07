@@ -39,6 +39,19 @@ const readStringSelect = (interaction: any, customId: string): string => {
   }
 };
 
+/** Diagnostics only: expected, routine failures (e.g. expired interaction 10062). Never warn. */
+const logSwallowedInteractionFailure = (action: string, interaction: any, err: unknown): void => {
+  logger
+    .child('notify:discord')
+    .debug(
+      'Interaction %s failed for %s (type %s): %s',
+      action,
+      interaction.customId ?? interaction.commandName ?? 'unknown',
+      String(interaction.type ?? '?'),
+      err instanceof Error ? err.message : String(err)
+    );
+};
+
 const retainInteraction = (deps: DiscordInteractionDeps, key: string, interaction: any): void => {
   deps.activeInteractions.set(key, interaction);
   while (deps.activeInteractions.size > deps.maxActiveInteractions) {
@@ -112,7 +125,9 @@ const handleAutocomplete = async (
 
   try {
     await interaction.respond(filtered);
-  } catch {}
+  } catch (err: any) {
+    logSwallowedInteractionFailure('respond (autocomplete)', interaction, err);
+  }
 };
 
 const handleDispatchCommand = async (
@@ -172,7 +187,9 @@ const handleDispatchCommand = async (
   if (canDefer) {
     try {
       await interaction.deferReply({ ephemeral: true });
-    } catch {}
+    } catch (err: any) {
+      logSwallowedInteractionFailure('deferReply (slash dispatch)', interaction, err);
+    }
   }
 
   const onDispatch = deps.options.onDispatchRequested || deps.options.onContinueRequested;
@@ -266,7 +283,9 @@ const handleQuotaCommand = async (
   if (canDefer) {
     try {
       await interaction.deferReply();
-    } catch {}
+    } catch (err: any) {
+      logSwallowedInteractionFailure('deferReply (slash quota)', interaction, err);
+    }
   }
 
   let snapshots: QuotaSnapshot[] = [];
@@ -303,7 +322,9 @@ const handleRepoSelect = async (deps: DiscordInteractionDeps, interaction: any):
           content: ownerCheck.reason,
           ephemeral: true,
         });
-      } catch {}
+      } catch (err: any) {
+        logSwallowedInteractionFailure('reply (repo select)', interaction, err);
+      }
     }
     return;
   }
@@ -316,7 +337,9 @@ const handleRepoSelect = async (deps: DiscordInteractionDeps, interaction: any):
           content: NO_REPOSITORIES_NOTICE,
           ephemeral: true,
         });
-      } catch {}
+      } catch (err: any) {
+        logSwallowedInteractionFailure('reply (repo select)', interaction, err);
+      }
     }
     return;
   }
@@ -479,7 +502,9 @@ const handleModalSubmit = async (deps: DiscordInteractionDeps, interaction: any)
       await interaction.editReply({
         content: msg,
       });
-    } catch {}
+    } catch (editErr: any) {
+      logSwallowedInteractionFailure('editReply (modal dispatch)', interaction, editErr);
+    }
   } finally {
     deps.activeSubmissions.delete(submissionKey);
     const isQueuedTask = result !== undefined && isQueuedResult(result);

@@ -155,12 +155,20 @@ const extractRunnerToken = (req: http.IncomingMessage): string | undefined => {
   return undefined;
 };
 
+const runnerRequestPathname = (req: http.IncomingMessage): string => {
+  try {
+    return new URL(req.url ?? '/', 'http://localhost').pathname;
+  } catch {
+    return '/';
+  }
+};
+
 /** A runner 401 and a 200 are recorded synchronously, so the counter never lags the verdict. */
 const noteRunnerAuth = (
   req: http.IncomingMessage,
   options: WebServerOptions,
   authenticated: boolean
-): void => {
+): { clientIp: string; lockedOut: boolean } => {
   const resolved = options.configStore?.resolveConfig();
   const clientIp = extractClientIp(
     req,
@@ -168,8 +176,18 @@ const noteRunnerAuth = (
     resolved?.trustedProxyRanges ?? [],
     resolved?.trustedProxyHeader ?? 'xff'
   );
-  if (authenticated) clearAuthFailures(clientIp, 'runner');
-  else recordAuthFailure(clientIp, 'runner');
+  if (authenticated) {
+    clearAuthFailures(clientIp, 'runner');
+    return { clientIp, lockedOut: false };
+  }
+  const lockedOut = recordAuthFailure(clientIp, 'runner');
+  if (lockedOut) {
+    (options.logger ?? logger.child('web')).warn(
+      'Runner auth lockout engaged for IP: %s (10 failed attempts)',
+      clientIp
+    );
+  }
+  return { clientIp, lockedOut };
 };
 
 /** One 401 path for every runner-authenticated route, so the failure counter cannot be skipped. */
@@ -181,7 +199,13 @@ const requireRunnerAuth = (
 ): ReturnType<Coordinator['authenticateRunner']> | null => {
   const auth = coordinator.authenticateRunner(extractRunnerToken(req));
   if (!auth.authenticated) {
-    noteRunnerAuth(req, options, false);
+    const { clientIp } = noteRunnerAuth(req, options, false);
+    // The presented token never reaches a log: only the peer and the route it tried.
+    (options.logger ?? logger.child('web')).warn(
+      'Rejected unauthorized runner token from IP: %s (path: %s)',
+      clientIp,
+      runnerRequestPathname(req)
+    );
     sendJson(res, 401, { error: 'Unauthorized runner token' });
     return null;
   }

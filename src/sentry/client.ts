@@ -186,12 +186,22 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       this.clearFailureState();
     } else {
       this.throwIfCoolingDown();
-      if (this.hasFreshCache()) return this.lastKnownSnapshots;
+      if (this.hasFreshCache()) {
+        this.logger.debug(
+          'Quota cache hit: serving %d snapshot(s) %dms old',
+          this.lastKnownSnapshots.length,
+          Date.now() - this.lastFetchedAt
+        );
+        return this.lastKnownSnapshots;
+      }
     }
 
     // Everyone who arrives while a probe is running rides that one, so a burst of HTTP, Discord and
     // timer callers cannot spawn a parallel `agy` process each.
-    if (this.inFlightFetch) return this.inFlightFetch;
+    if (this.inFlightFetch) {
+      this.logger.debug('Quota probe already in flight; coalescing onto the shared probe');
+      return this.inFlightFetch;
+    }
 
     const probe = this.probeQuota(force);
     this.inFlightFetch = probe;
@@ -288,7 +298,13 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       try {
         const discovered = await discoverLocalLanguageServer(this.execFileFn as any);
         this.applyDiscoveredCredentials(discovered);
-      } catch {}
+      } catch (err: unknown) {
+        this.logger.debug(
+          'Local language server discovery failed for %s: %s',
+          this.endpointUrl ?? `http://${this.host}:${this.port}`,
+          errorMessage(err)
+        );
+      }
     }
 
     try {
@@ -465,6 +481,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     }
     this.isCreditsProbing = true;
 
+    const startedAt = Date.now();
     try {
       const res = await this.execFileFn(
         this.agyBinPath,
@@ -483,6 +500,11 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
             s.remainingCredits = credits;
           }
         }
+        this.logger.debug(
+          'CLI /credits probe succeeded in %dms; remaining credits: %d',
+          Date.now() - startedAt,
+          credits
+        );
         return credits;
       }
     } catch (err: unknown) {
@@ -490,7 +512,11 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
         this.authBlockedUntil = Date.now() + ConnectRpcQuotaClient.AUTH_FAILURE_COOLDOWN_MS;
         this.lastAuthErrorMessage = buildCliAuthErrorMessage();
       }
-      this.logger.debug('Background credits query failed: %s', errorMessage(err));
+      this.logger.debug(
+        'Background credits query failed after %dms: %s',
+        Date.now() - startedAt,
+        errorMessage(err)
+      );
     } finally {
       this.isCreditsProbing = false;
     }
@@ -644,11 +670,23 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   }
 
   async probeViaCli(): Promise<QuotaSnapshot[]> {
-    const { stdout: usageStdout } = await this.execFileFn(
-      this.agyBinPath,
-      ['--output-format', 'json', '-p', '/usage'],
-      { timeout: 15000, windowsHide: true }
-    );
+    const spawnStartedAt = Date.now();
+    let usageStdout: string;
+    try {
+      ({ stdout: usageStdout } = await this.execFileFn(
+        this.agyBinPath,
+        ['--output-format', 'json', '-p', '/usage'],
+        { timeout: 15000, windowsHide: true }
+      ));
+    } catch (err: unknown) {
+      this.logger.debug(
+        'CLI /usage spawn failed after %dms: %s',
+        Date.now() - spawnStartedAt,
+        errorMessage(err)
+      );
+      throw err;
+    }
+    this.logger.debug('CLI /usage spawn succeeded in %dms', Date.now() - spawnStartedAt);
 
     const usageJson = extractCliJsonPayload(usageStdout) as any;
     if (usageJson?.command?.name === 'usage' && usageJson?.command?.data?.groups) {

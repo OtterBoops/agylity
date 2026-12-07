@@ -28,13 +28,14 @@ import { clampPollTimeoutMs } from '../../src/coordinator/coordinator.js';
 import { parseRunnerCliArgs } from '../../src/runner-cli.js';
 import { capOutput, OUTPUT_CAP } from '../../src/coordinator/queue.js';
 import type { Logger } from '../../src/logs/logger.js';
+import { createLogger, logger } from '../../src/logs/logger.js';
 import {
   DiscordNotifier,
   createDispatchModal,
   createRepoSelectMenu,
 } from '../../src/notify/adapters/discord.js';
 import { startWebServer, closeWebServer } from '../../src/web/server.js';
-import { makeTempDir } from '../e2e/harness/index.js';
+import { makeTempDir, createMemorySink } from '../e2e/harness/index.js';
 
 describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runner Swarm', () => {
   describe('1. Explicit Model Selection & Pool-Targeted Quota Math', () => {
@@ -3243,6 +3244,63 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         cleanup();
       }
     });
+
+    it('logs the runner a stale claim marks offline and the rows it prunes', () => {
+      const { dir, cleanup } = makeTempDir('orch_reap_offline_log_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+      const memory = createMemorySink();
+      const detach = logger.addSink(memory.sink);
+
+      try {
+        const coordinator = new Coordinator({
+          configStore: new ConfigStore(db, {}),
+          logger: createLogger({ minLevel: 'debug', sinks: [memory.sink] }),
+        });
+        coordinator.queue.runners.registerRunnerHeartbeat({
+          runnerId: 'runner-quiet',
+          name: 'runner-quiet',
+          status: 'busy',
+        });
+        coordinator.queue.runners.registerRunnerHeartbeat({
+          runnerId: 'runner-old',
+          name: 'runner-old',
+          status: 'offline',
+        });
+        const quietSince = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+        const ancient = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+        db.getRawDb()
+          .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
+          .run(quietSince, 'runner-quiet');
+        db.getRawDb()
+          .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
+          .run(ancient, 'runner-old');
+
+        coordinator.reapStaleClaims();
+
+        const lines = memory.records.filter((record) => record.level === 'info');
+        assert.ok(
+          lines.some(
+            (record) =>
+              record.formatted.includes('offline after a missed heartbeat') &&
+              record.formatted.includes('runner-quiet')
+          ),
+          'a runner dropped by a stale claim must be named'
+        );
+        assert.ok(
+          lines.some(
+            (record) =>
+              record.formatted.includes('Pruned') &&
+              record.formatted.includes('runner-old') &&
+              record.formatted.includes('runner-quiet')
+          ),
+          'pruning must report the rows it removed'
+        );
+      } finally {
+        detach();
+        db.close();
+        cleanup();
+      }
+    });
   });
 
   describe('8. Standing Tasks & Automated Pre-Reset Quota-Burn Scheduler', () => {
@@ -5712,6 +5770,39 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
+    it('logs why a backlog candidate is held back by the concurrency slot', async () => {
+      const { dir, cleanup } = makeTempDir('coord_backlog_slot_log_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const configStore = new ConfigStore(db, {
+          ...backlogConfig(dir),
+          backlogConcurrency: 'single',
+        });
+        const memory = createMemorySink();
+        const coordinator = new Coordinator({
+          configStore,
+          logger: createLogger({ minLevel: 'debug', sinks: [memory.sink] }),
+        });
+        createOrigin(coordinator, 'Slot A', 1);
+        createOrigin(coordinator, 'Slot B', 2);
+
+        const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
+
+        assert.equal(spawned.length, 1);
+        assert.ok(
+          memory.records.some(
+            (record) =>
+              record.level === 'debug' && record.formatted.includes('fill the 1-slot limit')
+          ),
+          'a candidate held back by the concurrency limit must say so at debug level'
+        );
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
     it('propagates originIssueNumber during autonomous backlog dispatch', async () => {
       const { dir, cleanup } = makeTempDir('coord_auto_issue_num_');
       const db = new AppDatabase(path.join(dir, 'test.db'));
@@ -5846,6 +5937,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
       try {
         const removedSlugs: string[] = [];
+        const removerLoggers: unknown[] = [];
         const configStore = new ConfigStore(db, {
           ...backlogConfig(dir),
           repositories: [
@@ -5861,6 +5953,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           configStore,
           issueLabelRemover: async (params) => {
             removedSlugs.push(`${params.repoSlug}#${params.issueNumber}`);
+            removerLoggers.push(params.logger);
             return 'rest';
           },
         });
@@ -5917,6 +6010,8 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
 
         assert.deepEqual(removedSlugs, ['OtterBoops/agylity#8']);
+        assert.equal(removerLoggers.length, 1);
+        assert.equal(typeof (removerLoggers[0] as Logger | undefined)?.warn, 'function');
       } finally {
         db.close();
         cleanup();
