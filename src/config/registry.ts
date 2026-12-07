@@ -81,6 +81,10 @@ interface ConfigKeyEntry extends ConfigEntryBase {
 
 export type ConfigRegistryEntry = EnvOnlyEntry | ConfigKeyEntry;
 
+const TrustedProxyHeaderEnum = z.enum(['xff', 'cf-connecting-ip', 'x-real-ip']) satisfies z.ZodType<
+  AppConfig['trustedProxyHeader']
+>;
+
 // The single declaration of every knob: env spelling, schema, default, secret flag and the copy
 // the reference table renders. Adding a config key is one entry here; the docs generator and the
 // drift tests read this table rather than a second list.
@@ -641,7 +645,21 @@ export const CONFIG_REGISTRY = [
     env: 'TRUSTED_PROXY_RANGES',
     envSchema: TrustedProxyRangesEnvSchema,
     description:
-      'Peer ranges that may supply `CF-Connecting-IP`, `X-Real-IP` and `X-Forwarded-For` when `TRUSTED_PROXIES` is on. Empty keeps the loopback-only default; list the proxy\u2019s own subnet (for example a Docker bridge) or header forwarding is ignored and every client shares one IP.',
+      'Peer ranges that may supply the configured `TRUSTED_PROXY_HEADER` when `TRUSTED_PROXIES` is on. Empty keeps the loopback-only default; list the proxy\u2019s own subnet (for example a Docker bridge) or header forwarding is ignored and every client shares one IP.',
+  },
+  {
+    group: 'security',
+    type: 'string',
+    defaultLabel: 'xff',
+    example: 'comment',
+    key: 'trustedProxyHeader',
+    value: 'xff',
+    overrideSchema: TrustedProxyHeaderEnum,
+    env: 'TRUSTED_PROXY_HEADER',
+    envSchema: TrustedProxyHeaderEnum,
+    invalidReason: 'must be xff, cf-connecting-ip or x-real-ip',
+    description:
+      'Which single header names the client when `TRUSTED_PROXIES` is on. `xff` walks `X-Forwarded-For` right-to-left, skipping trusted hops: the default, and the only safe choice behind a proxy that forwards client headers verbatim. `cf-connecting-ip` and `x-real-ip` honour exactly that one header and ignore the other two. This is what stops a forged Cloudflare or real-IP header from reaching `ALLOWED_IP_RANGES`.',
   },
   {
     group: 'web',

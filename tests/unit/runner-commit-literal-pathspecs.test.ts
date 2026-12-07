@@ -1,0 +1,109 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createLogger } from '../../src/logs/logger.js';
+import type { ExecFileAsyncFn } from '../../src/sentry/discovery.js';
+import { commitWorkingTree } from '../../src/runner/commit.js';
+
+const quietLogger = createLogger({ sinks: [] });
+
+interface ExecCall {
+  file: string;
+  args: string[];
+}
+
+type Handler = (call: ExecCall) => Promise<{ stdout: string; stderr: string }> | undefined;
+
+const recordExecFile = (handler?: Handler): { execFile: ExecFileAsyncFn; calls: ExecCall[] } => {
+  const calls: ExecCall[] = [];
+  const execFile: ExecFileAsyncFn = async (file, args) => {
+    const call: ExecCall = { file, args: [...args] };
+    calls.push(call);
+    const handled = await handler?.(call);
+    if (handled) return handled;
+    const [command, second] = call.args;
+    if (command === 'status') return { stdout: ' M tracked.txt\n', stderr: '' };
+    if (command === 'rev-list') return { stdout: '0\n', stderr: '' };
+    // A throw is how git reports staged changes to `diff --cached --quiet`.
+    if (command === 'diff' && second === '--cached') throw new Error('staged changes present');
+    return { stdout: '', stderr: '' };
+  };
+  return { execFile, calls };
+};
+
+const commitInput = (untrackedPaths: readonly string[]) => ({
+  repositoryPath: 'checkout',
+  prompt: 'Stage the agent output',
+  branchName: 'agy/task-1',
+  baseBranch: 'main',
+  gitIdentityEnv: {},
+  untrackedPaths,
+});
+
+// `git add -u` carries no pathspec and takes no flag; only the pathspec calls are under test.
+const pathspecAddCalls = (calls: readonly ExecCall[]): ExecCall[] =>
+  calls.filter((call) => call.args.includes('--'));
+
+const assertEveryPathspecAddIsLiteral = (calls: readonly ExecCall[]): void => {
+  const unflagged = pathspecAddCalls(calls).filter(
+    (call) => call.args[0] !== '--literal-pathspecs'
+  );
+  assert.deepEqual(unflagged, [], 'git add must never run without the literal-pathspecs flag');
+};
+
+describe('Runner: commit staging uses literal pathspecs', () => {
+  it('passes --literal-pathspecs before the add subcommand for a magic-looking and a plain path', async () => {
+    const { execFile, calls } = recordExecFile();
+
+    const result = await commitWorkingTree(commitInput([':foo', 'src/plain.txt']), {
+      execFile,
+      log: quietLogger,
+    });
+
+    assert.equal(result.commitsProduced, true);
+    const staging = pathspecAddCalls(calls);
+    assert.equal(staging.length, 1);
+    const [batch] = staging;
+    assert.ok(batch);
+    assert.deepEqual(batch.args, ['--literal-pathspecs', 'add', '--', ':foo', 'src/plain.txt']);
+    assertEveryPathspecAddIsLiteral(calls);
+  });
+
+  it('stages a plain path on its own with the flag', async () => {
+    const { execFile, calls } = recordExecFile();
+
+    await commitWorkingTree(commitInput(['src/plain.txt']), { execFile, log: quietLogger });
+
+    const staging = pathspecAddCalls(calls);
+    assert.equal(staging.length, 1);
+    const [single] = staging;
+    assert.ok(single);
+    assert.deepEqual(single.args, ['--literal-pathspecs', 'add', '--', 'src/plain.txt']);
+    assertEveryPathspecAddIsLiteral(calls);
+  });
+
+  it('keeps the flag on every per-file retry when the batch call fails', async () => {
+    const { execFile, calls } = recordExecFile((call) => {
+      if (call.args[0] !== '--literal-pathspecs' || call.args.length < 5) return undefined;
+      return Promise.reject(
+        Object.assign(new Error("fatal: pathspec ':foo' did not match any files"), {
+          stderr: "fatal: pathspec ':foo' did not match any files\n",
+        })
+      );
+    });
+
+    await commitWorkingTree(commitInput([':foo', 'src/plain.txt']), {
+      execFile,
+      log: quietLogger,
+    });
+
+    const retries = pathspecAddCalls(calls).filter((call) => call.args.length === 4);
+    assert.deepEqual(
+      retries.map((call) => call.args),
+      [
+        ['--literal-pathspecs', 'add', '--', ':foo'],
+        ['--literal-pathspecs', 'add', '--', 'src/plain.txt'],
+      ]
+    );
+    assertEveryPathspecAddIsLiteral(calls);
+  });
+});

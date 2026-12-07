@@ -221,27 +221,19 @@ const isTrustedProxyPeer = (peerIp: string, customProxyRanges?: string[]): boole
 };
 
 // SECURITY: proxy headers are ignored unless the direct peer socket is a trusted proxy or loopback.
+// Only the configured header is honoured: a generic reverse proxy forwards a client-sent
+// CF-Connecting-IP / X-Real-IP verbatim, so trusting them whenever any proxy is in front lets a
+// remote caller name itself inside ALLOWED_IP_RANGES.
 export const extractClientIp = (
   req: http.IncomingMessage,
   trustedProxies: boolean = false,
-  trustedProxyRanges?: string[]
+  trustedProxyRanges?: string[],
+  trustedProxyHeader: 'xff' | 'cf-connecting-ip' | 'x-real-ip' = 'xff'
 ): string => {
   const peerIp = normalizeIp(req.socket?.remoteAddress ?? '');
 
-  if (trustedProxies) {
-    if (isTrustedProxyPeer(peerIp, trustedProxyRanges)) {
-      const cfIp = req.headers['cf-connecting-ip'];
-      if (typeof cfIp === 'string' && cfIp.trim()) {
-        const norm = normalizeIp(cfIp.trim());
-        if (net.isIP(norm) !== 0) return norm;
-      }
-
-      const xRealIp = req.headers['x-real-ip'];
-      if (typeof xRealIp === 'string' && xRealIp.trim()) {
-        const norm = normalizeIp(xRealIp.trim());
-        if (net.isIP(norm) !== 0) return norm;
-      }
-
+  if (trustedProxies && isTrustedProxyPeer(peerIp, trustedProxyRanges)) {
+    if (trustedProxyHeader === 'xff') {
       // X-Forwarded-For is walked from the RIGHT, skipping trusted hops: a client prefix cannot name itself.
       const xForwardedFor = req.headers['x-forwarded-for'];
       if (typeof xForwardedFor === 'string' && xForwardedFor.trim()) {
@@ -252,8 +244,14 @@ export const extractClientIp = (
         for (let i = hops.length - 1; i >= 0; i--) {
           if (!isTrustedProxyPeer(hops[i]!, trustedProxyRanges)) return hops[i]!;
         }
-        return peerIp;
       }
+      return peerIp;
+    }
+
+    const raw = req.headers[trustedProxyHeader];
+    if (typeof raw === 'string' && raw.trim()) {
+      const norm = normalizeIp(raw.trim());
+      if (net.isIP(norm) !== 0) return norm;
     }
   }
 

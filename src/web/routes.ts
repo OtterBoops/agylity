@@ -91,8 +91,9 @@ export const handleRequest = async (
     const allowedRanges = resolvedConfig?.allowedIpRanges ?? [];
     const trustedProxies = resolvedConfig?.trustedProxies ?? false;
     const trustedProxyRanges = resolvedConfig?.trustedProxyRanges ?? [];
+    const trustedProxyHeader = resolvedConfig?.trustedProxyHeader ?? 'xff';
 
-    const clientIp = extractClientIp(req, trustedProxies, trustedProxyRanges);
+    const clientIp = extractClientIp(req, trustedProxies, trustedProxyRanges, trustedProxyHeader);
 
     if (!isIpAllowed(clientIp, allowedRanges)) {
       logger

@@ -187,27 +187,75 @@ describe('Application-Native IP Whitelisting Engine (ip.ts)', () => {
       assert.equal(isLoopbackIp(extractClientIp(req, false)), false);
     });
 
-    it('prioritizes cf-connecting-ip when trustedProxies is true', () => {
+    it('defaults to x-forwarded-for and ignores forged cf-connecting-ip and x-real-ip', () => {
       const req = makeReq(
         {
           'cf-connecting-ip': '198.51.100.42',
-          'x-real-ip': '10.0.0.1',
-          'x-forwarded-for': '10.0.0.2',
+          'x-real-ip': '198.51.100.42',
+          'x-forwarded-for': '203.0.113.9',
         },
         '127.0.0.1'
       );
-      assert.equal(extractClientIp(req, true), '198.51.100.42');
+      assert.equal(extractClientIp(req, true), '203.0.113.9');
     });
 
-    it('prioritizes x-real-ip if cf-connecting-ip is missing', () => {
+    it('cannot be named through a forged cf-connecting-ip alone in default mode', () => {
       const req = makeReq(
         {
+          'cf-connecting-ip': '198.51.100.42',
           'x-real-ip': '198.51.100.42',
-          'x-forwarded-for': '10.0.0.2',
         },
         '127.0.0.1'
       );
-      assert.equal(extractClientIp(req, true), '198.51.100.42');
+      const result = extractClientIp(req, true);
+      assert.equal(result, '127.0.0.1');
+      assert.equal(isIpAllowed(result, ['198.51.100.42']), false);
+    });
+
+    it('honours only the explicitly selected header and ignores the others', () => {
+      const conflicting = makeReq(
+        {
+          'cf-connecting-ip': '198.51.100.42',
+          'x-real-ip': '203.0.113.10',
+          'x-forwarded-for': '203.0.113.9',
+        },
+        '127.0.0.1'
+      );
+      assert.equal(
+        extractClientIp(conflicting, true, undefined, 'cf-connecting-ip'),
+        '198.51.100.42'
+      );
+      assert.equal(extractClientIp(conflicting, true, undefined, 'x-real-ip'), '203.0.113.10');
+      assert.equal(extractClientIp(conflicting, true), '203.0.113.9');
+    });
+
+    it('falls back to the peer when the selected header is absent, empty or not an IP', () => {
+      const absent = makeReq({}, '127.0.0.1');
+      const empty = makeReq({ 'cf-connecting-ip': '', 'x-real-ip': '' }, '127.0.0.1');
+      const garbage = makeReq(
+        { 'cf-connecting-ip': 'not-an-ip', 'x-real-ip': 'not-an-ip' },
+        '127.0.0.1'
+      );
+      assert.equal(extractClientIp(absent, true, undefined, 'cf-connecting-ip'), '127.0.0.1');
+      assert.equal(extractClientIp(absent, true, undefined, 'x-real-ip'), '127.0.0.1');
+      assert.equal(extractClientIp(empty, true, undefined, 'cf-connecting-ip'), '127.0.0.1');
+      assert.equal(extractClientIp(empty, true, undefined, 'x-real-ip'), '127.0.0.1');
+      assert.equal(extractClientIp(garbage, true, undefined, 'cf-connecting-ip'), '127.0.0.1');
+      assert.equal(extractClientIp(garbage, true, undefined, 'x-real-ip'), '127.0.0.1');
+    });
+
+    it('ignores the selected header when the peer is untrusted', () => {
+      const req = makeReq(
+        {
+          'cf-connecting-ip': '198.51.100.42',
+          'x-real-ip': '198.51.100.42',
+          'x-forwarded-for': '198.51.100.42',
+        },
+        '172.18.0.1'
+      );
+      assert.equal(extractClientIp(req, true, undefined, 'cf-connecting-ip'), '172.18.0.1');
+      assert.equal(extractClientIp(req, true, undefined, 'x-real-ip'), '172.18.0.1');
+      assert.equal(extractClientIp(req, true, undefined, 'xff'), '172.18.0.1');
     });
 
     it('extracts the client from x-forwarded-for when the peer is a trusted proxy', () => {
@@ -239,13 +287,19 @@ describe('Application-Native IP Whitelisting Engine (ip.ts)', () => {
     });
 
     it('normalizes ::ffff: in headers', () => {
-      const req = makeReq(
+      const cfReq = makeReq(
         {
           'cf-connecting-ip': '::ffff:198.51.100.42',
         },
         '127.0.0.1'
       );
-      assert.equal(extractClientIp(req, true), '198.51.100.42');
+      assert.equal(extractClientIp(cfReq, true, undefined, 'cf-connecting-ip'), '198.51.100.42');
+
+      const xRealReq = makeReq({ 'x-real-ip': '::ffff:198.51.100.42' }, '127.0.0.1');
+      assert.equal(extractClientIp(xRealReq, true, undefined, 'x-real-ip'), '198.51.100.42');
+
+      const xffReq = makeReq({ 'x-forwarded-for': '::ffff:198.51.100.42' }, '127.0.0.1');
+      assert.equal(extractClientIp(xffReq, true), '198.51.100.42');
     });
   });
 });

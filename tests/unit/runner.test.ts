@@ -3650,8 +3650,8 @@ describe('Runner: audited bug regressions', () => {
             return { stdout: 'R  new.ts\u0000?? old-source.ts\u0000?? real.ts\u0000', stderr: '' };
           }
           if (args[0] === 'status') return { stdout: '?? real.ts\n', stderr: '' };
-          if (args[0] === 'add' && args[1] === '--') {
-            addedBatches.push([...args.slice(2)]);
+          if (args[0] === '--literal-pathspecs' && args[1] === 'add') {
+            addedBatches.push([...args.slice(3)]);
             return { stdout: '', stderr: '' };
           }
           if (args[0] === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {

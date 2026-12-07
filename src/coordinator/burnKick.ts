@@ -37,7 +37,13 @@ export const createBurnKickTracker = (deps: BurnKickDeps) => {
     const raw = deps.runtime.get(CYCLES_KEY);
     if (!raw) return {};
     try {
-      return (JSON.parse(raw) as Record<string, string>) ?? {};
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+      const cycles: Record<string, string> = {};
+      for (const [group, cycle] of Object.entries(parsed)) {
+        if (typeof cycle === 'string') cycles[group] = cycle;
+      }
+      return cycles;
     } catch {
       return {};
     }

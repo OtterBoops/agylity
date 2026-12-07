@@ -165,7 +165,8 @@ const noteRunnerAuth = (
   const clientIp = extractClientIp(
     req,
     resolved?.trustedProxies ?? false,
-    resolved?.trustedProxyRanges ?? []
+    resolved?.trustedProxyRanges ?? [],
+    resolved?.trustedProxyHeader ?? 'xff'
   );
   if (authenticated) clearAuthFailures(clientIp, 'runner');
   else recordAuthFailure(clientIp, 'runner');

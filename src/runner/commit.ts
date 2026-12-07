@@ -61,11 +61,18 @@ const stageUntrackedPaths = async (
   for (let index = 0; index < untrackedPaths.length; index += 50) {
     const batch = untrackedPaths.slice(index, index + 50);
     try {
-      await deps.execFile('git', ['add', '--', ...batch], { cwd, timeout: 15000 });
+      // `--` ends option parsing only; without `--literal-pathspecs` git still reads `:foo` as magic.
+      await deps.execFile('git', ['--literal-pathspecs', 'add', '--', ...batch], {
+        cwd,
+        timeout: 15000,
+      });
     } catch {
       for (const filePath of batch) {
         try {
-          await deps.execFile('git', ['add', '--', filePath], { cwd, timeout: 15000 });
+          await deps.execFile('git', ['--literal-pathspecs', 'add', '--', filePath], {
+            cwd,
+            timeout: 15000,
+          });
         } catch (addErr: any) {
           deps.log.warn(
             'Skipped an untracked path that could not be staged (%s): %s',

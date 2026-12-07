@@ -1060,6 +1060,43 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         cleanup();
       }
     });
+
+    it('evaluates the allowlist against the configured TRUSTED_PROXY_HEADER only', async () => {
+      const { dir, cleanup } = makeTempDir('web_test_proxy_header_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        trustedProxies: true,
+        allowedIpRanges: ['198.51.100.42'],
+      });
+      let server: http.Server | undefined;
+      let startedPort = 0;
+      const statusWith = async (headers: Record<string, string>): Promise<number> => {
+        const res = await ky.get(`http://127.0.0.1:${startedPort}/api/health`, {
+          headers,
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        return res.status;
+      };
+
+      try {
+        const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
+        server = started.server;
+        startedPort = started.port;
+        const forgedCloudflare = { 'cf-connecting-ip': '198.51.100.42' };
+
+        // Default mode trusts only X-Forwarded-For, so the forged Cloudflare header names nothing.
+        assert.equal(await statusWith(forgedCloudflare), 403);
+        assert.equal(await statusWith({ 'x-forwarded-for': '198.51.100.42' }), 200);
+
+        store.set('trustedProxyHeader', 'cf-connecting-ip');
+        assert.equal(await statusWith(forgedCloudflare), 200);
+        assert.equal(await statusWith({ 'x-forwarded-for': '198.51.100.42' }), 403);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
   });
 
   describe('5. Task Dispatch Endpoint', () => {

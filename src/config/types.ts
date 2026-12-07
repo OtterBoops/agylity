@@ -61,6 +61,7 @@ export interface AppConfig {
   allowedIpRanges: string[];
   trustedProxies: boolean;
   trustedProxyRanges: string[];
+  trustedProxyHeader: 'xff' | 'cf-connecting-ip' | 'x-real-ip';
 
   logLevel: 'debug' | 'info' | 'warn' | 'error';
 }

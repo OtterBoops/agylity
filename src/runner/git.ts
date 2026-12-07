@@ -16,18 +16,27 @@ const gitBasicAuthValue = (token: string | undefined): string | null => {
   return Buffer.from(`x-access-token:${trimmed}`, 'utf8').toString('base64');
 };
 
-// The token itself and its base64 form both reach git stderr, so neither may survive into a log.
+// The token itself and its base64 form both reach git stderr, so neither may survive into a log;
+// exec.ts reads the same list to hold back a partial token at the end of a live stream.
+export const gitSecretCandidates = (tokens: readonly (string | undefined)[] = []): string[] => {
+  const candidates: string[] = [];
+  for (const candidate of [...tokens, process.env.GITHUB_TOKEN]) {
+    const token = candidate?.trim();
+    if (!token || token.length < 6) continue;
+    candidates.push(token);
+    const basicAuth = gitBasicAuthValue(token);
+    if (basicAuth) candidates.push(basicAuth);
+  }
+  return candidates;
+};
+
 export const redactGitSecrets = (
   text: string,
   tokens: readonly (string | undefined)[] = []
 ): string => {
   let redacted = text;
-  for (const candidate of [...tokens, process.env.GITHUB_TOKEN]) {
-    const token = candidate?.trim();
-    if (!token || token.length < 6) continue;
-    const basicAuth = gitBasicAuthValue(token);
-    redacted = redacted.split(token).join('[redacted]');
-    if (basicAuth) redacted = redacted.split(basicAuth).join('[redacted]');
+  for (const candidate of gitSecretCandidates(tokens)) {
+    redacted = redacted.split(candidate).join('[redacted]');
   }
   return redacted;
 };

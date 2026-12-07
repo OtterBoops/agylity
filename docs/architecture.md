@@ -129,7 +129,7 @@ Changes made in the Web UI take immediate effect over the in-memory event bus (d
 Zero-dependency IPv4/IPv6 and CIDR subnet parser (`src/net/ip.ts`):
 
 - **Dynamic Posture**: Inactive when `ALLOWED_IP_RANGES` is empty; strictly active when entries exist.
-- **Proxy Header Spoof Protection**: reverse proxy headers (`CF-Connecting-IP`, `X-Real-IP`, `X-Forwarded-For`) are ignored unless `TRUSTED_PROXIES` is enabled **and** the direct TCP peer socket (`req.socket.remoteAddress`) is loopback (`127.0.0.0/8`, `::1/128`). Private ranges are deliberately not trusted: any host on the LAN or a Docker bridge could forge the client IP. `X-Forwarded-For` is walked right-to-left, skipping trusted hops, so a client-supplied prefix cannot name its own address.
+- **Proxy Header Spoof Protection**: proxy headers are ignored unless `TRUSTED_PROXIES` is enabled **and** the direct TCP peer socket (`req.socket.remoteAddress`) is loopback (`127.0.0.0/8`, `::1/128`). Private ranges are deliberately not trusted: any host on the LAN or a Docker bridge could forge the client IP. Exactly one header is honoured, chosen by `TRUSTED_PROXY_HEADER` (default `xff`): `X-Forwarded-For` is walked right-to-left, skipping trusted hops, so a client-supplied prefix cannot name its own address, while the `cf-connecting-ip` and `x-real-ip` modes read that header alone. A generic proxy forwards a client-sent `CF-Connecting-IP` or `X-Real-IP` verbatim, so trusting several headers at once would let a remote caller name itself inside `ALLOWED_IP_RANGES`.
 
 ### 3.7. Edge Rate Limiting & Timing-Safe Control Plane
 
@@ -280,7 +280,7 @@ Coordinator (Homelab / Cloud)
 8. **Single GitHub Credential, Leased Per Task**:
    - `GITHUB_TOKEN` exists on the coordinator only, as the `githubToken` config secret. No runner is configured with a GitHub token, and no runner state file carries one.
    - `POST /api/tasks/poll` attaches the token to the lease response in memory, for the single task that runner just claimed. It is never written to `swarm_tasks`, to `runner.json`, or to a log — there is nothing to scrub after the run.
-   - The runner passes the leased token to git auth, the `gh` CLI and the spawned `agy` child environment for that task, and to nothing else. `redactGitSecrets()` strips the token and its base64 basic-auth form from every git stdout/stderr path before it reaches a log, a heartbeat or a status report.
+   - The runner passes the leased token to git auth, the `gh` CLI and the spawned `agy` child environment for that task, and to nothing else. `redactGitSecrets()` strips the token and its base64 basic-auth form from every git stdout/stderr path before it reaches a log, a heartbeat or a status report, and the streamed heartbeat withholds a trailing partial token until the rest of it arrives, so a write split across chunks cannot leak a fragment.
    - The poll and runner-list payloads carry `credentialsAvailable`, which reports the coordinator's own state rather than the runner's. While it is `false` no GitHub-remote task is leased to any runner unless `allowTokenlessRunner` is on, which is only correct for a non-GitHub remote; the dashboard badges an idle runner `NO CREDENTIALS` in the STATUS column.
    - A runner still carrying `GITHUB_TOKEN` in its own environment logs a warning that the variable is ignored, and its boot no longer depends on the variable being set.
 

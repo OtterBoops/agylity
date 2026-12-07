@@ -420,11 +420,12 @@ export const annotateModelsWithQuota = (
     }
 
     const effectiveHeadroomPercent = calculateEffectiveHeadroomPercent(pool);
-    const weeklyRemainingPercent = Math.round(
-      (pool.weekly?.remainingFraction ?? pool.remainingFraction) * 100
+    // Floored, not rounded: a percent the display rounds up is one the dispatch gate still rejects.
+    const weeklyRemainingPercent = toPercentFloor(
+      pool.weekly?.remainingFraction ?? pool.remainingFraction
     );
     const shortTermRemainingPercent =
-      pool.shortTerm !== undefined ? Math.round(pool.shortTerm.remainingFraction * 100) : null;
+      pool.shortTerm !== undefined ? toPercentFloor(pool.shortTerm.remainingFraction) : null;
     const hoursUntilReset = poolHoursUntilReset(pool, nowMs);
 
     return {

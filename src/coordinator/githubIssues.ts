@@ -10,6 +10,7 @@ export interface RemoveIssueLabelParams {
   label: string;
   token?: string;
   execFileFn?: typeof execFileAsync;
+  fetchFn?: typeof fetch;
 }
 
 export type RemoveIssueLabelResult = 'rest' | 'cli' | 'failed';
@@ -22,8 +23,9 @@ export const removeIssueLabel = async (
   const run = params.execFileFn ?? execFileAsync;
 
   if (token) {
+    const request = params.fetchFn ? ky.create({ fetch: params.fetchFn }) : ky;
     try {
-      const response = await ky.delete(
+      const response = await request.delete(
         `https://api.github.com/repos/${repoSlug}/issues/${issueNumber}/labels/${encodeURIComponent(label)}`,
         {
           headers: {
@@ -36,7 +38,13 @@ export const removeIssueLabel = async (
           retry: 0,
         }
       );
-      if (response.ok || response.status === 404) return 'rest';
+      if (response.ok) return 'rest';
+      // GitHub answers 404 for a missing label and for a repo the token cannot see; only the body
+      // separates the two, and the CLI may still have access to the repo.
+      if (response.status === 404) {
+        const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
+        if (body?.message === 'Label does not exist') return 'rest';
+      }
     } catch {
       // A dead REST call is not a reason to give up.
     }

@@ -6,7 +6,7 @@ import type { ExecFileAsyncFn } from '../sentry/discovery.js';
 import { HEARTBEAT_TAIL_BYTES } from '../shared/contracts.js';
 import { tailWindow } from '../shared/text.js';
 import { AgyStreamFormatter } from './agyStream.js';
-import { redactGitSecrets } from './git.js';
+import { gitSecretCandidates, redactGitSecrets } from './git.js';
 export type SpawnFn = (
   file: string,
   args: readonly string[],
@@ -142,13 +142,20 @@ export const runStreamedCommand = async (
 ): Promise<{ stdout: string; stderr: string }> => {
   const signal = options.signal;
   const redactTokens = options.redactTokens ?? [];
+  const secretCandidates = gitSecretCandidates(redactTokens);
+  const longestCandidateLength = secretCandidates.reduce(
+    (longest, candidate) => Math.max(longest, candidate.length),
+    0
+  );
   if (signal?.aborted) {
     throw commandError(`Command aborted before start: ${file}`);
   }
 
   const stdoutChunks: string[] = [];
   const stderrChunks: string[] = [];
+  let rawTail = '';
   let tail = '';
+  let holdingBack = true;
   let pendingEmit = 0;
   let lastEmitMs = Date.now();
 
@@ -183,6 +190,36 @@ export const runStreamedCommand = async (
       return killPromise;
     };
 
+    // A live stream withholds the longest trailing proper prefix of a secret: the next chunk can
+    // still complete it, and a fragment already handed to a heartbeat can no longer be matched.
+    const heldBackLength = (raw: string): number => {
+      let held = 0;
+      for (const candidate of secretCandidates) {
+        for (let length = Math.min(candidate.length - 1, raw.length); length > held; length -= 1) {
+          if (raw.endsWith(candidate.slice(0, length))) {
+            held = length;
+            break;
+          }
+        }
+      }
+      return held;
+    };
+
+    // Redaction reads the wider raw window and the display slice comes after it, so a token longer
+    // than the window survives in one piece long enough to be matched.
+    const renderTail = (): string => {
+      const held = holdingBack ? heldBackLength(rawTail) : 0;
+      const visible = held > 0 ? rawTail.slice(0, rawTail.length - held) : rawTail;
+      return tailWindow(redactGitSecrets(visible, redactTokens), HEARTBEAT_TAIL_BYTES);
+    };
+
+    const appendDisplay = (display: string): void => {
+      if (!display) return;
+      rawTail = tailWindow(rawTail + display, HEARTBEAT_TAIL_BYTES + longestCandidateLength);
+      tail = renderTail();
+      pendingEmit += display.length;
+    };
+
     const flushOutput = (): void => {
       if (!options.onOutput || pendingEmit <= 0) return;
       pendingEmit = 0;
@@ -205,31 +242,25 @@ export const runStreamedCommand = async (
     const flushDecoders = (): void => {
       if (decodersFlushed) return;
       decodersFlushed = true;
+      // The stream is done, so no later chunk can complete a withheld prefix: release it, and count
+      // it so a heartbeat that already flushed this window still carries the remainder.
+      const released = heldBackLength(rawTail);
+      holdingBack = false;
       const stdoutTail = stdoutDecoder.end();
       if (stdoutTail) {
         stdoutChunks.push(stdoutTail);
-        const display = options.streamFormatter
-          ? options.streamFormatter.feed(stdoutTail)
-          : stdoutTail;
-        if (display) {
-          tail = redactGitSecrets(tailWindow(tail + display, HEARTBEAT_TAIL_BYTES), redactTokens);
-          pendingEmit += display.length;
-        }
-      }
-      const formatterTail = options.streamFormatter?.flush() ?? '';
-      if (formatterTail) {
-        tail = redactGitSecrets(
-          tailWindow(tail + formatterTail, HEARTBEAT_TAIL_BYTES),
-          redactTokens
+        appendDisplay(
+          options.streamFormatter ? options.streamFormatter.feed(stdoutTail) : stdoutTail
         );
-        pendingEmit += formatterTail.length;
       }
+      appendDisplay(options.streamFormatter?.flush() ?? '');
       const stderrTail = stderrDecoder.end();
       if (stderrTail) {
         stderrChunks.push(stderrTail);
-        tail = redactGitSecrets(tailWindow(tail + stderrTail, HEARTBEAT_TAIL_BYTES), redactTokens);
-        pendingEmit += stderrTail.length;
+        appendDisplay(stderrTail);
       }
+      tail = renderTail();
+      pendingEmit += released;
     };
 
     const settle = (error: Error | null): void => {
@@ -257,8 +288,7 @@ export const runStreamedCommand = async (
         sink === stdoutChunks && options.streamFormatter
           ? options.streamFormatter.feed(text)
           : text;
-      tail = redactGitSecrets(tailWindow(tail + display, HEARTBEAT_TAIL_BYTES), redactTokens);
-      pendingEmit += display.length;
+      appendDisplay(display);
       const now = Date.now();
       if (
         options.onOutput &&

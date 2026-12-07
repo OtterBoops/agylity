@@ -250,9 +250,20 @@ export const NETWORK_SECURITY_FIELDS: FieldDef[] = [
     type: 'select',
     options: [
       { value: 'false', label: 'Disabled (Direct socket remoteAddress)' },
-      { value: 'true', label: 'Enabled (Trust Cf-Connecting-IP, X-Real-IP, X-Forwarded-For)' },
+      { value: 'true', label: 'Enabled (Honour only the header selected below)' },
     ],
-    hint: 'Inspects Cf-Connecting-IP, X-Real-IP, and X-Forwarded-For headers to resolve client IP behind reverse proxies.',
+    hint: 'Resolves the client IP from the single proxy header selected in the field below; the other proxy headers are ignored.',
+  },
+  {
+    key: 'trustedProxyHeader',
+    label: 'Trusted Proxy Header',
+    type: 'select',
+    options: [
+      { value: 'xff', label: 'X-Forwarded-For (default)' },
+      { value: 'cf-connecting-ip', label: 'CF-Connecting-IP (Cloudflare)' },
+      { value: 'x-real-ip', label: 'X-Real-IP (nginx/Caddy set_real_ip)' },
+    ],
+    hint: 'The selected header is the only one trusted; a value in either of the other two is ignored.',
   },
 ];
 

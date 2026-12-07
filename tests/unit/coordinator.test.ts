@@ -5517,7 +5517,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
-    it('capOutput preserves surrogate pairs across the truncation boundary and reports dropped characters', () => {
+    it('capOutput drops a surrogate pair straddling the truncation boundary and reports the dropped characters', () => {
       assert.equal(capOutput('hello', 5), 'hello');
 
       const hasLoneSurrogate = (s: string): boolean =>
@@ -5526,7 +5526,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       // 5 prefix chars + 2-unit emoji + 4 suffix chars = 11 UTF-16 units; cap=5 lands on the low surrogate.
       const sample = `${'a'.repeat(5)}🚀${'b'.repeat(4)}`;
       const truncated = capOutput(sample, 5);
-      assert.equal(truncated, `[truncated 5 characters]\n🚀${'b'.repeat(4)}`);
+      assert.equal(truncated, `[truncated 7 characters]\n${'b'.repeat(4)}`);
       assert.equal(hasLoneSurrogate(truncated), false);
 
       const { dir, cleanup } = makeTempDir('coord_cap_output_');
@@ -5549,8 +5549,8 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(result?.applied, true);
         const stored = result?.task?.output ?? '';
-        assert.ok(stored.startsWith('[truncated 5 characters]\n🚀'));
-        assert.equal(stored.length, `[truncated 5 characters]\n`.length + OUTPUT_CAP + 1);
+        assert.ok(stored.startsWith(`[truncated 7 characters]\n${'y'.repeat(OUTPUT_CAP - 1)}`));
+        assert.equal(stored.length, `[truncated 7 characters]\n`.length + OUTPUT_CAP - 1);
         assert.equal(hasLoneSurrogate(stored), false);
       } finally {
         db.close();
