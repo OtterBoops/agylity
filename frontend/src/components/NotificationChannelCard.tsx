@@ -17,9 +17,6 @@ interface NotificationChannelCardProps {
   onToggleExpand: () => void;
   onLabelChange: (label: string) => void;
   onToggleEnabled: () => void;
-  onTogglePingOwner: () => void;
-  /** The global master switch is off, so this destination's own toggle cannot take effect. */
-  pingsSuppressed?: boolean;
   onSendTest: () => void;
   isTesting: boolean;
   onRemove: () => void;
@@ -36,8 +33,6 @@ export const NotificationChannelCard = ({
   onToggleExpand,
   onLabelChange,
   onToggleEnabled,
-  onTogglePingOwner,
-  pingsSuppressed = false,
   onSendTest,
   isTesting,
   onRemove,
@@ -83,30 +78,7 @@ export const NotificationChannelCard = ({
             {typeLabel}
           </span>
 
-          <ToggleSwitch
-            checked={destination.enabled}
-            onChange={onToggleEnabled}
-            label={destination.enabled ? `Disable ${name}` : `Enable ${name}`}
-          />
-        </div>
-
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-pine-highlight/60 pt-3">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-medium text-pine-subtle">Ping owner</span>
-            <ToggleSwitch
-              checked={destination.pingOwner && !pingsSuppressed}
-              disabled={pingsSuppressed}
-              onChange={onTogglePingOwner}
-              label={
-                pingsSuppressed
-                  ? 'Owner pings are switched off above'
-                  : `${destination.pingOwner ? 'Disable' : 'Enable'} owner mention for ${name}`
-              }
-              size="sm"
-            />
-          </div>
-
-          <div class="ml-auto flex items-center gap-2">
+          <div class="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={onSendTest}
@@ -123,6 +95,11 @@ export const NotificationChannelCard = ({
             >
               Remove
             </button>
+            <ToggleSwitch
+              checked={destination.enabled}
+              onChange={onToggleEnabled}
+              label={destination.enabled ? `Disable ${name}` : `Enable ${name}`}
+            />
           </div>
         </div>
 

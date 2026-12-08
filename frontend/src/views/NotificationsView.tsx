@@ -1,9 +1,16 @@
-import { faLink, faRobot, type IconDefinition } from '@fortawesome/free-solid-svg-icons';
+import {
+  faChevronDown,
+  faLink,
+  faPlus,
+  faRobot,
+  type IconDefinition,
+} from '@fortawesome/free-solid-svg-icons';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ConfigData, NotificationDestination, NotificationDestinationType } from '../types';
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
 import { testDestination, updateConfig } from '../api';
 import { DiscordChannelForm } from '../components/DiscordChannelForm';
+import { Icon } from '../components/Icon';
 import { NotificationActionBar } from '../components/NotificationActionBar';
 import { NotificationChannelCard } from '../components/NotificationChannelCard';
 import { SettingsLayout } from '../components/SettingsLayout';
@@ -123,6 +130,26 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
   const [pingsEnabled, setPingsEnabled] = useState(serverPingsEnabled);
   const [pingEvents, setPingEvents] = useState<NotificationKind[]>(serverPingEvents);
   const [pendingPing, setPendingPing] = useState<string | null>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(event.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAddMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addMenuOpen]);
 
   const isDirty = JSON.stringify(draft) !== JSON.stringify(baseline);
   const dirtyRef = useRef(isDirty);
@@ -383,21 +410,44 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
               Every enabled destination receives each event independently.
             </p>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
+          <div ref={addMenuRef} class="relative">
             <button
               type="button"
-              onClick={() => handleAdd('discord')}
-              class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:border-pine-iris"
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+              onClick={() => setAddMenuOpen((open) => !open)}
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium whitespace-nowrap text-pine-text transition-colors hover:border-pine-iris"
             >
-              Add Discord
+              <Icon icon={faPlus} class="size-3" />
+              <span>Add destination</span>
+              <Icon icon={faChevronDown} class="size-2.5 text-pine-subtle" />
             </button>
-            <button
-              type="button"
-              onClick={() => handleAdd('webhook')}
-              class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:border-pine-iris"
-            >
-              Add Webhook
-            </button>
+
+            {addMenuOpen && (
+              <div
+                role="menu"
+                class="absolute right-0 z-20 mt-1.5 w-44 overflow-hidden rounded-lg border border-pine-highlight bg-pine-surface py-1 shadow-lg"
+              >
+                {(['discord', 'webhook'] as const).map((type) => {
+                  const meta = TYPE_META[type];
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        handleAdd(type);
+                      }}
+                      class="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-pine-text transition-colors hover:bg-pine-overlay"
+                    >
+                      <Icon icon={meta.icon} class={`size-3.5 shrink-0 ${meta.iconColor}`} />
+                      <span>{type === 'discord' ? 'Discord Bot' : 'Webhook'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -427,10 +477,6 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
                 onToggleEnabled={() =>
                   updateDestination(destination.id, { enabled: !destination.enabled })
                 }
-                onTogglePingOwner={() =>
-                  updateDestination(destination.id, { pingOwner: !destination.pingOwner })
-                }
-                pingsSuppressed={!pingsEnabled}
                 onSendTest={() => void handleTest(destination)}
                 isTesting={testingId === destination.id}
                 onRemove={() => handleRemove(destination.id)}
@@ -453,7 +499,7 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
                     guildId={stringField(destination, 'guildId')}
                     onGuildIdChange={(value) => updateConfigField(destination.id, 'guildId', value)}
                     ownerUserId={ownerUserId}
-                    pingOwner={destination.pingOwner}
+                    pingOwner={pingsEnabled}
                   />
                 ) : (
                   <WebhookChannelForm
