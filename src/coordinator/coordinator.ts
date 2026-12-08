@@ -12,13 +12,14 @@ import {
 } from './routinePolicy.js';
 import { type PrPolicy } from '../shared/contracts.js';
 import { type ResolvedConfig } from '../config/types.js';
+import { notificationKindEnabled } from '../shared/notificationKinds.js';
 import {
   DEFAULT_BACKLOG_CONCURRENCY,
   DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
 } from '../shared/defaults.js';
 import type { EarlyResetPool, SentryStateManager } from '../sentry/state.js';
 import { snapshotsFromSentryState, type PoolGroup, type QuotaSnapshot } from '../sentry/models.js';
-import type { DispatchStatusUpdate, Notifier } from '../notify/types.js';
+import type { DispatchStatusUpdate, InfoNotice, Notifier } from '../notify/types.js';
 import { logger, type Logger } from '../logs/logger.js';
 import {
   poolDispatchEnabled,
@@ -226,6 +227,14 @@ export class Coordinator {
     }
   }
 
+  private async notifyInfoBestEffort(notice: InfoNotice): Promise<void> {
+    try {
+      await this.notifier?.notifyInfo(notice);
+    } catch (notifyErr) {
+      this.log.warn('Info notification failed for %s: %s', notice.kind, notifyErr);
+    }
+  }
+
   public getLastManualDispatchAt(): number {
     return this.lastManualDispatchAt;
   }
@@ -257,10 +266,10 @@ export class Coordinator {
     }
     const onlineBefore = this.queue.runners
       .listRunners()
-      .filter((runner) => runner.status !== 'offline')
-      .map((runner) => runner.runnerId);
+      .filter((runner) => runner.status !== 'offline');
     const expiredTasks = this.queue.reapStaleClaims();
     this.reconcileBacklogOrigins();
+    let wentOffline: SwarmRunnerRecord[] = [];
     if (onlineBefore.length > 0) {
       const stillOnline = new Set(
         this.queue.runners
@@ -268,12 +277,12 @@ export class Coordinator {
           .filter((runner) => runner.status !== 'offline')
           .map((runner) => runner.runnerId)
       );
-      const markedOffline = onlineBefore.filter((runnerId) => !stillOnline.has(runnerId));
-      if (markedOffline.length > 0) {
+      wentOffline = onlineBefore.filter((runner) => !stillOnline.has(runner.runnerId));
+      if (wentOffline.length > 0) {
         this.log.info(
           'Marked %d runner(s) offline after a missed heartbeat: %s',
-          markedOffline.length,
-          markedOffline.join(', ')
+          wentOffline.length,
+          wentOffline.map((runner) => runner.runnerId).join(', ')
         );
       }
     }
@@ -291,7 +300,34 @@ export class Coordinator {
       }
       this.bus.emit('task:available');
     }
+    this.notifyRunnerHealth(wentOffline, expiredTasks);
     return expiredTasks;
+  }
+
+  // Runners already offline stay silent: the notice reports transitions, not the roster.
+  private notifyRunnerHealth(wentOffline: SwarmRunnerRecord[], expiredTasks: SwarmTask[]): void {
+    if (wentOffline.length === 0 && expiredTasks.length === 0) return;
+    const kinds = this.configStore.resolveConfig().notificationTypes;
+    if (!notificationKindEnabled(kinds, 'runner_health')) return;
+
+    const parts: string[] = [];
+    if (wentOffline.length > 0) {
+      parts.push(
+        `Runner offline: ${wentOffline.map((runner) => runner.name || runner.runnerId).join(', ')}`
+      );
+    }
+    if (expiredTasks.length > 0) {
+      parts.push(
+        `Expired lease: ${expiredTasks
+          .map((task) => `#${task.id}${task.repositoryName ? ` (${task.repositoryName})` : ''}`)
+          .join(', ')}`
+      );
+    }
+    void this.notifyInfoBestEffort({
+      kind: 'runner_health',
+      title: 'Runner health',
+      message: parts.join('; '),
+    });
   }
 
   public onQuotaUpdated(snapshots: QuotaSnapshot[]): void {

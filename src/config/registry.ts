@@ -233,9 +233,9 @@ export const CONFIG_REGISTRY = [
     env: 'NOTIFICATION_PING_EVENTS',
     envSchema: NotificationPingEventsSchema,
     invalidReason:
-      'expected a comma-separated list of quota_alert, dispatch, burn_kick, early_reset',
+      'expected a comma-separated list of quota_alert, dispatch, dispatch_failed, burn_kick, early_reset, auth_required, runner_health',
     description:
-      "Comma-separated notification kinds that may mention the owner: `quota_alert`, `dispatch`, `burn_kick`, `early_reset`. Empty pings on no event. Each still needs the master switch above and the destination's own `pingOwner` toggle; test notifications only honour those two.",
+      "Comma-separated notification kinds that may mention the owner: `quota_alert`, `dispatch`, `dispatch_failed`, `burn_kick`, `early_reset`, `auth_required`, `runner_health`. Empty pings on no event. Each still needs the master switch above and the destination's own `pingOwner` toggle; test notifications only honour those two.",
   },
   {
     group: 'notifications',

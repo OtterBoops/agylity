@@ -19,7 +19,7 @@ import { registerSlashCommands } from '../discord/commands.js';
 import { routeInteraction } from '../discord/interactions.js';
 import type { DiscordInteractionDeps } from '../discord/interactions.js';
 import { infoPingKind, shouldPingOwner } from '../pings.js';
-import type { NotificationKind } from '../../shared/notificationKinds.js';
+import { dispatchKind, type NotificationKind } from '../../shared/notificationKinds.js';
 
 /** A resolved channel is only usable if it can receive a message; discord.js unions several that cannot. */
 type SendableChannel = { send(payload: unknown): Promise<unknown> };
@@ -432,8 +432,9 @@ export class DiscordNotifier implements Notifier {
       }
 
       const embed = renderDispatchEmbed(status, this.config.baseUrl);
-      const ownerId = this.pingsOwner('dispatch') ? await this.resolveOwnerUserId() : undefined;
-      await channel.send(this.withOwnerMention({ embeds: [embed] }, ownerId, 'dispatch'));
+      const kind = dispatchKind(status);
+      const ownerId = this.pingsOwner(kind) ? await this.resolveOwnerUserId() : undefined;
+      await channel.send(this.withOwnerMention({ embeds: [embed] }, ownerId, kind));
     } catch (err: any) {
       logger
         .child('notify:discord')

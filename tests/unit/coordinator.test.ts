@@ -36,6 +36,7 @@ import {
 } from '../../src/notify/adapters/discord.js';
 import { startWebServer, closeWebServer } from '../../src/web/server.js';
 import { makeTempDir, createMemorySink } from '../e2e/harness/index.js';
+import { DEFAULT_NOTIFICATION_TYPES } from '../../src/shared/notificationKinds.js';
 
 describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runner Swarm', () => {
   describe('1. Explicit Model Selection & Pool-Targeted Quota Math', () => {
@@ -3165,6 +3166,19 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
   });
   describe('7. Runner Identity Stability & List Hygiene', () => {
+    const recordingNotifier = (notices: InfoNotice[]) => ({
+      channelName: 'recording',
+      initialize: async () => {},
+      notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+      notifyDispatchStatus: async () => {},
+      notifyInfo: async (notice: InfoNotice) => {
+        notices.push(notice);
+      },
+      shutdown: async () => {},
+    });
+
+    const drainNotifier = () => new Promise<void>((resolve) => setImmediate(resolve));
+
     it('derives the worker id from the configured name, not the container hostname', () => {
       const w = new RemoteSwarmRunner({
         coordinatorUrl: 'http://127.0.0.1:1',
@@ -3297,6 +3311,109 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         );
       } finally {
         detach();
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('alerts once when an online runner drops offline, then stays quiet', async () => {
+      const { dir, cleanup } = makeTempDir('orch_runner_health_offline_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const notices: InfoNotice[] = [];
+        const coordinator = new Coordinator({
+          configStore: new ConfigStore(db, {}),
+          notifier: recordingNotifier(notices),
+        });
+        coordinator.queue.runners.registerRunnerHeartbeat({
+          runnerId: 'runner-quiet',
+          name: 'Runner Quiet',
+          status: 'busy',
+        });
+        db.getRawDb()
+          .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
+          .run(new Date(Date.now() - 20 * 60 * 1000).toISOString(), 'runner-quiet');
+
+        coordinator.reapStaleClaims();
+        await drainNotifier();
+
+        assert.equal(notices.length, 1);
+        assert.equal(notices[0]!.kind, 'runner_health');
+        assert.equal(notices[0]!.title, 'Runner health');
+        assert.match(notices[0]!.message, /Runner Quiet/);
+
+        coordinator.reapStaleClaims();
+        await drainNotifier();
+        assert.equal(notices.length, 1, 'an already-offline runner must not alert again');
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('names an expired lease in a runner_health notice', async () => {
+      const { dir, cleanup } = makeTempDir('orch_runner_health_lease_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const notices: InfoNotice[] = [];
+        const coordinator = new Coordinator({
+          configStore: new ConfigStore(db, {}),
+          notifier: recordingNotifier(notices),
+        });
+        const task = coordinator.queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Expire this lease',
+          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+        });
+        coordinator.queue.claimNext({ runnerId: 'runner-stalled' });
+        db.getRawDb()
+          .prepare('UPDATE swarm_tasks SET claimed_at = ?, heartbeat_at = ? WHERE id = ?')
+          .run(
+            new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+            new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+            task.id
+          );
+
+        coordinator.reapStaleClaims();
+        await drainNotifier();
+
+        const leaseNotices = notices.filter((notice) => notice.kind === 'runner_health');
+        assert.equal(leaseNotices.length, 1);
+        assert.match(leaseNotices[0]!.message, new RegExp(`#${task.id}`));
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('leaves runner_health delivery silent when the kind is switched off', async () => {
+      const { dir, cleanup } = makeTempDir('orch_runner_health_off_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const notices: InfoNotice[] = [];
+        const coordinator = new Coordinator({
+          configStore: new ConfigStore(db, {
+            notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, runner_health: false },
+          }),
+          notifier: recordingNotifier(notices),
+        });
+        coordinator.queue.runners.registerRunnerHeartbeat({
+          runnerId: 'runner-quiet',
+          name: 'Runner Quiet',
+          status: 'idle',
+        });
+        db.getRawDb()
+          .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
+          .run(new Date(Date.now() - 20 * 60 * 1000).toISOString(), 'runner-quiet');
+
+        coordinator.reapStaleClaims();
+        await drainNotifier();
+
+        assert.equal(notices.length, 0);
+      } finally {
         db.close();
         cleanup();
       }

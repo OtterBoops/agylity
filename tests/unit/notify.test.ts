@@ -25,7 +25,10 @@ import {
   sanitizeErrorMessage,
 } from '../../src/notify/adapters/webhook.js';
 import { shouldPingOwner } from '../../src/notify/pings.js';
-import { normalizeNotificationPingEvents } from '../../src/shared/notificationKinds.js';
+import {
+  DEFAULT_NOTIFICATION_TYPES,
+  normalizeNotificationPingEvents,
+} from '../../src/shared/notificationKinds.js';
 import { NotificationPingEventsSchema } from '../../src/config/env.js';
 import { createMemorySink } from '../e2e/harness/index.js';
 import { logger } from '../../src/logs/logger.js';
@@ -2641,6 +2644,15 @@ describe('Owner ping gating', () => {
     assert.equal(shouldPingOwner({ notificationPingsEnabled: true }, true, 'burn_kick'), false);
   });
 
+  it('pings task failures, expired CLI auth and runner health by default, never the plain feed', () => {
+    const defaults = { notificationPingsEnabled: true };
+
+    assert.equal(shouldPingOwner(defaults, true, 'dispatch_failed'), true);
+    assert.equal(shouldPingOwner(defaults, true, 'auth_required'), true);
+    assert.equal(shouldPingOwner(defaults, true, 'runner_health'), true);
+    assert.equal(shouldPingOwner(defaults, true, 'dispatch'), false);
+  });
+
   it('controls burn kicks and early resets independently', () => {
     const burnOnly = {
       notificationPingsEnabled: true,
@@ -2686,7 +2698,12 @@ describe('Owner ping gating', () => {
       'early_reset',
     ]);
     assert.deepEqual(NotificationPingEventsSchema.parse('dispatch_status'), ['dispatch']);
-    assert.deepEqual(NotificationPingEventsSchema.parse(undefined), ['quota_alert']);
+    assert.deepEqual(NotificationPingEventsSchema.parse(undefined), [
+      'quota_alert',
+      'dispatch_failed',
+      'auth_required',
+      'runner_health',
+    ]);
   });
 
   describe('Discord adapter', () => {
@@ -2730,6 +2747,40 @@ describe('Owner ping gating', () => {
       assert.equal(sent[0].content, '<@141254861575553024>');
       assert.deepEqual(sent[0].allowedMentions, { users: ['141254861575553024'] });
       assert.equal(sent[0].embeds?.length, 1);
+    });
+
+    it('pings a failed dispatch through dispatch_failed, not dispatch', async () => {
+      const dispatchOnly: any[] = [];
+      await buildNotifier(
+        { notificationPingEvents: ['dispatch'] },
+        dispatchOnly
+      ).notifyDispatchStatus({
+        taskId: 'task-failed',
+        status: 'failed',
+        repositoryName: 'repo-1',
+        error: 'boom',
+      });
+      assert.equal(dispatchOnly[0].content, undefined);
+      assert.equal(dispatchOnly[0].allowedMentions, undefined);
+
+      const failuresOpted: any[] = [];
+      await buildNotifier(
+        { notificationPingEvents: ['dispatch_failed'] },
+        failuresOpted
+      ).notifyDispatchStatus({
+        taskId: 'task-failed',
+        status: 'failed',
+        repositoryName: 'repo-1',
+        error: 'boom',
+      });
+      assert.equal(failuresOpted[0].content, '<@141254861575553024>');
+
+      const completed: any[] = [];
+      await buildNotifier(
+        { notificationPingEvents: ['dispatch_failed'] },
+        completed
+      ).notifyDispatchStatus({ taskId: 'task-ok', status: 'completed', repositoryName: 'repo-1' });
+      assert.equal(completed[0].content, undefined);
     });
 
     it('leaves the dispatch embed silent by default and when the master switch is off', async () => {
@@ -2882,6 +2933,18 @@ describe('Owner ping gating', () => {
       assert.deepEqual(opted[0].allowed_mentions, { users: ['141254861575553024'] });
     });
 
+    it('pings a failed dispatch only when dispatch_failed is opted in', async () => {
+      const dispatchOnly = await notifyWith({ notificationPingEvents: ['dispatch'] }, (n) =>
+        n.notifyDispatchStatus({ status: 'failed', taskId: 'task-1', error: 'boom' })
+      );
+      assert.equal(dispatchOnly[0].content, undefined);
+
+      const failuresOpted = await notifyWith({ notificationPingEvents: ['dispatch_failed'] }, (n) =>
+        n.notifyDispatchStatus({ status: 'failed', taskId: 'task-1', error: 'boom' })
+      );
+      assert.equal(failuresOpted[0].content, '<@141254861575553024>');
+    });
+
     it('mentions the owner on an info notice only when its own kind is opted in', async () => {
       const byDefault = await notifyWith({}, (n) =>
         n.notifyInfo({
@@ -2940,5 +3003,30 @@ describe('Owner ping gating', () => {
       assert.equal(muted[0].content, undefined);
       assert.equal(muted[0].allowed_mentions, undefined);
     });
+  });
+});
+
+describe('Dispatch failure kind gating', () => {
+  it('suppresses a failed update under dispatch_failed while other steps stay on dispatch', async () => {
+    const delivered: string[] = [];
+    const fake: Notifier = {
+      channelName: 'fake',
+      initialize: async () => {},
+      shutdown: async () => {},
+      notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+      notifyDispatchStatus: async (status) => {
+        delivered.push(status.status ?? 'unknown');
+      },
+      notifyInfo: async () => ({ delivered: true, results: {} }),
+    };
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, dispatch_failed: false },
+    });
+
+    await composite.notifyDispatchStatus({ status: 'failed', taskId: 't1' });
+    assert.deepEqual(delivered, []);
+
+    await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+    assert.deepEqual(delivered, ['completed']);
   });
 });

@@ -9,7 +9,12 @@ interface PingSettings {
 }
 
 /** Only the info notices an operator can opt into carry a ping; any other kind stays silent. */
-const INFO_PING_KINDS: readonly NotificationKind[] = ['burn_kick', 'early_reset'];
+const INFO_PING_KINDS: readonly NotificationKind[] = [
+  'burn_kick',
+  'early_reset',
+  'auth_required',
+  'runner_health',
+];
 
 export const infoPingKind = (kind: NotificationKind): NotificationKind | undefined =>
   INFO_PING_KINDS.includes(kind) ? kind : undefined;

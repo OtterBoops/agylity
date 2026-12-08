@@ -1850,3 +1850,97 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
     }
   });
 });
+
+describe('CLI auth expiry notices', () => {
+  const authError = () =>
+    Object.assign(new Error('CLI session expired; run agy to sign in'), { code: 'AUTH_REQUIRED' });
+
+  const healthySnapshot = (): QuotaSnapshot[] => [
+    {
+      poolId: 'claude',
+      poolGroup: 'claude',
+      displayName: 'Claude Pool',
+      remainingFraction: 0.9,
+      resetTime: new Date(Date.now() + 100 * 3600 * 1000).toISOString(),
+      hoursUntilReset: 100,
+      models: ['claude-3-5-sonnet'],
+    },
+  ];
+
+  const buildDaemon = async (
+    dir: string,
+    notices: InfoNotice[],
+    state: { fail: boolean },
+    config: Record<string, unknown> = {}
+  ): Promise<Awaited<ReturnType<typeof createDaemon>>> => {
+    class RecordingNotifier extends NotifierStub {
+      override async notifyInfo(notice: InfoNotice): Promise<DeliveryOutcome> {
+        notices.push(notice);
+        return { delivered: true, results: {} };
+      }
+    }
+
+    return createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      quotaClient: {
+        async fetchQuota(): Promise<QuotaSnapshot[]> {
+          if (state.fail) throw authError();
+          return healthySnapshot();
+        },
+      },
+      notifier: new RecordingNotifier(),
+      autoCheckOnStart: false,
+      config: { webUiEnabled: false, ...config },
+    });
+  };
+
+  it('sends one auth_required notice per outage and re-arms after a successful probe', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_auth_notice_');
+    const notices: InfoNotice[] = [];
+    const state = { fail: true };
+    const daemon = await buildDaemon(dir, notices, state);
+
+    try {
+      await daemon.checkQuota();
+      await daemon.checkQuota();
+      assert.equal(notices.length, 1, 'an ongoing outage must warn once');
+      assert.equal(notices[0]!.kind, 'auth_required');
+      assert.equal(notices[0]!.title, 'Antigravity CLI authentication required');
+      assert.match(notices[0]!.message, /session expired/);
+
+      state.fail = false;
+      await daemon.checkQuota();
+      assert.equal(notices.length, 1, 'a successful probe sends nothing');
+
+      state.fail = true;
+      await daemon.checkQuota();
+      assert.equal(notices.length, 2, 'a fresh outage re-arms the one-shot notice');
+      assert.equal(notices[1]!.kind, 'auth_required');
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('stays silent when auth_required is switched off', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_auth_notice_off_');
+    const notices: InfoNotice[] = [];
+    const daemon = await buildDaemon(
+      dir,
+      notices,
+      { fail: true },
+      {
+        notificationTypes: { auth_required: false },
+      }
+    );
+
+    try {
+      await daemon.checkQuota();
+      assert.equal(notices.length, 0);
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+});

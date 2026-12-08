@@ -14,7 +14,7 @@ import { BUILTIN_DEFAULTS } from '../../config/registry.js';
 import { logger } from '../../logs/logger.js';
 import { normalizeStep, isTerminalStep } from '../embeds/formatters.js';
 import { infoPingKind, shouldPingOwner } from '../pings.js';
-import type { NotificationKind } from '../../shared/notificationKinds.js';
+import { dispatchKind, type NotificationKind } from '../../shared/notificationKinds.js';
 import { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_DISPLAY_NAMES } from '../../sentry/models.js';
 import {
   buildQuotaAlertEmbed,
@@ -283,7 +283,7 @@ export class WebhookNotifier implements Notifier {
     };
 
     try {
-      await this.postWebhook(payload, this.pingsOwner('dispatch'));
+      await this.postWebhook(payload, this.pingsOwner(dispatchKind(status)));
     } catch {}
   }
 

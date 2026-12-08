@@ -15,7 +15,13 @@ export const NOTIFICATION_KINDS = [
   {
     kind: 'dispatch',
     label: 'Task dispatches',
-    description: 'Queued, completed and failed task embeds.',
+    description: 'Queued and completed task embeds.',
+    defaultEnabled: true,
+  },
+  {
+    kind: 'dispatch_failed',
+    label: 'Task failures',
+    description: 'Failed tasks, policy rejections, and exhausted cascades.',
     defaultEnabled: true,
   },
   {
@@ -30,6 +36,18 @@ export const NOTIFICATION_KINDS = [
     description: 'A pool that reset ahead of its advertised deadline.',
     defaultEnabled: true,
   },
+  {
+    kind: 'auth_required',
+    label: 'CLI auth expired',
+    description: 'One-shot alert when the Antigravity CLI session expires and needs sign-in.',
+    defaultEnabled: true,
+  },
+  {
+    kind: 'runner_health',
+    label: 'Runner health',
+    description: 'Alerts when an online runner goes offline or an executing lease expires.',
+    defaultEnabled: true,
+  },
 ] as const satisfies readonly NotificationKindDescriptor[];
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]['kind'];
@@ -38,8 +56,16 @@ export const NOTIFICATION_KIND_VALUES: readonly NotificationKind[] = NOTIFICATIO
   (entry) => entry.kind
 );
 
-/** Only quota alerts mention the owner until an event is opted in. */
-export const DEFAULT_NOTIFICATION_PING_EVENTS: readonly NotificationKind[] = ['quota_alert'];
+export const DEFAULT_NOTIFICATION_PING_EVENTS: readonly NotificationKind[] = [
+  'quota_alert',
+  'dispatch_failed',
+  'auth_required',
+  'runner_health',
+];
+
+/** A failed dispatch rides the failure kind; every other step is an ordinary dispatch update. */
+export const dispatchKind = (update: { status?: string; step?: string }): NotificationKind =>
+  (update.status ?? update.step) === 'failed' ? 'dispatch_failed' : 'dispatch';
 
 // v0.8.7 split the info kinds apart and spelled dispatch as `dispatch_status`.
 const LEGACY_PING_EVENT_ALIASES: Record<string, readonly NotificationKind[]> = {

@@ -14,6 +14,7 @@ import {
 import { createDaemonNotifier } from '../notify/factory.js';
 import { isValidResetTime, normalizeResetTime } from '../shared/resetTime.js';
 import { type DeliveryOutcome, type InfoNotice, type Notifier } from '../notify/types.js';
+import { notificationKindEnabled } from '../shared/notificationKinds.js';
 import { LogBuffer } from '../logs/buffer.js';
 import { logger, DefaultLogger, type Logger, type LogLevel } from '../logs/logger.js';
 import { Coordinator } from '../coordinator/index.js';
@@ -576,6 +577,7 @@ export class AgylityDaemon {
         if (!this.warnedAuthRequired) {
           this.warnedAuthRequired = true;
           this.logger.warn('[Notice] Quota probe paused: %s', err.message);
+          await this.notifyAuthRequired(err);
         }
         this.sentryState.updateProbe('auth_required', undefined, {
           authRequired: true,
@@ -758,6 +760,21 @@ export class AgylityDaemon {
         channels: outcome.results,
         firedAt: notice.detectedAt,
       });
+    }
+  }
+
+  // The latch behind warnedAuthRequired makes this one-shot: a probe that succeeds clears it.
+  private async notifyAuthRequired(err: any): Promise<void> {
+    const kinds = this.configStore.resolveConfig().notificationTypes;
+    if (!notificationKindEnabled(kinds, 'auth_required')) return;
+    try {
+      await this.notifier.notifyInfo({
+        kind: 'auth_required',
+        title: 'Antigravity CLI authentication required',
+        message: err?.message ?? String(err),
+      });
+    } catch (notifyErr: any) {
+      this.logger.warn('Auth-required notice delivery failed: %s', notifyErr?.message ?? notifyErr);
     }
   }
 
