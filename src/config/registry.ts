@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { DEFAULT_DISPATCH_MODEL } from '../shared/models.js';
 import { BACKLOG_CONCURRENCY_VALUES } from '../shared/contracts.js';
-import { DEFAULT_NOTIFICATION_TYPES } from '../shared/notificationKinds.js';
-import { DEFAULT_NOTIFICATION_PING_EVENTS } from '../shared/pingEvents.js';
+import {
+  DEFAULT_NOTIFICATION_PING_EVENTS,
+  DEFAULT_NOTIFICATION_TYPES,
+} from '../shared/notificationKinds.js';
 import {
   AllowedIpRangesSchema,
   DEFAULT_BACKLOG_CONCURRENCY,
@@ -230,9 +232,10 @@ export const CONFIG_REGISTRY = [
     overrideSchema: NotificationPingEventsSchema,
     env: 'NOTIFICATION_PING_EVENTS',
     envSchema: NotificationPingEventsSchema,
-    invalidReason: 'expected a comma-separated list of quota_alert, dispatch_status, info_notice',
+    invalidReason:
+      'expected a comma-separated list of quota_alert, dispatch, burn_kick, early_reset',
     description:
-      "Comma-separated events that may mention the owner: `quota_alert`, `dispatch_status`, `info_notice`. Empty pings on no event. Each still needs the master switch above and the destination's own `pingOwner` toggle; test notifications only honour those two.",
+      "Comma-separated notification kinds that may mention the owner: `quota_alert`, `dispatch`, `burn_kick`, `early_reset`. Empty pings on no event. Each still needs the master switch above and the destination's own `pingOwner` toggle; test notifications only honour those two.",
   },
   {
     group: 'notifications',

@@ -1,6 +1,5 @@
 import type { BacklogConcurrency, NotificationDestination, PrPolicy } from '../shared/contracts.js';
 import type { NotificationKind } from '../shared/notificationKinds.js';
-import type { NotificationPingEvent } from '../shared/pingEvents.js';
 import type { NotificationChannelType, PoolGroupPolicies, RepositoryEntry } from './env.js';
 
 export interface AppConfig {
@@ -11,7 +10,7 @@ export interface AppConfig {
   notificationTypes: Record<NotificationKind, boolean>;
   /** Master switch for owner `<@ID>` mentions; delivery is unaffected either way. */
   notificationPingsEnabled: boolean;
-  notificationPingEvents: NotificationPingEvent[];
+  notificationPingEvents: NotificationKind[];
   notificationWebhookUrl?: string;
   webhookSecret?: string;
   webhookCustomHeaders?: Record<string, string>;

@@ -12,12 +12,9 @@ import { NOTIFICATION_DESTINATION_TYPES, PR_POLICY_VALUES } from '../shared/cont
 import { LEGACY_POOL_GROUPS } from '../shared/models.js';
 import {
   DEFAULT_NOTIFICATION_PING_EVENTS,
-  NOTIFICATION_PING_EVENT_VALUES,
-  type NotificationPingEvent,
-} from '../shared/pingEvents.js';
-import {
   DEFAULT_NOTIFICATION_TYPES,
   NOTIFICATION_KIND_VALUES,
+  normalizeNotificationPingEvents,
   type NotificationKind,
 } from '../shared/notificationKinds.js';
 
@@ -217,22 +214,10 @@ export const NotificationChannelsSchema = z.preprocess((val) => {
 }, z.array(NotificationChannelEnum).default([]));
 
 export const NotificationPingEventsSchema = z.preprocess(
-  (val) => {
-    if (Array.isArray(val)) return val.map((entry) => String(entry).trim().toLowerCase());
-    if (typeof val === 'string') {
-      const trimmed = val.trim();
-      if (trimmed === '') return [];
-      return trimmed
-        .split(',')
-        .map((entry) => entry.trim().toLowerCase())
-        .filter(Boolean);
-    }
-    return val;
-  },
+  (val) =>
+    Array.isArray(val) || typeof val === 'string' ? normalizeNotificationPingEvents(val) : val,
   z
-    .array(
-      z.enum(NOTIFICATION_PING_EVENT_VALUES as [NotificationPingEvent, ...NotificationPingEvent[]])
-    )
+    .array(z.enum(NOTIFICATION_KIND_VALUES as [NotificationKind, ...NotificationKind[]]))
     .default([...DEFAULT_NOTIFICATION_PING_EVENTS])
 );
 

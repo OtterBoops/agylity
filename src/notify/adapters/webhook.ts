@@ -13,8 +13,8 @@ import { type ResolvedConfig } from '../../config/types.js';
 import { BUILTIN_DEFAULTS } from '../../config/registry.js';
 import { logger } from '../../logs/logger.js';
 import { normalizeStep, isTerminalStep } from '../embeds/formatters.js';
-import { shouldPingOwner } from '../pings.js';
-import type { NotificationPingEvent } from '../../shared/pingEvents.js';
+import { infoPingKind, shouldPingOwner } from '../pings.js';
+import type { NotificationKind } from '../../shared/notificationKinds.js';
 import { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_DISPLAY_NAMES } from '../../sentry/models.js';
 import {
   buildQuotaAlertEmbed,
@@ -205,8 +205,8 @@ export class WebhookNotifier implements Notifier {
     return Promise.resolve();
   }
 
-  private pingsOwner(event?: NotificationPingEvent): boolean {
-    return shouldPingOwner(this.config, this.config.webhookPingOwner, event);
+  private pingsOwner(kind?: NotificationKind): boolean {
+    return shouldPingOwner(this.config, this.config.webhookPingOwner, kind);
   }
 
   async notifyQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome> {
@@ -247,7 +247,7 @@ export class WebhookNotifier implements Notifier {
     };
 
     try {
-      await this.postWebhook(payload);
+      await this.postWebhook(payload, this.pingsOwner('quota_alert'));
       return { delivered: true, results: { [this.channelName]: { success: true } } };
     } catch (err: any) {
       return this.failureOutcome(
@@ -283,7 +283,7 @@ export class WebhookNotifier implements Notifier {
     };
 
     try {
-      await this.postWebhook(payload);
+      await this.postWebhook(payload, this.pingsOwner('dispatch'));
     } catch {}
   }
 
@@ -303,7 +303,8 @@ export class WebhookNotifier implements Notifier {
     };
 
     try {
-      await this.postWebhook(payload);
+      const pingKind = infoPingKind(notice.kind);
+      await this.postWebhook(payload, pingKind ? this.pingsOwner(pingKind) : false);
       return { delivered: true, results: { [this.channelName]: { success: true } } };
     } catch (err: any) {
       return this.failureOutcome(
@@ -386,7 +387,10 @@ export class WebhookNotifier implements Notifier {
     return this.config.webhookSecret?.trim() || undefined;
   }
 
-  public async postWebhook(payload: WebhookPayload): Promise<{ status: number }> {
+  public async postWebhook(
+    payload: WebhookPayload,
+    pingOwner: boolean = this.pingsOwner()
+  ): Promise<{ status: number }> {
     const url = this.getWebhookUrl();
     if (!url) throw new Error('No webhook URL is configured for this channel');
 
@@ -394,11 +398,7 @@ export class WebhookNotifier implements Notifier {
     const hasEmbeds = Array.isArray(outgoingPayload.embeds) && outgoingPayload.embeds.length > 0;
     if (isDiscordWebhook(url) && hasEmbeds) {
       const ownerId = this.config.discordOwnerUserId?.trim();
-      const pingsOwner =
-        outgoingPayload.event === 'test_ping'
-          ? this.pingsOwner()
-          : this.pingsOwner(outgoingPayload.event);
-      if (pingsOwner && ownerId) {
+      if (pingOwner && ownerId) {
         outgoingPayload.content = `<@${ownerId}>`;
         outgoingPayload.allowed_mentions = { users: [ownerId] };
       } else {

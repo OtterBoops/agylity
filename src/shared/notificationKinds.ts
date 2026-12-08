@@ -38,6 +38,35 @@ export const NOTIFICATION_KIND_VALUES: readonly NotificationKind[] = NOTIFICATIO
   (entry) => entry.kind
 );
 
+/** Only quota alerts mention the owner until an event is opted in. */
+export const DEFAULT_NOTIFICATION_PING_EVENTS: readonly NotificationKind[] = ['quota_alert'];
+
+// v0.8.7 split the info kinds apart and spelled dispatch as `dispatch_status`.
+const LEGACY_PING_EVENT_ALIASES: Record<string, readonly NotificationKind[]> = {
+  dispatch_status: ['dispatch'],
+  info_notice: ['burn_kick', 'early_reset'],
+};
+
+/** Accepts the stored array or the env string, maps retired names, drops the unknown and dedupes. */
+export const normalizeNotificationPingEvents = (raw: unknown): NotificationKind[] => {
+  const entries = Array.isArray(raw)
+    ? raw.map((entry) => String(entry).trim().toLowerCase())
+    : String(raw)
+        .split(',')
+        .map((entry) => entry.trim().toLowerCase())
+        .filter(Boolean);
+
+  const picked = new Set<NotificationKind>();
+  for (const entry of entries) {
+    if ((NOTIFICATION_KIND_VALUES as readonly string[]).includes(entry)) {
+      picked.add(entry as NotificationKind);
+    } else {
+      for (const kind of LEGACY_PING_EVENT_ALIASES[entry] ?? []) picked.add(kind);
+    }
+  }
+  return NOTIFICATION_KIND_VALUES.filter((kind) => picked.has(kind));
+};
+
 export const DEFAULT_NOTIFICATION_TYPES: Record<NotificationKind, boolean> = Object.fromEntries(
   NOTIFICATION_KINDS.map((entry) => [entry.kind, entry.defaultEnabled])
 ) as Record<NotificationKind, boolean>;

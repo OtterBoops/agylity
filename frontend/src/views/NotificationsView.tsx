@@ -10,15 +10,12 @@ import { SettingsLayout } from '../components/SettingsLayout';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { WebhookChannelForm } from '../components/WebhookChannelForm';
 import {
+  DEFAULT_NOTIFICATION_PING_EVENTS,
   DEFAULT_NOTIFICATION_TYPES,
   NOTIFICATION_KINDS,
+  NOTIFICATION_KIND_VALUES,
+  type NotificationKind,
 } from '../../../src/shared/notificationKinds.ts';
-import {
-  DEFAULT_NOTIFICATION_PING_EVENTS,
-  NOTIFICATION_PING_EVENTS,
-  NOTIFICATION_PING_EVENT_VALUES,
-  type NotificationPingEvent,
-} from '../../../src/shared/pingEvents.ts';
 
 interface NotificationsViewProps {
   config: ConfigData;
@@ -115,16 +112,16 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
   const [isSaving, setIsSaving] = useState(false);
 
   const serverPingsEnabled = config.resolved?.notificationPingsEnabled !== false;
-  const serverPingEvents = useMemo<NotificationPingEvent[]>(() => {
+  const serverPingEvents = useMemo<NotificationKind[]>(() => {
     const raw = config.resolved?.notificationPingEvents;
     return Array.isArray(raw)
-      ? NOTIFICATION_PING_EVENT_VALUES.filter((event) => raw.includes(event))
+      ? NOTIFICATION_KIND_VALUES.filter((kind) => raw.includes(kind))
       : [...DEFAULT_NOTIFICATION_PING_EVENTS];
   }, [config.resolved?.notificationPingEvents]);
   const pingsSignature = JSON.stringify([serverPingsEnabled, serverPingEvents]);
 
   const [pingsEnabled, setPingsEnabled] = useState(serverPingsEnabled);
-  const [pingEvents, setPingEvents] = useState<NotificationPingEvent[]>(serverPingEvents);
+  const [pingEvents, setPingEvents] = useState<NotificationKind[]>(serverPingEvents);
   const [pendingPing, setPendingPing] = useState<string | null>(null);
 
   const isDirty = JSON.stringify(draft) !== JSON.stringify(baseline);
@@ -198,14 +195,14 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
     }
   };
 
-  const handleTogglePingEvent = async (event: NotificationPingEvent, next: boolean) => {
+  const handleTogglePingKind = async (kind: NotificationKind, next: boolean) => {
     const previous = pingEvents;
-    const label = NOTIFICATION_PING_EVENTS.find((entry) => entry.event === event)?.label ?? event;
-    const updated = NOTIFICATION_PING_EVENT_VALUES.filter((value) =>
-      value === event ? next : previous.includes(value)
+    const label = NOTIFICATION_KINDS.find((entry) => entry.kind === kind)?.label ?? kind;
+    const updated = NOTIFICATION_KIND_VALUES.filter((value) =>
+      value === kind ? next : previous.includes(value)
     );
     setPingEvents(updated);
-    setPendingPing(event);
+    setPendingPing(kind);
     try {
       await updateConfig({ notificationPingEvents: updated });
       pushSuccessToast(
@@ -312,16 +309,38 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
   return (
     <SettingsLayout>
       <section class="flex flex-col gap-3">
-        <div>
-          <h2 class="text-base font-bold text-pine-text">What to send</h2>
-          <p class="mt-0.5 text-xs text-pine-subtle">
-            A muted type is still recorded in the delivery history, just never pushed.
-          </p>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <h2 class="text-base font-bold text-pine-text">What to send</h2>
+            <p class="mt-0.5 text-xs text-pine-subtle">
+              A muted type is still recorded in the delivery history, just never pushed. A ping adds
+              an owner mention and never changes whether the notification is sent.
+            </p>
+          </div>
+          <div class="flex shrink-0 items-center gap-2">
+            <span class="text-xs font-medium whitespace-nowrap text-pine-subtle">Owner pings</span>
+            <ToggleSwitch
+              size="sm"
+              checked={pingsEnabled}
+              disabled={pendingPing === 'master'}
+              onChange={(next) => void handleTogglePings(next)}
+              label="Owner pings"
+            />
+          </div>
         </div>
 
         <div class="overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface">
+          <div class="flex items-center justify-end gap-4 border-b border-pine-highlight px-4 py-2">
+            <span class="w-9 text-center text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+              Ping
+            </span>
+            <span class="w-11 text-center text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+              Send
+            </span>
+          </div>
           {NOTIFICATION_KINDS.map((entry) => {
             const enabled = types[entry.kind] !== false;
+            const pinged = pingEvents.includes(entry.kind);
             return (
               <div
                 key={entry.kind}
@@ -331,57 +350,25 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
                   <h3 class="text-sm font-semibold text-pine-text">{entry.label}</h3>
                   <p class="text-xs text-pine-subtle">{entry.description}</p>
                 </div>
-                <ToggleSwitch
-                  checked={enabled}
-                  disabled={pendingKind === entry.kind}
-                  onChange={(next) => void handleToggleKind(entry.kind, next)}
-                  label={`${entry.label} notifications`}
-                />
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <section class="flex flex-col gap-3">
-        <div>
-          <h2 class="text-base font-bold text-pine-text">Owner pings</h2>
-          <p class="mt-0.5 text-xs text-pine-subtle">
-            A ping adds an owner mention to a delivery. Turning one off never stops the
-            notification.
-          </p>
-        </div>
-
-        <div class="overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface">
-          <div class="flex items-center justify-between gap-4 p-4">
-            <div class="min-w-0">
-              <h3 class="text-sm font-semibold text-pine-text">Ping the owner</h3>
-              <p class="text-xs text-pine-subtle">Master switch for every destination.</p>
-            </div>
-            <ToggleSwitch
-              checked={pingsEnabled}
-              disabled={pendingPing === 'master'}
-              onChange={(next) => void handleTogglePings(next)}
-              label="Owner pings"
-            />
-          </div>
-          {NOTIFICATION_PING_EVENTS.map((entry) => {
-            const enabled = pingEvents.includes(entry.event);
-            return (
-              <div
-                key={entry.event}
-                class="flex items-center justify-between gap-4 border-t border-pine-highlight p-4"
-              >
-                <div class="min-w-0">
-                  <h3 class="text-sm font-semibold text-pine-text">{entry.label}</h3>
-                  <p class="text-xs text-pine-subtle">{entry.description}</p>
+                <div class="flex shrink-0 items-center gap-4">
+                  <div class="flex w-9 justify-center">
+                    <ToggleSwitch
+                      size="sm"
+                      checked={pinged && enabled && pingsEnabled}
+                      disabled={!enabled || !pingsEnabled || pendingPing === entry.kind}
+                      onChange={(next) => void handleTogglePingKind(entry.kind, next)}
+                      label={`${entry.label} owner pings`}
+                    />
+                  </div>
+                  <div class="flex w-11 justify-center">
+                    <ToggleSwitch
+                      checked={enabled}
+                      disabled={pendingKind === entry.kind}
+                      onChange={(next) => void handleToggleKind(entry.kind, next)}
+                      label={`${entry.label} notifications`}
+                    />
+                  </div>
                 </div>
-                <ToggleSwitch
-                  checked={enabled}
-                  disabled={!pingsEnabled || pendingPing === entry.event}
-                  onChange={(next) => void handleTogglePingEvent(entry.event, next)}
-                  label={`${entry.label} owner pings`}
-                />
               </div>
             );
           })}

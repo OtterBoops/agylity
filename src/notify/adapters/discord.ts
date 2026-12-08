@@ -18,8 +18,8 @@ import { createRepoSelectMenu } from '../discord/components.js';
 import { registerSlashCommands } from '../discord/commands.js';
 import { routeInteraction } from '../discord/interactions.js';
 import type { DiscordInteractionDeps } from '../discord/interactions.js';
-import { shouldPingOwner } from '../pings.js';
-import type { NotificationPingEvent } from '../../shared/pingEvents.js';
+import { infoPingKind, shouldPingOwner } from '../pings.js';
+import type { NotificationKind } from '../../shared/notificationKinds.js';
 
 /** A resolved channel is only usable if it can receive a message; discord.js unions several that cannot. */
 type SendableChannel = { send(payload: unknown): Promise<unknown> };
@@ -67,16 +67,16 @@ export class DiscordNotifier implements Notifier {
     return { delivered: false, results: { [this.channelName]: { success: false, error } } };
   }
 
-  private pingsOwner(event?: NotificationPingEvent): boolean {
-    return shouldPingOwner(this.config, this.config.discordPingOwner, event);
+  private pingsOwner(kind?: NotificationKind): boolean {
+    return shouldPingOwner(this.config, this.config.discordPingOwner, kind);
   }
 
   private withOwnerMention(
     payload: any,
     ownerId: string | undefined,
-    event?: NotificationPingEvent
+    kind?: NotificationKind
   ): any {
-    if (!ownerId || !this.pingsOwner(event)) return payload;
+    if (!ownerId || !this.pingsOwner(kind)) return payload;
     const mention = this.resolveOwnerMention(ownerId);
     if (!mention) return payload;
     return { ...payload, content: mention, allowedMentions: { users: [ownerId] } };
@@ -432,10 +432,8 @@ export class DiscordNotifier implements Notifier {
       }
 
       const embed = renderDispatchEmbed(status, this.config.baseUrl);
-      const ownerId = this.pingsOwner('dispatch_status')
-        ? await this.resolveOwnerUserId()
-        : undefined;
-      await channel.send(this.withOwnerMention({ embeds: [embed] }, ownerId, 'dispatch_status'));
+      const ownerId = this.pingsOwner('dispatch') ? await this.resolveOwnerUserId() : undefined;
+      await channel.send(this.withOwnerMention({ embeds: [embed] }, ownerId, 'dispatch'));
     } catch (err: any) {
       logger
         .child('notify:discord')
@@ -464,8 +462,10 @@ export class DiscordNotifier implements Notifier {
       }
 
       const embed = renderInfoEmbed(notice, this.config.baseUrl);
-      const ownerId = this.pingsOwner('info_notice') ? await this.resolveOwnerUserId() : undefined;
-      await channel.send(this.withOwnerMention({ embeds: [embed] }, ownerId, 'info_notice'));
+      const pingKind = infoPingKind(notice.kind);
+      const ownerId =
+        pingKind && this.pingsOwner(pingKind) ? await this.resolveOwnerUserId() : undefined;
+      await channel.send(this.withOwnerMention({ embeds: [embed] }, ownerId, pingKind));
       return { delivered: true, results: { [this.channelName]: { success: true } } };
     } catch (err: any) {
       logger.child('notify:discord').debug('Failed to deliver info notice: %s', err.message);
