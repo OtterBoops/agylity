@@ -77,7 +77,11 @@ export const handleGetQuota = async (
           code: 'AUTH_REQUIRED',
         });
       }
-      snapshots = withStoredProjections(snapshotsFromSentryState(stored), options.sentryState);
+      // Prefer the last full in-memory probe (preserves 5h shortTerm buckets and credits) without
+      // spawning a new CLI probe; fall back to SQLite sentryState only before the first probe runs.
+      const cached = options.quotaClient?.getCachedSnapshots?.() ?? [];
+      const base = cached.length > 0 ? cached : snapshotsFromSentryState(stored);
+      snapshots = withStoredProjections(base, options.sentryState);
     } else if (options.quotaClient) {
       // The scheduled sentry loop owns probing; only ?refresh=1 or a never-probed state probes here.
       const probed = await options.quotaClient.fetchQuota(force);

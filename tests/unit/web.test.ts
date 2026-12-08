@@ -385,6 +385,78 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       }
     });
 
+    it('GET /api/quota prefers cached full snapshots (with 5h shortTerm) without probing', async () => {
+      const { dir, cleanup } = makeTempDir('web_test_quota_cached_shortterm_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      const weeklyReset = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+      const shortReset = new Date(Date.now() + 3 * 3600 * 1000).toISOString();
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date().toISOString(),
+        lastProbeSource: 'cli',
+        pools: {
+          gemini: {
+            resetTime: weeklyReset,
+            remainingFraction: 0.58,
+            firedMilestones: [],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+
+      let probes = 0;
+      const cachedSnapshot: QuotaSnapshot = {
+        poolId: 'gemini',
+        poolGroup: 'gemini',
+        displayName: 'Gemini Models',
+        remainingFraction: 0.58,
+        resetTime: weeklyReset,
+        hoursUntilReset: 48,
+        models: ['gemini-4-hydrogen'],
+        remainingCredits: 42,
+        shortTerm: {
+          bucketId: 'gemini-5h',
+          displayName: 'Five Hour Limit Remaining',
+          window: '5h',
+          remainingFraction: 0.72,
+          resetTime: shortReset,
+          hoursUntilReset: 3,
+        },
+      };
+      const spyQuotaClient: QuotaClient = {
+        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+          probes += 1;
+          return [];
+        },
+        getCachedSnapshots: () => [cachedSnapshot],
+      };
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          sentryState,
+          quotaClient: spyQuotaClient,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+
+        const quotas = await ky
+          .get(`http://127.0.0.1:${started.port}/api/quota`)
+          .json<QuotaSnapshot[]>();
+        assert.equal(probes, 0, 'cached snapshots must be served without calling fetchQuota');
+        assert.equal(quotas.length, 1);
+        assert.equal(quotas[0]?.shortTerm?.remainingFraction, 0.72);
+        assert.equal(quotas[0]?.remainingCredits, 42);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
     it('GET /api/quota?refresh=1 forces a live probe despite stored state', async () => {
       const { dir, cleanup } = makeTempDir('web_test_quota_refresh_');
       const store = new ConfigStore(path.join(dir, 'test.db'), {});

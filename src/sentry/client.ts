@@ -431,6 +431,10 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     return this.lastProbeSource;
   }
 
+  public getCachedSnapshots(): QuotaSnapshot[] {
+    return this.lastKnownSnapshots;
+  }
+
   public updateConfig(config: {
     antigravityEndpointUrl?: string;
     antigravityCsrfToken?: string;

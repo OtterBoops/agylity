@@ -177,6 +177,8 @@ export interface QuotaClient {
   updateConfig?(config: Partial<Record<string, unknown>>): void;
   /** How the last probe reached the language server; absent on clients that do not probe. */
   getLastProbeSource?(): ProbeSource;
+  /** Full in-memory snapshots from the last completed probe (includes 5h buckets and credits). */
+  getCachedSnapshots?(): QuotaSnapshot[];
 }
 
 export const calculateHoursUntilReset = (resetTime: string, nowMs: number = Date.now()): number => {
