@@ -132,14 +132,8 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
               <h2 class="text-lg font-semibold text-pine-text">
                 Task Coordinator &amp; Swarm Runners
               </h2>
-              <span class="rounded-full border border-pine-pine bg-pine-pine/20 px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-foam uppercase">
-                Enabled
-              </span>
             </div>
-            <p class="text-xs text-pine-subtle">
-              Pure runner control plane: queue tasks into SQLite and execute isolated continuation
-              branches across registered Docker or host CLI runners.
-            </p>
+            <p class="text-xs text-pine-subtle">Manage registered runners and task dispatch.</p>
           </div>
 
           <div class="flex flex-wrap items-center gap-2.5">

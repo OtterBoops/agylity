@@ -115,12 +115,7 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
             <Icon icon={faGlobe} class="size-4.5" />
           </div>
           <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h2 class="text-base font-bold text-pine-text">Instance Base URL</h2>
-              <span class="rounded-full border border-pine-iris/40 bg-pine-iris/15 px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-iris uppercase">
-                Recommended
-              </span>
-            </div>
+            <h2 class="text-base font-bold text-pine-text">Instance Base URL</h2>
             <p class="mt-0.5 text-xs text-pine-subtle">
               Public origin of the dashboard for clickable links in Discord and webhook embeds.
               Leave empty for plain, unlinked embeds.
@@ -221,15 +216,11 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-base font-bold text-pine-text">Task Coordinator</h2>
-                <span
-                  class={`rounded-full border px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap uppercase ${
-                    isCoordinatorEnabled
-                      ? 'border-pine-pine bg-pine-pine/20 text-pine-foam'
-                      : 'border-pine-highlight bg-pine-overlay text-pine-subtle'
-                  }`}
-                >
-                  {isCoordinatorEnabled ? 'Enabled' : 'Disabled'}
-                </span>
+                {!isCoordinatorEnabled && (
+                  <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
+                    Disabled
+                  </span>
+                )}
               </div>
               <p class="mt-0.5 text-xs text-pine-subtle">
                 Enable or disable autonomous background execution and swarm pull runners. When

@@ -45,30 +45,19 @@ export const ControlPlaneGate = ({ onAuthenticated }: ControlPlaneGateProps) => 
   return (
     <div class="flex size-full min-h-full items-center justify-center bg-pine-base p-4 selection:bg-pine-iris/20 selection:text-pine-iris sm:p-6">
       <div class="w-full max-w-md rounded-xl border border-pine-highlight bg-pine-surface p-6 sm:p-8">
-        <div class="flex items-center justify-between gap-3 border-b border-pine-highlight pb-4">
-          <div class="flex min-w-0 items-center gap-2.5">
-            <span class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-pine-iris/30 bg-pine-iris/15 text-pine-iris">
-              <Icon icon={faShieldHalved} class="size-4.5" />
-            </span>
-            <div class="min-w-0">
-              <h1 class="text-lg font-semibold text-pine-text">Agylity Control Plane</h1>
-              <span class="mt-0.5 block text-sm text-pine-subtle">
-                Autonomous Sentry &amp; Swarm Coordinator
-              </span>
-            </div>
-          </div>
-          <span class="inline-flex shrink-0 items-center gap-1 rounded-sm border border-pine-highlight bg-pine-overlay px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-subtle">
-            <Icon icon={faLock} class="size-2.5 text-pine-muted" />
-            <span>Protected</span>
+        <div class="flex items-center gap-2.5 border-b border-pine-highlight pb-4">
+          <span class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-pine-iris/30 bg-pine-iris/15 text-pine-iris">
+            <Icon icon={faShieldHalved} class="size-4.5" />
           </span>
+          <h1 class="text-lg font-semibold text-pine-text">Agylity Control Plane</h1>
         </div>
 
         <p class="mt-4 text-sm/snug text-pine-subtle">
-          Control-Plane Authentication is active on this instance. Provide your Bearer auth token (
+          Paste the{' '}
           <code class="rounded-sm bg-pine-sunken px-1 py-0.5 font-mono text-xs text-pine-iris">
             WEB_UI_AUTH_TOKEN
-          </code>
-          ) to unlock the dashboard, tasks, logs, and configuration.
+          </code>{' '}
+          this instance was started with to unlock the dashboard, tasks, logs and configuration.
         </p>
 
         <form onSubmit={handleSubmit} class="mt-5 flex flex-col gap-4">

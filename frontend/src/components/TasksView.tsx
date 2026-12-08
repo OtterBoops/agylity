@@ -88,7 +88,7 @@ const SectionHeader = ({
   children?: ComponentChildren;
 }) => (
   <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-    <h2 id={id} class="font-mono text-xs font-bold tracking-wider text-pine-subtle uppercase">
+    <h2 id={id} class="text-sm font-semibold text-pine-text">
       {title}
       <span class="ml-1 text-pine-muted">({count})</span>
     </h2>

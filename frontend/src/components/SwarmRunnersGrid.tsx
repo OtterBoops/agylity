@@ -68,7 +68,7 @@ export const SwarmRunnersGrid = ({
   return (
     <div class="mt-5 border-t border-pine-highlight pt-4">
       <div class="mb-2.5 flex items-center justify-between">
-        <h3 class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+        <h3 class="text-sm font-semibold text-pine-text">
           Registered Swarm Runners ({runners.length})
         </h3>
       </div>

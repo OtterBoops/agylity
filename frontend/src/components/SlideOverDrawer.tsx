@@ -160,7 +160,7 @@ export const SlideOverDrawer = ({
           class="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain outline-hidden"
         >
           <header class="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-pine-highlight bg-pine-surface px-4 py-3">
-            <h2 class="font-mono text-xs tracking-wider text-pine-subtle uppercase">{label}</h2>
+            <h2 class="text-sm font-semibold text-pine-text">{label}</h2>
             <button
               type="button"
               onClick={requestClose}
