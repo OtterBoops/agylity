@@ -9,12 +9,6 @@ coverage/
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/agylity/
-.codex/
-.impeccable/
-**/.impeccable/
-.github/skills/
-.github/agents/
-.github/hooks/
 .DS_Store
 Thumbs.db
 *.key
