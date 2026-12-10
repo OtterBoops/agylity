@@ -1,6 +1,7 @@
 import ky from 'ky';
 import type { WebServerOptions } from './types.js';
 import { defaultExecFileAsync } from '../sentry/discovery.js';
+import type { IssueRelationRef, IssueRelations } from '../shared/relationships.js';
 
 export const describeError = (err: unknown): string => {
   if (err instanceof Error && err.message) return err.message;
@@ -125,5 +126,141 @@ export const listOpenIssues = async (
     const reason = `no GitHub token is configured on the coordinator and the gh CLI is unavailable (${describeError(err)})`;
     logger?.warn?.('GitHub backlog sync failed for %s: %s', repoSlug, reason);
     return { ok: false, reason };
+  }
+};
+
+export type GithubRelationsFetchResult =
+  { ok: true; relations: IssueRelations } | { ok: false; reason: string };
+
+const toRelationRefs = (raw: unknown): IssueRelationRef[] => {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item: any) => item && !item.pull_request && typeof item.number === 'number')
+    .map((item: any) => ({
+      number: item.number,
+      title: typeof item.title === 'string' ? item.title : '',
+      state: typeof item.state === 'string' ? item.state : 'open',
+    }));
+};
+
+const toRelationRef = (raw: unknown): IssueRelationRef | undefined =>
+  toRelationRefs(raw ? [raw] : [])[0];
+
+const relationPaths = (repoSlug: string, issueNumber: number) => {
+  const base = `/repos/${repoSlug}/issues/${issueNumber}`;
+  return {
+    blockedBy: `${base}/dependencies/blocked_by`,
+    blocking: `${base}/dependencies/blocking`,
+    subIssues: `${base}/sub_issues`,
+    parent: `${base}/parent`,
+  };
+};
+
+const restRelation = async (path: string, ghToken: string): Promise<unknown> => {
+  try {
+    return await ky
+      .get(`https://api.github.com${path}`, {
+        headers: {
+          Authorization: `Bearer ${ghToken}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'Agylity-Backlog-Sync',
+        },
+        timeout: 15000,
+        retry: 0,
+      })
+      .json<unknown>();
+  } catch (err: any) {
+    // An issue with no parent answers 404, which is an empty relationship rather than a failure.
+    if (err?.response?.status === 404) return undefined;
+    throw err;
+  }
+};
+
+const ghRelation = async (
+  path: string,
+  execFileAsync: typeof defaultExecFileAsync,
+  ghToken?: string
+): Promise<unknown> => {
+  const { stdout } = await execFileAsync('gh', ['api', path], {
+    timeout: 20000,
+    env: { ...process.env, GITHUB_TOKEN: ghToken ?? '' },
+  });
+  return stdout && stdout.trim() ? JSON.parse(stdout) : undefined;
+};
+
+const assembleRelations = (parts: {
+  blockedBy: unknown;
+  blocking: unknown;
+  subIssues: unknown;
+  parent: unknown;
+}): IssueRelations => ({
+  blockedBy: toRelationRefs(parts.blockedBy),
+  blocking: toRelationRefs(parts.blocking),
+  subIssues: toRelationRefs(parts.subIssues),
+  parent: toRelationRef(parts.parent),
+});
+
+export const fetchGithubRestRelations = async (
+  repoSlug: string,
+  issueNumber: number,
+  ghToken: string
+): Promise<IssueRelations> => {
+  const paths = relationPaths(repoSlug, issueNumber);
+  const [blockedBy, blocking, subIssues, parent] = await Promise.all([
+    restRelation(paths.blockedBy, ghToken),
+    restRelation(paths.blocking, ghToken),
+    restRelation(paths.subIssues, ghToken),
+    restRelation(paths.parent, ghToken),
+  ]);
+  return assembleRelations({ blockedBy, blocking, subIssues, parent });
+};
+
+export const fetchGhCliRelations = async (
+  repoSlug: string,
+  issueNumber: number,
+  execFileAsync: typeof defaultExecFileAsync,
+  ghToken?: string
+): Promise<IssueRelations> => {
+  const paths = relationPaths(repoSlug, issueNumber);
+  const [blockedBy, blocking, subIssues, parent] = await Promise.all([
+    ghRelation(paths.blockedBy, execFileAsync, ghToken),
+    ghRelation(paths.blocking, execFileAsync, ghToken),
+    ghRelation(paths.subIssues, execFileAsync, ghToken),
+    ghRelation(paths.parent, execFileAsync, ghToken).catch(() => undefined),
+  ]);
+  return assembleRelations({ blockedBy, blocking, subIssues, parent });
+};
+
+/** A relationship read is advisory: a failure imports the issue without context, never blocks it. */
+export const listIssueRelations = async (
+  repoSlug: string,
+  issueNumber: number,
+  ghToken: string | undefined,
+  logger?: WebServerOptions['logger'],
+  execFileAsync: typeof defaultExecFileAsync = defaultExecFileAsync
+): Promise<GithubRelationsFetchResult> => {
+  if (ghToken) {
+    try {
+      return {
+        ok: true,
+        relations: await fetchGithubRestRelations(repoSlug, issueNumber, ghToken),
+      };
+    } catch (err) {
+      logger?.debug?.(
+        'GitHub REST relationship read failed for %s#%d, falling back to gh CLI: %s',
+        repoSlug,
+        issueNumber,
+        describeError(err)
+      );
+    }
+  }
+
+  try {
+    return {
+      ok: true,
+      relations: await fetchGhCliRelations(repoSlug, issueNumber, execFileAsync, ghToken),
+    };
+  } catch (err) {
+    return { ok: false, reason: describeError(err) };
   }
 };

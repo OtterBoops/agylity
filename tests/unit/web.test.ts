@@ -5428,6 +5428,98 @@ describe('Web: Antigravity CLI version reporting', () => {
       }
     });
 
+    it('carries issue relationships into the imported prompt and drops a stale directive on refresh', async () => {
+      const { dir, cleanup } = makeTempDir('web_backlog_sync_relations_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        repositories: [
+          {
+            id: 'repo-one',
+            name: 'OtterBoops/agylity',
+            path: path.join(dir, 'one'),
+            defaultBranch: 'main',
+          },
+        ],
+      });
+      const coordinator = new Coordinator({ configStore: store });
+
+      try {
+        const stale = coordinator.queue.createBacklogTask({
+          title: '[GH #31] Waited on a blocker',
+          prompt:
+            'Base body\n\n[Relationships: #31 is blocked by #49 ("old", open). Treat this as context only: nothing.]',
+          repositoryId: 'repo-one',
+          githubIssueNumber: 31,
+        });
+        const unread = coordinator.queue.createBacklogTask({
+          title: '[GH #32] Relationship read fails',
+          prompt:
+            'Other body\n\n[Relationships: #32 is blocked by #50 ("kept", open). Treat this as context only: nothing.]',
+          repositoryId: 'repo-one',
+          githubIssueNumber: 32,
+        });
+
+        const mockRes = createMockResponse();
+        await handleSyncGithubBacklog(
+          {} as http.IncomingMessage,
+          mockRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            listOpenIssues: async () => ({
+              ok: true,
+              truncated: false,
+              issues: [
+                { number: 30, title: 'Relationships', body: 'Body 30' },
+                { number: 31, title: 'Waited on a blocker', body: 'Base body' },
+                { number: 32, title: 'Relationship read fails', body: 'Other body' },
+              ],
+            }),
+            listIssueRelations: async (_slug: string, issueNumber: number) => {
+              if (issueNumber === 32) return { ok: false, reason: 'dependency read exploded' };
+              if (issueNumber === 31) {
+                return { ok: true, relations: { blockedBy: [], blocking: [], subIssues: [] } };
+              }
+              return {
+                ok: true,
+                relations: {
+                  blockedBy: [{ number: 49, title: 'Credential leak', state: 'open' }],
+                  blocking: [{ number: 53, title: 'Mirror race', state: 'open' }],
+                  parent: { number: 40, title: 'Runner hardening', state: 'open' },
+                  subIssues: [{ number: 60, title: 'Sibling', state: 'closed' }],
+                },
+              };
+            },
+          }
+        );
+
+        assert.equal(mockRes.getStatus(), 200);
+        const tasks = coordinator.queue.listBacklogTasks();
+
+        const imported = tasks.find((task) => task.githubIssueNumber === 30);
+        assert.ok(imported, 'expected the issue to be imported');
+        assert.ok(imported.prompt.startsWith('Body 30'));
+        assert.match(imported.prompt, /#30 is blocked by #49 \("Credential leak", open\)/);
+        assert.match(imported.prompt, /blocking #53 \("Mirror race", open\)/);
+        assert.match(imported.prompt, /a sub-issue of #40 \("Runner hardening", open\)/);
+        assert.match(imported.prompt, /the parent of #60 \("Sibling", closed\)/);
+
+        assert.equal(
+          tasks.find((task) => task.id === stale.id)?.prompt,
+          'Base body',
+          'a row whose relationships are gone must not keep a stale directive'
+        );
+
+        assert.match(
+          tasks.find((task) => task.id === unread.id)?.prompt ?? '',
+          /#32 is blocked by #50/,
+          'a failed relationship read must leave the stored directive intact'
+        );
+      } finally {
+        store.close();
+        cleanup();
+      }
+    });
+
     it('POST /api/backlog/sync-github passes the coordinator config token to the issue listing', async () => {
       const { dir, cleanup } = makeTempDir('web_backlog_sync_config_token_');
       const store = new ConfigStore(path.join(dir, 'test.db'), {

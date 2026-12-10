@@ -10,7 +10,7 @@ import {
 import type { WebServerOptions } from '../types.js';
 import { cascadeFromBody, configuredCascade, resolveCoordinator } from './dispatch.js';
 import { defaultExecFileAsync } from '../../sentry/discovery.js';
-import { describeError, listOpenIssues } from '../githubIssues.js';
+import { describeError, listIssueRelations, listOpenIssues } from '../githubIssues.js';
 import {
   BacklogStatusSchema,
   isTerminalTaskStatus,
@@ -18,6 +18,7 @@ import {
 } from '../../coordinator/models.js';
 import type { BacklogTaskRecord } from '../../coordinator/queue.js';
 import { FINISHED_BACKLOG_STATUS_VALUES } from '../../shared/contracts.js';
+import { withRelationshipDirective } from '../../shared/relationships.js';
 import { resolveGithubRepoSlug } from '../../shared/github.js';
 import {
   isPlainJsonObject,
@@ -316,6 +317,7 @@ interface GithubIssueSyncFailure {
 
 interface SyncGithubBacklogDeps {
   listOpenIssues?: typeof listOpenIssues;
+  listIssueRelations?: typeof listIssueRelations;
   execFileAsync?: typeof defaultExecFileAsync;
 }
 
@@ -333,10 +335,12 @@ export const handleSyncGithubBacklog = async (
   const targetLabel = config.githubBacklogLabel || 'backlog';
   const ghToken = config.githubToken?.trim();
   const fetchIssues = deps?.listOpenIssues ?? listOpenIssues;
+  const fetchRelations = deps?.listIssueRelations ?? listIssueRelations;
   const execFileAsync = deps?.execFileAsync ?? defaultExecFileAsync;
 
   let importedCount = 0;
   let canceledCount = 0;
+  let refreshedCount = 0;
   const failedRepos: string[] = [];
   const failures: GithubIssueSyncFailure[] = [];
   const markFailed = (repositoryId: string, reason: string) => {
@@ -378,16 +382,38 @@ export const handleSyncGithubBacklog = async (
     }
     const issues = listing.issues;
 
+    const readRelations = async (issueNumber: number) => {
+      const result = await fetchRelations(
+        repoSlug,
+        issueNumber,
+        ghToken,
+        options.logger,
+        execFileAsync
+      );
+      if (result.ok) return result.relations;
+      // Undefined (not an empty set) keeps a failed read from stripping a directive that may still
+      // be true.
+      options.logger?.warn?.(
+        'Could not read relationships for %s#%d; importing without them: %s',
+        repoSlug,
+        issueNumber,
+        result.reason
+      );
+      return undefined;
+    };
+
     try {
       for (const issue of issues) {
         const key = `${repo.id}#${issue.number}`;
         if (existingKeys.has(key)) continue;
 
         const cascade = configuredCascade(options);
+        const body = (issue.body || issue.title).trim();
+        const relations = await readRelations(issue.number);
 
         coordinator.queue.createBacklogTask({
           title: `[GH #${issue.number}] ${issue.title.trim()}`,
-          prompt: (issue.body || issue.title).trim(),
+          prompt: withRelationshipDirective(body, relations, issue.number),
           repositoryId: repo.id,
           cascade,
           autoCreatePr: true,
@@ -398,6 +424,19 @@ export const handleSyncGithubBacklog = async (
 
         existingKeys.add(key);
         importedCount++;
+      }
+
+      // A pending row still carries the directive its import rendered, so a blocker that closed
+      // since would keep telling the agent to wait for work that already landed.
+      for (const row of existingBacklog) {
+        if (row.repositoryId !== repo.id || row.githubIssueNumber === undefined) continue;
+        if (row.status !== 'pending') continue;
+        const relations = await readRelations(row.githubIssueNumber);
+        if (!relations) continue;
+        const prompt = withRelationshipDirective(row.prompt, relations, row.githubIssueNumber);
+        if (prompt === row.prompt) continue;
+        coordinator.queue.updateBacklogTask(row.id, { prompt });
+        refreshedCount++;
       }
 
       if (!listing.truncated) {
@@ -420,11 +459,12 @@ export const handleSyncGithubBacklog = async (
     }
   }
 
-  if (importedCount > 0 || canceledCount > 0 || failedRepos.length > 0) {
+  if (importedCount > 0 || canceledCount > 0 || failedRepos.length > 0 || refreshedCount > 0) {
     options.logger?.info?.(
-      'GitHub backlog sync: imported %d issue(s), canceled %d row(s), failed %d repo(s)',
+      'GitHub backlog sync: imported %d issue(s), canceled %d row(s), refreshed %d prompt(s), failed %d repo(s)',
       importedCount,
       canceledCount,
+      refreshedCount,
       failedRepos.length
     );
   }
