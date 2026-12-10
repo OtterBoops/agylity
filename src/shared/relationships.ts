@@ -15,12 +15,6 @@ export interface IssueRelations {
   subIssues: IssueRelationRef[];
 }
 
-export const EMPTY_RELATIONS: IssueRelations = {
-  blockedBy: [],
-  blocking: [],
-  subIssues: [],
-};
-
 export const RELATIONSHIP_DIRECTIVE_MARKER = '[Relationships:';
 const CONTEXT_ONLY_CLAUSE = 'Treat this as context only:';
 
