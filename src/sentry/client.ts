@@ -7,6 +7,7 @@ import {
   aggregateUserQuotaSummary,
   deriveOverageEnabled,
   GetUserStatusResponseSchema,
+  isValidResetTime,
   LanguageServerResponseSchema,
   RetrieveUserQuotaSummaryResponseSchema,
   type QuotaClient as IQuotaClient,
@@ -132,6 +133,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private overageEnabledProvider?: () => boolean;
   private lastKnownSnapshots: QuotaSnapshot[] = [];
   private lastLoggedQuotaSignature?: string;
+  private lastUnusableResetSignature?: string;
   private minRefreshIntervalMs: number;
   private lastFetchedAt: number = 0;
   private inFlightFetch: Promise<QuotaSnapshot[]> | null = null;
@@ -545,6 +547,29 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     this.logger.info('Quota status: %s', summary);
   }
 
+  // The epoch, an empty string and an absent field all normalise to '' downstream, so a pool that
+  // loses its deadline leaves nothing on record unless the raw value is logged here.
+  private logUnusableResetTimes(entries: Array<{ bucketId: string; raw: unknown }>): void {
+    const describe = (raw: unknown): string =>
+      typeof raw === 'string' ? JSON.stringify(raw) : String(raw);
+    const unusable = entries.filter(
+      (entry) => typeof entry.raw !== 'string' || !isValidResetTime(entry.raw)
+    );
+    const signature = unusable
+      .map((entry) => `${entry.bucketId}=${describe(entry.raw)}`)
+      .sort()
+      .join('|');
+    if (signature === this.lastUnusableResetSignature) return;
+    this.lastUnusableResetSignature = signature;
+    for (const entry of unusable) {
+      this.logger.info(
+        'Quota bucket %s reported no usable reset time (raw: %s)',
+        entry.bucketId,
+        describe(entry.raw)
+      );
+    }
+  }
+
   private async tryConnectRpc(): Promise<QuotaSnapshot[]> {
     const targetBases: string[] = [];
 
@@ -583,6 +608,14 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
         const rawJson = await response.json();
         const parsed = RetrieveUserQuotaSummaryResponseSchema.safeParse(rawJson);
         if (parsed.success && parsed.data.response?.groups?.length > 0) {
+          this.logUnusableResetTimes(
+            parsed.data.response.groups.flatMap((group) =>
+              group.buckets.map((bucket) => ({
+                bucketId: bucket.bucketId,
+                raw: bucket.resetTime,
+              }))
+            )
+          );
           const remainingCredits = await this.getRemainingCredits();
           const overageEnabled = await this.probeOverageEnabled(kyInstance, base);
           const snapshots = aggregateUserQuotaSummary(parsed.data, Date.now(), {
@@ -716,6 +749,15 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
           description: usageJson.command.data.description,
         },
       };
+
+      this.logUnusableResetTimes(
+        groups.flatMap((group: any) =>
+          (group.buckets ?? []).map((bucket: any) => ({
+            bucketId: bucket.bucketId,
+            raw: bucket.resetTime,
+          }))
+        )
+      );
 
       const parsed = RetrieveUserQuotaSummaryResponseSchema.safeParse(transformed);
       if (parsed.success) {

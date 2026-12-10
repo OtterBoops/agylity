@@ -125,6 +125,7 @@ export class AgylityDaemon {
   private shutdownRequested = false;
   private readonly autoCheckOnStart: boolean;
   private readonly warnedLowQuotaPools = new Map<string, string>();
+  private readonly poolsWithoutResetWindow = new Set<string>();
   private readonly warnedAgyDrift = new Set<string>();
   private warnedAuthRequired = false;
 
@@ -523,9 +524,27 @@ export class AgylityDaemon {
       reaped = true;
 
       for (const s of confirmed) {
+        const poolKey = s.poolId || s.poolGroup;
+        if (!s.resetTime) {
+          if (!this.poolsWithoutResetWindow.has(poolKey)) {
+            this.poolsWithoutResetWindow.add(poolKey);
+            this.logger.info(
+              '%s reports no reset time at %d%% remaining; milestones, pre-reset scheduling and burn kicks stay idle until its window opens',
+              s.displayName || s.poolGroup,
+              Math.round(s.remainingFraction * 100)
+            );
+          }
+        } else if (this.poolsWithoutResetWindow.delete(poolKey)) {
+          this.logger.info(
+            '%s window open: resets %s (%s%% remaining)',
+            s.displayName || s.poolGroup,
+            s.resetTime,
+            Math.round(s.remainingFraction * 100)
+          );
+        }
+
         const pct = Math.round(s.remainingFraction * 100);
         if (pct <= 10) {
-          const poolKey = s.poolId || s.poolGroup;
           const resetKey = s.resetTime || 'no-reset';
           if (this.warnedLowQuotaPools.get(poolKey) !== resetKey) {
             this.warnedLowQuotaPools.set(poolKey, resetKey);

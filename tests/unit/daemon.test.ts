@@ -1944,3 +1944,60 @@ describe('CLI auth expiry notices', () => {
     }
   });
 });
+
+describe('Daemon: pools with no reset window', () => {
+  const poolSnapshot = (resetTime: string, remainingFraction: number): QuotaSnapshot => ({
+    poolId: 'claude',
+    poolGroup: 'claude',
+    displayName: 'Claude and GPT models',
+    remainingFraction,
+    resetTime,
+    hoursUntilReset: resetTime ? 120 : 0,
+    models: ['Claude Sonnet 5.5'],
+  });
+
+  it('announces a pool with no reset time once, then again when its window opens', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_no_reset_window_');
+    const memory = createMemorySink();
+    let snapshots: QuotaSnapshot[] = [poolSnapshot('', 1)];
+
+    const daemon = await createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      quotaClient: {
+        async fetchQuota(): Promise<QuotaSnapshot[]> {
+          return snapshots;
+        },
+      },
+      agyUpdater: inertAgyUpdater,
+      notifier: new NotifierStub(),
+      autoCheckOnStart: false,
+      logger: createLogger({ namespace: 'daemon-test', minLevel: 'info', sinks: [memory.sink] }),
+      config: { webUiEnabled: false },
+    });
+
+    const lines = (needle: string): string[] =>
+      memory.records.filter((r) => r.formatted.includes(needle)).map((r) => r.formatted);
+
+    try {
+      await daemon.checkQuota();
+      await daemon.checkQuota();
+      assert.equal(
+        lines('reports no reset time').length,
+        1,
+        'a pool without a deadline must be reported once, not on every probe\n' +
+          lines('reports no reset time').join('\n')
+      );
+
+      memory.clear();
+      snapshots = [poolSnapshot(new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString(), 0.9)];
+      await daemon.checkQuota();
+      assert.equal(lines('window open').length, 1, 'the deadline appearing must be reported');
+      await daemon.checkQuota();
+      assert.equal(lines('window open').length, 1, 'an unchanged window must not re-log');
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+});

@@ -174,6 +174,8 @@ export class Coordinator {
   private lastSnapshotAt = 0;
   private lastManualDispatchAt = 0;
   private readonly issueLabelRemover: typeof removeIssueLabel;
+  private readonly routineNoDeadlineLogged = new Set<string>();
+  private readonly wedgedQueuedClaims = new Set<string>();
 
   constructor(options: CoordinatorOptions) {
     this.issueLabelRemover = options.issueLabelRemover ?? removeIssueLabel;
@@ -712,12 +714,24 @@ export class Coordinator {
         const hoursUntilReset = poolHoursUntilReset(pool, Date.now());
 
         if (!resetTime || hoursUntilReset === null || hoursUntilReset <= 0) {
-          this.log.debug(
-            'Routine #%d: skipping hop %s on %s (no reset window left)',
-            rt.taskNumber,
-            concreteModel,
-            poolGroup
-          );
+          if (!resetTime) {
+            const key = `${rt.id}:${poolGroup}`;
+            if (!this.routineNoDeadlineLogged.has(key)) {
+              this.routineNoDeadlineLogged.add(key);
+              this.log.info(
+                'Routine #%d is held on %s: the pool reports no reset time, and its window opens on first use',
+                rt.taskNumber,
+                poolGroup
+              );
+            }
+          } else {
+            this.log.debug(
+              'Routine #%d: skipping hop %s on %s (no reset window left)',
+              rt.taskNumber,
+              concreteModel,
+              poolGroup
+            );
+          }
           continue;
         }
 
@@ -759,6 +773,7 @@ export class Coordinator {
           poolGroup,
           pool,
         });
+        this.routineNoDeadlineLogged.delete(`${rt.id}:${poolGroup}`);
       }
 
       const choice = passing.find((candidate) => !dispatchedPools.has(candidate.poolGroup));
@@ -1409,6 +1424,17 @@ export class Coordinator {
             const fallback = evaluate(hop.model);
             if (fallback.allowed) {
               return { allowed: true, resolvedModel: fallback.resolvedModel };
+            }
+          }
+          if (!candidate.expiresAt && primary.code === 'QUOTA_BURN_CONDITIONS_NOT_MET') {
+            const key = `${candidate.id}:${primary.reason ?? ''}`;
+            if (!this.wedgedQueuedClaims.has(key)) {
+              this.wedgedQueuedClaims.add(key);
+              this.log.warn(
+                'Task %s is queued with no expiry and cannot be released: %s',
+                candidate.id,
+                primary.reason ?? 'pre-reset conditions not met'
+              );
             }
           }
           return { allowed: false, resolvedModel: primary.resolvedModel };

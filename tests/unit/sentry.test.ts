@@ -3360,6 +3360,69 @@ describe('Sentry diagnostic logging', () => {
     );
   });
 
+  it('logs the raw reset time when a bucket reports no usable deadline', async () => {
+    const memory = createMemorySink();
+    const openWindowEnvelope = JSON.stringify({
+      status: 'SUCCESS',
+      command: {
+        name: 'usage',
+        data: {
+          groups: [
+            {
+              name: 'Claude and GPT models',
+              description: '',
+              buckets: [
+                {
+                  id: '3p-weekly',
+                  name: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remaining_fraction: 1,
+                  reset_time: '1970-01-01T00:00:00Z',
+                },
+                {
+                  id: '3p-5h',
+                  name: 'Five Hour Limit Remaining',
+                  window: '5h',
+                  remaining_fraction: 0.85,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+    const client = new ConnectRpcQuotaClient({
+      enableCli: true,
+      enableProcessDiscovery: false,
+      logger: createLogger({ namespace: 'sentry-test', minLevel: 'info', sinks: [memory.sink] }),
+      execFileFn: async (_file: string, args: readonly string[]) =>
+        args.includes('/usage')
+          ? { stdout: openWindowEnvelope, stderr: '' }
+          : { stdout: creditsEnvelope, stderr: '' },
+    });
+
+    await client.fetchQuota();
+    const lines = memory.records
+      .filter((r) => r.level === 'info')
+      .map((record) => record.formatted);
+    assert.ok(
+      lines.some((m) => m.includes('3p-weekly') && m.includes('raw: "1970-01-01T00:00:00Z"')),
+      'the epoch must be reported with its raw value\n' + lines.join('\n')
+    );
+    assert.ok(
+      lines.some((m) => m.includes('3p-5h') && m.includes('raw: undefined')),
+      'an absent reset time must be distinguishable from the epoch\n' + lines.join('\n')
+    );
+
+    memory.clear();
+    await client.fetchQuota(true);
+    const repeats = memory.records
+      .filter((r) => r.formatted.includes('reported no usable reset time'))
+      .map((r) => r.formatted);
+    assert.deepEqual(repeats, [], 'an unchanged raw value must not re-log on every probe');
+  });
+
   it('warns once when early_reset_notice pools_json fails to parse', async () => {
     const { dir, cleanup } = makeTempDir('sentry_store_');
     const dbPath = join(dir, 'test.db');
