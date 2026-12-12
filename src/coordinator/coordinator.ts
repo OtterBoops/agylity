@@ -1257,16 +1257,16 @@ export class Coordinator {
     await this.notifyBestEffort({
       taskId: task.id,
       status: 'polling',
+      title: task.title,
+      tier: task.tier,
+      scheduleMode,
       repositoryName: repoDisplayName,
       repositoryPath: repoPath,
       prompt: task.prompt,
       branchName: plannedBranch,
       model: concreteModel,
+      effort: modelSupportsEffort(concreteModel) ? chosenHop.effort : undefined,
       requestedBy: task.requestedBy,
-      message:
-        eligibility.code === 'QUOTA_BURN_CONDITIONS_NOT_MET'
-          ? `Task ${task.id} queued for Pre-Reset Quota-Burn (${concreteModel})`
-          : `Task ${task.id} queued (${scheduleMode}, model: ${concreteModel})`,
     });
 
     this.bus.emit('task:available');
@@ -1684,6 +1684,9 @@ export class Coordinator {
     await this.notifyBestEffort({
       taskId: updated.id,
       status: statusStep,
+      title: updated.title,
+      tier: updated.tier,
+      scheduleMode: updated.scheduleMode,
       repositoryName: updated.repositoryName,
       repositoryPath: updated.repositoryPath,
       prompt: updated.prompt,

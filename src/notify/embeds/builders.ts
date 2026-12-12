@@ -1,5 +1,6 @@
 import type { StandardEmbed, EmbedField } from './types.js';
 import {
+  formatCompactModelPills,
   formatModelPills,
   formatPromptPreview,
   formatResetWindow,
@@ -15,6 +16,7 @@ import {
   type QuotaSnapshot,
 } from '../../sentry/models.js';
 import { modelSupportsEffort } from '../../shared/models.js';
+import { summarizeRunOutput } from '../../shared/titles.js';
 
 interface EmbedBuildOptions {
   ownerUserId?: string;
@@ -60,9 +62,10 @@ export const buildQuotaAlertEmbed = (
   const resetTimestamp = formatResetWindow(alert.pool.resetTime);
   const weekly = alert.pool.weekly ?? alert.pool;
 
-  const valueLines = [`-# weekly · resets ${resetTimestamp}`];
+  const valueLines = [`${renderSquareProgressBar(weekly.remainingFraction ?? fraction)} remaining`];
+  valueLines.push(`-# resets ${resetTimestamp}`);
   if (alert.pool.models && alert.pool.models.length > 0) {
-    valueLines.push(formatModelPills(alert.pool.models));
+    valueLines.push(formatCompactModelPills(alert.pool.models));
   }
 
   return {
@@ -71,10 +74,8 @@ export const buildQuotaAlertEmbed = (
     color: 0xf6c177,
     fields: [
       {
-        name: `${renderSquareProgressBar(weekly.remainingFraction ?? fraction)} remaining (weekly)`.slice(
-          0,
-          256
-        ),
+        // Discord renders markdown in a field value but not in its name, so the bar lives here.
+        name: 'Remaining · weekly'.slice(0, 256),
         value: valueLines.join('\n').slice(0, 1024),
         inline: false,
       },
@@ -198,6 +199,27 @@ export const formatDurationHuman = (durationMs?: number): string => {
   return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
 };
 
+/** The run's own name, falling back to its prompt only where the prompt is not routine boilerplate. */
+export const formatDispatchTitle = (status: DispatchStatusUpdate): string => {
+  const explicit = status.title?.trim();
+  if (explicit) return explicit.slice(0, 100);
+  if (status.tier === 'routine') return '';
+  return formatPromptPreview(status.prompt ?? '', 100);
+};
+
+/** Repository and model as one subtext pill line, replacing the two separate inline fields. */
+export const formatDispatchMeta = (status: DispatchStatusUpdate): string => {
+  const pills: string[] = [];
+  const repository = status.repositoryName?.trim();
+  if (repository) pills.push(`\`${repository.slice(0, 100)}\``);
+  if (status.model) {
+    // A model with no effort variants never ran at one, so the line must not claim it did.
+    const effort = status.effort && modelSupportsEffort(status.model) ? ` · ${status.effort}` : '';
+    pills.push(`\`${status.model}${effort}\``);
+  }
+  return pills.length > 0 ? `-# ${pills.join(' · ')}` : '';
+};
+
 // One labelled link per issue, fitted to the 100-char value budget the other dispatch fields use;
 // a link that does not fit is dropped whole so the markdown never ends mid-link.
 const renderIssueLinks = (urls: readonly string[]): string => {
@@ -221,52 +243,28 @@ export const buildDispatchStatusEmbed = (
   const step = normalizeStep(status);
   const visual = STEP_VISUALS[step] ?? DEFAULT_STEP_VISUAL;
   const isTerminal = isTerminalStep(step);
+  const isQueued = step === 'polling' || step === 'waking';
 
   let title = visual.title;
-  if (isTerminal && typeof status.durationMs === 'number' && status.durationMs > 0) {
+  if (isQueued) {
+    title = `${visual.title} • ${status.scheduleMode === 'pre_reset' ? 'Pre-reset' : 'Immediate'}`;
+  } else if (isTerminal && typeof status.durationMs === 'number' && status.durationMs > 0) {
     title = `${visual.title} • Took ${formatDurationHuman(status.durationMs)}`;
   }
   const color = visual.color;
 
   const fields: EmbedField[] = [];
 
-  if (status.createdAt) {
+  if (status.createdAt && isTerminal) {
     const startEpoch = Math.floor(new Date(status.createdAt).getTime() / 1000);
     const endEpoch = Math.floor(new Date(status.timestamp || Date.now()).getTime() / 1000);
-    if (!Number.isNaN(startEpoch) && !Number.isNaN(endEpoch) && isTerminal) {
+    if (!Number.isNaN(startEpoch) && !Number.isNaN(endEpoch)) {
       fields.push({
         name: 'Timeline',
         value: `<t:${startEpoch}:T> → <t:${endEpoch}:T>`,
         inline: true,
       });
     }
-  }
-
-  if (status.repositoryName) {
-    fields.push({
-      name: 'Repository',
-      value: status.repositoryName.slice(0, 100),
-      inline: true,
-    });
-  }
-
-  if (status.model) {
-    // A model with no effort variants never ran at one, so the embed must not claim it did.
-    const effortLabel =
-      status.effort && modelSupportsEffort(status.model) ? ` · ${status.effort}` : '';
-    fields.push({
-      name: 'Model',
-      value: `${status.model}${effortLabel}`.slice(0, 100),
-      inline: true,
-    });
-  }
-
-  if (status.branchName) {
-    fields.push({
-      name: 'Branch',
-      value: `\`${status.branchName.slice(0, 100)}\``,
-      inline: true,
-    });
   }
 
   if (status.runnerName) {
@@ -277,33 +275,41 @@ export const buildDispatchStatusEmbed = (
     });
   }
 
-  if (status.taskId) {
+  // A branch name is long enough to fracture into three lines beside two other fields, so it takes
+  // the full width instead of a third of it.
+  if (status.branchName) {
     fields.push({
-      name: 'Task ID',
-      value: `\`${status.taskId.slice(0, 100)}\``,
-      inline: true,
+      name: 'Branch',
+      value: `\`${status.branchName.slice(0, 100)}\``,
+      inline: false,
     });
   }
 
   // Issues are a deliverable even when the run produced no commits, so an empty list renders nothing.
   const issueLinks = status.issueUrls?.length ? renderIssueLinks(status.issueUrls) : '';
   if (issueLinks !== '') {
-    fields.push({ name: 'Deliverables', value: issueLinks, inline: true });
+    fields.push({ name: 'Deliverables', value: issueLinks, inline: false });
   }
 
-  let description = '';
-  if (status.prompt) {
+  const summary = isTerminal ? summarizeRunOutput(status.output) : undefined;
+  const lines: string[] = [];
+  const explicitTitle = status.title?.trim();
+  const taskTitle = formatDispatchTitle(status);
+  if (taskTitle) lines.push(`**${taskTitle}**`);
+  if (summary) lines.push(summary);
+  // Routine prompts are identical boilerplate every run, so only a hand-written or issue-derived
+  // prompt earns the space, and only when the title did not already come from it.
+  if (isQueued && explicitTitle && status.tier !== 'routine' && status.prompt) {
     const cleanPrompt = formatPromptPreview(status.prompt);
-    if (cleanPrompt) {
-      description += `**Prompt:** *${cleanPrompt}*\n\n`;
-    }
+    if (cleanPrompt && cleanPrompt !== taskTitle) lines.push(`**Prompt:** *${cleanPrompt}*`);
   }
+  const meta = formatDispatchMeta(status);
+  if (meta) lines.push(meta);
 
+  let description = lines.join('\n');
   if (step === 'failed' && status.error) {
     const cleanError = status.error.trim().slice(0, 800);
-    description += `**Error Details:**\n\`\`\`bash\n${cleanError}\n\`\`\``;
-  } else if (status.message) {
-    description += status.message.slice(0, 500);
+    description += `${description ? '\n\n' : ''}**Error Details:**\n\`\`\`bash\n${cleanError}\n\`\`\``;
   }
 
   return {

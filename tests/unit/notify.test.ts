@@ -871,17 +871,21 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
     });
 
     it('omits an effort the model never runs at from the status embed', () => {
-      const modelField = (status: DispatchStatusUpdate): string =>
-        buildDispatchStatusEmbed(status).fields?.find((field) => field.name === 'Model')?.value ??
-        '';
+      const description = (status: DispatchStatusUpdate): string =>
+        buildDispatchStatusEmbed(status).description ?? '';
 
       assert.equal(
-        modelField({ step: 'completed', model: 'gemini-pro-orchestrator-g1-pro', effort: 'high' }),
-        'gemini-pro-orchestrator-g1-pro'
+        description({ step: 'completed', model: 'gemini-pro-orchestrator-g1-pro', effort: 'high' }),
+        '-# `gemini-pro-orchestrator-g1-pro`'
       );
       assert.equal(
-        modelField({ step: 'completed', model: 'gemini-4-hydrogen', effort: 'high' }),
-        'gemini-4-hydrogen · high'
+        description({
+          step: 'completed',
+          model: 'gemini-4-hydrogen',
+          effort: 'high',
+          repositoryName: 'agylity',
+        }),
+        '-# `agylity` · `gemini-4-hydrogen · high`'
       );
     });
 
@@ -1793,7 +1797,8 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
 
       assert.equal(sentPayloads.length, 1);
       const queuedEmbed = sentPayloads[0].embeds[0];
-      assert.equal(queuedEmbed.data.title, '[Task: Queued]');
+      // The dispatch mode rides the header now, where it cannot be mistaken for the task id.
+      assert.equal(queuedEmbed.data.title, '[Task: Queued] • Immediate');
 
       // 2. Intermediate progress heartbeats (runner claimed, checkout, launching agy) - should be suppressed from channel
       await notifier.notifyDispatchStatus({
@@ -1844,10 +1849,19 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         undefined
       );
 
-      // Model reports the reasoning effort alongside it.
-      const modelField = completedEmbed.data.fields.find((f: any) => f.name === 'Model');
-      assert.ok(modelField);
-      assert.equal(modelField.value, 'gemini-4-hydrogen · medium');
+      // Repository and model share one subtext pill line instead of two inline field headers.
+      assert.equal(
+        completedEmbed.data.fields.find((f: any) => f.name === 'Model'),
+        undefined
+      );
+      assert.equal(
+        completedEmbed.data.fields.find((f: any) => f.name === 'Repository'),
+        undefined
+      );
+      assert.equal(
+        completedEmbed.data.description,
+        '-# `test-repo` · `gemini-4-hydrogen · medium`'
+      );
 
       const timelineField = completedEmbed.data.fields.find((f: any) => f.name === 'Timeline');
       assert.ok(timelineField);
@@ -2206,19 +2220,46 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         'Multiple task lifecycle paths (`POST /api/tasks/:id/cancel`, `POST /api/tasks/:id/retry`, `POST /api/backlog/:id/dispatch`, and `POST /api/routines/:id/trigger`) violate SQLite state invariants for `backlog_tasks` and `routine_tasks`, causing premature retries, permanently wedged `dispatched` rows, and stale `attemptCount` values across restarts.',
       ].join('\n');
 
+      // A queued ad-hoc dispatch names itself from the prompt; a finished embed never shows one.
       const embed = buildDispatchStatusEmbed({
-        step: 'completed',
+        step: 'polling',
         taskId: 'fcd7d6',
+        tier: 'immediate',
         prompt,
       });
 
       const desc = embed.description ?? '';
-      assert.ok(desc.startsWith('**Prompt:** *'));
-      assert.ok(desc.endsWith('*'));
+      assert.ok(desc.startsWith('**'));
+      assert.ok(desc.endsWith('**'));
       assert.ok(!desc.includes('##'));
       assert.ok(!desc.includes('\n'));
       assert.ok(!desc.includes('`'));
-      assert.ok(desc.includes('…*'));
+      assert.ok(desc.includes('…'));
+      const finished = buildDispatchStatusEmbed({
+        step: 'completed',
+        taskId: 'x',
+        prompt,
+      }).description;
+      assert.ok(finished?.startsWith('**'));
+      assert.equal(finished?.includes('**Prompt:**'), false);
+
+      // An explicit title keeps the prompt preview as a second line, and a routine run drops it.
+      const titled = buildDispatchStatusEmbed({
+        step: 'polling',
+        taskId: 'fcd7d6',
+        title: 'Fix the scheduler',
+        tier: 'immediate',
+        prompt,
+      }).description;
+      assert.ok(titled?.startsWith('**Fix the scheduler**\n**Prompt:** *'));
+      const routine = buildDispatchStatusEmbed({
+        step: 'polling',
+        taskId: 'fcd7d6',
+        title: 'Bug Hunt (Sonnet Low)',
+        tier: 'routine',
+        prompt,
+      }).description;
+      assert.equal(routine, '**Bug Hunt (Sonnet Low)**');
     });
 
     it('links info notices to /tasks by default and to their explicit dashboard path when set', () => {
@@ -2238,6 +2279,106 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         { baseUrl: `${baseUrl}/` }
       );
       assert.equal(routed.url, `${baseUrl}/overview`);
+    });
+
+    it('names the run and drops the duplicated task id and prompt boilerplate', () => {
+      const queued = buildDispatchStatusEmbed({
+        step: 'polling',
+        taskId: 'task-abc',
+        title: 'Restore the sidebar rail tooltip',
+        tier: 'immediate',
+        scheduleMode: 'pre_reset',
+        repositoryName: 'OtterBoops/agylity',
+        model: 'claude-sonnet-5-5',
+        effort: 'low',
+        prompt: 'Restore the sidebar rail tooltip when the drawer collapses',
+      });
+
+      assert.equal(queued.title, '[Task: Queued] • Pre-reset');
+      const queuedFields = queued.fields?.map((field) => field.name) ?? [];
+      assert.equal(queuedFields.includes('Task ID'), false);
+      assert.equal(queuedFields.includes('Repository'), false);
+      assert.equal(queuedFields.includes('Model'), false);
+      assert.equal(queued.description?.startsWith('**Restore the sidebar rail tooltip**'), true);
+      // An ad-hoc dispatch keeps the prompt preview under its explicit title.
+      assert.equal(queued.description?.includes('**Prompt:** *'), true);
+      assert.equal(
+        queued.description?.endsWith('-# `OtterBoops/agylity` · `claude-sonnet-5-5 · low`'),
+        true
+      );
+
+      const routine = buildDispatchStatusEmbed({
+        step: 'polling',
+        taskId: 'task-abc',
+        title: 'Bug Hunt (Sonnet Low)',
+        tier: 'routine',
+        prompt:
+          'Sweep the last twenty commits for regressions and file issues for anything broken.',
+      });
+      assert.equal(routine.description, '**Bug Hunt (Sonnet Low)**');
+    });
+
+    it('replaces the completed prompt with the run summary from the output tail', () => {
+      const completed = buildDispatchStatusEmbed({
+        step: 'completed',
+        taskId: 'task-abc',
+        title: 'Split coordinator settings',
+        tier: 'backlog',
+        repositoryName: 'OtterBoops/agylity',
+        model: 'gemini-4-hydrogen',
+        durationMs: 254000,
+        prompt: 'Split the coordinator junk drawer into four focused cards.',
+        output: [
+          '[tool] run_command: npm run lint',
+          '[tool] run_command done (12.0s)',
+          'Split the sixteen-field form into four cards and moved runner auth next to the runners.',
+        ].join('\n'),
+      });
+
+      assert.equal(completed.title, '[Task: Completed] • Took 4m 14s');
+      assert.equal(
+        completed.description,
+        [
+          '**Split coordinator settings**',
+          'Split the sixteen-field form into four cards and moved runner auth next to the runners.',
+          '-# `OtterBoops/agylity` · `gemini-4-hydrogen`',
+        ].join('\n')
+      );
+      assert.equal(completed.description?.includes('**Prompt:**'), false);
+    });
+
+    it('keeps the pool name off the model pills so five of them fit on one line', () => {
+      const alert = buildQuotaAlertEmbed({
+        pool: {
+          poolId: 'gemini',
+          poolGroup: 'gemini',
+          displayName: 'Gemini Models',
+          remainingFraction: 0.26,
+          resetTime: new Date(Date.now() + 3600 * 1000).toISOString(),
+          hoursUntilReset: 1,
+          models: [
+            'Gemini 4 Hydrogen',
+            'Gemini 4 Neon',
+            'Gemini 4 Carbon',
+            'Gemini 4 Argon',
+            'Gemini 3.8 Flash',
+          ],
+        },
+        milestoneHours: 3,
+        remainingPercentage: 26,
+        triggeredAt: new Date().toISOString(),
+      });
+
+      const value = alert.fields?.[0]?.value ?? '';
+      // Discord renders markdown in the value, not the name, so the bar and weekly label split.
+      assert.equal(alert.fields?.[0]?.name, 'Remaining · weekly');
+      assert.equal(value.includes('**26%** remaining'), true);
+      assert.equal(value.includes('-# resets <t:'), true);
+      assert.equal(value.includes('weekly · resets'), false);
+      assert.equal(
+        value.endsWith('Gemini `4 Hydrogen` • `4 Neon` • `4 Carbon` • `4 Argon` • `3.8 Flash`'),
+        true
+      );
     });
 
     it('omits the info-notice link when no base URL is configured', () => {

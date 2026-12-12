@@ -21,7 +21,9 @@ import {
   buildTestAlertEmbed,
   buildDispatchStatusEmbed,
   buildInfoNoticeEmbed,
+  formatDispatchTitle,
 } from '../embeds/index.js';
+import { summarizeRunOutput } from '../../shared/titles.js';
 
 interface WebhookPayload {
   event: 'quota_alert' | 'dispatch_status' | 'test_ping' | 'info_notice';
@@ -265,8 +267,9 @@ export class WebhookNotifier implements Notifier {
       return;
     }
 
+    const summary = isTerminal ? summarizeRunOutput(status.output) : undefined;
     const textMsg = escapeMentions(
-      `[Dispatch] Task status: ${step}${status.message ? ` — ${status.message}` : ''}`
+      `[Dispatch] ${formatDispatchTitle(status) || step}${summary ? ` — ${summary}` : ''}`
     );
     const embed = buildDispatchStatusEmbed(status, { baseUrl: this.config.baseUrl });
 

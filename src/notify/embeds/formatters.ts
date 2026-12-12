@@ -31,6 +31,27 @@ export const formatModelPills = (models?: string[]): string => {
   return models.map((m) => `\`${m}\``).join(' • ');
 };
 
+/**
+ * The same pills with the leading word every model shares lifted out in front, so a pool of five
+ * `Gemini 4 ...` entries fits on one line: `Gemini` then `` `4 Hydrogen` • `4 Neon` ``.
+ */
+export const formatCompactModelPills = (models?: string[]): string => {
+  if (!models || models.length === 0) return '';
+  const leading = models.map((model) => model.trim().split(/\s+/)[0] ?? '');
+  const shared = leading[0] ?? '';
+  const liftable =
+    shared !== '' &&
+    models.length > 1 &&
+    models.every(
+      (model, index) =>
+        leading[index]?.toLowerCase() === shared.toLowerCase() &&
+        model.trim().length > shared.length
+    );
+  if (!liftable) return formatModelPills(models);
+  const rest = models.map((model) => model.trim().slice(shared.length).trim());
+  return `${shared} ${formatModelPills(rest)}`;
+};
+
 const PROMPT_LINE_PREFIX = /^(?:\s*(?:#{1,6}|[-*+>]|\d+[.)])\s*)+/;
 
 /** Strips Markdown syntax and collapses newlines so Discord's `*...*` prompt preview never breaks mid-token. */

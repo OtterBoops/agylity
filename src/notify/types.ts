@@ -15,6 +15,10 @@ export interface DispatchStatusUpdate {
   status?: DispatchStep;
   step?: DispatchStep | string;
   message?: string;
+  /** The task's own title, so an embed names the run instead of repeating its id. */
+  title?: string;
+  tier?: 'immediate' | 'backlog' | 'routine';
+  scheduleMode?: 'immediate' | 'pre_reset';
   repositoryName?: string;
   repositoryPath?: string;
   prompt?: string;
