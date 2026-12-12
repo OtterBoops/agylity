@@ -358,12 +358,26 @@ export const deleteRoutine = (id: string): Promise<boolean> =>
     .json<{ success: boolean; deleted: boolean }>()
     .then((r) => r.success);
 
-export const triggerRoutine = (
+export const triggerRoutine = async (
   id: string
-): Promise<{ success: boolean; taskId?: string; error?: string; code?: string }> =>
-  api
-    .post(`routines/${encodeURIComponent(id)}/trigger`)
-    .json<{ success: boolean; taskId?: string; error?: string; code?: string }>();
+): Promise<{ success: boolean; taskId?: string; error?: string; code?: string }> => {
+  try {
+    return await api
+      .post(`routines/${encodeURIComponent(id)}/trigger`)
+      .json<{ success: boolean; taskId?: string; error?: string; code?: string }>();
+  } catch (err) {
+    if (isHTTPError(err)) {
+      const body = (await err.response
+        .clone()
+        .json()
+        .catch(() => null)) as { error?: unknown } | null;
+      if (body && typeof body.error === 'string' && body.error) {
+        throw new Error(body.error);
+      }
+    }
+    throw err;
+  }
+};
 
 export const getBacklogTasks = (status?: string): Promise<BacklogTaskRecord[]> =>
   api

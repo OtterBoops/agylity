@@ -2932,13 +2932,44 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
   });
 
   describe('10b. Task Text Fields Must Be Strings On POST', () => {
-    it('refuses to trigger a routine that is disabled', async () => {
+    it('allows manually triggering a disabled routine', async () => {
       const { dir, cleanup } = makeTempDir('web_test_routine_trigger_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        repositories: [
+          {
+            id: 'agylity',
+            name: 'Agylity',
+            path: dir,
+            cloneUrl: 'https://example.invalid/example.git',
+            defaultBranch: 'main',
+          },
+        ],
+      });
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date().toISOString(),
+        lastProbeSource: 'connect_rpc',
+        pools: {
+          gemini: {
+            resetTime,
+            remainingFraction: 0.8,
+            firedMilestones: [],
+            lastAlertSentAt: null,
+          },
+        },
+      });
       let server: http.Server | undefined;
 
       try {
-        const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
+        const started = await startWebServer({
+          configStore: store,
+          sentryState,
+          host: '127.0.0.1',
+          port: 0,
+        });
         server = started.server;
         const base = `http://127.0.0.1:${started.port}`;
 
@@ -2948,6 +2979,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
               title: 'Disabled routine',
               prompt: 'P',
               repositoryId: 'agylity',
+              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
               enabled: false,
             },
             retry: 0,
@@ -2960,7 +2992,10 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           `${base}/api/routines/${encodeURIComponent(created.id)}/trigger`,
           { retry: 0, throwHttpErrors: false }
         );
-        assert.equal(triggered.status, 409);
+        assert.equal(triggered.status, 200);
+        const body = await triggered.json<{ success: boolean; taskId?: string }>();
+        assert.equal(body.success, true);
+        assert.ok(body.taskId);
       } finally {
         if (server) await closeWebServer(server);
         store.close();

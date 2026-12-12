@@ -237,13 +237,6 @@ export const handleRoutineTaskById = async (
     const rt = coordinator.queue.getRoutineTask(id);
     if (!rt) return sendJson(res, 404, { error: `Routine task ${id} not found` });
 
-    // The same controller reports this routine as "disabled and will not dispatch", so it may not dispatch.
-    if (!rt.enabled) {
-      return sendJson(res, 409, {
-        error: `Routine task ${id} is disabled; enable it before triggering a run`,
-      });
-    }
-
     const dispatchRes = await coordinator.triggerRoutineRun(rt);
 
     return sendJson(res, dispatchRefusalStatus(dispatchRes.code), dispatchRes);
