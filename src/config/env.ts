@@ -15,6 +15,7 @@ import {
   DEFAULT_NOTIFICATION_PING_EVENTS,
   DEFAULT_NOTIFICATION_TYPES,
   NOTIFICATION_KIND_VALUES,
+  adoptLegacyNotificationTypes,
   normalizeNotificationPingEvents,
   type NotificationKind,
 } from '../shared/notificationKinds.js';
@@ -143,13 +144,16 @@ export const PoolGroupPoliciesSchema = z.preprocess(
 
 export type PoolGroupPolicies = z.infer<typeof PoolGroupPoliciesSchema>;
 
-export const NotificationTypesSchema = z
-  .partialRecord(
-    z.enum(NOTIFICATION_KIND_VALUES as [NotificationKind, ...NotificationKind[]]),
-    z.boolean()
-  )
-  .transform((value) => ({ ...DEFAULT_NOTIFICATION_TYPES, ...value }))
-  .default(DEFAULT_NOTIFICATION_TYPES);
+export const NotificationTypesSchema = z.preprocess(
+  adoptLegacyNotificationTypes,
+  z
+    .partialRecord(
+      z.enum(NOTIFICATION_KIND_VALUES as [NotificationKind, ...NotificationKind[]]),
+      z.boolean()
+    )
+    .transform((value) => ({ ...DEFAULT_NOTIFICATION_TYPES, ...value }))
+    .default(DEFAULT_NOTIFICATION_TYPES)
+);
 
 export const DEFAULT_POOL_GROUP_POLICIES: PoolGroupPolicies = {
   gemini: { alertsEnabled: true, dispatchEnabled: true },

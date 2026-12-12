@@ -2634,7 +2634,7 @@ describe('Owner ping gating', () => {
     const on = { notificationPingsEnabled: true, notificationPingEvents: ['quota_alert'] as const };
 
     assert.equal(shouldPingOwner(on, true, 'quota_alert'), true);
-    assert.equal(shouldPingOwner(on, true, 'dispatch'), false);
+    assert.equal(shouldPingOwner(on, true, 'dispatch_completed'), false);
     assert.equal(
       shouldPingOwner({ ...on, notificationPingsEnabled: false }, true, 'quota_alert'),
       false
@@ -2650,7 +2650,7 @@ describe('Owner ping gating', () => {
     assert.equal(shouldPingOwner(defaults, true, 'dispatch_failed'), true);
     assert.equal(shouldPingOwner(defaults, true, 'auth_required'), true);
     assert.equal(shouldPingOwner(defaults, true, 'runner_health'), true);
-    assert.equal(shouldPingOwner(defaults, true, 'dispatch'), false);
+    assert.equal(shouldPingOwner(defaults, true, 'dispatch_completed'), false);
   });
 
   it('controls burn kicks and early resets independently', () => {
@@ -2678,16 +2678,17 @@ describe('Owner ping gating', () => {
   });
 
   it('normalises the v0.8.7 ping event names', () => {
-    assert.deepEqual(normalizeNotificationPingEvents(['dispatch_status']), ['dispatch']);
+    const both = ['dispatch_queued', 'dispatch_completed'];
+    assert.deepEqual(normalizeNotificationPingEvents(['dispatch_status']), both);
     assert.deepEqual(normalizeNotificationPingEvents('info_notice'), ['burn_kick', 'early_reset']);
     assert.deepEqual(normalizeNotificationPingEvents(['quota_alert', 'info_notice', 'burn_kick']), [
       'quota_alert',
       'burn_kick',
       'early_reset',
     ]);
-    assert.deepEqual(normalizeNotificationPingEvents(['dispatch_status', 'dispatch']), [
-      'dispatch',
-    ]);
+    // The pre-split `dispatch` gated both halves, so it still selects both and dedupes to one each.
+    assert.deepEqual(normalizeNotificationPingEvents(['dispatch_status', 'dispatch']), both);
+    assert.deepEqual(normalizeNotificationPingEvents(['dispatch', 'dispatch_completed']), both);
     assert.deepEqual(normalizeNotificationPingEvents(''), []);
     assert.deepEqual(normalizeNotificationPingEvents(['not_a_kind']), []);
   });
@@ -2697,7 +2698,10 @@ describe('Owner ping gating', () => {
       'burn_kick',
       'early_reset',
     ]);
-    assert.deepEqual(NotificationPingEventsSchema.parse('dispatch_status'), ['dispatch']);
+    assert.deepEqual(NotificationPingEventsSchema.parse('dispatch_status'), [
+      'dispatch_queued',
+      'dispatch_completed',
+    ]);
     assert.deepEqual(NotificationPingEventsSchema.parse(undefined), [
       'quota_alert',
       'dispatch_failed',
@@ -2733,9 +2737,9 @@ describe('Owner ping gating', () => {
       return notifier;
     };
 
-    it('mentions the owner on a dispatch embed once dispatch is opted in', async () => {
+    it('mentions the owner on a completed task embed once its kind is opted in', async () => {
       const sent: any[] = [];
-      const notifier = buildNotifier({ notificationPingEvents: ['dispatch'] }, sent);
+      const notifier = buildNotifier({ notificationPingEvents: ['dispatch_completed'] }, sent);
 
       await notifier.notifyDispatchStatus({
         taskId: 'task-ping',
@@ -2749,10 +2753,10 @@ describe('Owner ping gating', () => {
       assert.equal(sent[0].embeds?.length, 1);
     });
 
-    it('pings a failed dispatch through dispatch_failed, not dispatch', async () => {
+    it('pings a failed dispatch through dispatch_failed, not dispatch_completed', async () => {
       const dispatchOnly: any[] = [];
       await buildNotifier(
-        { notificationPingEvents: ['dispatch'] },
+        { notificationPingEvents: ['dispatch_completed'] },
         dispatchOnly
       ).notifyDispatchStatus({
         taskId: 'task-failed',
@@ -2795,7 +2799,7 @@ describe('Owner ping gating', () => {
 
       const muted: any[] = [];
       await buildNotifier(
-        { notificationPingsEnabled: false, notificationPingEvents: ['dispatch'] },
+        { notificationPingsEnabled: false, notificationPingEvents: ['dispatch_completed'] },
         muted
       ).notifyDispatchStatus({
         taskId: 'task-muted',
@@ -2809,7 +2813,7 @@ describe('Owner ping gating', () => {
     it('honours a per-destination pingOwner: false over an opted-in kind', async () => {
       const sent: any[] = [];
       await buildNotifier(
-        { notificationPingEvents: ['dispatch'], discordPingOwner: false },
+        { notificationPingEvents: ['dispatch_completed'], discordPingOwner: false },
         sent
       ).notifyDispatchStatus({
         taskId: 'task-dest',
@@ -2919,23 +2923,42 @@ describe('Owner ping gating', () => {
       assert.equal(muted[0].embeds?.length, 1);
     });
 
-    it('pings a dispatch embed only when dispatch is opted in', async () => {
+    it('pings a completed task embed only when dispatch_completed is opted in', async () => {
       const byDefault = await notifyWith({}, (n) =>
         n.notifyDispatchStatus({ status: 'completed', taskId: 'task-1' })
       );
       assert.equal(byDefault[0].content, undefined);
       assert.equal(byDefault[0].allowed_mentions, undefined);
 
-      const opted = await notifyWith({ notificationPingEvents: ['dispatch'] }, (n) =>
+      const opted = await notifyWith({ notificationPingEvents: ['dispatch_completed'] }, (n) =>
         n.notifyDispatchStatus({ status: 'completed', taskId: 'task-1' })
       );
       assert.equal(opted[0].content, '<@141254861575553024>');
       assert.deepEqual(opted[0].allowed_mentions, { users: ['141254861575553024'] });
     });
 
+    it('keeps the queued and completed ping halves apart', async () => {
+      const queuedOnly = await notifyWith({ notificationPingEvents: ['dispatch_queued'] }, (n) =>
+        n.notifyDispatchStatus({ status: 'completed', taskId: 'task-1' })
+      );
+      assert.equal(queuedOnly[0].content, undefined);
+
+      const completedOnly = await notifyWith(
+        { notificationPingEvents: ['dispatch_completed'] },
+        (n) => n.notifyDispatchStatus({ status: 'polling', taskId: 'task-1' })
+      );
+      assert.equal(completedOnly[0].content, undefined);
+
+      const queuedOpted = await notifyWith({ notificationPingEvents: ['dispatch_queued'] }, (n) =>
+        n.notifyDispatchStatus({ status: 'polling', taskId: 'task-1' })
+      );
+      assert.equal(queuedOpted[0].content, '<@141254861575553024>');
+    });
+
     it('pings a failed dispatch only when dispatch_failed is opted in', async () => {
-      const dispatchOnly = await notifyWith({ notificationPingEvents: ['dispatch'] }, (n) =>
-        n.notifyDispatchStatus({ status: 'failed', taskId: 'task-1', error: 'boom' })
+      const dispatchOnly = await notifyWith(
+        { notificationPingEvents: ['dispatch_completed'] },
+        (n) => n.notifyDispatchStatus({ status: 'failed', taskId: 'task-1', error: 'boom' })
       );
       assert.equal(dispatchOnly[0].content, undefined);
 

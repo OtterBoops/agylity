@@ -13,9 +13,15 @@ export const NOTIFICATION_KINDS = [
     defaultEnabled: true,
   },
   {
-    kind: 'dispatch',
-    label: 'Task dispatches',
-    description: 'Queued and completed task embeds.',
+    kind: 'dispatch_queued',
+    label: 'Tasks queued',
+    description: 'A task was accepted and queued for a runner.',
+    defaultEnabled: true,
+  },
+  {
+    kind: 'dispatch_completed',
+    label: 'Tasks completed',
+    description: 'Finished task embeds, including runs that changed nothing.',
     defaultEnabled: true,
   },
   {
@@ -63,14 +69,33 @@ export const DEFAULT_NOTIFICATION_PING_EVENTS: readonly NotificationKind[] = [
   'runner_health',
 ];
 
-/** A failed dispatch rides the failure kind; every other step is an ordinary dispatch update. */
-export const dispatchKind = (update: { status?: string; step?: string }): NotificationKind =>
-  (update.status ?? update.step) === 'failed' ? 'dispatch_failed' : 'dispatch';
+/** A queued notice is the dispatch; every finished step is the result, failures have their own switch. */
+export const dispatchKind = (update: { status?: string; step?: string }): NotificationKind => {
+  const step = update.status ?? update.step;
+  if (step === 'failed') return 'dispatch_failed';
+  return step === 'polling' || step === 'waking' ? 'dispatch_queued' : 'dispatch_completed';
+};
 
-// v0.8.7 split the info kinds apart and spelled dispatch as `dispatch_status`.
+// v0.8.7 spelled dispatch as `dispatch_status`; before the split `dispatch` gated both halves, so a
+// stored value keeps pinging and sending exactly what it did.
+const DISPATCH_HALVES: readonly NotificationKind[] = ['dispatch_queued', 'dispatch_completed'];
 const LEGACY_PING_EVENT_ALIASES: Record<string, readonly NotificationKind[]> = {
-  dispatch_status: ['dispatch'],
+  dispatch_status: DISPATCH_HALVES,
+  dispatch: DISPATCH_HALVES,
   info_notice: ['burn_kick', 'early_reset'],
+};
+
+/** Copies a retired `dispatch` switch onto both halves, so one mute survives the split unchanged. */
+export const adoptLegacyNotificationTypes = (raw: unknown): unknown => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const record = { ...(raw as Record<string, unknown>) };
+  const legacy = record.dispatch;
+  if (typeof legacy !== 'boolean') return record;
+  for (const kind of DISPATCH_HALVES) {
+    if (typeof record[kind] !== 'boolean') record[kind] = legacy;
+  }
+  delete record.dispatch;
+  return record;
 };
 
 /** Accepts the stored array or the env string, maps retired names, drops the unknown and dedupes. */

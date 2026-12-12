@@ -6,6 +6,7 @@ import {
   DEFAULT_NOTIFICATION_TYPES,
   NOTIFICATION_KINDS,
   NOTIFICATION_KIND_VALUES,
+  dispatchKind,
   notificationKindEnabled,
 } from '../../src/shared/notificationKinds.js';
 import { NotificationTypesSchema } from '../../src/config/env.js';
@@ -47,6 +48,28 @@ describe('Notifications: type registry and per-type switches', () => {
       ...DEFAULT_NOTIFICATION_TYPES,
       burn_kick: false,
     });
+  });
+
+  it('carries a pre-split dispatch switch onto both halves', () => {
+    assert.deepEqual(NotificationTypesSchema.parse({ dispatch: false }), {
+      ...DEFAULT_NOTIFICATION_TYPES,
+      dispatch_queued: false,
+      dispatch_completed: false,
+    });
+    // A half that is already set keeps its own value; the retired key only fills silence.
+    assert.deepEqual(NotificationTypesSchema.parse({ dispatch: false, dispatch_completed: true }), {
+      ...DEFAULT_NOTIFICATION_TYPES,
+      dispatch_queued: false,
+    });
+  });
+
+  it('routes each dispatch step to its own kind', () => {
+    assert.equal(dispatchKind({ status: 'polling' }), 'dispatch_queued');
+    assert.equal(dispatchKind({ step: 'waking' }), 'dispatch_queued');
+    assert.equal(dispatchKind({ status: 'completed' }), 'dispatch_completed');
+    assert.equal(dispatchKind({ status: 'no_changes' }), 'dispatch_completed');
+    assert.equal(dispatchKind({ status: 'aborted' }), 'dispatch_completed');
+    assert.equal(dispatchKind({ status: 'failed' }), 'dispatch_failed');
   });
 
   it('skips delivery of a switched-off kind without dropping the other kinds', async () => {
@@ -120,10 +143,32 @@ describe('Notifications: type registry and per-type switches', () => {
       notifyInfo: async () => ({ delivered: true, results: {} }),
     };
     const composite = new CompositeNotifier([fake], undefined, {
-      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, dispatch: false },
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, dispatch_completed: false },
     });
 
     await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
     assert.equal(dispatched, 0);
+  });
+
+  it('gates the queued and completed halves independently', async () => {
+    const dispatched: string[] = [];
+    const fake: Notifier = {
+      channelName: 'fake',
+      initialize: async () => {},
+      shutdown: async () => {},
+      notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+      notifyDispatchStatus: async (status) => {
+        dispatched.push(String(status.status ?? status.step));
+      },
+      notifyInfo: async () => ({ delivered: true, results: {} }),
+    };
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, dispatch_queued: false },
+    });
+
+    await composite.notifyDispatchStatus({ status: 'polling', taskId: 't1' });
+    await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+
+    assert.deepEqual(dispatched, ['completed']);
   });
 });

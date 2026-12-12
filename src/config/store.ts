@@ -1,6 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { FORBIDDEN_CONFIG_KEYS } from './registry.js';
-import { DestinationsSchema, NotificationPingEventsSchema } from './env.js';
+import {
+  DestinationsSchema,
+  NotificationPingEventsSchema,
+  NotificationTypesSchema,
+} from './env.js';
 import { AppDatabase } from '../storage/db.js';
 import {
   decryptDestinationSecrets,
@@ -78,6 +82,9 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
     resolved.notificationPingEvents = NotificationPingEventsSchema.parse(
       resolved.notificationPingEvents
     );
+
+    // A stored `dispatch` switch predates the queued/completed split and gated both halves.
+    resolved.notificationTypes = NotificationTypesSchema.parse(resolved.notificationTypes);
 
     // The plural wins over the singular, and either one populates both: the daemon reads one, the UI the other.
     if (overrides.notificationChannels !== undefined) {
