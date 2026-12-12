@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { promises as fsPromises } from 'node:fs';
 import path from 'node:path';
@@ -87,12 +87,27 @@ export const syncMirror = async (
   }
 
   mkdirSync(path.dirname(mirrorPath), { recursive: true });
+  const tempMirrorPath = `${mirrorPath}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await deps.execFile('git', [...authArgs, 'clone', '--bare', '--', rawCloneUrl, mirrorPath], {
-      timeout: 180000,
-    });
+    await deps.execFile(
+      'git',
+      [...authArgs, 'clone', '--bare', '--', rawCloneUrl, tempMirrorPath],
+      {
+        timeout: 180000,
+      }
+    );
+    try {
+      await fsPromises.rename(tempMirrorPath, mirrorPath);
+    } catch (renameErr) {
+      // Another runner may have finished seeding mirrorPath while we were cloning.
+      if (existsSync(path.join(mirrorPath, 'HEAD'))) {
+        await removeCloneTarget(tempMirrorPath, deps);
+        return;
+      }
+      throw renameErr;
+    }
   } catch (bareErr) {
-    await removeCloneTarget(mirrorPath, deps);
+    await removeCloneTarget(tempMirrorPath, deps);
     throw bareErr;
   }
 };

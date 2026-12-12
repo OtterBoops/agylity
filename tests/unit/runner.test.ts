@@ -23,7 +23,7 @@ import { createLogger } from '../../src/logs/logger.js';
 import { AppDatabase } from '../../src/storage/db.js';
 import { TaskQueue, type SwarmTask } from '../../src/coordinator/queue.js';
 import { buildPullRequestBody } from '../../src/runner/prompt.js';
-import { cloneRepository } from '../../src/runner/repository.js';
+import { cloneRepository, syncMirror } from '../../src/runner/repository.js';
 import { applyPrPolicy, discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
 import {
   hasCoAuthorTrailer,
@@ -1081,6 +1081,85 @@ describe('Runner: local bare mirror and reference clone', () => {
       assert.equal(cloneCalls[0]?.includes('--reference-if-able'), false);
     } finally {
       db.close();
+      cleanup();
+    }
+  });
+
+  it('clones bare mirror into a temp sibling and preserves an existing mirror on clone failure', async () => {
+    const { dir, cleanup } = makeTempDir('runner_mirror_fail_preserve_');
+    const mirrorRoot = path.join(dir, 'mirrors');
+    const mirrorPath = path.join(mirrorRoot, 'abc123.git');
+    const { sink } = createMemorySink();
+    const log = createLogger({ sinks: [sink] });
+
+    try {
+      let clonedDest = '';
+      await assert.rejects(
+        () =>
+          syncMirror(CLONE_URL, mirrorPath, [], {
+            log,
+            dirExists: existsSync,
+            mirrorCacheDir: mirrorRoot,
+            useMirrorCache: true,
+            execFile: async (_file, args) => {
+              clonedDest = String(args.at(-1));
+              mkdirSync(clonedDest, { recursive: true });
+              writeFileSync(path.join(clonedDest, 'partial'), 'incomplete');
+              // Simulate a concurrent runner finishing mirrorPath mid-clone.
+              mkdirSync(mirrorPath, { recursive: true });
+              writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
+              writeFileSync(path.join(mirrorPath, 'winner'), 'keep');
+              throw new Error('fatal: simulated bare clone failure');
+            },
+          }),
+        /simulated bare clone failure/
+      );
+
+      assert.notEqual(clonedDest, mirrorPath);
+      assert.equal(clonedDest.startsWith(`${mirrorPath}.`), true);
+      assert.equal(clonedDest.endsWith('.tmp'), true);
+      assert.equal(existsSync(clonedDest), false, 'failed temp mirror should be removed');
+      assert.equal(
+        existsSync(path.join(mirrorPath, 'winner')),
+        true,
+        'concurrent mirror must not be deleted on failure'
+      );
+      assert.deepEqual(readdirSync(mirrorRoot), ['abc123.git']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('discards temp mirror and succeeds when another runner wins the rename race', async () => {
+    const { dir, cleanup } = makeTempDir('runner_mirror_rename_race_');
+    const mirrorRoot = path.join(dir, 'mirrors');
+    const mirrorPath = path.join(mirrorRoot, 'abc123.git');
+    const { sink } = createMemorySink();
+    const log = createLogger({ sinks: [sink] });
+
+    try {
+      await syncMirror(CLONE_URL, mirrorPath, [], {
+        log,
+        dirExists: existsSync,
+        mirrorCacheDir: mirrorRoot,
+        useMirrorCache: true,
+        execFile: async (_file, args) => {
+          const dest = String(args.at(-1));
+          mkdirSync(dest, { recursive: true });
+          writeFileSync(path.join(dest, 'HEAD'), 'ref: refs/heads/main\n');
+          writeFileSync(path.join(dest, 'loser'), 'discard');
+          // Simulate another runner populating mirrorPath before our rename.
+          mkdirSync(mirrorPath, { recursive: true });
+          writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
+          writeFileSync(path.join(mirrorPath, 'winner'), 'keep');
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      assert.equal(existsSync(path.join(mirrorPath, 'winner')), true);
+      assert.equal(existsSync(path.join(mirrorPath, 'loser')), false);
+      assert.deepEqual(readdirSync(mirrorRoot), ['abc123.git']);
+    } finally {
       cleanup();
     }
   });
