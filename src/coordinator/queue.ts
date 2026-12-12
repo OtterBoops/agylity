@@ -928,7 +928,7 @@ export class TaskQueue {
     if (existing.status !== 'claimed' && existing.status !== 'executing') {
       return { task: existing, applied: false };
     }
-    if (existing.runnerId !== undefined && existing.runnerId !== runnerId) {
+    if (!runnerId || existing.runnerId !== runnerId) {
       return { task: existing, applied: false };
     }
 
@@ -953,9 +953,9 @@ export class TaskQueue {
          SET heartbeat_at = ?,
              output = COALESCE(?, output),
              updated_at = ?
-         WHERE id = ? AND status IN ('claimed', 'executing')`
+         WHERE id = ? AND runner_id = ? AND status IN ('claimed', 'executing')`
       )
-      .run(now, tail ?? null, now, taskId) as unknown as { changes?: number };
+      .run(now, tail ?? null, now, taskId, runnerId) as unknown as { changes?: number };
 
     if ((updateResult?.changes ?? 0) === 0) {
       return { task: this.getTask(taskId) ?? existing, applied: false };
