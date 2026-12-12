@@ -12,6 +12,7 @@ import { createLogger } from '../../src/logs/logger.js';
 import { AppDatabase } from '../../src/storage/db.js';
 import { TaskQueue, type SwarmTask } from '../../src/coordinator/queue.js';
 import { buildPullRequestBody } from '../../src/runner/prompt.js';
+import { cloneRepository } from '../../src/runner/repository.js';
 import { discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
 import {
   hasCoAuthorTrailer,
@@ -988,6 +989,48 @@ describe('Runner: local bare mirror and reference clone', () => {
       );
     } finally {
       db.close();
+      cleanup();
+    }
+  });
+
+  it('redacts leased git credentials from mirror fetch and reference-clone debug logs', async () => {
+    const { dir, cleanup } = makeTempDir('runner_mirror_redact_');
+    const mirrorRoot = path.join(dir, 'mirrors');
+    const mirrorPath = path.join(
+      mirrorRoot,
+      `${createHash('sha256').update(CLONE_URL).digest('hex')}.git`
+    );
+    mkdirSync(mirrorPath, { recursive: true });
+    writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
+
+    const leasedToken = 'ghp_leased_mirror_debug_987654';
+    const basicAuth = Buffer.from(`x-access-token:${leasedToken}`, 'utf8').toString('base64');
+    const sink = createMemorySink();
+    const log = createLogger({ minLevel: 'debug', sinks: [sink.sink] });
+
+    try {
+      await cloneRepository(CLONE_URL, path.join(dir, 'work', 'agylity'), leasedToken, {
+        log,
+        dirExists: () => false,
+        mirrorCacheDir: mirrorRoot,
+        useMirrorCache: true,
+        execFile: async (_file, args) => {
+          if (args.includes('fetch')) {
+            throw new Error(`fetch failed with AUTHORIZATION: basic ${basicAuth}`);
+          }
+          if (args.includes('--reference-if-able')) {
+            throw new Error(`ref clone failed with ${leasedToken}`);
+          }
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      const logged = sink.records.map((r) => r.formatted).join('\n');
+      assert.match(logged, /Mirror fetch failed/);
+      assert.match(logged, /Mirror reference clone failed/);
+      assert.equal(logged.includes(basicAuth), false);
+      assert.equal(logged.includes(leasedToken), false);
+    } finally {
       cleanup();
     }
   });

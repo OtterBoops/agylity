@@ -2995,6 +2995,19 @@ describe('Process execution (defaultExecFileAsync)', () => {
       }
     );
   });
+
+  it('omits command arguments from non-zero exit error messages', async () => {
+    const secretArg = 'AUTHORIZATION: basic dG9rZW4tc2VjcmV0';
+    await assert.rejects(
+      defaultExecFileAsync(process.execPath, ['-e', 'process.exit(2)', '--', secretArg]),
+      (err: any) => {
+        assert.equal(err.code, 2);
+        assert.equal(err.message, `Command failed: ${process.execPath} (exit 2)`);
+        assert.equal(err.message.includes(secretArg), false);
+        return true;
+      }
+    );
+  });
 });
 
 describe('Epoch-zero reset windows', () => {

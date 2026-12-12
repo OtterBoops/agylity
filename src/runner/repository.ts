@@ -31,7 +31,7 @@ export const cloneRepository = async (
 
   if (mirrorPath) {
     try {
-      await syncMirror(rawCloneUrl, mirrorPath, authArgs, deps);
+      await syncMirror(rawCloneUrl, mirrorPath, authArgs, deps, githubToken);
       await deps.execFile(
         'git',
         [
@@ -51,7 +51,7 @@ export const cloneRepository = async (
       deps.log.debug(
         'Mirror reference clone failed for %s; falling back to plain clone: %s',
         rawCloneUrl,
-        mirrorErr?.message ?? mirrorErr
+        redactGitSecrets(mirrorErr?.message ?? String(mirrorErr), [githubToken])
       );
       await removeCloneTarget(targetPath, deps);
     }
@@ -66,7 +66,8 @@ export const syncMirror = async (
   rawCloneUrl: string,
   mirrorPath: string,
   authArgs: string[],
-  deps: RepositoryDeps
+  deps: RepositoryDeps,
+  githubToken?: string
 ): Promise<void> => {
   if (existsSync(path.join(mirrorPath, 'HEAD'))) {
     try {
@@ -79,7 +80,7 @@ export const syncMirror = async (
       deps.log.debug(
         'Mirror fetch failed for %s; using the existing mirror: %s',
         rawCloneUrl,
-        fetchErr?.message ?? fetchErr
+        redactGitSecrets(fetchErr?.message ?? String(fetchErr), [githubToken])
       );
     }
     return;
