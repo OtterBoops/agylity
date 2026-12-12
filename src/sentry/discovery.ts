@@ -138,7 +138,9 @@ export const defaultExecFileAsync: ExecFileAsyncFn = (
         settle(null);
         return;
       }
-      const failure = new Error(`Command failed: ${file} ${args.join(' ')}`) as ExecFileFailure;
+      const failure = new Error(
+        `Command failed: ${file} (exit ${exitCode ?? exitSignal ?? 'unknown'})`
+      ) as ExecFileFailure;
       failure.code = exitCode;
       failure.signal = exitSignal;
       settle(failure);
