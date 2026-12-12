@@ -1,6 +1,8 @@
 // One title for the dashboard row, the branch slug, the commit subject and the PR title: four
 // surfaces that must never disagree, so they all resolve it here.
 
+import { tailWindow } from './text.js';
+
 const ELLIPSIS = '…';
 
 // Exported so a caller can tell the shared default from a task that genuinely carries this title.
@@ -13,6 +15,12 @@ const LEADING_MARKERS = /^(?:\s*(?:#{1,6}(?:\s+|$)|[-*+>](?:\s+|$)|\d+[.)](?:\s+
 const CODE_FENCE = /^\s*```[\w+#.-]*\s*$/;
 const LEADING_BOLD_SPAN = /^\*\*([^*]+)\*\*\s*/;
 const TRAILING_MARKERS = /[\s*_`]+$/;
+const ANSI_ESCAPE = /\u001B\[[0-9;]*[A-Za-z]/g;
+// Progress and deliverable lines the runner writes into the captured output, never the agent's words.
+const RUNNER_MARKER_LINE = /^\[(?:tool\]|truncated \d+ characters?\]|Deliverable\]|Policy:)/;
+const RULE_LINE = /^[-=_*~#|]+$/;
+const SUMMARY_WINDOW = 4000;
+const WORD_CHAR = /\p{L}|\p{N}/u;
 
 const collapseWhitespace = (value: string): string => value.replace(/\s+/g, ' ').trim();
 
@@ -68,4 +76,49 @@ export const resolveTaskTitle = (
   if (derived) return clipToLength(derived, maxLen);
 
   return UNTITLED_TASK_TITLE;
+};
+
+const meaningfulOutputLine = (rawLine: string): string => {
+  if (RUNNER_MARKER_LINE.test(rawLine.trim())) return '';
+  const line = collapseWhitespace(
+    rawLine
+      .replace(LEADING_MARKERS, '')
+      .replace(LEADING_BOLD_SPAN, '$1 ')
+      .replace(TRAILING_MARKERS, '')
+  );
+  return !line || RULE_LINE.test(line) ? '' : line;
+};
+
+/**
+ * One line of what a finished run actually did, for a row that has no PR or issue to point at.
+ *
+ * Reads the stored output from the end: the last sentence of three words or more wins, and a run
+ * that only closed with a fragment still yields its last line rather than nothing.
+ */
+export const summarizeRunOutput = (
+  output: string | null | undefined,
+  maxLen = 96
+): string | undefined => {
+  if (!output) return undefined;
+
+  const lines: string[] = [];
+  let inFence = false;
+  const tail = output.replace(ANSI_ESCAPE, '');
+  for (const rawLine of tailWindow(tail, SUMMARY_WINDOW).split(/\r?\n/)) {
+    if (CODE_FENCE.test(rawLine)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const line = meaningfulOutputLine(rawLine);
+    if (line) lines.push(line);
+  }
+
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const words = lines[index]!.split(' ').filter((token) => WORD_CHAR.test(token)).length;
+    if (words >= 3) return clipToLength(lines[index]!, maxLen);
+  }
+
+  const last = lines.at(-1);
+  return last ? clipToLength(last, maxLen) : undefined;
 };

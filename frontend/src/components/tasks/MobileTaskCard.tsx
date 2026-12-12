@@ -75,6 +75,10 @@ export const MobileTaskCard = ({
 
           <h3 class="line-clamp-2 text-sm font-medium text-pine-text">{title}</h3>
 
+          {task.summary && (
+            <p class="line-clamp-2 text-xs/tight text-pine-subtle">{task.summary}</p>
+          )}
+
           <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-pine-subtle">
             <span class="max-w-full truncate">{task.repositoryName}</span>
             <span aria-hidden="true">&middot;</span>

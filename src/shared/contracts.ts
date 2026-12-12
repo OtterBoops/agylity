@@ -186,6 +186,8 @@ export interface SwarmTask {
   completedAt?: string;
   branchName?: string;
   output?: string;
+  /** What the run did, for a row that shipped nothing: derived from the stored output tail. */
+  summary?: string;
   error?: string;
   durationMs: number;
   numTurns?: number;

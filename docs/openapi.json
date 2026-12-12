@@ -3661,6 +3661,9 @@
                           "branchName": {
                             "type": "string"
                           },
+                          "summary": {
+                            "type": "string"
+                          },
                           "error": {
                             "type": "string"
                           },
@@ -4063,6 +4066,9 @@
                               "type": "string"
                             },
                             "output": {
+                              "type": "string"
+                            },
+                            "summary": {
                               "type": "string"
                             },
                             "error": {
@@ -4505,6 +4511,9 @@
                         "output": {
                           "type": "string"
                         },
+                        "summary": {
+                          "type": "string"
+                        },
                         "error": {
                           "type": "string"
                         },
@@ -4846,6 +4855,9 @@
                           "type": "string"
                         },
                         "output": {
+                          "type": "string"
+                        },
+                        "summary": {
                           "type": "string"
                         },
                         "error": {
@@ -5225,6 +5237,9 @@
                         "output": {
                           "type": "string"
                         },
+                        "summary": {
+                          "type": "string"
+                        },
                         "error": {
                           "type": "string"
                         },
@@ -5571,6 +5586,9 @@
                           "type": "string"
                         },
                         "output": {
+                          "type": "string"
+                        },
+                        "summary": {
                           "type": "string"
                         },
                         "error": {
@@ -5880,6 +5898,9 @@
                         "output": {
                           "type": "string"
                         },
+                        "summary": {
+                          "type": "string"
+                        },
                         "error": {
                           "type": "string"
                         },
@@ -6226,6 +6247,9 @@
                           "type": "string"
                         },
                         "output": {
+                          "type": "string"
+                        },
+                        "summary": {
                           "type": "string"
                         },
                         "error": {
@@ -6733,6 +6757,9 @@
                         "output": {
                           "type": "string"
                         },
+                        "summary": {
+                          "type": "string"
+                        },
                         "error": {
                           "type": "string"
                         },
@@ -7032,6 +7059,9 @@
                       "type": "string"
                     },
                     "output": {
+                      "type": "string"
+                    },
+                    "summary": {
                       "type": "string"
                     },
                     "error": {

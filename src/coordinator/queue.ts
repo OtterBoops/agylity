@@ -5,7 +5,7 @@ import { applyMigrations, SWARM_TASK_COLUMNS } from '../storage/migrations.js';
 import type { PoolGroup } from '../sentry/models.js';
 import { DEFAULT_QUOTA_BURN_MAX_HOURS } from '../shared/defaults.js';
 import { isHttpUrl } from '../shared/urls.js';
-import { resolveTaskTitle } from '../shared/titles.js';
+import { resolveTaskTitle, summarizeRunOutput } from '../shared/titles.js';
 import { headWindow, tailWindow } from '../shared/text.js';
 import { DEFAULT_DISPATCH_MODEL } from '../shared/models.js';
 import { readJsonColumn } from '../storage/json.js';
@@ -118,9 +118,10 @@ interface TaskListOptions extends TaskListFilters {
   offset?: number;
 }
 
-const TASK_LIST_COLUMNS = SWARM_TASK_COLUMNS.filter((column) => column.name !== 'output')
-  .map((column) => column.name)
-  .join(', ');
+const TASK_LIST_COLUMNS = [
+  ...SWARM_TASK_COLUMNS.filter((column) => column.name !== 'output').map((column) => column.name),
+  'substr(output, -4000) AS output_tail',
+].join(', ');
 
 export const OUTPUT_CAP = 512 * 1024;
 
@@ -1078,6 +1079,7 @@ export class TaskQueue {
       typeof row.title === 'string' ? row.title : '',
       String(row.prompt || '')
     );
+    const status = (row.status as TaskStatus) || 'queued';
 
     return {
       id: String(row.id),
@@ -1111,13 +1113,15 @@ export class TaskQueue {
       prUrl: row.pr_url ? String(row.pr_url) : undefined,
       issueUrls: parseIssueUrls(row.issue_urls_json),
       expiresAt: row.expires_at ? String(row.expires_at) : undefined,
-      status: (row.status as TaskStatus) || 'queued',
+      status,
       runnerId: row.runner_id ? String(row.runner_id) : undefined,
       claimedAt: row.claimed_at ? String(row.claimed_at) : undefined,
       heartbeatAt: row.heartbeat_at ? String(row.heartbeat_at) : undefined,
       completedAt: row.completed_at ? String(row.completed_at) : undefined,
       branchName: row.branch_name ? String(row.branch_name) : undefined,
       output: row.output ? String(row.output) : undefined,
+      summary:
+        status === 'no_changes' ? summarizeRunOutput(row.output ?? row.output_tail) : undefined,
       error: row.error ? String(row.error) : undefined,
       durationMs: Number(row.duration_ms || 0),
       numTurns: numberOrUndefined(row.num_turns),

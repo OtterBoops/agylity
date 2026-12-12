@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveTaskTitle } from '../../src/shared/titles.js';
+import { resolveTaskTitle, summarizeRunOutput } from '../../src/shared/titles.js';
 
 // One title feeds the dashboard row, the branch slug, the commit subject and the PR title, so the
 // helper is asserted directly instead of only through the surfaces that call it.
@@ -120,6 +120,75 @@ describe('Shared: resolveTaskTitle', () => {
         resolveTaskTitle(title, prompt),
         'Untitled task',
         `expected fallback for ${JSON.stringify([title, prompt])}`
+      );
+    }
+  });
+});
+
+describe('Shared: summarizeRunOutput', () => {
+  it('returns the last sentence of the run, not the routine name', () => {
+    assert.equal(
+      summarizeRunOutput(
+        'Reviewed the backlog.\n\nAll twelve are already triaged, nothing new to file.'
+      ),
+      'All twelve are already triaged, nothing new to file.'
+    );
+    assert.equal(summarizeRunOutput('12 open issues (>= 10 cap)'), '12 open issues (>= 10 cap)');
+  });
+
+  it('ignores the progress and marker lines the runner writes', () => {
+    const output = [
+      '[tool] run_command: git status',
+      '[tool] run_command done (0.3s)',
+      '[truncated 41 characters]',
+      'No uncommitted changes, so there is nothing to clean up.',
+    ].join('\n');
+
+    assert.equal(
+      summarizeRunOutput(output),
+      'No uncommitted changes, so there is nothing to clean up.'
+    );
+  });
+
+  it('walks back past a closing fragment to the last sentence worth reading', () => {
+    assert.equal(summarizeRunOutput('The parser is clean.\n\nDone.'), 'The parser is clean.');
+    // With no sentence at all, the final line is still better than an empty cell.
+    assert.equal(summarizeRunOutput('Clean.'), 'Clean.');
+  });
+
+  it('keeps the last bullet when the run closes on a list', () => {
+    assert.equal(
+      summarizeRunOutput('Swept the tree:\n\n- checked the docs\n- no stale TODOs remain'),
+      'no stale TODOs remain'
+    );
+  });
+
+  it('drops fenced body, ANSI colour and rule lines', () => {
+    const output = [
+      '\u001B[32mNothing to change.\u001B[0m',
+      '---',
+      '```',
+      'No diff produced',
+      '```',
+    ].join('\n');
+
+    assert.equal(summarizeRunOutput(output), 'Nothing to change.');
+  });
+
+  it('clips to the budget without splitting a surrogate pair', () => {
+    const summary = summarizeRunOutput(`${'word '.repeat(40)}tail`, 40);
+
+    assert.equal(summary !== undefined && summary.length <= 40, true);
+    assert.equal(summary?.endsWith('…'), true);
+    assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(summary ?? ''), false);
+  });
+
+  it('reports nothing for a run that stored no output', () => {
+    for (const output of [undefined, null, '', '   \n\n  ', '[tool] run_command done (1.0s)']) {
+      assert.equal(
+        summarizeRunOutput(output),
+        undefined,
+        `unexpected for ${JSON.stringify(output)}`
       );
     }
   });

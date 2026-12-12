@@ -63,6 +63,7 @@ export const SwarmTaskSchema = z.object({
   completedAt: z.string().optional(),
   branchName: z.string().optional(),
   output: z.string().optional(),
+  summary: z.string().optional(),
   error: z.string().optional(),
   durationMs: z.number(),
   numTurns: z.number().optional(),

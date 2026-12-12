@@ -590,7 +590,9 @@ Defaults worth knowing about: `swarm_tasks.tier` is `immediate`, `schedule_mode`
 `routine_tasks.min_headroom_percent` to `10`, and `routine_tasks.enabled` to `1`. All three task tables
 carry a `title`; `swarm_tasks` also denormalises `repository_name`, `repository_path`, `clone_url` and
 `default_branch` so a run is reproducible from its own row. `swarm_tasks.output` is capped at 512 KB
-per task (tail-kept, with a truncation marker), and `GET /api/tasks` omits that column.
+per task (tail-kept, with a truncation marker), and `GET /api/tasks` omits that column, sending instead
+a `summary` derived from its last 4 KB: for a `no_changes` row that is the run's own closing sentence,
+so the dashboard shows what happened instead of repeating the routine name.
 
 Two column families carry JSON: `*_json` model chains are ordered cascade hops
 (`[{ model, effort }]`), rewritten in place by migration v3, and `required_labels_json` /

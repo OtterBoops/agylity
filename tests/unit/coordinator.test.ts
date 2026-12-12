@@ -3047,6 +3047,39 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
+    it('carries a one-line summary for a no_changes row without shipping its transcript', () => {
+      const { dir, cleanup } = makeTempDir('queue_summary_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const task = queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Bug hunt',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+        });
+        queue.claimNext({ runnerId: 'runner-1' });
+        queue.updateTaskStatus(task.id, {
+          status: 'no_changes',
+          runnerId: 'runner-1',
+          output:
+            '[tool] run_command: gh issue list\n\nChecked the last ten issues, all ten are fixed.',
+        });
+
+        const listed = queue.listTasks({ limit: 5 })[0]!;
+        assert.equal(listed.output, undefined);
+        assert.equal(listed.summary, 'Checked the last ten issues, all ten are fixed.');
+        // The single-task read has the whole transcript and must resolve the same line from it.
+        assert.equal(
+          queue.getTask(task.id)?.summary,
+          'Checked the last ten issues, all ten are fixed.'
+        );
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
     it('migrates a legacy settings table additively through the shared schema helper', () => {
       const { dir, cleanup } = makeTempDir('orch_settings_migrate_');
       const dbPath = path.join(dir, 'legacy_settings.db');

@@ -180,8 +180,22 @@ export const ExecutionTable = ({
                   <td class={`${CELL} font-mono text-xs text-pine-muted`}>
                     #{task.taskNumber ?? 0}
                   </td>
-                  <td class={`${CELL} text-sm text-pine-text`} title={title}>
-                    {title}
+                  <td class={`${CELL} text-sm text-pine-text ${task.summary ? 'py-1' : ''}`}>
+                    {task.summary ? (
+                      <div class="min-w-0">
+                        <div class="truncate" title={title}>
+                          {title}
+                        </div>
+                        <div
+                          class="mt-0.5 truncate text-xs/tight text-pine-subtle"
+                          title={task.summary}
+                        >
+                          {task.summary}
+                        </div>
+                      </div>
+                    ) : (
+                      <span title={title}>{title}</span>
+                    )}
                   </td>
                   <td class={CELL}>
                     <span class="flex items-center gap-1.5">
