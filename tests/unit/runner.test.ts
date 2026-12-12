@@ -24,7 +24,7 @@ import { AppDatabase } from '../../src/storage/db.js';
 import { TaskQueue, type SwarmTask } from '../../src/coordinator/queue.js';
 import { buildPullRequestBody } from '../../src/runner/prompt.js';
 import { cloneRepository } from '../../src/runner/repository.js';
-import { discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
+import { applyPrPolicy, discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
 import {
   hasCoAuthorTrailer,
   isUnownedIdentity,
@@ -4205,10 +4205,12 @@ describe('Runner: diagnostic logging on publish discard', () => {
       throw new Error('fatal: not a git repository');
     };
     try {
-      await discardBranch('agylity/task-repo', 'main', 'antigravity/feature-x', {
+      const outcome = await discardBranch('agylity/task-repo', 'main', 'antigravity/feature-x', {
         execFile,
         log,
       });
+      assert.equal(outcome.ok, false);
+      assert.match(outcome.error, /antigravity\/feature-x/);
       assert.equal(calls.length, 2, 'the branch -D attempt still runs after checkout fails');
       const warns = sink.records.filter((record) => record.level === 'warn');
       assert.equal(warns.length, 2, 'one warn per failed git command');
@@ -4268,6 +4270,125 @@ describe('Runner: diagnostic logging on publish discard', () => {
       }
     } finally {
       detach();
+    }
+  });
+});
+
+describe('Runner: discardBranch outcome verification (#47)', () => {
+  it('fails when checkout succeeds but git branch -D fails', async () => {
+    const log = createLogger({ minLevel: 'error' });
+    const execFile = async (
+      _file: string,
+      args: readonly string[]
+    ): Promise<{ stdout: string; stderr: string }> => {
+      if (args[0] === 'branch' && args[1] === '-D') {
+        throw new Error('error: branch ref is locked');
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const outcome = await discardBranch('agylity/task-repo', 'main', 'agy/feature-x', {
+      execFile,
+      log,
+    });
+    assert.equal(outcome.ok, false);
+    assert.match(outcome.error, /agy\/feature-x/);
+    assert.match(outcome.error, /branch ref is locked/);
+  });
+
+  it('fails when checkout fails and HEAD remains on the discarded branch', async () => {
+    const log = createLogger({ minLevel: 'error' });
+    const execFile = async (
+      _file: string,
+      args: readonly string[]
+    ): Promise<{ stdout: string; stderr: string }> => {
+      if (args[0] === 'checkout') {
+        throw new Error('error: pathspec main did not match');
+      }
+      if (args[0] === 'rev-parse') {
+        return { stdout: 'agy/feature-x\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const outcome = await discardBranch('agylity/task-repo', 'main', 'agy/feature-x', {
+      execFile,
+      log,
+    });
+    assert.equal(outcome.ok, false);
+    assert.match(outcome.error, /HEAD is still on agy\/feature-x/);
+  });
+
+  it('succeeds when checkout and branch -D both succeed', async () => {
+    const log = createLogger({ minLevel: 'error' });
+    const execFile = async (): Promise<{ stdout: string; stderr: string }> => ({
+      stdout: '',
+      stderr: '',
+    });
+    const outcome = await discardBranch('agylity/task-repo', 'main', 'agy/feature-x', {
+      execFile,
+      log,
+    });
+    assert.deepEqual(outcome, { ok: true });
+  });
+
+  it('applyPrPolicy rejects instead of suppressing when discardBranch fails', async () => {
+    const log = createLogger({ minLevel: 'error' });
+    const execFile = async (
+      _file: string,
+      args: readonly string[]
+    ): Promise<{ stdout: string; stderr: string }> => {
+      if (args[0] === 'checkout' || (args[0] === 'branch' && args[1] === '-D')) {
+        throw new Error('cannot delete checked-out branch');
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const outcome = await applyPrPolicy(
+      {
+        repositoryPath: 'agylity/task-repo',
+        branchName: 'agy/feature-x',
+        baseBranch: 'main',
+        prPolicy: 'none',
+        taskId: 'task-1',
+      },
+      { execFile, log }
+    );
+    assert.equal(outcome.kind, 'reject');
+    if (outcome.kind === 'reject') {
+      assert.match(outcome.error, /Failed to discard branch agy\/feature-x/);
+    }
+  });
+
+  it('TaskExecutor fails instead of settling noChanges when discardBranch fails on zero-diff run', async () => {
+    const { dir, cleanup } = makeTempDir('runner_discard_fail_');
+    const { task, db } = enqueueTask(dir);
+
+    try {
+      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'nothing to change\n'));
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: async (file, args) => {
+          if (file !== 'git') return { stdout: '', stderr: '' };
+          if (args[0] === 'checkout' && args[1] === 'main') {
+            throw new Error('error: Your local changes would be overwritten by checkout');
+          }
+          if (args[0] === 'branch' && args[1] === '-D') {
+            throw new Error('error: Cannot delete branch checked out');
+          }
+          if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      const result = await executor.execute(task);
+      assert.equal(result.success, false);
+      assert.equal(result.noChanges, undefined);
+      assert.ok(result.branchName, 'surviving branch name is retained on discard failure');
+      assert.match(result.error ?? '', /Failed to discard branch/);
+    } finally {
+      db.close();
+      cleanup();
     }
   });
 });
