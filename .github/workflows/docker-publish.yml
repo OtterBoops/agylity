@@ -93,7 +93,6 @@ jobs:
           wait "$p1" && wait "$p2"
 
       - name: Audit Production Dependencies
-        if: github.event_name == 'pull_request'
         run: npm audit --omit=dev
 
       - name: Lint, Tailwind & Dead Code Check

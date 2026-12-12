@@ -176,7 +176,7 @@ The `verify` job runs on every push to `main` and every pull request, with docum
 | Client bundle              | `npm run build:client`, required by the web UI tests                                                                                                                         |
 | Tests                      | `npm test`                                                                                                                                                                   |
 
-Pull requests additionally run `npm audit --omit=dev` before the lint step, so a production dependency advisory fails the build.
+Every non-tag run also executes `npm audit --omit=dev` before the lint step, so a production dependency advisory fails the build on `main` pushes and pull requests alike. Tag builds skip `verify` entirely, so a fresh advisory cannot block a release.
 
 ### Security scanning & triage (`security-scan.yml`)
 
