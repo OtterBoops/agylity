@@ -4,6 +4,7 @@ import { promises as fsPromises } from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
+import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../shared/urls.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
 
 export interface RepositoryDeps {
@@ -26,12 +27,16 @@ export const cloneRepository = async (
   githubToken: string | undefined,
   deps: RepositoryDeps
 ): Promise<void> => {
-  const authArgs = buildGitAuthArgs(rawCloneUrl, githubToken);
-  const mirrorPath = resolveMirrorPath(rawCloneUrl, deps);
+  const cloneUrl = rawCloneUrl.trim();
+  if (!isAllowedCloneUrl(cloneUrl)) {
+    throw new Error(CLONE_URL_VALIDATION_ERROR);
+  }
+  const authArgs = buildGitAuthArgs(cloneUrl, githubToken);
+  const mirrorPath = resolveMirrorPath(cloneUrl, deps);
 
   if (mirrorPath) {
     try {
-      await syncMirror(rawCloneUrl, mirrorPath, authArgs, deps);
+      await syncMirror(cloneUrl, mirrorPath, authArgs, deps);
       await deps.execFile(
         'git',
         [
@@ -41,7 +46,7 @@ export const cloneRepository = async (
           mirrorPath,
           '--dissociate',
           '--',
-          rawCloneUrl,
+          cloneUrl,
           targetPath,
         ],
         { timeout: 120000 }
@@ -50,14 +55,14 @@ export const cloneRepository = async (
     } catch (mirrorErr: any) {
       deps.log.debug(
         'Mirror reference clone failed for %s; falling back to plain clone: %s',
-        rawCloneUrl,
+        cloneUrl,
         mirrorErr?.message ?? mirrorErr
       );
       await removeCloneTarget(targetPath, deps);
     }
   }
 
-  await deps.execFile('git', [...authArgs, 'clone', '--', rawCloneUrl, targetPath], {
+  await deps.execFile('git', [...authArgs, 'clone', '--', cloneUrl, targetPath], {
     timeout: 120000,
   });
 };
@@ -126,6 +131,11 @@ export const ensureRepository = async (
   const cloneUrl = input.cloneUrl?.trim() ?? '';
   if (!cloneUrl) {
     const error = `Target repository directory does not exist: ${input.repositoryPath} (and no cloneUrl configured)`;
+    deps.log.error(error);
+    return { error };
+  }
+  if (!isAllowedCloneUrl(cloneUrl)) {
+    const error = `Refusing to clone repository from disallowed URL (${cloneUrl}): ${CLONE_URL_VALIDATION_ERROR}`;
     deps.log.error(error);
     return { error };
   }

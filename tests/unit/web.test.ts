@@ -6419,6 +6419,20 @@ describe('Control plane: audited regressions', () => {
         assert.equal(res.status, 400);
       }
 
+      for (const badCloneUrl of [
+        'file:///etc/passwd',
+        '/repos/local-secret',
+        'ext::sh -c id',
+        'http://github.com/OtterBoops/agylity.git',
+      ]) {
+        const res = await ky.post(`${base}/api/dispatch`, {
+          json: { repositoryId: 'agylity', cloneUrl: badCloneUrl, prompt: 'Inspect' },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 400, badCloneUrl);
+      }
+
       // Configured repositoryPath passes validation (allowOverage bypasses telemetry gate).
       const okRes = await ky.post(`${base}/api/dispatch`, {
         json: {

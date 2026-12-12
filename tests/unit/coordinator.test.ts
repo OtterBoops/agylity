@@ -6306,4 +6306,30 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
   });
+
+  it('rejects disallowed cloneUrl schemes in dispatch without enqueuing a task', async () => {
+    const { dir, cleanup } = makeTempDir('coord_clone_url_guard_');
+    const dbPath = path.join(dir, 'test.db');
+    const store = new ConfigStore(dbPath, {});
+    store.setOverride('coordinatorEnabled', true);
+    const coordinator = new Coordinator({ configStore: store });
+
+    try {
+      for (const badUrl of ['file:///etc/passwd', '/local/path', 'ext::sh -c id']) {
+        const res = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          cloneUrl: badUrl,
+          prompt: 'Inspect',
+          allowOverage: true,
+        });
+        assert.equal(res.success, false, badUrl);
+        assert.equal(res.code, 'EXECUTION_FAILED');
+        assert.match(res.error ?? '', /cloneUrl must use/);
+      }
+      assert.equal(coordinator.queue.listTasks({}).length, 0);
+    } finally {
+      store.close();
+      cleanup();
+    }
+  });
 });
