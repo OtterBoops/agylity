@@ -4584,6 +4584,14 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const stolen = coordinator.heartbeatTask(task.id, 'runner-other', undefined, 'stolen');
         assert.equal(stolen?.applied, false);
         assert.equal(coordinator.queue.getTask(task.id)?.output, 'step 1\nstep 2');
+
+        // A claimed/executing task with unset runner_id must fail closed, even with an empty runnerId.
+        db.getRawDb().prepare('UPDATE swarm_tasks SET runner_id = NULL WHERE id = ?').run(task.id);
+        const orphanBeat = coordinator.heartbeatTask(task.id, 'runner-test', undefined, 'orphan');
+        assert.equal(orphanBeat?.applied, false);
+        const emptyBeat = coordinator.heartbeatTask(task.id, '', undefined, 'empty');
+        assert.equal(emptyBeat?.applied, false);
+        assert.equal(coordinator.queue.getTask(task.id)?.output, 'step 1\nstep 2');
       } finally {
         db.close();
         cleanup();
