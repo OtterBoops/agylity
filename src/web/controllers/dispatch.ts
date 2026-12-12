@@ -15,6 +15,7 @@ import type { WebServerOptions } from '../types.js';
 import { PR_POLICY_VALUES, type PrPolicy, type RunnersResponse } from '../../shared/contracts.js';
 import { DEFAULT_DISPATCH_MODEL } from '../../shared/models.js';
 import { extractClientIp } from '../../net/ip.js';
+import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../../shared/urls.js';
 import { clearAuthFailures, recordAuthFailure } from '../authFailures.js';
 import { logger } from '../../logs/logger.js';
 import { BUILTIN_DEFAULTS } from '../../config/registry.js';
@@ -309,12 +310,19 @@ export const handlePostDispatch = async (
     }
   }
 
+  const cloneUrl = toTrimmedStringOrUndefined(payload.cloneUrl);
+  if (cloneUrl !== undefined && !isAllowedCloneUrl(cloneUrl)) {
+    return sendJson(res, 400, {
+      error: CLONE_URL_VALIDATION_ERROR,
+    });
+  }
+
   const coordinator = resolveCoordinator(options);
   const result = await coordinator.dispatch({
     repositoryId,
     repositoryName: toStringOrUndefined(payload.repositoryName),
     repositoryPath: requestedRepoPath,
-    cloneUrl: typeof payload.cloneUrl === 'string' ? payload.cloneUrl.trim() : undefined,
+    cloneUrl,
     prompt,
     title: toStringOrUndefined(payload.title),
     tier: payload.tier === 'backlog' || payload.tier === 'routine' ? payload.tier : 'immediate',

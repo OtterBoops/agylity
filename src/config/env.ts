@@ -8,6 +8,7 @@ export {
   DEFAULT_QUOTA_BURN_MAX_HOURS,
 } from '../shared/defaults.js';
 import { isValidIpRange } from '../net/ip.js';
+import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../shared/urls.js';
 import { NOTIFICATION_DESTINATION_TYPES, PR_POLICY_VALUES } from '../shared/contracts.js';
 import { LEGACY_POOL_GROUPS } from '../shared/models.js';
 import {
@@ -57,7 +58,8 @@ export const RepositorySchema = z.preprocess(
   (val) => {
     if (typeof val === 'object' && val !== null) {
       const raw = val as Record<string, unknown>;
-      const cloneUrl = typeof raw.cloneUrl === 'string' ? raw.cloneUrl.trim() : undefined;
+      const rawCloneUrl = typeof raw.cloneUrl === 'string' ? raw.cloneUrl.trim() : undefined;
+      const cloneUrl = rawCloneUrl === '' ? undefined : rawCloneUrl;
       const description = typeof raw.description === 'string' ? raw.description.trim() : '';
       let derivedId = typeof raw.id === 'string' ? raw.id.trim() : '';
       let derivedName = typeof raw.name === 'string' ? raw.name.trim() : '';
@@ -100,7 +102,10 @@ export const RepositorySchema = z.preprocess(
     id: z.string().min(1, 'Repository ID is required'),
     name: z.string().min(1, 'Repository name is required'),
     path: z.string().min(1, 'Repository filesystem path is required'),
-    cloneUrl: z.string().optional(),
+    cloneUrl: z
+      .string()
+      .refine(isAllowedCloneUrl, { message: CLONE_URL_VALIDATION_ERROR })
+      .optional(),
     description: z.string().optional(),
     defaultBranch: z.string().default('main'),
   })

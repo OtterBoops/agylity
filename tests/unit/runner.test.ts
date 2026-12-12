@@ -4708,14 +4708,46 @@ describe('Runner: diagnostic logging on coordinator status responses', () => {
         ),
         'expected a debug record naming the task and the unparseable body'
       );
-      assert.ok(
+      assert.equal(
         !debugs.some((record) => record.formatted.includes('{not valid json')),
+        true,
         'the response body itself must never be logged'
       );
     } finally {
       detach();
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('refuses disallowed cloneUrl schemes in ensureRepository without invoking git', async () => {
+    const { dir, cleanup } = makeTempDir('runner_clone_url_guard_');
+    const repoPath = path.join(dir, 'work', 'repo');
+    const { task, db } = enqueueTask(dir, {
+      repositoryPath: repoPath,
+      cloneUrl: 'file:///etc/passwd',
+    });
+
+    try {
+      let gitCalled = false;
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => false,
+        spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: async (file) => {
+          if (file === 'git') gitCalled = true;
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      const result = await executor.execute(task);
+      assert.equal(result.success, false);
+      assert.match(result.error ?? '', /Refusing to clone repository from disallowed URL/);
+      assert.equal(gitCalled, false);
+    } finally {
       db.close();
       cleanup();
     }

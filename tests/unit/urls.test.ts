@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isHttpUrl } from '../../src/shared/urls.js';
+import { isAllowedCloneUrl, isHttpUrl } from '../../src/shared/urls.js';
 
 describe('Shared: isHttpUrl', () => {
   it('accepts only web URLs', () => {
@@ -30,6 +30,56 @@ describe('Shared: isHttpUrl', () => {
   it('refuses anything that is not a string', () => {
     for (const value of [undefined, null, 42, {}, [], true]) {
       assert.equal(isHttpUrl(value), false, String(value));
+    }
+  });
+});
+
+describe('Shared: isAllowedCloneUrl', () => {
+  it('accepts https, ssh, and SCP-style git@ remote URLs', () => {
+    for (const value of [
+      'https://github.com/OtterBoops/agylity.git',
+      'https://github.com/OtterBoops/agylity/',
+      '  https://example.invalid/example.git  ',
+      'ssh://git@github.com/OtterBoops/agylity.git',
+      'ssh://git.example.com:2222/team/repo.git',
+      'git@github.com:OtterBoops/agylity.git',
+      'git@gitlab.internal:group/sub/repo.git',
+    ]) {
+      assert.equal(isAllowedCloneUrl(value), true, value);
+    }
+  });
+
+  it('refuses local paths, dangerous transports, plaintext protocols, and option-like hosts', () => {
+    for (const value of [
+      'file:///etc/passwd',
+      'file://localhost/repos/agylity',
+      '/repos/agylity',
+      './relative/repo',
+      '../relative/repo',
+      'ext::sh -c id% >&2',
+      'ext::sh%20-c%20id',
+      'fd::17/repo',
+      'http://github.com/OtterBoops/agylity.git',
+      'git://github.com/OtterBoops/agylity.git',
+      'ftp://example.com/repo.git',
+      'ssh://-oProxyCommand=id@github.com/repo.git',
+      'ssh://-oProxyCommand=id/repo.git',
+      'git@-evil.com:repo.git',
+      '-git@github.com:repo.git',
+      'git@github.com:',
+      'git@github.com::foo',
+      'https://',
+      'https://github.com/owner/repo with spaces',
+      '',
+      '   ',
+    ]) {
+      assert.equal(isAllowedCloneUrl(value), false, value);
+    }
+  });
+
+  it('refuses non-string values', () => {
+    for (const value of [undefined, null, 42, {}, [], true]) {
+      assert.equal(isAllowedCloneUrl(value), false, String(value));
     }
   });
 });

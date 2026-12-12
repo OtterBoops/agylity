@@ -13,6 +13,7 @@ import {
 import { type PrPolicy } from '../shared/contracts.js';
 import { type ResolvedConfig } from '../config/types.js';
 import { notificationKindEnabled } from '../shared/notificationKinds.js';
+import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../shared/urls.js';
 import {
   DEFAULT_BACKLOG_CONCURRENCY,
   DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
@@ -1154,7 +1155,15 @@ export class Coordinator {
       req.repositoryPath && req.repositoryPath.trim() !== ''
         ? req.repositoryPath.trim()
         : matchedRepo?.path || `/repos/${repoId}`;
-    const cloneUrl = req.cloneUrl || matchedRepo?.cloneUrl;
+    const cloneUrl = req.cloneUrl?.trim() || matchedRepo?.cloneUrl?.trim() || undefined;
+    if (cloneUrl !== undefined && !isAllowedCloneUrl(cloneUrl)) {
+      return {
+        success: false,
+        repo: repoDisplayName,
+        error: CLONE_URL_VALIDATION_ERROR,
+        code: 'EXECUTION_FAILED',
+      };
+    }
     const defaultBranch = matchedRepo?.defaultBranch || 'main';
 
     const concreteModel = chosenHop.model;
