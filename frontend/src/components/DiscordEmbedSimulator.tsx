@@ -6,7 +6,7 @@ import {
   buildQuotaAlertEmbed,
 } from '../../../src/shared/embeds/builders.ts';
 import type { StandardEmbed } from '../../../src/shared/embeds/types.ts';
-import { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_DISPLAY_NAMES } from '../../../src/shared/models.ts';
+import { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_LABELS } from '../../../src/shared/models.ts';
 import { APP_VERSION } from '../utils/version';
 
 export type SimulatorPreview =
@@ -41,7 +41,7 @@ const buildPreview = (preview: SimulatorPreview): StandardEmbed => {
         pool: {
           poolId: 'gemini',
           poolGroup: 'gemini',
-          displayName: POOL_GROUP_DISPLAY_NAMES.gemini,
+          displayName: POOL_GROUP_LABELS.gemini,
           remainingFraction: 0.15,
           resetTime: new Date(now + 45 * 60_000).toISOString(),
           hoursUntilReset: 0.75,
@@ -59,7 +59,7 @@ const buildPreview = (preview: SimulatorPreview): StandardEmbed => {
       {
         title: 'Quota reset early',
         message: 'Gemini Models refilled ahead of its advertised deadline.',
-        poolName: POOL_GROUP_DISPLAY_NAMES.gemini,
+        poolName: POOL_GROUP_LABELS.gemini,
         models: POOL_GROUP_DEFAULT_MODELS.gemini,
         resetTime: new Date(now + 6 * 3600_000).toISOString(),
       },

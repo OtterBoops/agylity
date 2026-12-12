@@ -10,11 +10,7 @@ import {
 } from './formatters.js';
 import type { DispatchStatusUpdate, InfoNotice, QuotaAlert } from '../notificationPayloads.js';
 import type { QuotaSnapshot } from '../contracts.js';
-import {
-  POOL_GROUP_DEFAULT_MODELS,
-  POOL_GROUP_DISPLAY_NAMES,
-  modelSupportsEffort,
-} from '../models.js';
+import { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_LABELS, modelSupportsEffort } from '../models.js';
 import { summarizeRunOutput } from '../titles.js';
 
 interface EmbedBuildOptions {
@@ -136,7 +132,7 @@ export const buildTestAlertEmbed = (
   samplePool?: Partial<QuotaSnapshot>,
   options?: EmbedBuildOptions
 ): StandardEmbed => {
-  const poolName = (samplePool?.displayName || POOL_GROUP_DISPLAY_NAMES.claude).slice(0, 256);
+  const poolName = (samplePool?.displayName || POOL_GROUP_LABELS.claude).slice(0, 256);
   const modelsList =
     samplePool?.models && samplePool.models.length > 0
       ? samplePool.models

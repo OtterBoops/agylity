@@ -31,6 +31,10 @@ Run before finishing any change:
 
 ```bash
 npm run lint
+npm run lint:deadcode
 npm run typecheck
 npm test
 ```
+
+`lint:deadcode` runs knip, which the CI lint job also runs: an unused export or a value exported
+under two names fails the build even when `npm run lint` passes.

@@ -1,15 +1,12 @@
 import type { QuotaAlert, QuotaSnapshot } from '../sentry/models.js';
 import { type ResolvedConfig } from '../config/types.js';
 import type { DispatchStatusUpdate, InfoNotice } from '../shared/notificationPayloads.js';
+import type { DeliveryChannelResult, NotificationDestination } from '../shared/contracts.js';
 
 export type { DispatchStatusUpdate, InfoNotice } from '../shared/notificationPayloads.js';
-import type { DeliveryChannelResult, NotificationDestination } from '../shared/contracts.js';
-import type { NotificationKind } from '../shared/notificationKinds.js';
-
 export type { QuotaAlert, QuotaSnapshot };
 // Delivered-channel results are part of the alert-history payload the dashboard reads.
 export type { DeliveryChannelResult };
-export type { NotificationKind };
 
 export interface DispatchRequest {
   repositoryId: string;

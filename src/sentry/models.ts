@@ -1,12 +1,15 @@
 import { z } from 'zod';
 import {
   POOL_GROUP_DEFAULT_MODELS,
-  POOL_GROUP_DISPLAY_NAMES,
+  POOL_GROUP_LABELS,
   upgradePoolGroupId,
   type PoolGroup,
 } from '../shared/models.js';
 
-export { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_DISPLAY_NAMES } from '../shared/models.js';
+export { POOL_GROUP_DEFAULT_MODELS } from '../shared/models.js';
+
+// Card titles name the bucket, so they use the short label alone: "Gemini pool", "Claude pool".
+export const POOL_GROUP_DISPLAY_NAMES: Record<PoolGroup, string> = POOL_GROUP_LABELS;
 export type { QuotaAlert } from '../shared/notificationPayloads.js';
 import type {
   BurnSample,
