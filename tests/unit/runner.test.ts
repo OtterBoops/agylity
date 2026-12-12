@@ -49,6 +49,11 @@ import {
 } from '../../src/runner/index.js';
 import { GITHUB_ISSUE_TITLE_PREFIX } from '../../src/runner/policy.js';
 import { writeRunnerStateAtomic, type PersistedRunnerState } from '../../src/runner/remote.js';
+import {
+  BoundedOutputBuffer,
+  STREAM_MAX_BUFFER,
+  runStreamedCommand,
+} from '../../src/runner/exec.js';
 
 const TELEMETRY_LINE = '{"num_turns":4,"usage":{"total_tokens":1234,"thinking_tokens":321}}';
 
@@ -4354,5 +4359,91 @@ describe('Runner: diagnostic logging on coordinator status responses', () => {
       db.close();
       cleanup();
     }
+  });
+});
+
+describe('Runner: streamed output size cap', () => {
+  it('BoundedOutputBuffer retains full text below cap and tail with marker above cap', () => {
+    const under = new BoundedOutputBuffer(10);
+    under.push('hello');
+    under.push('world');
+    assert.equal(under.toString(), 'helloworld');
+
+    const over = new BoundedOutputBuffer(5);
+    over.push('abc');
+    over.push('defgh');
+    assert.equal(over.toString(), '[truncated 3 characters]\ndefgh');
+  });
+
+  it('BoundedOutputBuffer never leaves a lone low surrogate at the retained head', () => {
+    const withinChunk = new BoundedOutputBuffer(3);
+    withinChunk.push('ab\uD83D\uDE00cd');
+    assert.equal(withinChunk.toString(), '[truncated 4 characters]\ncd');
+
+    const acrossChunks = new BoundedOutputBuffer(5);
+    acrossChunks.push('x\uD83D');
+    acrossChunks.push('\uDE00abcd');
+    assert.equal(acrossChunks.toString(), '[truncated 3 characters]\nabcd');
+  });
+
+  const spawnWithChunks = (
+    emit: (child: EventEmitter & { stdout: EventEmitter; stderr: EventEmitter }) => void
+  ): SpawnFn => {
+    return () => {
+      const stdout = new EventEmitter();
+      const stderr = new EventEmitter();
+      const child = Object.assign(new EventEmitter(), {
+        pid: 4321,
+        stdout,
+        stderr,
+        kill: () => true,
+      });
+      setImmediate(() => emit(child));
+      return child as unknown as ChildProcess;
+    };
+  };
+
+  it('runStreamedCommand caps retained stdout and stderr independently', async () => {
+    const spawnFn = spawnWithChunks((child) => {
+      child.stdout.emit('data', '12345');
+      child.stdout.emit('data', '67890');
+      child.stderr.emit('data', 'err-prefix-');
+      child.stderr.emit('data', 'tail!');
+      child.emit('close', 0, null);
+    });
+
+    const result = await runStreamedCommand(
+      'agy',
+      ['run'],
+      { cwd: process.cwd(), timeoutMs: 0, maxBuffer: 6 },
+      { spawn: spawnFn, log: createLogger({ sinks: [] }), killProcessTree: async () => {} }
+    );
+
+    assert.equal(result.stdout, '[truncated 4 characters]\n567890');
+    assert.equal(result.stderr, '[truncated 10 characters]\n-tail!');
+    assert.equal(STREAM_MAX_BUFFER, 1024 * 1024);
+  });
+
+  it('runStreamedCommand surfaces capped tail on non-zero exit', async () => {
+    const spawnFn = spawnWithChunks((child) => {
+      child.stderr.emit('data', 'A'.repeat(20));
+      child.stderr.emit('data', 'FATAL');
+      child.emit('close', 1, null);
+    });
+
+    await assert.rejects(
+      () =>
+        runStreamedCommand(
+          'agy',
+          ['run'],
+          { cwd: process.cwd(), timeoutMs: 0, maxBuffer: 8 },
+          { spawn: spawnFn, log: createLogger({ sinks: [] }), killProcessTree: async () => {} }
+        ),
+      (err: any) => {
+        assert.equal(err.stderr, '[truncated 17 characters]\nAAAFATAL');
+        assert.match(err.message, /AAAFATAL/);
+        return true;
+      }
+    );
   });
 });

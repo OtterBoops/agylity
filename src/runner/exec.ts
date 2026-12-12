@@ -21,8 +21,80 @@ export interface ExecDeps {
 
 export const STREAM_EMIT_INTERVAL_MS = 1000;
 export const STREAM_EMIT_BYTES = 4096;
+export const STREAM_MAX_BUFFER = 1024 * 1024;
 export const KILL_GRACE_MS = 2000;
 export const KILL_POLL_MS = 100;
+
+export class BoundedOutputBuffer {
+  private chunks: string[] = [];
+  private head = 0;
+  private retained = 0;
+  private dropped = 0;
+  private readonly cap: number;
+
+  constructor(cap: number = STREAM_MAX_BUFFER) {
+    this.cap = Number.isFinite(cap) && cap >= 0 ? Math.floor(cap) : STREAM_MAX_BUFFER;
+  }
+
+  push(text: string): void {
+    if (!text) return;
+    if (this.cap === 0) {
+      this.dropped += text.length;
+      return;
+    }
+    this.chunks.push(text);
+    this.retained += text.length;
+    while (this.retained > this.cap && this.head < this.chunks.length) {
+      const excess = this.retained - this.cap;
+      const first = this.chunks[this.head]!;
+      if (first.length <= excess) {
+        this.head += 1;
+        this.retained -= first.length;
+        this.dropped += first.length;
+        continue;
+      }
+      let cut = excess;
+      if (cut > 0 && cut < first.length) {
+        const code = first.charCodeAt(cut);
+        if (code >= 0xdc00 && code <= 0xdfff) cut += 1;
+      }
+      if (cut >= first.length) {
+        this.head += 1;
+        this.retained -= first.length;
+        this.dropped += first.length;
+      } else {
+        this.chunks[this.head] = first.slice(cut);
+        this.retained -= cut;
+        this.dropped += cut;
+      }
+      break;
+    }
+    // A surrogate pair split across chunks leaves a lone low surrogate at the new head.
+    if (this.dropped > 0 && this.head < this.chunks.length) {
+      const lead = this.chunks[this.head]!;
+      const code = lead.charCodeAt(0);
+      if (code >= 0xdc00 && code <= 0xdfff) {
+        if (lead.length === 1) {
+          this.head += 1;
+        } else {
+          this.chunks[this.head] = lead.slice(1);
+        }
+        this.retained -= 1;
+        this.dropped += 1;
+      }
+    }
+    if (this.head >= 64 && this.head * 2 >= this.chunks.length) {
+      this.chunks = this.chunks.slice(this.head);
+      this.head = 0;
+    }
+  }
+
+  toString(): string {
+    const kept = this.head === 0 ? this.chunks.join('') : this.chunks.slice(this.head).join('');
+    if (this.dropped === 0) return kept;
+    return `[truncated ${this.dropped} characters]\n${kept}`;
+  }
+}
 
 export const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -137,6 +209,7 @@ export const runStreamedCommand = async (
     onOutput?: ((tail: string) => void) | undefined;
     redactTokens?: readonly (string | undefined)[] | undefined;
     streamFormatter?: AgyStreamFormatter | undefined;
+    maxBuffer?: number | undefined;
   },
   deps: ExecDeps
 ): Promise<{ stdout: string; stderr: string }> => {
@@ -151,8 +224,9 @@ export const runStreamedCommand = async (
     throw commandError(`Command aborted before start: ${file}`);
   }
 
-  const stdoutChunks: string[] = [];
-  const stderrChunks: string[] = [];
+  const maxBuffer = options.maxBuffer ?? STREAM_MAX_BUFFER;
+  const stdoutBuffer = new BoundedOutputBuffer(maxBuffer);
+  const stderrBuffer = new BoundedOutputBuffer(maxBuffer);
   let rawTail = '';
   let tail = '';
   let holdingBack = true;
@@ -248,7 +322,7 @@ export const runStreamedCommand = async (
       holdingBack = false;
       const stdoutTail = stdoutDecoder.end();
       if (stdoutTail) {
-        stdoutChunks.push(stdoutTail);
+        stdoutBuffer.push(stdoutTail);
         appendDisplay(
           options.streamFormatter ? options.streamFormatter.feed(stdoutTail) : stdoutTail
         );
@@ -256,7 +330,7 @@ export const runStreamedCommand = async (
       appendDisplay(options.streamFormatter?.flush() ?? '');
       const stderrTail = stderrDecoder.end();
       if (stderrTail) {
-        stderrChunks.push(stderrTail);
+        stderrBuffer.push(stderrTail);
         appendDisplay(stderrTail);
       }
       tail = renderTail();
@@ -269,8 +343,8 @@ export const runStreamedCommand = async (
       cleanup();
       flushDecoders();
       flushOutput();
-      const stdout = stdoutChunks.join('');
-      const stderr = stderrChunks.join('');
+      const stdout = stdoutBuffer.toString();
+      const stderr = stderrBuffer.toString();
       // A child that exited on its own owns no live tree, so only a forced stop needs the kill.
       if (!error) {
         resolve({ stdout, stderr });
@@ -279,13 +353,17 @@ export const runStreamedCommand = async (
       void ensureKilled().then(() => reject(error));
     };
 
-    const appendChunk = (chunk: unknown, sink: string[], decoder: StringDecoder): void => {
+    const appendChunk = (
+      chunk: unknown,
+      sink: BoundedOutputBuffer,
+      decoder: StringDecoder
+    ): void => {
       const text =
         typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? decoder.write(chunk) : '';
       if (!text) return;
       sink.push(text);
       const display =
-        sink === stdoutChunks && options.streamFormatter
+        sink === stdoutBuffer && options.streamFormatter
           ? options.streamFormatter.feed(text)
           : text;
       appendDisplay(display);
@@ -309,8 +387,8 @@ export const runStreamedCommand = async (
       flushDecoders();
       killAndSettle(
         commandError(`Command aborted: ${file} was killed after the abort signal fired`, {
-          stdout: stdoutChunks.join(''),
-          stderr: stderrChunks.join(''),
+          stdout: stdoutBuffer.toString(),
+          stderr: stderrBuffer.toString(),
           signal: 'SIGKILL',
         })
       );
@@ -327,8 +405,8 @@ export const runStreamedCommand = async (
             flushDecoders();
             killAndSettle(
               commandError(`Command timed out after ${timeoutMs}ms: ${file}`, {
-                stdout: stdoutChunks.join(''),
-                stderr: stderrChunks.join(''),
+                stdout: stdoutBuffer.toString(),
+                stderr: stderrBuffer.toString(),
                 code: null,
                 signal: 'SIGKILL',
               })
@@ -337,10 +415,10 @@ export const runStreamedCommand = async (
         : null;
 
     child.stdout?.on('data', (chunk: Buffer | string) =>
-      appendChunk(chunk, stdoutChunks, stdoutDecoder)
+      appendChunk(chunk, stdoutBuffer, stdoutDecoder)
     );
     child.stderr?.on('data', (chunk: Buffer | string) =>
-      appendChunk(chunk, stderrChunks, stderrDecoder)
+      appendChunk(chunk, stderrBuffer, stderrDecoder)
     );
 
     child.once('error', (err: Error) => {
@@ -351,8 +429,8 @@ export const runStreamedCommand = async (
       if (aborted) return;
       if (timedOut) return;
       flushDecoders();
-      const stdout = stdoutChunks.join('');
-      const stderr = stderrChunks.join('');
+      const stdout = stdoutBuffer.toString();
+      const stderr = stderrBuffer.toString();
       if (code === 0) {
         settle(null);
         return;
