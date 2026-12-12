@@ -6313,5 +6313,39 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         cleanup();
       }
     });
+
+    it('truncates prompt and error on a code-point boundary without leaving a lone high surrogate', () => {
+      const { db, cleanup, coordinator } = multiRepoFixture();
+      try {
+        // Place a surrogate pair straddling index 20000 (prompt cap) and index 4000 (error cap).
+        const longPrompt = `${'a'.repeat(19999)}😀tail`;
+        const task = coordinator.queue.enqueue({
+          repositoryId: 'repo-a',
+          repositoryName: 'repo-a',
+          prompt: longPrompt,
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+        });
+
+        assert.equal(task.prompt.length, 19999);
+        assert.equal(task.prompt, 'a'.repeat(19999));
+
+        const claimed = coordinator.queue.claimNext({ runnerId: 'runner-1' });
+        assert.ok(claimed);
+
+        const longError = `${'e'.repeat(3999)}😀tail`;
+        const updated = coordinator.queue.updateTaskStatus(claimed.id, {
+          status: 'failed',
+          runnerId: 'runner-1',
+          error: longError,
+        });
+
+        assert.equal(updated?.applied, true);
+        assert.equal(updated?.task?.error?.length, 3999);
+        assert.equal(updated?.task?.error, 'e'.repeat(3999));
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
   });
 });
