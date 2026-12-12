@@ -70,6 +70,7 @@ export interface TaskExecutorOptions {
   execFileFn?: ExecFileAsyncFn;
   spawnFn?: SpawnFn;
   killProcessTreeFn?: (pid: number) => Promise<void>;
+  /** Test seam: stubs repository presence and bypasses work-tree root verification when supplied. */
   dirExistsFn?: (dirPath: string) => boolean;
   logger?: Logger;
   prPolicy?: PrPolicy;
@@ -174,6 +175,7 @@ export class TaskExecutor {
   private readonly spawnFn: SpawnFn;
   private readonly killProcessTreeFn: (pid: number) => Promise<void>;
   private readonly dirExistsFn: (dirPath: string) => boolean;
+  private readonly skipWorkTreeCheck: boolean;
   private readonly log: Logger;
   private readonly prPolicy: PrPolicy;
   private readonly cascade?: CascadeHop[];
@@ -195,6 +197,7 @@ export class TaskExecutor {
       options.spawnFn ?? (options.execFileFn ? spawnFromExecFileFn(options.execFileFn) : nodeSpawn);
     this.killProcessTreeFn = options.killProcessTreeFn ?? defaultKillProcessTree;
     this.dirExistsFn = options.dirExistsFn ?? existsSync;
+    this.skipWorkTreeCheck = options.dirExistsFn !== undefined;
     this.log = options.logger ?? logger.child('runner');
     // Resolved config reaches the executor through options; reading the raw env here would ignore a
     // dashboard override and let an unvalidated value through.
@@ -363,6 +366,7 @@ export class TaskExecutor {
       execFile: this.execFileFn,
       log: this.log,
       dirExists: this.dirExistsFn,
+      skipWorkTreeCheck: this.skipWorkTreeCheck,
       mirrorCacheDir: this.mirrorCacheDir,
       useMirrorCache: this.useMirrorCache,
     };

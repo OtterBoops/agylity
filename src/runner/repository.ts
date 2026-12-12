@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
-import { promises as fsPromises } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  promises as fsPromises,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
@@ -10,6 +16,8 @@ export interface RepositoryDeps {
   execFile: ExecFileAsyncFn;
   log: Logger;
   dirExists(path: string): boolean;
+  /** Legacy test seam: when true, `dirExists` alone is trusted without verifying a git work-tree root. */
+  skipWorkTreeCheck?: boolean;
   mirrorCacheDir: string;
   useMirrorCache: boolean;
 }
@@ -112,6 +120,32 @@ export const removeCloneTarget = async (
   }
 };
 
+const normalizeRealPath = (targetPath: string): string => {
+  const resolved = path.resolve(targetPath);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+};
+
+const isGitWorkTreeRoot = async (
+  repositoryPath: string,
+  deps: RepositoryDeps
+): Promise<boolean> => {
+  try {
+    const { stdout } = await deps.execFile('git', ['rev-parse', '--show-toplevel'], {
+      cwd: repositoryPath,
+      timeout: 10000,
+    });
+    const toplevel = stdout.trim();
+    if (!toplevel) return false;
+    return normalizeRealPath(toplevel) === normalizeRealPath(repositoryPath);
+  } catch {
+    return false;
+  }
+};
+
 export const ensureRepository = async (
   input: {
     repositoryPath: string;
@@ -121,10 +155,48 @@ export const ensureRepository = async (
   },
   deps: RepositoryDeps
 ): Promise<{ error?: string }> => {
-  if (deps.dirExists(input.repositoryPath)) return {};
-
   const cloneUrl = input.cloneUrl?.trim() ?? '';
-  if (!cloneUrl) {
+  const pathExists = deps.dirExists(input.repositoryPath);
+
+  if (pathExists) {
+    if (deps.skipWorkTreeCheck) return {};
+
+    let isDir = false;
+    try {
+      isDir = statSync(input.repositoryPath).isDirectory();
+    } catch {
+      isDir = false;
+    }
+
+    if (!isDir) {
+      const error = `Target repository path exists and is not a directory: ${input.repositoryPath}`;
+      deps.log.error(error);
+      return { error };
+    }
+
+    if (await isGitWorkTreeRoot(input.repositoryPath, deps)) {
+      return {};
+    }
+
+    let isEmpty = false;
+    try {
+      isEmpty = readdirSync(input.repositoryPath).length === 0;
+    } catch {
+      isEmpty = false;
+    }
+
+    if (!isEmpty) {
+      const error = `Target repository directory exists and is not a git repository root: ${input.repositoryPath}`;
+      deps.log.error(error);
+      return { error };
+    }
+
+    if (!cloneUrl) {
+      const error = `Target repository directory is empty and not a git repository: ${input.repositoryPath} (and no cloneUrl configured)`;
+      deps.log.error(error);
+      return { error };
+    }
+  } else if (!cloneUrl) {
     const error = `Target repository directory does not exist: ${input.repositoryPath} (and no cloneUrl configured)`;
     deps.log.error(error);
     return { error };

@@ -13,6 +13,7 @@ import { AppDatabase } from '../../src/storage/db.js';
 import { TaskQueue, type SwarmTask } from '../../src/coordinator/queue.js';
 import { buildPullRequestBody } from '../../src/runner/prompt.js';
 import { discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
+import { ensureRepository } from '../../src/runner/repository.js';
 import {
   hasCoAuthorTrailer,
   isUnownedIdentity,
@@ -1021,6 +1022,166 @@ describe('Runner: local bare mirror and reference clone', () => {
       assert.equal(cloneCalls[0]?.includes('--reference-if-able'), false);
     } finally {
       db.close();
+      cleanup();
+    }
+  });
+});
+
+describe('Runner: ensureRepository work-tree verification', () => {
+  const makeRepoDeps = (
+    dir: string,
+    execFile: typeof defaultExecFileAsync = defaultExecFileAsync
+  ) => ({
+    execFile,
+    log: createLogger({ minLevel: 'error', sinks: [] }),
+    dirExists: existsSync,
+    mirrorCacheDir: path.join(dir, 'mirrors'),
+    useMirrorCache: false,
+  });
+
+  it('skips cloning when repositoryPath is an existing git work-tree root', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_root_');
+    const repoPath = path.join(dir, 'repo');
+    mkdirSync(repoPath, { recursive: true });
+
+    try {
+      await defaultExecFileAsync('git', ['init'], { cwd: repoPath });
+      let cloned = false;
+      const result = await ensureRepository(
+        {
+          repositoryPath: repoPath,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+          onCloning: () => {
+            cloned = true;
+          },
+        },
+        makeRepoDeps(dir)
+      );
+
+      assert.deepEqual(result, {});
+      assert.equal(cloned, false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('clones into an existing empty directory when cloneUrl is configured', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_empty_');
+    const repoPath = path.join(dir, 'mountpoint');
+    mkdirSync(repoPath, { recursive: true });
+
+    try {
+      const cloneCalls: string[][] = [];
+      const result = await ensureRepository(
+        {
+          repositoryPath: repoPath,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+        },
+        makeRepoDeps(dir, async (file, args, opts) => {
+          if (file === 'git' && args[0] === 'rev-parse') {
+            return defaultExecFileAsync(file, args, opts);
+          }
+          if (file === 'git' && args.includes('clone')) {
+            cloneCalls.push([...args]);
+          }
+          return { stdout: '', stderr: '' };
+        })
+      );
+
+      assert.deepEqual(result, {});
+      assert.equal(cloneCalls.length, 1);
+      assert.equal(cloneCalls[0]?.at(-1), repoPath);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('fails loudly naming the path for an existing empty directory without cloneUrl', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_empty_no_url_');
+    const repoPath = path.join(dir, 'mountpoint');
+    mkdirSync(repoPath, { recursive: true });
+
+    try {
+      const result = await ensureRepository({ repositoryPath: repoPath }, makeRepoDeps(dir));
+
+      assert.ok(result.error?.includes(repoPath));
+      assert.ok(result.error?.includes('empty'));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('fails loudly without deleting an existing non-empty non-repo directory', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_nonempty_');
+    const repoPath = path.join(dir, 'not-a-repo');
+    const markerFile = path.join(repoPath, 'keep.txt');
+    mkdirSync(repoPath, { recursive: true });
+    writeFileSync(markerFile, 'important');
+
+    try {
+      let cloned = false;
+      const result = await ensureRepository(
+        {
+          repositoryPath: repoPath,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+          onCloning: () => {
+            cloned = true;
+          },
+        },
+        makeRepoDeps(dir)
+      );
+
+      assert.ok(result.error?.includes(repoPath));
+      assert.ok(result.error?.includes('not a git repository root'));
+      assert.equal(cloned, false);
+      assert.equal(existsSync(markerFile), true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('fails loudly when repositoryPath is a regular file', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_file_');
+    const filePath = path.join(dir, 'repo-file');
+    writeFileSync(filePath, 'not a dir');
+
+    try {
+      const result = await ensureRepository(
+        {
+          repositoryPath: filePath,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+        },
+        makeRepoDeps(dir)
+      );
+
+      assert.ok(result.error?.includes(filePath));
+      assert.ok(result.error?.includes('not a directory'));
+      assert.equal(existsSync(filePath), true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rejects a non-empty subdirectory inside a parent git repository', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_nested_');
+    const parentRepo = path.join(dir, 'parent');
+    const nestedDir = path.join(parentRepo, 'nested');
+    mkdirSync(nestedDir, { recursive: true });
+    writeFileSync(path.join(nestedDir, 'file.txt'), 'nested');
+
+    try {
+      await defaultExecFileAsync('git', ['init'], { cwd: parentRepo });
+      const result = await ensureRepository(
+        {
+          repositoryPath: nestedDir,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+        },
+        makeRepoDeps(dir)
+      );
+
+      assert.ok(result.error?.includes(nestedDir));
+      assert.ok(result.error?.includes('not a git repository root'));
+    } finally {
       cleanup();
     }
   });
