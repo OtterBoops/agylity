@@ -606,6 +606,7 @@ agylity/
 │   ├── architecture.md         # System design, Connect-RPC, security invariants
 │   ├── configuration.md        # Environment variables & SQLite hierarchy
 │   ├── deployment.md           # Docker Compose, GitOps/Portainer, systemd
+│   ├── openapi.json            # Generated OpenAPI contract for the HTTP control plane
 │   └── testing.md              # Test layout, coverage by suite, and commands
 ├── frontend/                   # Dedicated Vite + Preact + Tailwind CSS client
 │   ├── public/                 # Static vector assets (favicon, icons)
@@ -613,10 +614,12 @@ agylity/
 │   ├── package.json            # Client workspace dependencies
 │   └── vite.config.ts          # Bundles directly to dist/web/public
 ├── src/                        # Pure TypeScript daemon source
+│   ├── agy/                    # Antigravity CLI update checks & auto-updater
 │   ├── cli/                    # Daemon entrypoint, startup banner & log-buffer wiring
 │   ├── config/                 # Zod validation & SQLite store hierarchy
 │   ├── daemon/                 # Probe scheduler, milestone evaluation & lifecycle
 │   ├── logs/                   # Universal pluggable logger & secret-redacting buffer
+│   ├── net/                    # IP parsing, CIDR matching & allow-list validation
 │   ├── notify/                 # Pluggable notifiers (Discord, Webhook)
 │   ├── coordinator/            # Swarm coordinator, task queue & model routing
 │   ├── runner/                 # Pull-runner: executor, git auth, PR policy & coordinator client
