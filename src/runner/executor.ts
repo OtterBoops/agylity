@@ -26,6 +26,7 @@ import {
   openPullRequest,
   prPolicySuppressionDetail,
   pushTaskBranch,
+  type DiscardBranchResult,
   type PrPolicyOutcome,
   type PublishDeps,
   type PullRequestResult,
@@ -677,7 +678,11 @@ export class TaskExecutor {
     return { execFile: this.execFileFn, log: this.log };
   }
 
-  private discardBranch(cwd: string, baseBranch: string, branchName: string): Promise<void> {
+  private discardBranch(
+    cwd: string,
+    baseBranch: string,
+    branchName: string
+  ): Promise<DiscardBranchResult> {
     return discardBranch(cwd, baseBranch, branchName, this.publishDeps());
   }
 
@@ -928,7 +933,17 @@ export class TaskExecutor {
       context.branchName,
       task.id
     );
-    await this.discardBranch(cwd, context.baseBranch, context.branchName);
+    const discard = await this.discardBranch(cwd, context.baseBranch, context.branchName);
+    if (!discard.ok) {
+      return {
+        success: false,
+        branchName: context.branchName,
+        output: context.output,
+        error: discard.error,
+        durationMs: Date.now() - context.startMs,
+        ...this.telemetryFields(context.telemetry),
+      };
+    }
 
     if (context.prPolicy === 'issues_only') {
       const deliverable = await this.settleIssueDeliverable(task, {
@@ -1082,7 +1097,17 @@ export class TaskExecutor {
         };
       }
       if (!commit.commitsProduced) {
-        await this.discardBranch(cwd, baseBranch, branchName);
+        const discard = await this.discardBranch(cwd, baseBranch, branchName);
+        if (!discard.ok) {
+          return {
+            success: false,
+            branchName,
+            output: capturedOutput,
+            error: discard.error,
+            durationMs: Date.now() - startMs,
+            ...this.telemetryFields(telemetry),
+          };
+        }
         const deliverable = await this.settleIssueDeliverable(task, {
           sinceMs: startMs,
           githubToken,
