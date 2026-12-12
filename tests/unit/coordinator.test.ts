@@ -2795,6 +2795,39 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
+    it('authenticates fallback shared secret without length-mismatch short-circuit', () => {
+      const { dir, cleanup } = makeTempDir('orch_shared_secret_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const secret = 'shared-secret-value';
+
+        assert.deepEqual(queue.runners.authenticateRunner(`  ${secret}  `, ` ${secret} `), {
+          authenticated: true,
+          viaSharedSecret: true,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner('short', secret), {
+          authenticated: false,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner(`${secret}-extra-long`, secret), {
+          authenticated: false,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner('wrong-secret-values', secret), {
+          authenticated: false,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner('', secret), {
+          authenticated: false,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner(secret, ''), {
+          authenticated: false,
+        });
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
     it('refuses to re-register a runner an operator disabled', () => {
       const { dir, cleanup } = makeTempDir('orch_reg_disabled_');
       const db = new AppDatabase(path.join(dir, 'test.db'));
