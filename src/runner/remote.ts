@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ky from 'ky';
@@ -75,6 +84,44 @@ export interface PersistedRunnerState {
   coordinatorUrl: string;
   registeredAt: string;
 }
+
+export interface RunnerStateFsOps {
+  mkdirSync: typeof mkdirSync;
+  writeFileSync: typeof writeFileSync;
+  chmodSync: typeof chmodSync;
+  renameSync: typeof renameSync;
+  unlinkSync: typeof unlinkSync;
+}
+
+const defaultRunnerStateFsOps: RunnerStateFsOps = {
+  mkdirSync,
+  writeFileSync,
+  chmodSync,
+  renameSync,
+  unlinkSync,
+};
+
+export const writeRunnerStateAtomic = (
+  statePath: string,
+  state: PersistedRunnerState,
+  fsOps: RunnerStateFsOps = defaultRunnerStateFsOps
+): void => {
+  fsOps.mkdirSync(path.dirname(statePath), { recursive: true });
+  const tmpPath = `${statePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fsOps.writeFileSync(tmpPath, JSON.stringify(state, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    fsOps.chmodSync(tmpPath, 0o600);
+    fsOps.renameSync(tmpPath, statePath);
+  } catch (err) {
+    try {
+      fsOps.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
+};
 
 interface PollResponse {
   task: SwarmTask | null;
@@ -298,11 +345,7 @@ export class RemoteSwarmRunner {
     if (!statePath) return;
 
     try {
-      mkdirSync(path.dirname(statePath), { recursive: true });
-      writeFileSync(statePath, JSON.stringify(state, null, 2), {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
+      writeRunnerStateAtomic(statePath, state);
     } catch (err: any) {
       this.log.warn('Failed to persist runner state to %s: %s', statePath, err?.message ?? err);
     }

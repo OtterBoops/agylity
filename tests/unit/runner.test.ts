@@ -2,7 +2,18 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
 import type net from 'node:net';
 import type { ChildProcess } from 'node:child_process';
@@ -36,6 +47,7 @@ import {
   type SpawnFn,
 } from '../../src/runner/index.js';
 import { GITHUB_ISSUE_TITLE_PREFIX } from '../../src/runner/policy.js';
+import { writeRunnerStateAtomic, type PersistedRunnerState } from '../../src/runner/remote.js';
 
 const TELEMETRY_LINE = '{"num_turns":4,"usage":{"total_tokens":1234,"thinking_tokens":321}}';
 
@@ -2740,6 +2752,93 @@ describe('Runner: persisted identity', () => {
 
       assert.equal(runner.getRunnerId(), 'persisted-id');
       assert.equal(runner.getRunnerToken(), 'agyr_run_persisted');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('atomically replaces runner state, enforces 0600 permissions, and leaves no temp files', () => {
+    const { dir, cleanup } = makeTempDir('runner_state_atomic_');
+    const statePath = path.join(dir, 'runner.json');
+    const initialState: PersistedRunnerState = {
+      runnerId: 'persisted-id',
+      runnerName: 'persisted-name',
+      labels: ['a'],
+      repositories: [],
+      runnerToken: 'agyr_run_initial',
+      coordinatorUrl: 'http://127.0.0.1:8484',
+      registeredAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    try {
+      writeFileSync(statePath, JSON.stringify(initialState), { mode: 0o644 });
+      chmodSync(statePath, 0o644);
+
+      const updatedState: PersistedRunnerState = {
+        ...initialState,
+        labels: ['a', 'b'],
+        runnerToken: 'agyr_run_updated',
+      };
+      writeRunnerStateAtomic(statePath, updatedState);
+
+      assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), updatedState);
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(statePath).mode & 0o777, 0o600);
+      }
+      assert.deepEqual(readdirSync(dir), ['runner.json']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('preserves the previous state file and cleans up the temp file if writing or renaming fails', () => {
+    const { dir, cleanup } = makeTempDir('runner_state_fail_');
+    const statePath = path.join(dir, 'runner.json');
+    const initialState: PersistedRunnerState = {
+      runnerId: 'persisted-id',
+      runnerName: 'persisted-name',
+      labels: [],
+      repositories: [],
+      runnerToken: 'agyr_run_initial',
+      coordinatorUrl: 'http://127.0.0.1:8484',
+      registeredAt: '2026-01-01T00:00:00.000Z',
+    };
+    const nextState: PersistedRunnerState = {
+      ...initialState,
+      runnerToken: 'agyr_run_new',
+    };
+
+    try {
+      writeFileSync(statePath, JSON.stringify(initialState), { mode: 0o600 });
+
+      assert.throws(() => {
+        writeRunnerStateAtomic(statePath, nextState, {
+          mkdirSync,
+          writeFileSync: (filePath, ...rest) => {
+            writeFileSync(filePath, '{"partial":', ...(rest.slice(1) as [any]));
+            throw new Error('ENOSPC: no space left on device');
+          },
+          chmodSync,
+          renameSync,
+          unlinkSync,
+        });
+      }, /ENOSPC/);
+      assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), initialState);
+      assert.deepEqual(readdirSync(dir), ['runner.json']);
+
+      assert.throws(() => {
+        writeRunnerStateAtomic(statePath, nextState, {
+          mkdirSync,
+          writeFileSync,
+          chmodSync,
+          renameSync: () => {
+            throw new Error('EACCES: rename failed');
+          },
+          unlinkSync,
+        });
+      }, /EACCES/);
+      assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), initialState);
+      assert.deepEqual(readdirSync(dir), ['runner.json']);
     } finally {
       cleanup();
     }
