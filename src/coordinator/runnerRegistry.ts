@@ -242,9 +242,10 @@ export class RunnerRegistry {
       }
 
       if (cleanShared) {
-        const tokenBuf = Buffer.from(cleanToken);
-        const sharedBuf = Buffer.from(cleanShared);
-        if (tokenBuf.length === sharedBuf.length && timingSafeEqual(tokenBuf, sharedBuf)) {
+        // Fixed-width digests: a Buffer compare returns early on a length mismatch and leaks secret length in timing.
+        const tokenDigest = createHash('sha256').update(cleanToken).digest();
+        const sharedDigest = createHash('sha256').update(cleanShared).digest();
+        if (timingSafeEqual(tokenDigest, sharedDigest)) {
           return { authenticated: true, viaSharedSecret: true };
         }
       }

@@ -21,33 +21,73 @@ export interface PullRequestResult {
   error?: string;
 }
 
+/** Outcome of discarding a task branch: either removed or left behind with an explanation. */
+export type DiscardBranchResult = { ok: true } | { ok: false; error: string };
+
 export const discardBranch = async (
   cwd: string,
   baseBranch: string,
   branchName: string,
   deps: PublishDeps
-): Promise<void> => {
+): Promise<DiscardBranchResult> => {
+  let checkoutError: string | undefined;
   try {
     await deps.execFile('git', ['checkout', baseBranch], { cwd, timeout: 15000 });
   } catch (err: any) {
+    checkoutError = redactGitSecrets(err?.message ?? String(err));
     deps.log.warn(
       'git checkout %s failed while discarding branch %s in %s: %s',
       baseBranch,
       branchName,
       cwd,
-      redactGitSecrets(err?.message ?? String(err))
+      checkoutError
     );
   }
+  let deleteError: string | undefined;
   try {
     await deps.execFile('git', ['branch', '-D', branchName], { cwd, timeout: 15000 });
   } catch (err: any) {
+    deleteError = redactGitSecrets(err?.message ?? String(err));
     deps.log.warn(
       'git branch -D failed for branch %s while discarding it in %s: %s',
       branchName,
       cwd,
-      redactGitSecrets(err?.message ?? String(err))
+      deleteError
     );
   }
+
+  if (checkoutError && deleteError) {
+    return {
+      ok: false,
+      error: `Failed to discard branch ${branchName} (git checkout ${baseBranch}: ${checkoutError}; git branch -D: ${deleteError})`,
+    };
+  }
+  if (deleteError) {
+    return {
+      ok: false,
+      error: `Failed to discard branch ${branchName}: ${deleteError}`,
+    };
+  }
+  if (checkoutError) {
+    try {
+      const { stdout } = await deps.execFile('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+        cwd,
+        timeout: 15000,
+      });
+      if (stdout.trim() === branchName) {
+        return {
+          ok: false,
+          error: `Failed to discard branch ${branchName}: HEAD is still on ${branchName} (${checkoutError})`,
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        error: `Failed to discard branch ${branchName}: ${checkoutError}`,
+      };
+    }
+  }
+  return { ok: true };
 };
 
 /** Drops what the agent left in the working tree, so a run that may not publish leaves no edits behind. */
@@ -205,11 +245,27 @@ export const applyPrPolicy = async (
   deps: PublishDeps
 ): Promise<PrPolicyOutcome> => {
   const suppress = async (detail: string): Promise<PrPolicyOutcome> => {
-    await discardBranch(input.repositoryPath, input.baseBranch, input.branchName, deps);
+    const discard = await discardBranch(
+      input.repositoryPath,
+      input.baseBranch,
+      input.branchName,
+      deps
+    );
+    if (!discard.ok) {
+      return { kind: 'reject', error: discard.error };
+    }
     return { kind: 'suppress', detail };
   };
   const reject = async (error: string): Promise<PrPolicyOutcome> => {
-    await discardBranch(input.repositoryPath, input.baseBranch, input.branchName, deps);
+    const discard = await discardBranch(
+      input.repositoryPath,
+      input.baseBranch,
+      input.branchName,
+      deps
+    );
+    if (!discard.ok) {
+      return { kind: 'reject', error: `${error}\n${discard.error}` };
+    }
     return { kind: 'reject', error };
   };
 

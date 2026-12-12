@@ -26,6 +26,7 @@ import {
   openPullRequest,
   prPolicySuppressionDetail,
   pushTaskBranch,
+  type DiscardBranchResult,
   type PrPolicyOutcome,
   type PublishDeps,
   type PullRequestResult,
@@ -70,6 +71,7 @@ export interface TaskExecutorOptions {
   execFileFn?: ExecFileAsyncFn;
   spawnFn?: SpawnFn;
   killProcessTreeFn?: (pid: number) => Promise<void>;
+  /** Test seam: stubs repository presence and bypasses work-tree root verification when supplied. */
   dirExistsFn?: (dirPath: string) => boolean;
   logger?: Logger;
   prPolicy?: PrPolicy;
@@ -174,6 +176,7 @@ export class TaskExecutor {
   private readonly spawnFn: SpawnFn;
   private readonly killProcessTreeFn: (pid: number) => Promise<void>;
   private readonly dirExistsFn: (dirPath: string) => boolean;
+  private readonly skipWorkTreeCheck: boolean;
   private readonly log: Logger;
   private readonly prPolicy: PrPolicy;
   private readonly cascade?: CascadeHop[];
@@ -195,6 +198,7 @@ export class TaskExecutor {
       options.spawnFn ?? (options.execFileFn ? spawnFromExecFileFn(options.execFileFn) : nodeSpawn);
     this.killProcessTreeFn = options.killProcessTreeFn ?? defaultKillProcessTree;
     this.dirExistsFn = options.dirExistsFn ?? existsSync;
+    this.skipWorkTreeCheck = options.dirExistsFn !== undefined;
     this.log = options.logger ?? logger.child('runner');
     // Resolved config reaches the executor through options; reading the raw env here would ignore a
     // dashboard override and let an unvalidated value through.
@@ -363,6 +367,7 @@ export class TaskExecutor {
       execFile: this.execFileFn,
       log: this.log,
       dirExists: this.dirExistsFn,
+      skipWorkTreeCheck: this.skipWorkTreeCheck,
       mirrorCacheDir: this.mirrorCacheDir,
       useMirrorCache: this.useMirrorCache,
     };
@@ -677,7 +682,11 @@ export class TaskExecutor {
     return { execFile: this.execFileFn, log: this.log };
   }
 
-  private discardBranch(cwd: string, baseBranch: string, branchName: string): Promise<void> {
+  private discardBranch(
+    cwd: string,
+    baseBranch: string,
+    branchName: string
+  ): Promise<DiscardBranchResult> {
     return discardBranch(cwd, baseBranch, branchName, this.publishDeps());
   }
 
@@ -928,7 +937,17 @@ export class TaskExecutor {
       context.branchName,
       task.id
     );
-    await this.discardBranch(cwd, context.baseBranch, context.branchName);
+    const discard = await this.discardBranch(cwd, context.baseBranch, context.branchName);
+    if (!discard.ok) {
+      return {
+        success: false,
+        branchName: context.branchName,
+        output: context.output,
+        error: discard.error,
+        durationMs: Date.now() - context.startMs,
+        ...this.telemetryFields(context.telemetry),
+      };
+    }
 
     if (context.prPolicy === 'issues_only') {
       const deliverable = await this.settleIssueDeliverable(task, {
@@ -1082,7 +1101,17 @@ export class TaskExecutor {
         };
       }
       if (!commit.commitsProduced) {
-        await this.discardBranch(cwd, baseBranch, branchName);
+        const discard = await this.discardBranch(cwd, baseBranch, branchName);
+        if (!discard.ok) {
+          return {
+            success: false,
+            branchName,
+            output: capturedOutput,
+            error: discard.error,
+            durationMs: Date.now() - startMs,
+            ...this.telemetryFields(telemetry),
+          };
+        }
         const deliverable = await this.settleIssueDeliverable(task, {
           sinceMs: startMs,
           githubToken,

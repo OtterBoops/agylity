@@ -2795,6 +2795,39 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
+    it('authenticates fallback shared secret without length-mismatch short-circuit', () => {
+      const { dir, cleanup } = makeTempDir('orch_shared_secret_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const secret = 'shared-secret-value';
+
+        assert.deepEqual(queue.runners.authenticateRunner(`  ${secret}  `, ` ${secret} `), {
+          authenticated: true,
+          viaSharedSecret: true,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner('short', secret), {
+          authenticated: false,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner(`${secret}-extra-long`, secret), {
+          authenticated: false,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner('wrong-secret-values', secret), {
+          authenticated: false,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner('', secret), {
+          authenticated: false,
+        });
+        assert.deepEqual(queue.runners.authenticateRunner(secret, ''), {
+          authenticated: false,
+        });
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
     it('refuses to re-register a runner an operator disabled', () => {
       const { dir, cleanup } = makeTempDir('orch_reg_disabled_');
       const db = new AppDatabase(path.join(dir, 'test.db'));
@@ -4584,6 +4617,14 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const stolen = coordinator.heartbeatTask(task.id, 'runner-other', undefined, 'stolen');
         assert.equal(stolen?.applied, false);
         assert.equal(coordinator.queue.getTask(task.id)?.output, 'step 1\nstep 2');
+
+        // A claimed/executing task with unset runner_id must fail closed, even with an empty runnerId.
+        db.getRawDb().prepare('UPDATE swarm_tasks SET runner_id = NULL WHERE id = ?').run(task.id);
+        const orphanBeat = coordinator.heartbeatTask(task.id, 'runner-test', undefined, 'orphan');
+        assert.equal(orphanBeat?.applied, false);
+        const emptyBeat = coordinator.heartbeatTask(task.id, '', undefined, 'empty');
+        assert.equal(emptyBeat?.applied, false);
+        assert.equal(coordinator.queue.getTask(task.id)?.output, 'step 1\nstep 2');
       } finally {
         db.close();
         cleanup();
@@ -6305,5 +6346,65 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         cleanup();
       }
     });
+
+    it('truncates prompt and error on a code-point boundary without leaving a lone high surrogate', () => {
+      const { db, cleanup, coordinator } = multiRepoFixture();
+      try {
+        // Place a surrogate pair straddling index 20000 (prompt cap) and index 4000 (error cap).
+        const longPrompt = `${'a'.repeat(19999)}😀tail`;
+        const task = coordinator.queue.enqueue({
+          repositoryId: 'repo-a',
+          repositoryName: 'repo-a',
+          prompt: longPrompt,
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+        });
+
+        assert.equal(task.prompt.length, 19999);
+        assert.equal(task.prompt, 'a'.repeat(19999));
+
+        const claimed = coordinator.queue.claimNext({ runnerId: 'runner-1' });
+        assert.ok(claimed);
+
+        const longError = `${'e'.repeat(3999)}😀tail`;
+        const updated = coordinator.queue.updateTaskStatus(claimed.id, {
+          status: 'failed',
+          runnerId: 'runner-1',
+          error: longError,
+        });
+
+        assert.equal(updated?.applied, true);
+        assert.equal(updated?.task?.error?.length, 3999);
+        assert.equal(updated?.task?.error, 'e'.repeat(3999));
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+  });
+
+  it('rejects disallowed cloneUrl schemes in dispatch without enqueuing a task', async () => {
+    const { dir, cleanup } = makeTempDir('coord_clone_url_guard_');
+    const dbPath = path.join(dir, 'test.db');
+    const store = new ConfigStore(dbPath, {});
+    store.setOverride('coordinatorEnabled', true);
+    const coordinator = new Coordinator({ configStore: store });
+
+    try {
+      for (const badUrl of ['file:///etc/passwd', '/local/path', 'ext::sh -c id']) {
+        const res = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          cloneUrl: badUrl,
+          prompt: 'Inspect',
+          allowOverage: true,
+        });
+        assert.equal(res.success, false, badUrl);
+        assert.equal(res.code, 'EXECUTION_FAILED');
+        assert.match(res.error ?? '', /cloneUrl must use/);
+      }
+      assert.equal(coordinator.queue.listTasks({}).length, 0);
+    } finally {
+      store.close();
+      cleanup();
+    }
   });
 });

@@ -2,7 +2,18 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
 import type net from 'node:net';
 import type { ChildProcess } from 'node:child_process';
@@ -12,7 +23,8 @@ import { createLogger } from '../../src/logs/logger.js';
 import { AppDatabase } from '../../src/storage/db.js';
 import { TaskQueue, type SwarmTask } from '../../src/coordinator/queue.js';
 import { buildPullRequestBody } from '../../src/runner/prompt.js';
-import { discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
+import { cloneRepository, ensureRepository, syncMirror } from '../../src/runner/repository.js';
+import { applyPrPolicy, discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
 import {
   hasCoAuthorTrailer,
   isUnownedIdentity,
@@ -36,6 +48,12 @@ import {
   type SpawnFn,
 } from '../../src/runner/index.js';
 import { GITHUB_ISSUE_TITLE_PREFIX } from '../../src/runner/policy.js';
+import { writeRunnerStateAtomic, type PersistedRunnerState } from '../../src/runner/remote.js';
+import {
+  BoundedOutputBuffer,
+  STREAM_MAX_BUFFER,
+  runStreamedCommand,
+} from '../../src/runner/exec.js';
 
 const TELEMETRY_LINE = '{"num_turns":4,"usage":{"total_tokens":1234,"thinking_tokens":321}}';
 
@@ -992,6 +1010,48 @@ describe('Runner: local bare mirror and reference clone', () => {
     }
   });
 
+  it('redacts leased git credentials from mirror fetch and reference-clone debug logs', async () => {
+    const { dir, cleanup } = makeTempDir('runner_mirror_redact_');
+    const mirrorRoot = path.join(dir, 'mirrors');
+    const mirrorPath = path.join(
+      mirrorRoot,
+      `${createHash('sha256').update(CLONE_URL).digest('hex')}.git`
+    );
+    mkdirSync(mirrorPath, { recursive: true });
+    writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
+
+    const leasedToken = 'ghp_leased_mirror_debug_987654';
+    const basicAuth = Buffer.from(`x-access-token:${leasedToken}`, 'utf8').toString('base64');
+    const sink = createMemorySink();
+    const log = createLogger({ minLevel: 'debug', sinks: [sink.sink] });
+
+    try {
+      await cloneRepository(CLONE_URL, path.join(dir, 'work', 'agylity'), leasedToken, {
+        log,
+        dirExists: () => false,
+        mirrorCacheDir: mirrorRoot,
+        useMirrorCache: true,
+        execFile: async (_file, args) => {
+          if (args.includes('fetch')) {
+            throw new Error(`fetch failed with AUTHORIZATION: basic ${basicAuth}`);
+          }
+          if (args.includes('--reference-if-able')) {
+            throw new Error(`ref clone failed with ${leasedToken}`);
+          }
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      const logged = sink.records.map((r) => r.formatted).join('\n');
+      assert.match(logged, /Mirror fetch failed/);
+      assert.match(logged, /Mirror reference clone failed/);
+      assert.equal(logged.includes(basicAuth), false);
+      assert.equal(logged.includes(leasedToken), false);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('never builds a mirror when useMirrorCache is false', async () => {
     const { dir, cleanup } = makeTempDir('runner_mirror_off_');
     const repoPath = path.join(dir, 'work', 'agylity');
@@ -1021,6 +1081,245 @@ describe('Runner: local bare mirror and reference clone', () => {
       assert.equal(cloneCalls[0]?.includes('--reference-if-able'), false);
     } finally {
       db.close();
+      cleanup();
+    }
+  });
+
+  it('clones bare mirror into a temp sibling and preserves an existing mirror on clone failure', async () => {
+    const { dir, cleanup } = makeTempDir('runner_mirror_fail_preserve_');
+    const mirrorRoot = path.join(dir, 'mirrors');
+    const mirrorPath = path.join(mirrorRoot, 'abc123.git');
+    const { sink } = createMemorySink();
+    const log = createLogger({ sinks: [sink] });
+
+    try {
+      let clonedDest = '';
+      await assert.rejects(
+        () =>
+          syncMirror(CLONE_URL, mirrorPath, [], {
+            log,
+            dirExists: existsSync,
+            mirrorCacheDir: mirrorRoot,
+            useMirrorCache: true,
+            execFile: async (_file, args) => {
+              clonedDest = String(args.at(-1));
+              mkdirSync(clonedDest, { recursive: true });
+              writeFileSync(path.join(clonedDest, 'partial'), 'incomplete');
+              // Simulate a concurrent runner finishing mirrorPath mid-clone.
+              mkdirSync(mirrorPath, { recursive: true });
+              writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
+              writeFileSync(path.join(mirrorPath, 'winner'), 'keep');
+              throw new Error('fatal: simulated bare clone failure');
+            },
+          }),
+        /simulated bare clone failure/
+      );
+
+      assert.notEqual(clonedDest, mirrorPath);
+      assert.equal(clonedDest.startsWith(`${mirrorPath}.`), true);
+      assert.equal(clonedDest.endsWith('.tmp'), true);
+      assert.equal(existsSync(clonedDest), false, 'failed temp mirror should be removed');
+      assert.equal(
+        existsSync(path.join(mirrorPath, 'winner')),
+        true,
+        'concurrent mirror must not be deleted on failure'
+      );
+      assert.deepEqual(readdirSync(mirrorRoot), ['abc123.git']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('discards temp mirror and succeeds when another runner wins the rename race', async () => {
+    const { dir, cleanup } = makeTempDir('runner_mirror_rename_race_');
+    const mirrorRoot = path.join(dir, 'mirrors');
+    const mirrorPath = path.join(mirrorRoot, 'abc123.git');
+    const { sink } = createMemorySink();
+    const log = createLogger({ sinks: [sink] });
+
+    try {
+      await syncMirror(CLONE_URL, mirrorPath, [], {
+        log,
+        dirExists: existsSync,
+        mirrorCacheDir: mirrorRoot,
+        useMirrorCache: true,
+        execFile: async (_file, args) => {
+          const dest = String(args.at(-1));
+          mkdirSync(dest, { recursive: true });
+          writeFileSync(path.join(dest, 'HEAD'), 'ref: refs/heads/main\n');
+          writeFileSync(path.join(dest, 'loser'), 'discard');
+          // Simulate another runner populating mirrorPath before our rename.
+          mkdirSync(mirrorPath, { recursive: true });
+          writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
+          writeFileSync(path.join(mirrorPath, 'winner'), 'keep');
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      assert.equal(existsSync(path.join(mirrorPath, 'winner')), true);
+      assert.equal(existsSync(path.join(mirrorPath, 'loser')), false);
+      assert.deepEqual(readdirSync(mirrorRoot), ['abc123.git']);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('Runner: ensureRepository work-tree verification', () => {
+  const makeRepoDeps = (
+    dir: string,
+    execFile: typeof defaultExecFileAsync = defaultExecFileAsync
+  ) => ({
+    execFile,
+    log: createLogger({ minLevel: 'error', sinks: [] }),
+    dirExists: existsSync,
+    mirrorCacheDir: path.join(dir, 'mirrors'),
+    useMirrorCache: false,
+  });
+
+  it('skips cloning when repositoryPath is an existing git work-tree root', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_root_');
+    const repoPath = path.join(dir, 'repo');
+    mkdirSync(repoPath, { recursive: true });
+
+    try {
+      await defaultExecFileAsync('git', ['init'], { cwd: repoPath });
+      let cloned = false;
+      const result = await ensureRepository(
+        {
+          repositoryPath: repoPath,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+          onCloning: () => {
+            cloned = true;
+          },
+        },
+        makeRepoDeps(dir)
+      );
+
+      assert.deepEqual(result, {});
+      assert.equal(cloned, false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('clones into an existing empty directory when cloneUrl is configured', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_empty_');
+    const repoPath = path.join(dir, 'mountpoint');
+    mkdirSync(repoPath, { recursive: true });
+
+    try {
+      const cloneCalls: string[][] = [];
+      const result = await ensureRepository(
+        {
+          repositoryPath: repoPath,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+        },
+        makeRepoDeps(dir, async (file, args, opts) => {
+          if (file === 'git' && args[0] === 'rev-parse') {
+            return defaultExecFileAsync(file, args, opts);
+          }
+          if (file === 'git' && args.includes('clone')) {
+            cloneCalls.push([...args]);
+          }
+          return { stdout: '', stderr: '' };
+        })
+      );
+
+      assert.deepEqual(result, {});
+      assert.equal(cloneCalls.length, 1);
+      assert.equal(cloneCalls[0]?.at(-1), repoPath);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('fails loudly naming the path for an existing empty directory without cloneUrl', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_empty_no_url_');
+    const repoPath = path.join(dir, 'mountpoint');
+    mkdirSync(repoPath, { recursive: true });
+
+    try {
+      const result = await ensureRepository({ repositoryPath: repoPath }, makeRepoDeps(dir));
+
+      assert.ok(result.error?.includes(repoPath));
+      assert.ok(result.error?.includes('empty'));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('fails loudly without deleting an existing non-empty non-repo directory', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_nonempty_');
+    const repoPath = path.join(dir, 'not-a-repo');
+    const markerFile = path.join(repoPath, 'keep.txt');
+    mkdirSync(repoPath, { recursive: true });
+    writeFileSync(markerFile, 'important');
+
+    try {
+      let cloned = false;
+      const result = await ensureRepository(
+        {
+          repositoryPath: repoPath,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+          onCloning: () => {
+            cloned = true;
+          },
+        },
+        makeRepoDeps(dir)
+      );
+
+      assert.ok(result.error?.includes(repoPath));
+      assert.ok(result.error?.includes('not a git repository root'));
+      assert.equal(cloned, false);
+      assert.equal(existsSync(markerFile), true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('fails loudly when repositoryPath is a regular file', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_file_');
+    const filePath = path.join(dir, 'repo-file');
+    writeFileSync(filePath, 'not a dir');
+
+    try {
+      const result = await ensureRepository(
+        {
+          repositoryPath: filePath,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+        },
+        makeRepoDeps(dir)
+      );
+
+      assert.ok(result.error?.includes(filePath));
+      assert.ok(result.error?.includes('not a directory'));
+      assert.equal(existsSync(filePath), true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('rejects a non-empty subdirectory inside a parent git repository', async () => {
+    const { dir, cleanup } = makeTempDir('ensure_repo_nested_');
+    const parentRepo = path.join(dir, 'parent');
+    const nestedDir = path.join(parentRepo, 'nested');
+    mkdirSync(nestedDir, { recursive: true });
+    writeFileSync(path.join(nestedDir, 'file.txt'), 'nested');
+
+    try {
+      await defaultExecFileAsync('git', ['init'], { cwd: parentRepo });
+      const result = await ensureRepository(
+        {
+          repositoryPath: nestedDir,
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+        },
+        makeRepoDeps(dir)
+      );
+
+      assert.ok(result.error?.includes(nestedDir));
+      assert.ok(result.error?.includes('not a git repository root'));
+    } finally {
       cleanup();
     }
   });
@@ -2744,6 +3043,93 @@ describe('Runner: persisted identity', () => {
       cleanup();
     }
   });
+
+  it('atomically replaces runner state, enforces 0600 permissions, and leaves no temp files', () => {
+    const { dir, cleanup } = makeTempDir('runner_state_atomic_');
+    const statePath = path.join(dir, 'runner.json');
+    const initialState: PersistedRunnerState = {
+      runnerId: 'persisted-id',
+      runnerName: 'persisted-name',
+      labels: ['a'],
+      repositories: [],
+      runnerToken: 'agyr_run_initial',
+      coordinatorUrl: 'http://127.0.0.1:8484',
+      registeredAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    try {
+      writeFileSync(statePath, JSON.stringify(initialState), { mode: 0o644 });
+      chmodSync(statePath, 0o644);
+
+      const updatedState: PersistedRunnerState = {
+        ...initialState,
+        labels: ['a', 'b'],
+        runnerToken: 'agyr_run_updated',
+      };
+      writeRunnerStateAtomic(statePath, updatedState);
+
+      assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), updatedState);
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(statePath).mode & 0o777, 0o600);
+      }
+      assert.deepEqual(readdirSync(dir), ['runner.json']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('preserves the previous state file and cleans up the temp file if writing or renaming fails', () => {
+    const { dir, cleanup } = makeTempDir('runner_state_fail_');
+    const statePath = path.join(dir, 'runner.json');
+    const initialState: PersistedRunnerState = {
+      runnerId: 'persisted-id',
+      runnerName: 'persisted-name',
+      labels: [],
+      repositories: [],
+      runnerToken: 'agyr_run_initial',
+      coordinatorUrl: 'http://127.0.0.1:8484',
+      registeredAt: '2026-01-01T00:00:00.000Z',
+    };
+    const nextState: PersistedRunnerState = {
+      ...initialState,
+      runnerToken: 'agyr_run_new',
+    };
+
+    try {
+      writeFileSync(statePath, JSON.stringify(initialState), { mode: 0o600 });
+
+      assert.throws(() => {
+        writeRunnerStateAtomic(statePath, nextState, {
+          mkdirSync,
+          writeFileSync: (filePath, ...rest) => {
+            writeFileSync(filePath, '{"partial":', ...(rest.slice(1) as [any]));
+            throw new Error('ENOSPC: no space left on device');
+          },
+          chmodSync,
+          renameSync,
+          unlinkSync,
+        });
+      }, /ENOSPC/);
+      assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), initialState);
+      assert.deepEqual(readdirSync(dir), ['runner.json']);
+
+      assert.throws(() => {
+        writeRunnerStateAtomic(statePath, nextState, {
+          mkdirSync,
+          writeFileSync,
+          chmodSync,
+          renameSync: () => {
+            throw new Error('EACCES: rename failed');
+          },
+          unlinkSync,
+        });
+      }, /EACCES/);
+      assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), initialState);
+      assert.deepEqual(readdirSync(dir), ['runner.json']);
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 /* -------------------------------------------------------------------------- */
@@ -4058,10 +4444,12 @@ describe('Runner: diagnostic logging on publish discard', () => {
       throw new Error('fatal: not a git repository');
     };
     try {
-      await discardBranch('agylity/task-repo', 'main', 'antigravity/feature-x', {
+      const outcome = await discardBranch('agylity/task-repo', 'main', 'antigravity/feature-x', {
         execFile,
         log,
       });
+      assert.equal(outcome.ok, false);
+      assert.match(outcome.error, /antigravity\/feature-x/);
       assert.equal(calls.length, 2, 'the branch -D attempt still runs after checkout fails');
       const warns = sink.records.filter((record) => record.level === 'warn');
       assert.equal(warns.length, 2, 'one warn per failed git command');
@@ -4121,6 +4509,125 @@ describe('Runner: diagnostic logging on publish discard', () => {
       }
     } finally {
       detach();
+    }
+  });
+});
+
+describe('Runner: discardBranch outcome verification (#47)', () => {
+  it('fails when checkout succeeds but git branch -D fails', async () => {
+    const log = createLogger({ minLevel: 'error' });
+    const execFile = async (
+      _file: string,
+      args: readonly string[]
+    ): Promise<{ stdout: string; stderr: string }> => {
+      if (args[0] === 'branch' && args[1] === '-D') {
+        throw new Error('error: branch ref is locked');
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const outcome = await discardBranch('agylity/task-repo', 'main', 'agy/feature-x', {
+      execFile,
+      log,
+    });
+    assert.equal(outcome.ok, false);
+    assert.match(outcome.error, /agy\/feature-x/);
+    assert.match(outcome.error, /branch ref is locked/);
+  });
+
+  it('fails when checkout fails and HEAD remains on the discarded branch', async () => {
+    const log = createLogger({ minLevel: 'error' });
+    const execFile = async (
+      _file: string,
+      args: readonly string[]
+    ): Promise<{ stdout: string; stderr: string }> => {
+      if (args[0] === 'checkout') {
+        throw new Error('error: pathspec main did not match');
+      }
+      if (args[0] === 'rev-parse') {
+        return { stdout: 'agy/feature-x\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const outcome = await discardBranch('agylity/task-repo', 'main', 'agy/feature-x', {
+      execFile,
+      log,
+    });
+    assert.equal(outcome.ok, false);
+    assert.match(outcome.error, /HEAD is still on agy\/feature-x/);
+  });
+
+  it('succeeds when checkout and branch -D both succeed', async () => {
+    const log = createLogger({ minLevel: 'error' });
+    const execFile = async (): Promise<{ stdout: string; stderr: string }> => ({
+      stdout: '',
+      stderr: '',
+    });
+    const outcome = await discardBranch('agylity/task-repo', 'main', 'agy/feature-x', {
+      execFile,
+      log,
+    });
+    assert.deepEqual(outcome, { ok: true });
+  });
+
+  it('applyPrPolicy rejects instead of suppressing when discardBranch fails', async () => {
+    const log = createLogger({ minLevel: 'error' });
+    const execFile = async (
+      _file: string,
+      args: readonly string[]
+    ): Promise<{ stdout: string; stderr: string }> => {
+      if (args[0] === 'checkout' || (args[0] === 'branch' && args[1] === '-D')) {
+        throw new Error('cannot delete checked-out branch');
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const outcome = await applyPrPolicy(
+      {
+        repositoryPath: 'agylity/task-repo',
+        branchName: 'agy/feature-x',
+        baseBranch: 'main',
+        prPolicy: 'none',
+        taskId: 'task-1',
+      },
+      { execFile, log }
+    );
+    assert.equal(outcome.kind, 'reject');
+    if (outcome.kind === 'reject') {
+      assert.match(outcome.error, /Failed to discard branch agy\/feature-x/);
+    }
+  });
+
+  it('TaskExecutor fails instead of settling noChanges when discardBranch fails on zero-diff run', async () => {
+    const { dir, cleanup } = makeTempDir('runner_discard_fail_');
+    const { task, db } = enqueueTask(dir);
+
+    try {
+      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'nothing to change\n'));
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: async (file, args) => {
+          if (file !== 'git') return { stdout: '', stderr: '' };
+          if (args[0] === 'checkout' && args[1] === 'main') {
+            throw new Error('error: Your local changes would be overwritten by checkout');
+          }
+          if (args[0] === 'branch' && args[1] === '-D') {
+            throw new Error('error: Cannot delete branch checked out');
+          }
+          if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      const result = await executor.execute(task);
+      assert.equal(result.success, false);
+      assert.equal(result.noChanges, undefined);
+      assert.ok(result.branchName, 'surviving branch name is retained on discard failure');
+      assert.match(result.error ?? '', /Failed to discard branch/);
+    } finally {
+      db.close();
+      cleanup();
     }
   });
 });
@@ -4201,8 +4708,9 @@ describe('Runner: diagnostic logging on coordinator status responses', () => {
         ),
         'expected a debug record naming the task and the unparseable body'
       );
-      assert.ok(
+      assert.equal(
         !debugs.some((record) => record.formatted.includes('{not valid json')),
+        true,
         'the response body itself must never be logged'
       );
     } finally {
@@ -4212,5 +4720,122 @@ describe('Runner: diagnostic logging on coordinator status responses', () => {
       db.close();
       cleanup();
     }
+  });
+
+  it('refuses disallowed cloneUrl schemes in ensureRepository without invoking git', async () => {
+    const { dir, cleanup } = makeTempDir('runner_clone_url_guard_');
+    const repoPath = path.join(dir, 'work', 'repo');
+    const { task, db } = enqueueTask(dir, {
+      repositoryPath: repoPath,
+      cloneUrl: 'file:///etc/passwd',
+    });
+
+    try {
+      let gitCalled = false;
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => false,
+        spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: async (file) => {
+          if (file === 'git') gitCalled = true;
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      const result = await executor.execute(task);
+      assert.equal(result.success, false);
+      assert.match(result.error ?? '', /Refusing to clone repository from disallowed URL/);
+      assert.equal(gitCalled, false);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+});
+
+describe('Runner: streamed output size cap', () => {
+  it('BoundedOutputBuffer retains full text below cap and tail with marker above cap', () => {
+    const under = new BoundedOutputBuffer(10);
+    under.push('hello');
+    under.push('world');
+    assert.equal(under.toString(), 'helloworld');
+
+    const over = new BoundedOutputBuffer(5);
+    over.push('abc');
+    over.push('defgh');
+    assert.equal(over.toString(), '[truncated 3 characters]\ndefgh');
+  });
+
+  it('BoundedOutputBuffer never leaves a lone low surrogate at the retained head', () => {
+    const withinChunk = new BoundedOutputBuffer(3);
+    withinChunk.push('ab\uD83D\uDE00cd');
+    assert.equal(withinChunk.toString(), '[truncated 4 characters]\ncd');
+
+    const acrossChunks = new BoundedOutputBuffer(5);
+    acrossChunks.push('x\uD83D');
+    acrossChunks.push('\uDE00abcd');
+    assert.equal(acrossChunks.toString(), '[truncated 3 characters]\nabcd');
+  });
+
+  const spawnWithChunks = (
+    emit: (child: EventEmitter & { stdout: EventEmitter; stderr: EventEmitter }) => void
+  ): SpawnFn => {
+    return () => {
+      const stdout = new EventEmitter();
+      const stderr = new EventEmitter();
+      const child = Object.assign(new EventEmitter(), {
+        pid: 4321,
+        stdout,
+        stderr,
+        kill: () => true,
+      });
+      setImmediate(() => emit(child));
+      return child as unknown as ChildProcess;
+    };
+  };
+
+  it('runStreamedCommand caps retained stdout and stderr independently', async () => {
+    const spawnFn = spawnWithChunks((child) => {
+      child.stdout.emit('data', '12345');
+      child.stdout.emit('data', '67890');
+      child.stderr.emit('data', 'err-prefix-');
+      child.stderr.emit('data', 'tail!');
+      child.emit('close', 0, null);
+    });
+
+    const result = await runStreamedCommand(
+      'agy',
+      ['run'],
+      { cwd: process.cwd(), timeoutMs: 0, maxBuffer: 6 },
+      { spawn: spawnFn, log: createLogger({ sinks: [] }), killProcessTree: async () => {} }
+    );
+
+    assert.equal(result.stdout, '[truncated 4 characters]\n567890');
+    assert.equal(result.stderr, '[truncated 10 characters]\n-tail!');
+    assert.equal(STREAM_MAX_BUFFER, 1024 * 1024);
+  });
+
+  it('runStreamedCommand surfaces capped tail on non-zero exit', async () => {
+    const spawnFn = spawnWithChunks((child) => {
+      child.stderr.emit('data', 'A'.repeat(20));
+      child.stderr.emit('data', 'FATAL');
+      child.emit('close', 1, null);
+    });
+
+    await assert.rejects(
+      () =>
+        runStreamedCommand(
+          'agy',
+          ['run'],
+          { cwd: process.cwd(), timeoutMs: 0, maxBuffer: 8 },
+          { spawn: spawnFn, log: createLogger({ sinks: [] }), killProcessTree: async () => {} }
+        ),
+      (err: any) => {
+        assert.equal(err.stderr, '[truncated 17 characters]\nAAAFATAL');
+        assert.match(err.message, /AAAFATAL/);
+        return true;
+      }
+    );
   });
 });

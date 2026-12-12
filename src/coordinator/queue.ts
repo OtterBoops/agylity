@@ -6,7 +6,7 @@ import type { PoolGroup } from '../sentry/models.js';
 import { DEFAULT_QUOTA_BURN_MAX_HOURS } from '../shared/defaults.js';
 import { isHttpUrl } from '../shared/urls.js';
 import { resolveTaskTitle } from '../shared/titles.js';
-import { tailWindow } from '../shared/text.js';
+import { headWindow, tailWindow } from '../shared/text.js';
 import { DEFAULT_DISPATCH_MODEL } from '../shared/models.js';
 import { readJsonColumn } from '../storage/json.js';
 import { RunnerRegistry } from './runnerRegistry.js';
@@ -346,7 +346,7 @@ export class TaskQueue {
     const repoName = input.repositoryName.trim();
     const repoPath = (input.repositoryPath || `/repos/${repoId}`).trim();
     const defaultBranch = (input.defaultBranch || 'main').trim();
-    const prompt = input.prompt.slice(0, 20000);
+    const prompt = headWindow(input.prompt, 20000);
     const requestedBy = (input.requestedBy || 'web-ui').trim();
     const prPolicy = input.prPolicy ?? 'inherit';
     const scheduleMode: ScheduleMode = input.scheduleMode ?? 'immediate';
@@ -833,7 +833,8 @@ export class TaskQueue {
     // The column is NOT NULL DEFAULT '[]', so "no issues" is an empty array, never NULL.
     const issueUrlsJson = JSON.stringify(issueUrls);
     const output = patch.output !== undefined ? capOutput(patch.output) : (existing.output ?? null);
-    const error = patch.error !== undefined ? patch.error.slice(0, 4000) : (existing.error ?? null);
+    const error =
+      patch.error !== undefined ? headWindow(patch.error, 4000) : (existing.error ?? null);
     const runnerId = patch.runnerId ?? existing.runnerId ?? null;
     const numTurns = patch.numTurns !== undefined ? patch.numTurns : (existing.numTurns ?? null);
     const totalTokens =
@@ -928,7 +929,7 @@ export class TaskQueue {
     if (existing.status !== 'claimed' && existing.status !== 'executing') {
       return { task: existing, applied: false };
     }
-    if (existing.runnerId !== undefined && existing.runnerId !== runnerId) {
+    if (!runnerId || existing.runnerId !== runnerId) {
       return { task: existing, applied: false };
     }
 
@@ -953,9 +954,9 @@ export class TaskQueue {
          SET heartbeat_at = ?,
              output = COALESCE(?, output),
              updated_at = ?
-         WHERE id = ? AND status IN ('claimed', 'executing')`
+         WHERE id = ? AND runner_id = ? AND status IN ('claimed', 'executing')`
       )
-      .run(now, tail ?? null, now, taskId) as unknown as { changes?: number };
+      .run(now, tail ?? null, now, taskId, runnerId) as unknown as { changes?: number };
 
     if ((updateResult?.changes ?? 0) === 0) {
       return { task: this.getTask(taskId) ?? existing, applied: false };

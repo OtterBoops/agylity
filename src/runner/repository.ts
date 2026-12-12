@@ -1,15 +1,24 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
-import { promises as fsPromises } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  promises as fsPromises,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
+import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../shared/urls.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
 
 export interface RepositoryDeps {
   execFile: ExecFileAsyncFn;
   log: Logger;
   dirExists(path: string): boolean;
+  /** Legacy test seam: when true, `dirExists` alone is trusted without verifying a git work-tree root. */
+  skipWorkTreeCheck?: boolean;
   mirrorCacheDir: string;
   useMirrorCache: boolean;
 }
@@ -26,12 +35,16 @@ export const cloneRepository = async (
   githubToken: string | undefined,
   deps: RepositoryDeps
 ): Promise<void> => {
-  const authArgs = buildGitAuthArgs(rawCloneUrl, githubToken);
-  const mirrorPath = resolveMirrorPath(rawCloneUrl, deps);
+  const cloneUrl = rawCloneUrl.trim();
+  if (!isAllowedCloneUrl(cloneUrl)) {
+    throw new Error(CLONE_URL_VALIDATION_ERROR);
+  }
+  const authArgs = buildGitAuthArgs(cloneUrl, githubToken);
+  const mirrorPath = resolveMirrorPath(cloneUrl, deps);
 
   if (mirrorPath) {
     try {
-      await syncMirror(rawCloneUrl, mirrorPath, authArgs, deps);
+      await syncMirror(cloneUrl, mirrorPath, authArgs, deps, githubToken);
       await deps.execFile(
         'git',
         [
@@ -41,7 +54,7 @@ export const cloneRepository = async (
           mirrorPath,
           '--dissociate',
           '--',
-          rawCloneUrl,
+          cloneUrl,
           targetPath,
         ],
         { timeout: 120000 }
@@ -50,14 +63,14 @@ export const cloneRepository = async (
     } catch (mirrorErr: any) {
       deps.log.debug(
         'Mirror reference clone failed for %s; falling back to plain clone: %s',
-        rawCloneUrl,
-        mirrorErr?.message ?? mirrorErr
+        cloneUrl,
+        redactGitSecrets(mirrorErr?.message ?? String(mirrorErr), [githubToken])
       );
       await removeCloneTarget(targetPath, deps);
     }
   }
 
-  await deps.execFile('git', [...authArgs, 'clone', '--', rawCloneUrl, targetPath], {
+  await deps.execFile('git', [...authArgs, 'clone', '--', cloneUrl, targetPath], {
     timeout: 120000,
   });
 };
@@ -66,7 +79,8 @@ export const syncMirror = async (
   rawCloneUrl: string,
   mirrorPath: string,
   authArgs: string[],
-  deps: RepositoryDeps
+  deps: RepositoryDeps,
+  githubToken?: string
 ): Promise<void> => {
   if (existsSync(path.join(mirrorPath, 'HEAD'))) {
     try {
@@ -79,19 +93,34 @@ export const syncMirror = async (
       deps.log.debug(
         'Mirror fetch failed for %s; using the existing mirror: %s',
         rawCloneUrl,
-        fetchErr?.message ?? fetchErr
+        redactGitSecrets(fetchErr?.message ?? String(fetchErr), [githubToken])
       );
     }
     return;
   }
 
   mkdirSync(path.dirname(mirrorPath), { recursive: true });
+  const tempMirrorPath = `${mirrorPath}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await deps.execFile('git', [...authArgs, 'clone', '--bare', '--', rawCloneUrl, mirrorPath], {
-      timeout: 180000,
-    });
+    await deps.execFile(
+      'git',
+      [...authArgs, 'clone', '--bare', '--', rawCloneUrl, tempMirrorPath],
+      {
+        timeout: 180000,
+      }
+    );
+    try {
+      await fsPromises.rename(tempMirrorPath, mirrorPath);
+    } catch (renameErr) {
+      // Another runner may have finished seeding mirrorPath while we were cloning.
+      if (existsSync(path.join(mirrorPath, 'HEAD'))) {
+        await removeCloneTarget(tempMirrorPath, deps);
+        return;
+      }
+      throw renameErr;
+    }
   } catch (bareErr) {
-    await removeCloneTarget(mirrorPath, deps);
+    await removeCloneTarget(tempMirrorPath, deps);
     throw bareErr;
   }
 };
@@ -112,6 +141,32 @@ export const removeCloneTarget = async (
   }
 };
 
+const normalizeRealPath = (targetPath: string): string => {
+  const resolved = path.resolve(targetPath);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+};
+
+const isGitWorkTreeRoot = async (
+  repositoryPath: string,
+  deps: RepositoryDeps
+): Promise<boolean> => {
+  try {
+    const { stdout } = await deps.execFile('git', ['rev-parse', '--show-toplevel'], {
+      cwd: repositoryPath,
+      timeout: 10000,
+    });
+    const toplevel = stdout.trim();
+    if (!toplevel) return false;
+    return normalizeRealPath(toplevel) === normalizeRealPath(repositoryPath);
+  } catch {
+    return false;
+  }
+};
+
 export const ensureRepository = async (
   input: {
     repositoryPath: string;
@@ -121,11 +176,54 @@ export const ensureRepository = async (
   },
   deps: RepositoryDeps
 ): Promise<{ error?: string }> => {
-  if (deps.dirExists(input.repositoryPath)) return {};
-
   const cloneUrl = input.cloneUrl?.trim() ?? '';
-  if (!cloneUrl) {
+  const pathExists = deps.dirExists(input.repositoryPath);
+
+  if (pathExists) {
+    if (deps.skipWorkTreeCheck) return {};
+
+    let isDir = false;
+    try {
+      isDir = statSync(input.repositoryPath).isDirectory();
+    } catch {
+      isDir = false;
+    }
+
+    if (!isDir) {
+      const error = `Target repository path exists and is not a directory: ${input.repositoryPath}`;
+      deps.log.error(error);
+      return { error };
+    }
+
+    if (await isGitWorkTreeRoot(input.repositoryPath, deps)) {
+      return {};
+    }
+
+    let isEmpty = false;
+    try {
+      isEmpty = readdirSync(input.repositoryPath).length === 0;
+    } catch {
+      isEmpty = false;
+    }
+
+    if (!isEmpty) {
+      const error = `Target repository directory exists and is not a git repository root: ${input.repositoryPath}`;
+      deps.log.error(error);
+      return { error };
+    }
+
+    if (!cloneUrl) {
+      const error = `Target repository directory is empty and not a git repository: ${input.repositoryPath} (and no cloneUrl configured)`;
+      deps.log.error(error);
+      return { error };
+    }
+  } else if (!cloneUrl) {
     const error = `Target repository directory does not exist: ${input.repositoryPath} (and no cloneUrl configured)`;
+    deps.log.error(error);
+    return { error };
+  }
+  if (!isAllowedCloneUrl(cloneUrl)) {
+    const error = `Refusing to clone repository from disallowed URL (${cloneUrl}): ${CLONE_URL_VALIDATION_ERROR}`;
     deps.log.error(error);
     return { error };
   }
