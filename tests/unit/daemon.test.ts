@@ -6,7 +6,7 @@ import http from 'node:http';
 import { createMemorySink, makeTempDir } from '../e2e/harness/index.js';
 import { SentryStateManager, type EarlyResetPool } from '../../src/sentry/state.js';
 import { ConnectRpcQuotaClient } from '../../src/sentry/client.js';
-import { buildInfoNoticeEmbed } from '../../src/notify/embeds/index.js';
+import { buildInfoNoticeEmbed } from '../../src/shared/embeds/index.js';
 import type {
   QuotaAlert,
   DeliveryOutcome,

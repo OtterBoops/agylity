@@ -1,5 +1,5 @@
 import { Client, GatewayIntentBits } from 'discord.js';
-import { normalizeStep, isTerminalStep } from '../embeds/formatters.js';
+import { normalizeStep, isTerminalStep } from '../../shared/embeds/index.js';
 import { type ResolvedConfig } from '../../config/types.js';
 import { BUILTIN_DEFAULTS } from '../../config/registry.js';
 import { logger } from '../../logs/logger.js';
@@ -11,7 +11,8 @@ import type {
   DeliveryOutcome,
   InfoNotice,
 } from '../types.js';
-import { buildQuotaAlertEmbed, buildTestAlertEmbed } from '../embeds/index.js';
+import { buildQuotaAlertEmbed, buildTestAlertEmbed } from '../../shared/embeds/index.js';
+import { AGYLITY_VERSION } from '../../version.js';
 import type { DiscordNotifierOptions } from '../discord/types.js';
 import { renderDispatchEmbed, renderInfoEmbed } from '../discord/embeds.js';
 import { createRepoSelectMenu } from '../discord/components.js';
@@ -351,6 +352,7 @@ export class DiscordNotifier implements Notifier {
 
       const ownerId = await this.resolveOwnerUserId();
       const embed = buildQuotaAlertEmbed(alert, {
+        version: AGYLITY_VERSION,
         ownerUserId: ownerId,
         pingOwner: this.pingsOwner('quota_alert'),
         baseUrl: this.config.baseUrl,
@@ -526,6 +528,7 @@ export class DiscordNotifier implements Notifier {
 
       const ownerId = await this.resolveOwnerUserId();
       const embed = buildTestAlertEmbed(samplePool, {
+        version: AGYLITY_VERSION,
         ownerUserId: ownerId,
         pingOwner: this.pingsOwner(),
         baseUrl: this.config.baseUrl,

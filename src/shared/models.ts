@@ -17,6 +17,19 @@ export const POOL_GROUP_LABELS: Record<PoolGroup, string> = {
 };
 
 // Card titles name the bucket, so they use the short label alone: "Gemini pool", "Claude pool".
+export const POOL_GROUP_DISPLAY_NAMES: Record<PoolGroup, string> = POOL_GROUP_LABELS;
+
+export const POOL_GROUP_DEFAULT_MODELS: Record<PoolGroup, string[]> = {
+  gemini: [
+    'Gemini 4 Hydrogen',
+    'Gemini 4 Neon',
+    'Gemini 4 Carbon',
+    'Gemini 4 Argon',
+    'Gemini 3.8 Flash',
+  ],
+  claude: ['Claude Opus', 'Claude Sonnet', 'GPT-OSS'],
+};
+
 export const POOL_GROUP_SHORT_LABELS: Record<PoolGroup, string> = {
   gemini: 'Gemini',
   claude: 'Claude',

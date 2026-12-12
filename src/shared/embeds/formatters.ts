@@ -1,5 +1,5 @@
-import type { DispatchStatusUpdate } from '../types.js';
-import { resetTimeMs } from '../../shared/resetTime.js';
+import type { DispatchStatusUpdate } from '../notificationPayloads.js';
+import { resetTimeMs } from '../resetTime.js';
 
 const TERMINAL_STEPS = ['completed', 'no_changes', 'failed', 'aborted'];
 

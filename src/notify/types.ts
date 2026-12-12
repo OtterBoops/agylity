@@ -1,5 +1,8 @@
 import type { QuotaAlert, QuotaSnapshot } from '../sentry/models.js';
 import { type ResolvedConfig } from '../config/types.js';
+import type { DispatchStatusUpdate, InfoNotice } from '../shared/notificationPayloads.js';
+
+export type { DispatchStatusUpdate, InfoNotice } from '../shared/notificationPayloads.js';
 import type { DeliveryChannelResult, NotificationDestination } from '../shared/contracts.js';
 import type { NotificationKind } from '../shared/notificationKinds.js';
 
@@ -7,35 +10,6 @@ export type { QuotaAlert, QuotaSnapshot };
 // Delivered-channel results are part of the alert-history payload the dashboard reads.
 export type { DeliveryChannelResult };
 export type { NotificationKind };
-
-type DispatchStep =
-  'waking' | 'polling' | 'executing' | 'completed' | 'no_changes' | 'aborted' | 'failed';
-
-export interface DispatchStatusUpdate {
-  status?: DispatchStep;
-  step?: DispatchStep | string;
-  message?: string;
-  /** The task's own title, so an embed names the run instead of repeating its id. */
-  title?: string;
-  tier?: 'immediate' | 'backlog' | 'routine';
-  scheduleMode?: 'immediate' | 'pre_reset';
-  repositoryName?: string;
-  repositoryPath?: string;
-  prompt?: string;
-  branchName?: string;
-  issueUrls?: string[];
-  output?: string;
-  error?: string;
-  durationMs?: number;
-  requestedBy?: string;
-  timestamp?: string;
-  details?: Record<string, unknown>;
-  taskId?: string;
-  model?: string;
-  effort?: string;
-  runnerName?: string;
-  createdAt?: string;
-}
 
 export interface DispatchRequest {
   repositoryId: string;
@@ -62,19 +36,6 @@ export interface DispatchResult {
   taskId?: string;
   status?: string;
   code?: string;
-}
-
-export interface InfoNotice {
-  kind: NotificationKind;
-  title: string;
-  message: string;
-  path?: string;
-  poolGroup?: string;
-  poolName?: string;
-  models?: string[];
-  resetTime?: string;
-  hoursUntilReset?: number;
-  timestamp?: string;
 }
 
 export interface DeliveryOutcome {

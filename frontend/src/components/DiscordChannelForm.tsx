@@ -1,7 +1,6 @@
 import { faArrowUpRightFromSquare } from '@fortawesome/free-solid-svg-icons';
 import { useState } from 'preact/hooks';
 import { Icon } from './Icon';
-import { DiscordEmbedSimulator } from './DiscordEmbedSimulator';
 
 const INPUT_CLASS =
   'rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text placeholder-pine-subtle transition-colors outline-none focus:border-pine-iris';
@@ -21,8 +20,6 @@ interface DiscordChannelFormProps {
   onChannelIdChange: (val: string) => void;
   guildId: string;
   onGuildIdChange: (val: string) => void;
-  ownerUserId: string;
-  pingOwner: boolean;
 }
 
 export const DiscordChannelForm = ({
@@ -36,11 +33,8 @@ export const DiscordChannelForm = ({
   onChannelIdChange,
   guildId,
   onGuildIdChange,
-  ownerUserId,
-  pingOwner,
 }: DiscordChannelFormProps) => {
   const [showToken, setShowToken] = useState(false);
-  const [embedPreviewTier, setEmbedPreviewTier] = useState<'alert' | 'warning' | 'burn'>('alert');
 
   return (
     <div class="flex flex-col gap-5">
@@ -162,13 +156,6 @@ export const DiscordChannelForm = ({
           </span>
         </div>
       </div>
-
-      <DiscordEmbedSimulator
-        previewTier={embedPreviewTier}
-        onTierChange={setEmbedPreviewTier}
-        pingOwner={pingOwner}
-        ownerUserId={ownerUserId}
-      />
     </div>
   );
 };

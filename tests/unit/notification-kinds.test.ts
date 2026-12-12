@@ -72,6 +72,27 @@ describe('Notifications: type registry and per-type switches', () => {
     assert.equal(dispatchKind({ status: 'failed' }), 'dispatch_failed');
   });
 
+  it('silences every kind from the send master and leaves the row switches alone', async () => {
+    const fake = recordingNotifier();
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationSendEnabled: false,
+      notificationTypes: DEFAULT_NOTIFICATION_TYPES,
+    });
+
+    const outcome = await composite.notifyInfo({
+      kind: 'burn_kick',
+      title: 'Burn started',
+      message: 'Routine #1 is running.',
+    });
+    await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+
+    assert.equal(fake.infos, 0);
+    assert.equal(outcome.delivered, false);
+    assert.equal(outcome.suppressed, true);
+    // The taxonomy is untouched: muting the feed must not rewrite which kinds are enabled.
+    assert.equal(notificationKindEnabled(DEFAULT_NOTIFICATION_TYPES, 'burn_kick'), true);
+  });
+
   it('skips delivery of a switched-off kind without dropping the other kinds', async () => {
     const fake = recordingNotifier();
     const composite = new CompositeNotifier([fake], undefined, {

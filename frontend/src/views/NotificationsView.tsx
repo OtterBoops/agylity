@@ -10,6 +10,7 @@ import type { ConfigData, NotificationDestination, NotificationDestinationType }
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
 import { testDestination, updateConfig } from '../api';
 import { DiscordChannelForm } from '../components/DiscordChannelForm';
+import { DiscordEmbedSimulator, type SimulatorPreview } from '../components/DiscordEmbedSimulator';
 import { Icon } from '../components/Icon';
 import { NotificationActionBar } from '../components/NotificationActionBar';
 import { NotificationChannelCard } from '../components/NotificationChannelCard';
@@ -127,9 +128,13 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
   }, [config.resolved?.notificationPingEvents]);
   const pingsSignature = JSON.stringify([serverPingsEnabled, serverPingEvents]);
 
+  const serverSendsEnabled = config.resolved?.notificationSendEnabled !== false;
+  const [sendsEnabled, setSendsEnabled] = useState(serverSendsEnabled);
   const [pingsEnabled, setPingsEnabled] = useState(serverPingsEnabled);
+  const [preview, setPreview] = useState<SimulatorPreview>('alert');
   const [pingEvents, setPingEvents] = useState<NotificationKind[]>(serverPingEvents);
   const [pendingPing, setPendingPing] = useState<string | null>(null);
+  const [pendingSend, setPendingSend] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuRef = useRef<HTMLDivElement>(null);
 
@@ -170,6 +175,10 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
     setPingsEnabled(serverPingsEnabled);
     setPingEvents(serverPingEvents);
   }, [pingsSignature]);
+
+  useEffect(() => {
+    setSendsEnabled(serverSendsEnabled);
+  }, [serverSendsEnabled]);
 
   const updateDestination = (id: string, patch: Partial<NotificationDestination>) =>
     setDraft((prev) => prev.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)));
@@ -219,6 +228,29 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
       pushErrorToast('Could not update owner pings', err?.message || 'Failed to save owner pings');
     } finally {
       setPendingPing(null);
+    }
+  };
+
+  const handleToggleSends = async (next: boolean) => {
+    setSendsEnabled(next);
+    setPendingSend(true);
+    try {
+      await updateConfig({ notificationSendEnabled: next });
+      pushSuccessToast(
+        next ? 'Delivery enabled' : 'Delivery paused',
+        next
+          ? 'Every enabled type is delivered again.'
+          : 'Every type is recorded in the history without being sent. Row switches keep their state.'
+      );
+      onSaved();
+    } catch (err: any) {
+      setSendsEnabled(!next);
+      pushErrorToast(
+        'Could not update delivery',
+        err?.message || 'Failed to save the delivery switch'
+      );
+    } finally {
+      setPendingSend(false);
     }
   };
 
@@ -344,26 +376,33 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
               an owner mention and never changes whether the notification is sent.
             </p>
           </div>
-          <div class="flex shrink-0 items-center gap-2">
-            <span class="text-xs font-medium whitespace-nowrap text-pine-subtle">Owner pings</span>
-            <ToggleSwitch
-              size="sm"
-              checked={pingsEnabled}
-              disabled={pendingPing === 'master'}
-              onChange={(next) => void handleTogglePings(next)}
-              label="Owner pings"
-            />
-          </div>
         </div>
 
         <div class="overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface">
           <div class="flex items-center justify-end gap-4 border-b border-pine-highlight px-4 py-2">
-            <span class="w-9 text-center text-xs font-semibold tracking-wider text-pine-subtle uppercase">
-              Ping
-            </span>
-            <span class="w-11 text-center text-xs font-semibold tracking-wider text-pine-subtle uppercase">
-              Send
-            </span>
+            <div class="flex w-9 flex-col items-center gap-1">
+              <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+                Ping
+              </span>
+              <ToggleSwitch
+                size="sm"
+                checked={pingsEnabled}
+                disabled={pendingPing === 'master'}
+                onChange={(next) => void handleTogglePings(next)}
+                label="Owner pings master switch"
+              />
+            </div>
+            <div class="flex w-11 flex-col items-center gap-1">
+              <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+                Send
+              </span>
+              <ToggleSwitch
+                checked={sendsEnabled}
+                disabled={pendingSend}
+                onChange={(next) => void handleToggleSends(next)}
+                label="Notification delivery master switch"
+              />
+            </div>
           </div>
           {NOTIFICATION_KINDS.map((entry) => {
             const enabled = types[entry.kind] !== false;
@@ -378,19 +417,19 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
                   <p class="text-xs text-pine-subtle">{entry.description}</p>
                 </div>
                 <div class="flex shrink-0 items-center gap-4">
-                  <div class="flex w-9 justify-center">
+                  <div class={`flex w-9 justify-center ${pingsEnabled ? '' : 'opacity-40'}`}>
                     <ToggleSwitch
                       size="sm"
-                      checked={pinged && enabled && pingsEnabled}
-                      disabled={!enabled || !pingsEnabled || pendingPing === entry.kind}
+                      checked={pinged}
+                      disabled={!pingsEnabled || pendingPing === entry.kind}
                       onChange={(next) => void handleTogglePingKind(entry.kind, next)}
                       label={`${entry.label} owner pings`}
                     />
                   </div>
-                  <div class="flex w-11 justify-center">
+                  <div class={`flex w-11 justify-center ${sendsEnabled ? '' : 'opacity-40'}`}>
                     <ToggleSwitch
                       checked={enabled}
-                      disabled={pendingKind === entry.kind}
+                      disabled={!sendsEnabled || pendingKind === entry.kind}
                       onChange={(next) => void handleToggleKind(entry.kind, next)}
                       label={`${entry.label} notifications`}
                     />
@@ -401,6 +440,13 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
           })}
         </div>
       </section>
+
+      <DiscordEmbedSimulator
+        preview={preview}
+        onPreviewChange={setPreview}
+        pingOwner={pingsEnabled}
+        ownerUserId={ownerUserId}
+      />
 
       <form onSubmit={handleSaveDestinations} autoComplete="off" class="flex flex-col gap-4">
         <div class="flex flex-wrap items-end justify-between gap-3">
@@ -498,8 +544,6 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
                     }
                     guildId={stringField(destination, 'guildId')}
                     onGuildIdChange={(value) => updateConfigField(destination.id, 'guildId', value)}
-                    ownerUserId={ownerUserId}
-                    pingOwner={pingsEnabled}
                   />
                 ) : (
                   <WebhookChannelForm

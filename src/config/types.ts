@@ -8,6 +8,8 @@ export interface AppConfig {
   /** Push destination instances. Absent falls back to bootstrapping from the legacy fields below. */
   destinations?: NotificationDestination[];
   notificationTypes: Record<NotificationKind, boolean>;
+  /** Master switch for delivery itself: off suppresses every kind, and the per-kind toggles keep their value. */
+  notificationSendEnabled: boolean;
   /** Master switch for owner `<@ID>` mentions; delivery is unaffected either way. */
   notificationPingsEnabled: boolean;
   notificationPingEvents: NotificationKind[];

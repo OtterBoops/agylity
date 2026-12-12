@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { POOL_GROUP_LABELS, upgradePoolGroupId, type PoolGroup } from '../shared/models.js';
+import {
+  POOL_GROUP_DEFAULT_MODELS,
+  POOL_GROUP_DISPLAY_NAMES,
+  upgradePoolGroupId,
+  type PoolGroup,
+} from '../shared/models.js';
+
+export { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_DISPLAY_NAMES } from '../shared/models.js';
+export type { QuotaAlert } from '../shared/notificationPayloads.js';
 import type {
   BurnSample,
   QuotaBucket,
@@ -165,13 +173,6 @@ export const deriveOverageEnabled = (
   return (typeof flex === 'number' && flex > 0) || canBuy === true;
 };
 
-export type QuotaAlert = {
-  pool: QuotaSnapshot;
-  milestoneHours: number;
-  remainingPercentage: number;
-  triggeredAt: string;
-};
-
 export interface QuotaClient {
   fetchQuota(force?: boolean): Promise<QuotaSnapshot[]>;
   updateConfig?(config: Partial<Record<string, unknown>>): void;
@@ -283,19 +284,6 @@ export const POOL_GROUP_ALIASES: Record<string, PoolGroup> = Object.assign(Objec
   sonnet: 'claude',
   '3p': 'claude',
 } as Record<string, PoolGroup>);
-
-export const POOL_GROUP_DISPLAY_NAMES: Record<PoolGroup, string> = POOL_GROUP_LABELS;
-
-export const POOL_GROUP_DEFAULT_MODELS: Record<PoolGroup, string[]> = {
-  gemini: [
-    'Gemini 4 Hydrogen',
-    'Gemini 4 Neon',
-    'Gemini 4 Carbon',
-    'Gemini 4 Argon',
-    'Gemini 3.8 Flash',
-  ],
-  claude: ['Claude Opus', 'Claude Sonnet', 'GPT-OSS'],
-};
 
 const resolveCredits = (
   extraCredits: { remainingCredits?: number | null; overageEnabled?: boolean } | undefined,

@@ -8,21 +8,26 @@ import {
   normalizeStep,
   renderSquareProgressBar,
 } from './formatters.js';
-import { AGYLITY_VERSION } from '../../version.js';
-import type { QuotaAlert, DispatchStatusUpdate, InfoNotice } from '../types.js';
+import type { DispatchStatusUpdate, InfoNotice, QuotaAlert } from '../notificationPayloads.js';
+import type { QuotaSnapshot } from '../contracts.js';
 import {
   POOL_GROUP_DEFAULT_MODELS,
   POOL_GROUP_DISPLAY_NAMES,
-  type QuotaSnapshot,
-} from '../../sentry/models.js';
-import { modelSupportsEffort } from '../../shared/models.js';
-import { summarizeRunOutput } from '../../shared/titles.js';
+  modelSupportsEffort,
+} from '../models.js';
+import { summarizeRunOutput } from '../titles.js';
 
 interface EmbedBuildOptions {
   ownerUserId?: string;
   pingOwner?: boolean;
   baseUrl?: string;
+  /** Supplied by the server: `version.ts` reads package.json, which a browser bundle cannot do. */
+  version?: string;
 }
+
+const embedFooter = (version?: string): { text: string } => ({
+  text: version ? `Agylity v${version}` : 'Agylity',
+});
 
 const buildDashboardLink = (baseUrl: string | undefined, path: string): string | undefined => {
   const base = baseUrl?.trim().replace(/\/+$/, '');
@@ -81,7 +86,7 @@ export const buildQuotaAlertEmbed = (
       },
     ],
     url: buildDashboardLink(options?.baseUrl, '/overview'),
-    footer: { text: `Agylity v${AGYLITY_VERSION}` },
+    footer: embedFooter(options?.version),
     timestamp: embedTimestamp(alert.triggeredAt),
   };
 };
@@ -122,7 +127,7 @@ export const buildInfoNoticeEmbed = (
     color: 0x9ccfd8,
     fields: fields.length > 0 ? fields : undefined,
     url: buildDashboardLink(options?.baseUrl, notice.path || '/tasks'),
-    footer: { text: `Agylity v${AGYLITY_VERSION}` },
+    footer: embedFooter(options?.version),
     timestamp: embedTimestamp(notice.timestamp),
   };
 };
@@ -324,7 +329,7 @@ export const buildDispatchStatusEmbed = (
         )
       : undefined,
     timestamp: embedTimestamp(status.timestamp),
-    footer: { text: `Agylity v${AGYLITY_VERSION}` },
+    footer: embedFooter(options?.version),
   };
 };
 
@@ -348,7 +353,7 @@ export const buildQuotaStatusEmbed = (
     name: renderPoolFieldName(pool),
     value: renderPoolFieldValue(pool).slice(0, 1024),
   }));
-  embed.footer = { text: `Agylity v${AGYLITY_VERSION}` };
+  embed.footer = embedFooter(options?.version);
   embed.timestamp = new Date().toISOString();
 
   return embed;

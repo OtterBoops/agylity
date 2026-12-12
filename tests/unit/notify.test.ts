@@ -38,7 +38,7 @@ import {
   buildQuotaAlertEmbed,
   formatDurationHuman,
   formatResetWindow,
-} from '../../src/notify/embeds/index.js';
+} from '../../src/shared/embeds/index.js';
 import {
   DiscordNotifier,
   renderQuotaEmbed,

@@ -12,7 +12,7 @@ import type {
 import { type ResolvedConfig } from '../../config/types.js';
 import { BUILTIN_DEFAULTS } from '../../config/registry.js';
 import { logger } from '../../logs/logger.js';
-import { normalizeStep, isTerminalStep } from '../embeds/formatters.js';
+import { normalizeStep, isTerminalStep } from '../../shared/embeds/index.js';
 import { infoPingKind, shouldPingOwner } from '../pings.js';
 import { dispatchKind, type NotificationKind } from '../../shared/notificationKinds.js';
 import { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_DISPLAY_NAMES } from '../../sentry/models.js';
@@ -22,7 +22,7 @@ import {
   buildDispatchStatusEmbed,
   buildInfoNoticeEmbed,
   formatDispatchTitle,
-} from '../embeds/index.js';
+} from '../../shared/embeds/index.js';
 import { summarizeRunOutput } from '../../shared/titles.js';
 
 interface WebhookPayload {
@@ -219,6 +219,7 @@ export class WebhookNotifier implements Notifier {
       `[Alert] Quota Milestone: ${poolName} is at ${percent}% with ${hours}h before reset.`
     );
     const embed = buildQuotaAlertEmbed(alert, {
+      version: AGYLITY_VERSION,
       ownerUserId: this.config.discordOwnerUserId,
       pingOwner: this.pingsOwner('quota_alert'),
       baseUrl: this.config.baseUrl,
@@ -271,7 +272,10 @@ export class WebhookNotifier implements Notifier {
     const textMsg = escapeMentions(
       `[Dispatch] ${formatDispatchTitle(status) || step}${summary ? ` — ${summary}` : ''}`
     );
-    const embed = buildDispatchStatusEmbed(status, { baseUrl: this.config.baseUrl });
+    const embed = buildDispatchStatusEmbed(status, {
+      baseUrl: this.config.baseUrl,
+      version: AGYLITY_VERSION,
+    });
 
     const payload: WebhookPayload = {
       event: 'dispatch_status',
@@ -292,7 +296,10 @@ export class WebhookNotifier implements Notifier {
 
   async notifyInfo(notice: InfoNotice): Promise<DeliveryOutcome> {
     const textMsg = escapeMentions(`[Notice] ${notice.title} — ${notice.message}`);
-    const embed = buildInfoNoticeEmbed(notice, { baseUrl: this.config.baseUrl });
+    const embed = buildInfoNoticeEmbed(notice, {
+      baseUrl: this.config.baseUrl,
+      version: AGYLITY_VERSION,
+    });
 
     const payload: WebhookPayload = {
       event: 'info_notice',
@@ -331,6 +338,7 @@ export class WebhookNotifier implements Notifier {
     const textMsg =
       '[Notice] Agylity Notification Test — Quota milestone simulation: Claude and GPT models is at 25% with 3h before reset.';
     const embed = buildTestAlertEmbed(undefined, {
+      version: AGYLITY_VERSION,
       ownerUserId: this.config.discordOwnerUserId,
       pingOwner: this.pingsOwner(),
       baseUrl: this.config.baseUrl,

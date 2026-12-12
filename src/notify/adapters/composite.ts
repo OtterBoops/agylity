@@ -28,6 +28,7 @@ export class CompositeNotifier implements Notifier {
   private readonly options?: NotifierOptions;
   private lastConfig: Partial<ResolvedConfig> = {};
   private readonly silenced = new Set<NotificationKind>();
+  private masterSilencedLogged = false;
   private destinations: NotificationDestination[] = [];
   private readonly factory?: NotifierFactory;
 
@@ -132,6 +133,15 @@ export class CompositeNotifier implements Notifier {
   // A suppressed type still logs where it fired; only the delivery is skipped, and the ledger row
   // names each active destination as suppressed so the history shows what a switch silenced.
   private gate(kind: NotificationKind): DeliveryOutcome | undefined {
+    if (this.lastConfig.notificationSendEnabled === false) {
+      if (!this.masterSilencedLogged === false) {
+        this.masterSilencedLogged = true;
+        logger
+          .child('notify')
+          .info('Notification delivery is switched off; events are logged and recorded only');
+      }
+      return this.suppressedOutcome();
+    }
     if (notificationKindEnabled(this.lastConfig.notificationTypes, kind)) return undefined;
     if (!this.silenced.has(kind)) {
       this.silenced.add(kind);
@@ -142,6 +152,10 @@ export class CompositeNotifier implements Notifier {
           kind
         );
     }
+    return this.suppressedOutcome();
+  }
+
+  private suppressedOutcome(): DeliveryOutcome {
     const results: Record<string, DeliveryChannelResult> = {};
     if (this.notifiers.length === 0) {
       results.none = { success: false, suppressed: true };
