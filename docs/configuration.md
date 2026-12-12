@@ -173,7 +173,7 @@ When configured, each repository record includes:
 - **ID**: Short unique identifier (e.g. `agylity`)
 - **Name**: Display label shown in menus
 - **Path**: Local workspace directory on the runner node
-- **Clone URL**: Optional Git clone URL (HTTPS or SSH) used by runners to clone repository on demand if the workspace directory does not exist locally
+- **Clone URL**: Optional Git clone URL used by runners to clone repository on demand if the workspace directory does not exist locally. Only `https://`, `ssh://`, and SCP-style `git@host:path` forms are accepted; any other scheme is rejected when the repository is saved, at dispatch (HTTP 400), and by the runner before it shells out to `git`
 - **Default Branch**: Branch for continuation tasks (default: `main`)
 - **Description**: Optional context displayed in dropdown options
 

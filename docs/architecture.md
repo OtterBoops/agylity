@@ -490,16 +490,25 @@ Runners clone through a local bare mirror cache keyed by the clone URL:
 `git clone --bare` and refreshed with `git fetch --prune` on later runs (a failed fetch logs and reuses
 the mirror it already has), then the working copy is produced with
 `git clone --reference-if-able <mirror> --dissociate`. `--dissociate` copies the objects the clone
-actually needs, so deleting the mirror later cannot corrupt a working tree. If anything in the mirror
-path fails, the runner removes the half-written target and falls back to a plain `git clone`. The cache
-directory is container-local in Docker and is not persisted by the shipped compose file, so the first
-task after a container restart pays for one cold clone to rebuild it.
+actually needs, so deleting the mirror later cannot corrupt a working tree. A new mirror is seeded into
+a sibling temp directory and renamed into place only once `git clone --bare` succeeds, so concurrent
+runs on one host cannot delete a mirror another run is reading from; a rename that loses the race to a
+finished mirror discards the temp copy instead of failing. If anything in the mirror path fails, the
+runner removes the half-written target and falls back to a plain `git clone`. The cache directory is
+container-local in Docker and is not persisted by the shipped compose file, so the first task after a
+container restart pays for one cold clone to rebuild it.
 
 Clone and push authenticate with the token leased alongside the task, not with runner configuration:
 it arrives in the poll response, is used for git auth and the `gh` CLI, and is dropped when the task
 settles. `redactGitSecrets()` rewrites both the raw token and its base64 basic-auth form out of clone
 and push stdout/stderr, so a failing `git` command cannot print the credential into the runner log or
 the status report the coordinator stores.
+
+`cloneUrl` is validated before any git invocation: only `https://`, `ssh://`, and SCP-style
+`git@host:path` are accepted, checked when a repository is saved, again at dispatch (HTTP 400), and
+again in the runner itself. A workspace directory that already exists must be the root of a git
+work-tree (verified with `git rev-parse --show-toplevel` against the resolved real path) or an empty
+directory, so a run never adopts a parent repository or a stale non-repo directory.
 
 ---
 
