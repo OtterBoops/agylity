@@ -49,25 +49,20 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
 
       <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
         <div class="flex items-center justify-between gap-4">
-          <div class="flex min-w-0 flex-1 items-start gap-3">
-            <div class="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/40 text-pine-iris">
-              <Icon icon={faNetworkWired} class="size-4.5" />
+          <div class="min-w-0 flex-1">
+            <div class="mb-1 flex flex-wrap items-center gap-2">
+              <Icon icon={faNetworkWired} class="size-4.5 text-pine-iris" />
+              <h2 class="text-lg font-semibold text-pine-text">Task Coordinator</h2>
+              {!isCoordinatorEnabled && (
+                <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
+                  Disabled
+                </span>
+              )}
             </div>
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-base font-bold text-pine-text">Task Coordinator</h2>
-                {!isCoordinatorEnabled && (
-                  <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
-                    Disabled
-                  </span>
-                )}
-              </div>
-              <p class="mt-0.5 text-xs text-pine-subtle">
-                Enable or disable autonomous background execution and swarm pull runners. When
-                disabled, Agylity operates in pure Quota Sentry mode (monitoring &amp; alerting
-                only).
-              </p>
-            </div>
+            <p class="text-xs text-pine-subtle">
+              Enable or disable autonomous background execution and swarm pull runners. When
+              disabled, Agylity operates in pure Quota Sentry mode (monitoring &amp; alerting only).
+            </p>
           </div>
 
           <div class="flex shrink-0 items-center">

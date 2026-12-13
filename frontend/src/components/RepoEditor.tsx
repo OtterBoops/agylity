@@ -1,7 +1,10 @@
 import { useState } from 'preact/hooks';
+import { faArrowUpRightFromSquare, faCodeBranch } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData } from '../types';
 import { updateConfig } from '../api';
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
+import { Icon } from './Icon';
+import { parseGithubSlugFromUrl } from '../../../src/shared/github.ts';
 
 interface Repo {
   id: string;
@@ -21,6 +24,37 @@ const inputClass =
 
 const hasCustomPath = (repo: Repo): boolean =>
   repo.path !== '' && repo.path !== `/repos/${repo.id}`;
+
+const githubWebUrl = (cloneUrl: string): string | null => {
+  const slug = parseGithubSlugFromUrl(cloneUrl);
+  return slug ? `https://github.com/${slug}` : null;
+};
+
+// SSH clone URLs are not browsable, so only the mapped GitHub web page becomes a link.
+const CloneUrl = ({ cloneUrl }: { cloneUrl: string }) => {
+  const webUrl = githubWebUrl(cloneUrl);
+
+  if (!webUrl) {
+    return (
+      <span class="min-w-0 truncate font-mono text-xs text-pine-subtle" title={cloneUrl}>
+        {cloneUrl}
+      </span>
+    );
+  }
+
+  return (
+    <a
+      href={webUrl}
+      target="_blank"
+      rel="noreferrer"
+      title={cloneUrl}
+      class="flex min-w-0 items-center gap-1 font-mono text-xs text-pine-subtle transition-colors hover:text-pine-iris hover:underline"
+    >
+      <span class="min-w-0 truncate">{cloneUrl}</span>
+      <Icon icon={faArrowUpRightFromSquare} class="size-2.5 shrink-0" />
+    </a>
+  );
+};
 
 export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
   const current: Repo[] = config.resolved?.repositories || [];
@@ -153,8 +187,21 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
   };
 
   return (
-    <div class="mb-8 flex flex-col gap-5 rounded-xl border border-pine-highlight bg-pine-surface p-6">
-      <form onSubmit={handleAddRepo} class="flex flex-col gap-2 sm:flex-row">
+    <div class="flex flex-col rounded-xl border border-pine-highlight bg-pine-surface p-6">
+      <div class="mb-5">
+        <div class="mb-1 flex flex-wrap items-center gap-2">
+          <Icon icon={faCodeBranch} class="size-4.5 text-pine-iris" />
+          <h2 class="text-lg font-semibold text-pine-text">Repositories</h2>
+          <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
+            {current.length} registered
+          </span>
+        </div>
+        <p class="text-xs text-pine-subtle">
+          Local git repositories that runner containers clone before a task starts.
+        </p>
+      </div>
+
+      <form onSubmit={handleAddRepo} class="mb-5 flex flex-col gap-2 sm:flex-row">
         <input
           id="repo-input"
           aria-label="Repository name or Git clone URL"
@@ -245,24 +292,13 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                 class="flex flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between"
               >
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  {r.cloneUrl ? (
-                    <a
-                      href={r.cloneUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={r.cloneUrl}
-                      class="font-mono text-sm font-semibold text-pine-text hover:text-pine-iris hover:underline"
-                    >
-                      {r.name}
-                    </a>
-                  ) : (
-                    <span class="font-mono text-sm font-semibold text-pine-text">{r.name}</span>
-                  )}
+                  <span class="font-mono text-sm font-semibold text-pine-text">{r.name}</span>
                   {r.defaultBranch && (
                     <span class="rounded-sm bg-pine-overlay px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-subtle">
                       {r.defaultBranch}
                     </span>
                   )}
+                  {r.cloneUrl && <CloneUrl cloneUrl={r.cloneUrl} />}
                   {hasCustomPath(r) && (
                     <span class="rounded-sm bg-pine-overlay/60 px-2 py-0.5 font-mono text-xs text-pine-foam">
                       {r.path}

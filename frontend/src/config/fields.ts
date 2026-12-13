@@ -128,6 +128,7 @@ export const SCHEDULING_FIELDS: FieldDef[] = [
     key: 'routinesEnabled',
     label: 'Routine automation',
     type: 'boolean',
+    colSpan: 2,
     onLabel: 'Enabled',
     offLabel: 'Disabled',
     hint: 'Master switch for Tier 3 routine tasks. When disabled, no routine fires regardless of its own toggle.',

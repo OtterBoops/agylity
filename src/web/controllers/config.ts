@@ -12,6 +12,7 @@ import {
   maskNotificationDestinations,
   mergeDestinationSecrets,
 } from '../../config/destinations.js';
+import { duplicateDiscordBotError } from '../../shared/destinations.js';
 import type { NotificationDestination } from '../../shared/contracts.js';
 import { logger } from '../../logs/logger.js';
 import { isPlainJsonObject } from './patchFields.js';
@@ -170,6 +171,17 @@ export const handleConfigEndpoint = async (
       return sendJson(res, 400, { error: err.message });
     }
 
+    // Merge before guarding: a masked token standing for a real stored one must not hide a duplicate.
+    let mergedDestinations: NotificationDestination[] | undefined;
+    if (Array.isArray(validatedPatch.destinations)) {
+      mergedDestinations = mergeDestinationSecrets(
+        validatedPatch.destinations as NotificationDestination[],
+        options.configStore.resolveConfig().destinations
+      );
+      const duplicate = duplicateDiscordBotError(mergedDestinations);
+      if (duplicate) return sendJson(res, 400, { error: duplicate });
+    }
+
     const cleared: string[] = [];
     const clearedSet = new Set<string>();
 
@@ -194,10 +206,13 @@ export const handleConfigEndpoint = async (
       if (key === 'destinations' && Array.isArray(value)) {
         // The resolved list is decrypted and includes env-seeded instances, so a first UI save of a
         // destination that came from the environment still finds the secret its mask stands for.
-        const stored = options.configStore.resolveConfig().destinations;
         options.configStore.setOverride(
           key,
-          mergeDestinationSecrets(value as NotificationDestination[], stored)
+          mergedDestinations ??
+            mergeDestinationSecrets(
+              value as NotificationDestination[],
+              options.configStore.resolveConfig().destinations
+            )
         );
         return;
       }

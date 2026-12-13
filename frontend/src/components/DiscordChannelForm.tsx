@@ -59,11 +59,7 @@ export const DiscordChannelForm = ({
               data-1p-ignore="true"
               data-lpignore="true"
               class={`flex-1 ${INPUT_CLASS}`}
-              placeholder={
-                isTokenSet
-                  ? '•••••••••••••••••••• (stored — enter a new token to replace)'
-                  : 'Paste Discord bot token'
-              }
+              placeholder={isTokenSet ? 'Enter new token to replace...' : 'Paste Discord bot token'}
               value={editable(token)}
               onInput={(e) => onTokenChange((e.target as HTMLInputElement).value)}
             />

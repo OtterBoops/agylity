@@ -14,16 +14,14 @@ export const GeneralSettingsCard = () => {
 
   return (
     <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
-      <div class="mb-4 flex items-center gap-3">
-        <div class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/40 text-pine-iris">
-          <Icon icon={faGear} class="size-4.5" />
+      <div class="mb-4">
+        <div class="mb-1 flex items-center gap-2">
+          <Icon icon={faGear} class="size-4.5 text-pine-iris" />
+          <h2 class="text-lg font-semibold text-pine-text">General Settings</h2>
         </div>
-        <div>
-          <h2 class="text-base font-bold text-pine-text">General Settings</h2>
-          <p class="text-xs text-pine-subtle">
-            Global application display preferences and regional formatting.
-          </p>
-        </div>
+        <p class="text-xs text-pine-subtle">
+          Global application display preferences and regional formatting.
+        </p>
       </div>
 
       <div class="flex flex-col gap-4 border-t border-pine-highlight pt-4">

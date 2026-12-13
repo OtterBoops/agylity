@@ -249,11 +249,11 @@ export const DiscordEmbedSimulator = ({
   const fields = embed.fields ?? [];
 
   return (
-    <div class="flex flex-col gap-3 rounded-xl border border-pine-highlight bg-pine-surface p-4">
+    <div class="flex flex-col gap-3 rounded-xl border border-pine-highlight bg-pine-surface p-6">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
-          <Icon icon={faEye} class="size-3.5 text-pine-iris" />
-          <h2 class="text-base font-bold text-pine-text">Live Embed Simulator</h2>
+          <Icon icon={faEye} class="size-4.5 text-pine-iris" />
+          <h2 class="text-lg font-semibold text-pine-text">Live Embed Simulator</h2>
         </div>
         <div class="flex flex-wrap items-center gap-1">
           {PREVIEWS.map((entry) => (

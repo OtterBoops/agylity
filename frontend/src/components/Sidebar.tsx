@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { useState, useEffect, useRef, useCallback } from 'preact/hooks';
 import { Link } from 'preact-router/match';
 import {
@@ -67,6 +68,8 @@ interface NavItem {
   badge?: string;
   /** Set for hash-routed items, where the router can only match the pathname. */
   active?: boolean;
+  /** Present only on items that collapse in place while the coordinator is disabled. */
+  revealed?: boolean;
 }
 
 const RELEASES_LATEST_URL = 'https://github.com/OtterBoops/agylity/releases/latest';
@@ -78,6 +81,24 @@ const ProbeDot = ({ color, size = 'size-2' }: { color: string; size?: string }) 
     />
     <span class={`relative inline-flex ${size} rounded-full ${color}`} />
   </span>
+);
+
+const NavCollapse = ({
+  revealed,
+  children,
+}: {
+  revealed: boolean;
+  children: ComponentChildren;
+}) => (
+  <div
+    class={`grid transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none ${
+      revealed ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+    }`}
+    inert={!revealed}
+    aria-hidden={!revealed}
+  >
+    <div class="overflow-hidden">{children}</div>
+  </div>
 );
 
 export const Sidebar = ({
@@ -213,7 +234,7 @@ export const Sidebar = ({
 
   const monitorItems: NavItem[] = [
     { href: '/overview', label: 'Overview', icon: faChartPie },
-    ...(coordinatorEnabled ? [{ href: '/tasks', label: 'Tasks', icon: faCheckToSlot }] : []),
+    { href: '/tasks', label: 'Tasks', icon: faCheckToSlot, revealed: coordinatorEnabled },
     { href: '/alerts', label: 'Alerts', icon: faBell },
     { href: '/logs', label: 'Logs', icon: faList },
   ];
@@ -221,14 +242,14 @@ export const Sidebar = ({
   const onSettingsPath = () =>
     typeof window !== 'undefined' && window.location.pathname.startsWith('/settings');
 
-  const [settingsLocation, setSettingsLocation] = useState<{
-    onSettings: boolean;
-    section: SettingsSectionId | null;
-  }>(() => ({ onSettings: onSettingsPath(), section: resolveSettingsSection() }));
+  // Read live: pushState fires no event, and App re-renders the Sidebar on every router change.
+  const onSettings = onSettingsPath();
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(() =>
+    resolveSettingsSection()
+  );
 
   useEffect(() => {
-    const sync = () =>
-      setSettingsLocation({ onSettings: onSettingsPath(), section: resolveSettingsSection() });
+    const sync = () => setSettingsSection(resolveSettingsSection());
     // The router's rewrite of `/settings/<section>` can land before this listener exists.
     sync();
     window.addEventListener('hashchange', sync);
@@ -239,8 +260,7 @@ export const Sidebar = ({
     };
   }, []);
 
-  const sectionActive = (id: SettingsSectionId) =>
-    settingsLocation.onSettings && settingsLocation.section === id;
+  const sectionActive = (id: SettingsSectionId) => onSettings && settingsSection === id;
   const settingsItems: NavItem[] = [
     {
       href: '/settings#general',
@@ -250,32 +270,30 @@ export const Sidebar = ({
     },
     { href: '/notifications', label: 'Notifications', icon: faBullhorn, active: undefined },
     {
+      href: '/settings#advanced',
+      label: 'Advanced',
+      icon: faSliders,
+      active: sectionActive('advanced'),
+    },
+  ];
+  const coordinatorItems: NavItem[] = [
+    {
       href: '/settings#coordinator',
       label: 'Coordinator',
       icon: faNetworkWired,
       active: sectionActive('coordinator'),
     },
-    ...(coordinatorEnabled
-      ? [
-          {
-            href: '/settings#runners',
-            label: 'Runners',
-            icon: faServer,
-            active: sectionActive('runners'),
-          },
-          {
-            href: '/settings#repositories',
-            label: 'Repositories',
-            icon: faCodeBranch,
-            active: sectionActive('repositories'),
-          },
-        ]
-      : []),
     {
-      href: '/settings#advanced',
-      label: 'Advanced',
-      icon: faSliders,
-      active: sectionActive('advanced'),
+      href: '/settings#runners',
+      label: 'Runners',
+      icon: faServer,
+      active: sectionActive('runners'),
+    },
+    {
+      href: '/settings#repositories',
+      label: 'Repositories',
+      icon: faCodeBranch,
+      active: sectionActive('repositories'),
     },
   ];
 
@@ -316,9 +334,10 @@ export const Sidebar = ({
     title: string | null,
     items: NavItem[],
     collapsed = false,
-    onLinkClick?: () => void
+    onLinkClick?: () => void,
+    rootClass = 'flex flex-col pt-3 first:pt-0'
   ) => (
-    <div class="flex flex-col gap-1">
+    <div class={rootClass}>
       {!collapsed && title ? (
         <div class="flex items-center gap-2 px-2 py-0.5">
           <span class="text-xs font-bold tracking-widest text-pine-subtle uppercase">{title}</span>
@@ -327,43 +346,56 @@ export const Sidebar = ({
       ) : (
         <div class="my-1 h-px w-full bg-pine-highlight/30" title={title ?? undefined} />
       )}
-      <div class="flex flex-col gap-0.5">
-        {items.map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={onLinkClick}
-            activeClassName={
-              item.active === undefined ? 'bg-pine-iris/15 font-semibold !text-pine-iris' : ''
-            }
-            title={collapsed ? item.label : undefined}
-            class={`group relative flex w-full cursor-pointer items-center rounded-xl transition-all duration-150 ${
-              item.active
-                ? 'bg-pine-iris/15 font-semibold text-pine-iris'
-                : 'text-pine-subtle hover:bg-pine-overlay/60 hover:text-pine-text'
-            } ${
-              collapsed
-                ? 'justify-center px-1 py-2'
-                : 'gap-3 px-3 py-2 text-left text-sm font-medium whitespace-nowrap'
-            }`}
-          >
-            <div class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/40 text-pine-subtle transition-colors group-hover:bg-pine-overlay group-hover:text-pine-text group-[.text-pine-iris]:border-pine-iris/30 group-[.text-pine-iris]:text-pine-iris">
-              <Icon icon={item.icon} class="size-4" />
-            </div>
-            {!collapsed && (
-              <>
-                <span class="shrink-0 whitespace-nowrap group-[.text-pine-iris]:text-pine-iris">
-                  {item.label}
-                </span>
-                {item.badge && (
-                  <span class="ml-auto rounded-sm border border-pine-highlight bg-pine-overlay px-1.5 py-0.5 text-xs font-semibold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
-                    {item.badge}
+      <div class="flex flex-col">
+        {items.map((item) => {
+          // Spacing rides the direct child of the list, so a collapsed wrapper leaves no gap.
+          const link = (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={onLinkClick}
+              activeClassName={
+                item.active === undefined ? 'bg-pine-iris/15 font-semibold !text-pine-iris' : ''
+              }
+              title={collapsed ? item.label : undefined}
+              class={`group relative flex w-full cursor-pointer items-center rounded-xl transition-all duration-150 ${
+                item.revealed === undefined ? 'mt-0.5 first:mt-0' : 'mt-0.5'
+              } ${
+                item.active
+                  ? 'bg-pine-iris/15 font-semibold text-pine-iris'
+                  : 'text-pine-subtle hover:bg-pine-overlay/60 hover:text-pine-text'
+              } ${
+                collapsed
+                  ? 'justify-center px-1 py-2'
+                  : 'gap-3 px-3 py-2 text-left text-sm font-medium whitespace-nowrap'
+              }`}
+            >
+              <div class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/40 text-pine-subtle transition-colors group-hover:bg-pine-overlay group-hover:text-pine-text group-[.text-pine-iris]:border-pine-iris/30 group-[.text-pine-iris]:text-pine-iris">
+                <Icon icon={item.icon} class="size-4" />
+              </div>
+              {!collapsed && (
+                <>
+                  <span class="shrink-0 whitespace-nowrap group-[.text-pine-iris]:text-pine-iris">
+                    {item.label}
                   </span>
-                )}
-              </>
-            )}
-          </Link>
-        ))}
+                  {item.badge && (
+                    <span class="ml-auto rounded-sm border border-pine-highlight bg-pine-overlay px-1.5 py-0.5 text-xs font-semibold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
+                      {item.badge}
+                    </span>
+                  )}
+                </>
+              )}
+            </Link>
+          );
+
+          return item.revealed === undefined ? (
+            link
+          ) : (
+            <NavCollapse key={item.href} revealed={item.revealed}>
+              {link}
+            </NavCollapse>
+          );
+        })}
       </div>
     </div>
   );
@@ -453,9 +485,18 @@ export const Sidebar = ({
               <Icon icon={faXmark} class="size-4" />
             </button>
           </div>
-          <nav class="flex flex-col gap-3">
+          <nav class="flex flex-col">
             {renderNavSection('Monitor', monitorItems, false, closeMobileNav)}
             {renderNavSection('Settings', settingsItems, false, closeMobileNav)}
+            <NavCollapse revealed={coordinatorEnabled}>
+              {renderNavSection(
+                'Coordinator',
+                coordinatorItems,
+                false,
+                closeMobileNav,
+                'flex flex-col pt-3'
+              )}
+            </NavCollapse>
           </nav>
 
           {(onOpenCommandPalette || onOpenAuthModal) && (
@@ -584,9 +625,18 @@ export const Sidebar = ({
             </button>
           </div>
 
-          <nav class="flex flex-col gap-3">
+          <nav class="flex flex-col">
             {renderNavSection('Monitor', monitorItems, railActive)}
             {renderNavSection('Settings', settingsItems, railActive)}
+            <NavCollapse revealed={coordinatorEnabled}>
+              {renderNavSection(
+                'Coordinator',
+                coordinatorItems,
+                railActive,
+                undefined,
+                'flex flex-col pt-3'
+              )}
+            </NavCollapse>
           </nav>
         </div>
 

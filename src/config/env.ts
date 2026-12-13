@@ -10,6 +10,7 @@ export {
 import { isValidIpRange } from '../net/ip.js';
 import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../shared/urls.js';
 import { NOTIFICATION_DESTINATION_TYPES, PR_POLICY_VALUES } from '../shared/contracts.js';
+import { duplicateDiscordBotError } from '../shared/destinations.js';
 import { LEGACY_POOL_GROUPS } from '../shared/models.js';
 import {
   DEFAULT_NOTIFICATION_PING_EVENTS,
@@ -191,19 +192,25 @@ export const NotificationDestinationSchema = z.object({
 
 export const DestinationsSchema = z.array(NotificationDestinationSchema).default([]);
 
-export const DestinationsJsonSchema = z.preprocess((val) => {
-  if (Array.isArray(val)) return val;
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (trimmed === '') return [];
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      throw new Error('NOTIFICATION_DESTINATIONS_JSON contains invalid JSON syntax');
+export const DestinationsJsonSchema = z.preprocess(
+  (val) => {
+    if (Array.isArray(val)) return val;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed === '') return [];
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        throw new Error('NOTIFICATION_DESTINATIONS_JSON contains invalid JSON syntax');
+      }
     }
-  }
-  return val;
-}, DestinationsSchema);
+    return val;
+  },
+  DestinationsSchema.superRefine((destinations, ctx) => {
+    const duplicate = duplicateDiscordBotError(destinations);
+    if (duplicate) ctx.addIssue({ code: 'custom', message: duplicate });
+  })
+);
 
 export const NotificationChannelsSchema = z.preprocess((val) => {
   if (Array.isArray(val)) {

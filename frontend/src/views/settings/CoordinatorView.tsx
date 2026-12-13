@@ -61,21 +61,21 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
       />
 
       <SettingsForm
+        title="Git &amp; GitHub"
+        description="The identity runners commit as, the token they push with, and what a finished run is allowed to publish."
+        fields={GIT_GITHUB_FIELDS}
+        config={config}
+        onSaved={onChanged}
+        searchQuery={searchQuery}
+      />
+
+      <SettingsForm
         title="Autonomous Scheduling"
         description="Routine automation, the pre-reset burn window, and how much backlog work may run at once."
         fields={SCHEDULING_FIELDS}
         config={config}
         onSaved={onChanged}
         modelOptions={toModelOptions(catalog.models)}
-        searchQuery={searchQuery}
-      />
-
-      <SettingsForm
-        title="Git &amp; GitHub"
-        description="The identity runners commit as, the token they push with, and what a finished run is allowed to publish."
-        fields={GIT_GITHUB_FIELDS}
-        config={config}
-        onSaved={onChanged}
         searchQuery={searchQuery}
       />
     </SettingsLayout>

@@ -23,6 +23,12 @@ import {
 
 const notifierFactory = { applyDestinationConfig, createNotifier, createNotifierForDestination };
 import { DEFAULT_NOTIFICATION_TYPES } from '../../src/shared/notificationKinds.js';
+import { DestinationsJsonSchema } from '../../src/config/env.js';
+import {
+  DUPLICATE_DISCORD_CLIENT_MESSAGE,
+  DUPLICATE_DISCORD_TOKEN_MESSAGE,
+  duplicateDiscordBotError,
+} from '../../src/shared/destinations.js';
 import type { DeliveryOutcome, Notifier } from '../../src/notify/types.js';
 import { SentryStateManager } from '../../src/sentry/state.js';
 import type { NotificationDestination } from '../../src/shared/contracts.js';
@@ -396,5 +402,80 @@ describe('Notification destinations: composite config updates', () => {
     const discordAfterOwner = seen['discord:b']?.at(-1);
     assert.equal(discordAfterOwner?.discordOwnerUserId, 'owner-9');
     assert.equal(discordAfterOwner?.discordToken, 'instance-token');
+  });
+});
+
+describe('Notification destinations: duplicate Discord bot guard', () => {
+  it('rejects two enabled discord destinations that share a client ID', () => {
+    const destinations: NotificationDestination[] = [
+      legacyInstance('discord-a', 'discord', { clientId: 'client-1', token: 'token-a' }),
+      legacyInstance('discord-b', 'discord', { clientId: 'client-1', token: 'token-b' }),
+    ];
+    assert.equal(duplicateDiscordBotError(destinations), DUPLICATE_DISCORD_CLIENT_MESSAGE);
+  });
+
+  it('rejects two enabled discord destinations that share a token', () => {
+    const destinations: NotificationDestination[] = [
+      legacyInstance('discord-a', 'discord', { clientId: 'client-1', token: 'shared-token' }),
+      legacyInstance('discord-b', 'discord', { clientId: 'client-2', token: 'shared-token' }),
+    ];
+    assert.equal(duplicateDiscordBotError(destinations), DUPLICATE_DISCORD_TOKEN_MESSAGE);
+  });
+
+  it('allows the duplicated pair when one of them is disabled', () => {
+    const destinations: NotificationDestination[] = [
+      legacyInstance('discord-a', 'discord', { clientId: 'client-1', token: 'shared-token' }),
+      {
+        ...legacyInstance('discord-b', 'discord', { clientId: 'client-1', token: 'shared-token' }),
+        enabled: false,
+      },
+    ];
+    assert.equal(duplicateDiscordBotError(destinations), null);
+  });
+
+  it('allows two enabled discord destinations with distinct credentials', () => {
+    const destinations: NotificationDestination[] = [
+      legacyInstance('discord-a', 'discord', { clientId: 'client-1', token: 'token-a' }),
+      legacyInstance('discord-b', 'discord', { clientId: 'client-2', token: 'token-b' }),
+    ];
+    assert.equal(duplicateDiscordBotError(destinations), null);
+  });
+
+  it('never counts a masked placeholder as a shared secret', () => {
+    const destinations: NotificationDestination[] = [
+      legacyInstance('discord-a', 'discord', { token: '••••••••' }),
+      legacyInstance('discord-b', 'discord', { token: '••••••••' }),
+    ];
+    assert.equal(duplicateDiscordBotError(destinations), null);
+  });
+
+  it('rejects duplicates that only appear after a masked token resolves to the stored one', () => {
+    const stored: NotificationDestination[] = [
+      legacyInstance('discord-a', 'discord', { token: 'shared-token' }),
+      legacyInstance('discord-b', 'discord', {}),
+    ];
+    const incoming: NotificationDestination[] = [
+      legacyInstance('discord-a', 'discord', { token: '••••••••' }),
+      legacyInstance('discord-b', 'discord', { token: 'shared-token' }),
+    ];
+    const merged = mergeDestinationSecrets(incoming, stored);
+    assert.equal(merged[0]?.config.token, 'shared-token');
+    assert.equal(duplicateDiscordBotError(merged), DUPLICATE_DISCORD_TOKEN_MESSAGE);
+  });
+
+  it('rejects a duplicate array on the env schema while a clean array still parses', () => {
+    assert.throws(
+      () =>
+        DestinationsJsonSchema.parse([
+          legacyInstance('discord-a', 'discord', { clientId: 'client-1' }),
+          legacyInstance('discord-b', 'discord', { clientId: 'client-1' }),
+        ]),
+      (error: any) => error?.issues?.[0]?.message === DUPLICATE_DISCORD_CLIENT_MESSAGE
+    );
+
+    const clean = DestinationsJsonSchema.parse([
+      legacyInstance('discord-a', 'discord', { clientId: 'client-1', token: 'token-a' }),
+    ]);
+    assert.equal(clean.length, 1);
   });
 });

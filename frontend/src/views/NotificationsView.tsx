@@ -23,6 +23,7 @@ import { SettingsLayout } from '../components/SettingsLayout';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { WebhookChannelForm } from '../components/WebhookChannelForm';
 import { DISCORD_OWNER_FIELDS } from '../config/fields';
+import { duplicateDiscordBotError } from '../../../src/shared/destinations.ts';
 import {
   DEFAULT_NOTIFICATION_PING_EVENTS,
   DEFAULT_NOTIFICATION_TYPES,
@@ -314,6 +315,12 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
       return;
     }
 
+    const duplicate = duplicateDiscordBotError(draft);
+    if (duplicate) {
+      pushErrorToast('Could not save notification destinations', duplicate);
+      return;
+    }
+
     setIsSaving(true);
     try {
       await updateConfig({ destinations: draft });
@@ -373,99 +380,10 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
 
   return (
     <SettingsLayout>
-      <section class="flex flex-col gap-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="min-w-0">
-            <h2 class="text-base font-bold text-pine-text">What to send</h2>
-            <p class="mt-0.5 text-xs text-pine-subtle">
-              A muted type is still recorded in the delivery history, just never pushed. A ping adds
-              an owner mention and never changes whether the notification is sent.
-            </p>
-          </div>
-        </div>
-
-        <div class="overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface">
-          <div class="flex items-center justify-end gap-4 border-b border-pine-highlight px-4 py-2">
-            <div class="flex w-9 flex-col items-center gap-1">
-              <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
-                Ping
-              </span>
-              <ToggleSwitch
-                size="sm"
-                checked={pingsEnabled}
-                disabled={pendingPing === 'master'}
-                onChange={(next) => void handleTogglePings(next)}
-                label="Owner pings master switch"
-              />
-            </div>
-            <div class="flex w-11 flex-col items-center gap-1">
-              <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
-                Send
-              </span>
-              <ToggleSwitch
-                checked={sendsEnabled}
-                disabled={pendingSend}
-                onChange={(next) => void handleToggleSends(next)}
-                label="Notification delivery master switch"
-              />
-            </div>
-          </div>
-          {NOTIFICATION_KINDS.map((entry) => {
-            const enabled = types[entry.kind] !== false;
-            const pinged = pingEvents.includes(entry.kind);
-            return (
-              <div
-                key={entry.kind}
-                class="flex items-center justify-between gap-4 border-t border-pine-highlight p-4 first:border-t-0"
-              >
-                <div class="min-w-0">
-                  <h3 class="text-sm font-semibold text-pine-text">{entry.label}</h3>
-                  <p class="text-xs text-pine-subtle">{entry.description}</p>
-                </div>
-                <div class="flex shrink-0 items-center gap-4">
-                  <div class={`flex w-9 justify-center ${pingsEnabled ? '' : 'opacity-40'}`}>
-                    <ToggleSwitch
-                      size="sm"
-                      checked={pinged}
-                      disabled={!pingsEnabled || pendingPing === entry.kind}
-                      onChange={(next) => void handleTogglePingKind(entry.kind, next)}
-                      label={`${entry.label} owner pings`}
-                    />
-                  </div>
-                  <div class={`flex w-11 justify-center ${sendsEnabled ? '' : 'opacity-40'}`}>
-                    <ToggleSwitch
-                      checked={enabled}
-                      disabled={!sendsEnabled || pendingKind === entry.kind}
-                      onChange={(next) => void handleToggleKind(entry.kind, next)}
-                      label={`${entry.label} notifications`}
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <SettingsForm
-        title="Owner"
-        description="The Discord identity that owner pings mention, and the only user allowed to query quotas from Discord."
-        fields={DISCORD_OWNER_FIELDS}
-        config={config}
-        onSaved={onSaved}
-      />
-
-      <DiscordEmbedSimulator
-        preview={preview}
-        onPreviewChange={setPreview}
-        pingOwner={pingsEnabled && pingEvents.includes(previewKind(preview))}
-        ownerUserId={ownerUserId}
-      />
-
       <form onSubmit={handleSaveDestinations} autoComplete="off" class="flex flex-col gap-4">
         <div class="flex flex-wrap items-end justify-between gap-3">
           <div class="min-w-0">
-            <h2 class="text-base font-bold text-pine-text">Where to send</h2>
+            <h2 class="text-lg font-semibold text-pine-text">Where to send</h2>
             <p class="mt-0.5 text-xs text-pine-subtle">
               Every enabled destination receives each event independently.
             </p>
@@ -583,6 +501,93 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
 
         <NotificationActionBar isDirty={isDirty} isSaving={isSaving} onReset={handleReset} />
       </form>
+
+      <section class="flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <h2 class="text-lg font-semibold text-pine-text">What to send</h2>
+            <p class="mt-0.5 text-xs text-pine-subtle">
+              A muted type is still recorded in the delivery history, just never pushed. A ping adds
+              an owner mention and never changes whether the notification is sent.
+            </p>
+          </div>
+        </div>
+
+        <div class="overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface">
+          <div class="flex items-center justify-end gap-4 border-b border-pine-highlight px-4 py-2">
+            <div class="flex w-11 flex-col items-center gap-1">
+              <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+                Ping
+              </span>
+              <ToggleSwitch
+                checked={pingsEnabled}
+                disabled={pendingPing === 'master'}
+                onChange={(next) => void handleTogglePings(next)}
+                label="Owner pings master switch"
+              />
+            </div>
+            <div class="flex w-11 flex-col items-center gap-1">
+              <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+                Send
+              </span>
+              <ToggleSwitch
+                checked={sendsEnabled}
+                disabled={pendingSend}
+                onChange={(next) => void handleToggleSends(next)}
+                label="Notification delivery master switch"
+              />
+            </div>
+          </div>
+          {NOTIFICATION_KINDS.map((entry) => {
+            const enabled = types[entry.kind] !== false;
+            const pinged = pingEvents.includes(entry.kind);
+            return (
+              <div
+                key={entry.kind}
+                class="flex items-center justify-between gap-4 border-t border-pine-highlight p-4 first:border-t-0"
+              >
+                <div class="min-w-0">
+                  <h3 class="text-sm font-semibold text-pine-text">{entry.label}</h3>
+                  <p class="text-xs text-pine-subtle">{entry.description}</p>
+                </div>
+                <div class="flex shrink-0 items-center gap-4">
+                  <div class={`flex w-11 justify-center ${pingsEnabled ? '' : 'opacity-40'}`}>
+                    <ToggleSwitch
+                      checked={pinged}
+                      disabled={!pingsEnabled || pendingPing === entry.kind}
+                      onChange={(next) => void handleTogglePingKind(entry.kind, next)}
+                      label={`${entry.label} owner pings`}
+                    />
+                  </div>
+                  <div class={`flex w-11 justify-center ${sendsEnabled ? '' : 'opacity-40'}`}>
+                    <ToggleSwitch
+                      checked={enabled}
+                      disabled={!sendsEnabled || pendingKind === entry.kind}
+                      onChange={(next) => void handleToggleKind(entry.kind, next)}
+                      label={`${entry.label} notifications`}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <SettingsForm
+        title="Owner"
+        description="The Discord identity that owner pings mention, and the only user allowed to query quotas from Discord."
+        fields={DISCORD_OWNER_FIELDS}
+        config={config}
+        onSaved={onSaved}
+      />
+
+      <DiscordEmbedSimulator
+        preview={preview}
+        onPreviewChange={setPreview}
+        pingOwner={pingsEnabled && pingEvents.includes(previewKind(preview))}
+        ownerUserId={ownerUserId}
+      />
     </SettingsLayout>
   );
 };
