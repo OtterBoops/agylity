@@ -306,8 +306,10 @@ lets the dashboard link a run back to the item that produced it.
   identically to all three tiers — an `immediate` dispatch is policed exactly like a `backlog` or
   `routine` run, so a human dispatch under `none`/`issues_only` also has its branch suppressed and
   `docs_only` also gates it. Every policy states its directive in the prompt: `all` implements the
-  requested changes on the branch and runs the relevant checks, `docs_only` permits documentation edits
-  only, `issues_only` reports findings as GitHub Issues without touching repository files or opening a
+  requested changes on the branch, runs the checks the repository defines (formatter, linter,
+  dead-code, typecheck and tests, per `AGENTS.md` or its manifest), fixes any failures and commits
+  with a plain imperative subject rather than a conventional-commit prefix, `docs_only` permits
+  documentation edits only, `issues_only` reports findings as GitHub Issues without touching repository files or opening a
   PR, and `none` is read-only analysis with no PR expected.
 - **`none`/`issues_only` never reach a commit**: the executor short-circuits before
   `commitWorkingTree`, drops whatever the agent left in the working tree (`git reset --hard` then

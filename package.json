@@ -18,6 +18,7 @@
     "dev:runner": "tsx --no-warnings --env-file-if-exists=.env src/runner-cli.ts",
     "start": "node --no-warnings --env-file-if-exists=.env dist/index.js",
     "start:runner": "node --no-warnings --env-file-if-exists=.env dist/runner-cli.js",
+    "check": "npm run lint && npm run lint:deadcode && npm run typecheck && npm test",
     "lint": "prettier --check . && eslint src frontend/src tests scripts",
     "lint:deadcode": "knip --no-config-hints",
     "format": "eslint --fix src frontend/src tests scripts && prettier --write .",

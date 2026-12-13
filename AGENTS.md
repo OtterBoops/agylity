@@ -30,11 +30,9 @@ When cutting or editing a GitHub release (`vX.Y.Z`):
 Run before finishing any change:
 
 ```bash
-npm run lint
-npm run lint:deadcode
-npm run typecheck
-npm test
+npm run check
 ```
 
-`lint:deadcode` runs knip, which the CI lint job also runs: an unused export or a value exported
-under two names fails the build even when `npm run lint` passes.
+`npm run check` runs `lint`, `lint:deadcode`, `typecheck`, and `test` in order. `lint:deadcode` runs
+knip, which the CI lint job also runs: an unused export or a value exported under two names fails
+the build even when `npm run lint` passes.

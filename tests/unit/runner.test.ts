@@ -2799,7 +2799,10 @@ describe('Runner: deliverable-settled titles', () => {
       (result.resolvedTitle?.length ?? 0) <= 72,
       'dashboard resolvedTitle stays within the 72-char budget'
     );
-    assert.equal(prTitleFrom(exec), longSubject);
+    assert.equal(
+      prTitleFrom(exec),
+      'Use tailWindow in capOutput to avoid splitting surrogate pairs (#20)'
+    );
   });
 
   it('settles the title from a filed issue and clears the discarded branch', async () => {

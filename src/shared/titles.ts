@@ -15,12 +15,24 @@ const LEADING_MARKERS = /^(?:\s*(?:#{1,6}(?:\s+|$)|[-*+>](?:\s+|$)|\d+[.)](?:\s+
 const CODE_FENCE = /^\s*```[\w+#.-]*\s*$/;
 const LEADING_BOLD_SPAN = /^\*\*([^*]+)\*\*\s*/;
 const TRAILING_MARKERS = /[\s*_`]+$/;
+const INLINE_LINK = /\[([^\]]*)\]\([^)]*\)/g;
+const CODE_SPAN = /`([^`]*)`/g;
+const BOLD_SPAN = /\*\*(?=\S)([\s\S]*?\S)\*\*/g;
+// Paired delimiters only, and never inside a word, so `5 * 3` or `2*3*4` stay arithmetic.
+const ITALIC_SPAN = /(?<![*\w])\*(?=\S)([^*]*?)\*(?!\*)/g;
+const STRIKE_SPAN = /~~(?=\S)([\s\S]*?\S)~~/g;
 const ANSI_ESCAPE = /\u001B\[[0-9;]*[A-Za-z]/g;
 // Progress and deliverable lines the runner writes into the captured output, never the agent's words.
-const RUNNER_MARKER_LINE = /^\[(?:tool\]|truncated \d+ characters?\]|Deliverable\]|Policy:)/;
+const RUNNER_MARKER_LINE =
+  /^\[(?:tool\]|truncated \d+ characters?\]|Deliverable\]|Policy(?: Guard\]|:))/;
+const CLI_NOISE_LINE = /^warning:\s/i;
 const RULE_LINE = /^[-=_*~#|]+$/;
 const SUMMARY_WINDOW = 4000;
 const WORD_CHAR = /\p{L}|\p{N}/u;
+// The `: ` anchor is what keeps a sentence that merely opens with a type word out of this match.
+const CONVENTIONAL_PREFIX =
+  /^(?:feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert)(?:\([^)]*\))?!?:\s+/i;
+const LOWERCASE_INITIAL = /^[a-z]/;
 
 const collapseWhitespace = (value: string): string => value.replace(/\s+/g, ' ').trim();
 
@@ -38,6 +50,13 @@ const clipToLength = (value: string, maxLen: number): string => {
   return `${body.replace(/[\s.,;:!?–—-]+$/, '')}${ELLIPSIS}`;
 };
 
+export const stripConventionalPrefix = (subject: string): string => {
+  const prefix = CONVENTIONAL_PREFIX.exec(subject);
+  if (!prefix) return subject;
+  const rest = subject.slice(prefix[0].length);
+  return LOWERCASE_INITIAL.test(rest) ? rest[0]!.toUpperCase() + rest.slice(1) : rest;
+};
+
 const firstMeaningfulLine = (prompt: string): string => {
   let inFence = false;
   for (const rawLine of prompt.split(/\r?\n/)) {
@@ -46,11 +65,13 @@ const firstMeaningfulLine = (prompt: string): string => {
       continue;
     }
     if (inFence) continue;
-    const line = collapseWhitespace(
-      rawLine
-        .replace(LEADING_MARKERS, '')
-        .replace(LEADING_BOLD_SPAN, '$1 ')
-        .replace(TRAILING_MARKERS, '')
+    const line = stripConventionalPrefix(
+      collapseWhitespace(
+        rawLine
+          .replace(LEADING_MARKERS, '')
+          .replace(LEADING_BOLD_SPAN, '$1 ')
+          .replace(TRAILING_MARKERS, '')
+      )
     );
     if (line) return line;
   }
@@ -69,7 +90,7 @@ export const resolveTaskTitle = (
   prompt: string | null | undefined,
   maxLen = 72
 ): string => {
-  const explicit = collapseWhitespace(title ?? '');
+  const explicit = stripConventionalPrefix(collapseWhitespace(title ?? ''));
   if (explicit) return clipToLength(explicit, maxLen);
 
   const derived = firstMeaningfulLine(prompt ?? '');
@@ -78,13 +99,21 @@ export const resolveTaskTitle = (
   return UNTITLED_TASK_TITLE;
 };
 
+const stripInlineMarkdown = (line: string): string =>
+  line
+    .replace(INLINE_LINK, '$1')
+    .replace(CODE_SPAN, '$1')
+    .replace(BOLD_SPAN, '$1')
+    .replace(ITALIC_SPAN, '$1')
+    .replace(STRIKE_SPAN, '$1');
+
 const meaningfulOutputLine = (rawLine: string): string => {
-  if (RUNNER_MARKER_LINE.test(rawLine.trim())) return '';
+  const trimmed = rawLine.trim();
+  if (RUNNER_MARKER_LINE.test(trimmed) || CLI_NOISE_LINE.test(trimmed)) return '';
   const line = collapseWhitespace(
-    rawLine
-      .replace(LEADING_MARKERS, '')
-      .replace(LEADING_BOLD_SPAN, '$1 ')
-      .replace(TRAILING_MARKERS, '')
+    stripInlineMarkdown(
+      rawLine.replace(LEADING_MARKERS, '').replace(LEADING_BOLD_SPAN, '$1 ')
+    ).replace(TRAILING_MARKERS, '')
   );
   return !line || RULE_LINE.test(line) ? '' : line;
 };

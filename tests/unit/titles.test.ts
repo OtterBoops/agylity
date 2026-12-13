@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveTaskTitle, summarizeRunOutput } from '../../src/shared/titles.js';
+import {
+  resolveTaskTitle,
+  stripConventionalPrefix,
+  summarizeRunOutput,
+} from '../../src/shared/titles.js';
 
 // One title feeds the dashboard row, the branch slug, the commit subject and the PR title, so the
 // helper is asserted directly instead of only through the surfaces that call it.
@@ -123,6 +127,77 @@ describe('Shared: resolveTaskTitle', () => {
       );
     }
   });
+
+  it('strips a conventional-commit prefix from the title or the derived line', () => {
+    assert.equal(
+      resolveTaskTitle('fix(parser): handle the empty input', 'ignored'),
+      'Handle the empty input'
+    );
+    assert.equal(resolveTaskTitle('feat!: drop Node 20', 'ignored'), 'Drop Node 20');
+    assert.equal(resolveTaskTitle('docs: document the levers', 'ignored'), 'Document the levers');
+    // A prompt-derived line reaches the same choke point, after its Markdown markers come off.
+    assert.equal(
+      resolveTaskTitle(undefined, '## fix(parser): handle the empty input'),
+      'Handle the empty input'
+    );
+  });
+
+  it('never mistakes a sentence that opens with a type word for a prefix', () => {
+    assert.equal(resolveTaskTitle('fixing the parser', 'ignored'), 'fixing the parser');
+    assert.equal(resolveTaskTitle('Fix the parser', 'ignored'), 'Fix the parser');
+    assert.equal(resolveTaskTitle('fixture: a value', 'ignored'), 'fixture: a value');
+    assert.equal(resolveTaskTitle('docstring: x', 'ignored'), 'docstring: x');
+    assert.equal(resolveTaskTitle(undefined, '3.14 is parsed as 3'), '3.14 is parsed as 3');
+  });
+});
+
+describe('Shared: stripConventionalPrefix', () => {
+  it('capitalises the remainder only when it opens with a lowercase letter', () => {
+    assert.equal(stripConventionalPrefix('chore(deps): bump the lockfile'), 'Bump the lockfile');
+    assert.equal(stripConventionalPrefix('Feat(api)!: drop Node 20'), 'Drop Node 20');
+    assert.equal(
+      stripConventionalPrefix('feat: `npm test` now runs on the runner'),
+      '`npm test` now runs on the runner'
+    );
+    assert.equal(stripConventionalPrefix('test: 3 cases were missing'), '3 cases were missing');
+    assert.equal(stripConventionalPrefix('ci: #42 needs a matrix'), '#42 needs a matrix');
+    assert.equal(
+      stripConventionalPrefix('fix(runner): verify branch removal (#47)'),
+      'Verify branch removal (#47)'
+    );
+    assert.equal(
+      stripConventionalPrefix('docs!: document sync interval'),
+      'Document sync interval'
+    );
+    assert.equal(
+      resolveTaskTitle('docs(testing): document all 37 unit test suites', ''),
+      'Document all 37 unit test suites'
+    );
+    assert.equal(
+      stripConventionalPrefix('build: "Quoted" release title'),
+      '"Quoted" release title'
+    );
+    assert.equal(stripConventionalPrefix('docs: README only'), 'README only');
+  });
+
+  it('returns a subject with no matching prefix unchanged', () => {
+    for (const subject of [
+      'fixing the parser',
+      'fixed: the parser',
+      'fixture: a value',
+      'docstring: x',
+      'codestyle: two words',
+      'Fix the parser',
+      '3.14 is parsed as 3',
+      '2. Fix the parser',
+    ]) {
+      assert.equal(
+        stripConventionalPrefix(subject),
+        subject,
+        `stripped ${JSON.stringify(subject)}`
+      );
+    }
+  });
 });
 
 describe('Shared: summarizeRunOutput', () => {
@@ -147,6 +222,38 @@ describe('Shared: summarizeRunOutput', () => {
     assert.equal(
       summarizeRunOutput(output),
       'No uncommitted changes, so there is nothing to clean up.'
+    );
+  });
+
+  it('drops the Policy Guard line and reads the sentence before it', () => {
+    const output = [
+      'Removed the stale lockfile and re-ran the checks.',
+      '[Policy Guard] Discarded 3 uncommitted path(s) the agent left behind.',
+    ].join('\n');
+
+    assert.equal(summarizeRunOutput(output), 'Removed the stale lockfile and re-ran the checks.');
+  });
+
+  it('drops CLI warning noise the runner stamped after the agent finished', () => {
+    const output = [
+      'Removed the stale lockfile and re-ran the checks.',
+      'warning: --mode auto is not available for this account; continuing in the default mode.',
+    ].join('\n');
+
+    assert.equal(summarizeRunOutput(output), 'Removed the stale lockfile and re-ran the checks.');
+  });
+
+  it('renders inline Markdown as plain text instead of leaking its markers', () => {
+    assert.equal(summarizeRunOutput('**Done.**'), 'Done.');
+    assert.equal(summarizeRunOutput('`npm test` passes now'), 'npm test passes now');
+    assert.equal(
+      summarizeRunOutput('The parser is clean and [the docs](https://example.com/x) were updated'),
+      'The parser is clean and the docs were updated'
+    );
+    // A lone asterisk is arithmetic, not emphasis, and must survive untouched.
+    assert.equal(
+      summarizeRunOutput('Scaling 5 * 3 things is fine'),
+      'Scaling 5 * 3 things is fine'
     );
   });
 
@@ -213,6 +320,19 @@ describe('Shared: summarizeRunOutput', () => {
     const astral = summarizeRunOutput(`${'a'.repeat(38)}🚀tail`, 40);
     assert.equal(astral, `${'a'.repeat(38)}…`);
     assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(astral ?? ''), false);
+  });
+
+  it('drops runner markers and CLI noise while stripping Markdown in the same line', () => {
+    const output = [
+      'No new inaccuracies were found outside **Issue `#1`** and [PR #4](https://github.com/OtterBoops/agylity/pull/4).',
+      '[Policy Guard] Autonomous PR suppressed: PR policy is issues_only',
+      'warning: --mode auto is not available for this account; continuing in the default mode.',
+    ].join('\n');
+
+    assert.equal(
+      summarizeRunOutput(output),
+      'No new inaccuracies were found outside Issue #1 and PR #4.'
+    );
   });
 
   it('reports nothing for a run that stored no output', () => {

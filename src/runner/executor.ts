@@ -543,8 +543,6 @@ export class TaskExecutor {
       const agyArgs: string[] = [
         '-p',
         attemptPrompt,
-        '--mode',
-        'auto',
         '--dangerously-skip-permissions',
         '--settings',
         '{"enableTerminalSandbox":false}',
