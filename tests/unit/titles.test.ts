@@ -206,10 +206,13 @@ describe('Shared: summarizeRunOutput', () => {
 
   it('clips to the budget without splitting a surrogate pair', () => {
     const summary = summarizeRunOutput(`${'word '.repeat(40)}tail`, 40);
-
     assert.equal(summary !== undefined && summary.length <= 40, true);
     assert.equal(summary?.endsWith('…'), true);
-    assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(summary ?? ''), false);
+
+    // Put a 2-unit astral character across the cut boundary (budget = 39 -> high surrogate at index 38).
+    const astral = summarizeRunOutput(`${'a'.repeat(38)}🚀tail`, 40);
+    assert.equal(astral, `${'a'.repeat(38)}…`);
+    assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(astral ?? ''), false);
   });
 
   it('reports nothing for a run that stored no output', () => {

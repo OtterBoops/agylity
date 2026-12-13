@@ -149,14 +149,17 @@ describe('Zod Configuration Schema & Preprocessors', () => {
 
   it('adopts a stored pre-split dispatch switch onto both halves on load', () => {
     const store = new ConfigStore(':memory:', {});
-    store.setOverride('notificationTypes', { dispatch: false, quota_alert: true });
-    const types = store.resolveConfig().notificationTypes;
+    try {
+      store.setOverride('notificationTypes', { dispatch: false, quota_alert: true });
+      const types = store.resolveConfig().notificationTypes;
 
-    assert.equal(types.dispatch_queued, false);
-    assert.equal(types.dispatch_completed, false);
-    assert.equal(types.quota_alert, true);
-    assert.equal('dispatch' in types, false);
-    store.close();
+      assert.equal(types.dispatch_queued, false);
+      assert.equal(types.dispatch_completed, false);
+      assert.equal(types.quota_alert, true);
+      assert.equal('dispatch' in types, false);
+    } finally {
+      store.close();
+    }
   });
 
   it('parses and validates REPOSITORIES_JSON correctly', () => {

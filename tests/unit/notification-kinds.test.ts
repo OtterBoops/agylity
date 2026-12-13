@@ -74,44 +74,27 @@ describe('Notifications: type registry and per-type switches', () => {
     assert.equal(dispatchKind({ status: 'failed' }), 'dispatch_failed');
   });
 
-  it('silences every kind from the send master and leaves the row switches alone', async () => {
-    const fake = recordingNotifier();
-    const composite = new CompositeNotifier([fake], undefined, {
-      notificationSendEnabled: false,
-      notificationTypes: DEFAULT_NOTIFICATION_TYPES,
-    });
-
-    const outcome = await composite.notifyInfo({
-      kind: 'burn_kick',
-      title: 'Burn started',
-      message: 'Routine #1 is running.',
-    });
-    await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
-
-    assert.equal(fake.infos, 0);
-    assert.equal(outcome.delivered, false);
-    assert.equal(outcome.suppressed, true);
-    // The taxonomy is untouched: muting the feed must not rewrite which kinds are enabled.
-    assert.equal(notificationKindEnabled(DEFAULT_NOTIFICATION_TYPES, 'burn_kick'), true);
-  });
-
-  it('logs the master mute once per switch-off and re-arms when delivery resumes', async () => {
+  it('silences every kind from the send master, logs once per mute, and re-arms on resume', async () => {
     const sink = createMemorySink();
     const detach = logger.addSink(sink.sink);
     try {
       const fake = recordingNotifier();
+      const types = { ...DEFAULT_NOTIFICATION_TYPES };
       const composite = new CompositeNotifier([fake], undefined, {
         notificationSendEnabled: false,
-        notificationTypes: DEFAULT_NOTIFICATION_TYPES,
+        notificationTypes: types,
       });
       const muteLines = () =>
         sink.records.filter((record) => record.formatted.includes('switched off')).length;
       const info = { kind: 'burn_kick' as const, title: 'Burn started', message: 'Routine #1.' };
 
-      await composite.notifyInfo(info);
+      const outcome = await composite.notifyInfo(info);
       await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+      assert.equal(outcome.delivered, false);
+      assert.equal(outcome.suppressed, true);
       assert.equal(muteLines(), 1);
       assert.equal(fake.infos, 0);
+      assert.deepEqual(types, DEFAULT_NOTIFICATION_TYPES);
 
       await composite.updateConfig({ notificationSendEnabled: true });
       await composite.notifyInfo(info);

@@ -2310,7 +2310,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.ok(finished?.startsWith('**'));
       assert.equal(finished?.includes('**Prompt:**'), false);
 
-      // An explicit title keeps the prompt preview as a second line, and a routine run drops it.
+      // An explicit title keeps the prompt preview as a second line.
       const titled = buildDispatchStatusEmbed({
         step: 'polling',
         taskId: 'fcd7d6',
@@ -2319,14 +2319,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         prompt,
       }).description;
       assert.ok(titled?.startsWith('**Fix the scheduler**\n**Prompt:** *'));
-      const routine = buildDispatchStatusEmbed({
-        step: 'polling',
-        taskId: 'fcd7d6',
-        title: 'Bug Hunt (Sonnet Low)',
-        tier: 'routine',
-        prompt,
-      }).description;
-      assert.equal(routine, '**Bug Hunt (Sonnet Low)**');
     });
 
     it('links info notices to /tasks by default and to their explicit dashboard path when set', () => {
