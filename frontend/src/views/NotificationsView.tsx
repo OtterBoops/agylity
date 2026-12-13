@@ -10,6 +10,7 @@ import type { ConfigData, NotificationDestination, NotificationDestinationType }
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
 import { testDestination, updateConfig } from '../api';
 import { DiscordChannelForm } from '../components/DiscordChannelForm';
+import { SettingsForm } from '../components/SettingsForm';
 import { DiscordEmbedSimulator, type SimulatorPreview } from '../components/DiscordEmbedSimulator';
 import { Icon } from '../components/Icon';
 import { NotificationActionBar } from '../components/NotificationActionBar';
@@ -17,6 +18,7 @@ import { NotificationChannelCard } from '../components/NotificationChannelCard';
 import { SettingsLayout } from '../components/SettingsLayout';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { WebhookChannelForm } from '../components/WebhookChannelForm';
+import { DISCORD_OWNER_FIELDS } from '../config/fields';
 import {
   DEFAULT_NOTIFICATION_PING_EVENTS,
   DEFAULT_NOTIFICATION_TYPES,
@@ -440,6 +442,14 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
           })}
         </div>
       </section>
+
+      <SettingsForm
+        title="Owner"
+        description="The Discord identity that owner pings mention, and the only user allowed to query quotas from Discord."
+        fields={DISCORD_OWNER_FIELDS}
+        config={config}
+        onSaved={onSaved}
+      />
 
       <DiscordEmbedSimulator
         preview={preview}

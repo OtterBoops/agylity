@@ -752,7 +752,12 @@ export const CONFIG_REGISTRY = [
     example: 'comment',
     key: 'baseUrl',
     value: undefined,
-    overrideSchema: z.string().url().or(z.literal('')).optional(),
+    overrideSchema: z
+      .string()
+      .url()
+      .or(z.literal(''))
+      .transform((value) => (value ? value.replace(/\/+$/, '') : value))
+      .optional(),
     env: 'BASE_URL',
     envSchema: z.string().url(),
     description:

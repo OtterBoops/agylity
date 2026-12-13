@@ -94,21 +94,7 @@ export const resolveModelEffort = (
   };
 };
 
-export const COORDINATOR_FIELDS: FieldDef[] = [
-  {
-    key: 'gitAuthorName',
-    label: 'Commit author name',
-    type: 'text',
-    placeholder: 'OtterBoops',
-    hint: 'Name runners commit as. Falls back to the environment, then to the account behind the GitHub token.',
-  },
-  {
-    key: 'gitAuthorEmail',
-    label: 'Commit author email',
-    type: 'text',
-    placeholder: '12345+OtterBoops@users.noreply.github.com',
-    hint: 'Address runners commit with, resolved in the same order. Any other identity is rewritten before the push.',
-  },
+export const DISPATCH_SAFETY_FIELDS: FieldDef[] = [
   {
     key: 'defaultDispatchModel',
     label: 'Default dispatch model',
@@ -123,6 +109,21 @@ export const COORDINATOR_FIELDS: FieldDef[] = [
     options: EFFORT_OPTIONS,
     hint: 'Reasoning effort level passed to agy --effort.',
   },
+  {
+    key: 'minDispatchHeadroomPercent',
+    label: 'AI safety floor (%)',
+    type: 'number',
+    hint: 'Block dispatches while quota is below this floor to prevent paid overages (default: 10). Set to 0 to disable the floor.',
+  },
+  {
+    key: 'allowOverage',
+    label: 'Allow billable overage',
+    type: 'boolean',
+    hint: 'Whether usage past 0% quota may draw purchased credits. The language server does not report this, so set it to match your account.',
+  },
+];
+
+export const SCHEDULING_FIELDS: FieldDef[] = [
   {
     key: 'routinesEnabled',
     label: 'Routine automation',
@@ -163,6 +164,30 @@ export const COORDINATOR_FIELDS: FieldDef[] = [
     ],
     hint: 'How many Tier 2 backlog items the autonomous scheduler may run at once, bounded by online enabled runners.',
   },
+];
+
+export const GIT_GITHUB_FIELDS: FieldDef[] = [
+  {
+    key: 'gitAuthorName',
+    label: 'Commit author name',
+    type: 'text',
+    placeholder: 'OtterBoops',
+    hint: 'Name runners commit as. Falls back to the environment, then to the account behind the GitHub token.',
+  },
+  {
+    key: 'gitAuthorEmail',
+    label: 'Commit author email',
+    type: 'text',
+    placeholder: '12345+OtterBoops@users.noreply.github.com',
+    hint: 'Address runners commit with, resolved in the same order. Any other identity is rewritten before the push.',
+  },
+  {
+    key: 'githubToken',
+    label: 'GitHub token',
+    type: 'password',
+    colSpan: 2,
+    hint: 'Encrypted at rest with AES-256-GCM. Used for branch pushes, pull requests, issue filing and backlog sync. The coordinator leases it to runners per task, so runners no longer need their own copy.',
+  },
   {
     key: 'githubBacklogLabel',
     label: 'GitHub backlog label',
@@ -177,25 +202,9 @@ export const COORDINATOR_FIELDS: FieldDef[] = [
     options: PR_POLICY_OPTIONS,
     hint: 'Restricts autonomous tasks (routines and pre-reset triggers) from opening code PRs. Code issues are filed as GitHub Issues instead.',
   },
-  {
-    key: 'minDispatchHeadroomPercent',
-    label: 'AI safety floor (%)',
-    type: 'number',
-    hint: 'Block dispatches while quota is below this floor to prevent paid overages (default: 10). Set to 0 to disable the floor.',
-  },
-  {
-    key: 'allowOverage',
-    label: 'Allow billable overage',
-    type: 'boolean',
-    hint: 'Whether usage past 0% quota may draw purchased credits. The language server does not report this, so set it to match your account.',
-  },
-  {
-    key: 'githubToken',
-    label: 'GitHub token',
-    type: 'password',
-    colSpan: 2,
-    hint: 'Encrypted at rest with AES-256-GCM. Used for branch pushes, pull requests, issue filing and backlog sync. The coordinator leases it to runners per task, so runners no longer need their own copy.',
-  },
+];
+
+export const RUNNER_AUTH_FIELDS: FieldDef[] = [
   {
     key: 'runnerSharedSecret',
     label: 'Fallback shared runner secret (optional)',
@@ -210,6 +219,34 @@ export const COORDINATOR_FIELDS: FieldDef[] = [
     onLabel: 'Allowed',
     offLabel: 'Blocked',
     hint: 'Only applies to remotes that are not GitHub. Leave this off for GitHub repositories: their rounds need the coordinator-held token.',
+  },
+];
+
+/** Every coordinator field in one list, for settings search and the unregistered-key check. */
+export const COORDINATOR_FIELDS: FieldDef[] = [
+  ...DISPATCH_SAFETY_FIELDS,
+  ...SCHEDULING_FIELDS,
+  ...GIT_GITHUB_FIELDS,
+  ...RUNNER_AUTH_FIELDS,
+];
+
+export const INSTANCE_FIELDS: FieldDef[] = [
+  {
+    key: 'baseUrl',
+    label: 'Instance base URL',
+    type: 'text',
+    placeholder: 'https://agylity.example.com',
+    hint: 'Public origin of the dashboard, used for clickable links in Discord and webhook embeds. Trailing slashes are stripped. Leave empty for plain, unlinked embeds.',
+  },
+];
+
+export const DISCORD_OWNER_FIELDS: FieldDef[] = [
+  {
+    key: 'discordOwnerUserId',
+    label: 'Discord owner user ID',
+    type: 'text',
+    placeholder: 'e.g. 123456789012345678',
+    hint: 'The single Discord user allowed to query quotas and trigger tasks. Left empty, the first Discord user to interact is pinned for the session.',
   },
 ];
 
@@ -300,6 +337,8 @@ export const RUNTIME_FIELDS: FieldDef[] = [
 ];
 
 export const ALL_SETTINGS_FIELDS: FieldDef[] = [
+  ...INSTANCE_FIELDS,
+  ...DISCORD_OWNER_FIELDS,
   ...SENTRY_GENERAL_FIELDS,
   ...COORDINATOR_FIELDS,
   ...NETWORK_SECURITY_FIELDS,

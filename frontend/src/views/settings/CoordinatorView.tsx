@@ -10,7 +10,12 @@ import { PoolGroupPoliciesCard } from '../../components/PoolGroupPoliciesCard';
 import { RepositoriesView } from './RepositoriesView';
 import { SettingsForm } from '../../components/SettingsForm';
 import { SettingsLayout } from '../../components/SettingsLayout';
-import { COORDINATOR_FIELDS } from '../../config/fields';
+import {
+  DISPATCH_SAFETY_FIELDS,
+  GIT_GITHUB_FIELDS,
+  RUNNER_AUTH_FIELDS,
+  SCHEDULING_FIELDS,
+} from '../../config/fields';
 import { toModelOptions, useModelCatalog } from '../../state/modelCatalogStore';
 import { pushErrorToast } from '../../state/toastStore';
 
@@ -90,6 +95,10 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
       ? window.location.origin
       : 'http://agylity:8484';
 
+  // Pool alert policies live outside the coordinator gate: a sentry-only instance still needs to
+  // choose which pools raise alerts.
+  const poolPolicies = <PoolGroupPoliciesCard config={config} onSaved={onChanged} />;
+
   if (!isCoordinatorEnabled) {
     return (
       <SettingsLayout>
@@ -118,6 +127,8 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
             to queue tasks and register runners.
           </p>
         </div>
+
+        {poolPolicies}
       </SettingsLayout>
     );
   }
@@ -129,11 +140,11 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
           <div>
             <div class="mb-1 flex flex-wrap items-center gap-2">
               <Icon icon={faNetworkWired} class="size-5 text-pine-iris" />
-              <h2 class="text-lg font-semibold text-pine-text">
-                Task Coordinator &amp; Swarm Runners
-              </h2>
+              <h2 class="text-lg font-semibold text-pine-text">Runners</h2>
             </div>
-            <p class="text-xs text-pine-subtle">Manage registered runners and task dispatch.</p>
+            <p class="text-xs text-pine-subtle">
+              Registered runners that pull tasks from this coordinator.
+            </p>
           </div>
 
           <div class="flex flex-wrap items-center gap-2.5">
@@ -162,17 +173,45 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
         />
       </div>
 
-      <PoolGroupPoliciesCard config={config} onSaved={onChanged} />
+      <SettingsForm
+        title="Runner auth"
+        description="How a runner proves who it is when it claims a task."
+        fields={RUNNER_AUTH_FIELDS}
+        config={config}
+        onSaved={onChanged}
+        searchQuery={searchQuery}
+      />
 
       <SettingsForm
-        title="Model Selection &amp; Dispatch Thresholds"
-        description="Configure the default dispatch model, routine automation and its pre-reset triggers, the GitHub backlog label, and the dispatch safety floor that blocks overage."
-        fields={COORDINATOR_FIELDS}
+        title="Model &amp; Quota Safety"
+        description="What a dispatch lands on, and the floor that blocks it instead of spending paid credits."
+        fields={DISPATCH_SAFETY_FIELDS}
         config={config}
         onSaved={onChanged}
         modelOptions={toModelOptions(catalog.models)}
         searchQuery={searchQuery}
       />
+
+      <SettingsForm
+        title="Autonomous Scheduling"
+        description="Routine automation, the pre-reset burn window, and how much backlog work may run at once."
+        fields={SCHEDULING_FIELDS}
+        config={config}
+        onSaved={onChanged}
+        modelOptions={toModelOptions(catalog.models)}
+        searchQuery={searchQuery}
+      />
+
+      <SettingsForm
+        title="Git &amp; GitHub"
+        description="The identity runners commit as, the token they push with, and what a finished run is allowed to publish."
+        fields={GIT_GITHUB_FIELDS}
+        config={config}
+        onSaved={onChanged}
+        searchQuery={searchQuery}
+      />
+
+      {poolPolicies}
 
       <RepositoriesView config={config} onChanged={onChanged} />
     </SettingsLayout>
