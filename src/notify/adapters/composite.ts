@@ -175,7 +175,20 @@ export class CompositeNotifier implements Notifier {
   }
 
   async notifyDispatchStatus(status: DispatchStatusUpdate): Promise<void> {
-    if (this.gate(dispatchKind(status))) return;
+    if (this.gate(dispatchKind(status))) {
+      // Muting channel broadcasts must not leave an operator's own slash-command interaction stuck.
+      const relays = await Promise.allSettled(
+        this.notifiers.flatMap((n) =>
+          n.relayInteractionStatus ? [n.relayInteractionStatus(status)] : []
+        )
+      );
+      for (const res of relays) {
+        if (res.status === 'rejected') {
+          logger.child('notify:composite').error('Dispatch interaction relay error:', res.reason);
+        }
+      }
+      return;
+    }
     const results = await Promise.allSettled(
       this.notifiers.map((n) => n.notifyDispatchStatus(status))
     );

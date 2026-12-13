@@ -222,7 +222,7 @@ export const RUNNER_AUTH_FIELDS: FieldDef[] = [
   },
 ];
 
-/** Every coordinator field in one list, for settings search and the unregistered-key check. */
+/** All coordinator fields combined for `ALL_SETTINGS_FIELDS` indexing. */
 export const COORDINATOR_FIELDS: FieldDef[] = [
   ...DISPATCH_SAFETY_FIELDS,
   ...SCHEDULING_FIELDS,

@@ -36,6 +36,7 @@ import {
   buildDispatchStatusEmbed,
   buildInfoNoticeEmbed,
   buildQuotaAlertEmbed,
+  buildTestAlertEmbed,
   formatDurationHuman,
   formatResetWindow,
 } from '../../src/shared/embeds/index.js';
@@ -447,17 +448,34 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       const embed = renderQuotaEmbed(snapshots);
       assert.equal(embed.data.fields?.length, 2);
 
-      // The field name carries the pool and its headline figure, so each pool scans as one line.
-      assert.ok(embed.data.fields?.[0]?.name.startsWith('Claude 5.5 / Opus'));
-      assert.ok(embed.data.fields?.[0]?.name.includes('49%'));
-      assert.ok(embed.data.fields?.[0]?.name.includes('▰'));
-
-      // The value carries the reset window (a Discord timestamp, so the countdown ticks) and models.
-      assert.ok(embed.data.fields?.[0]?.value.includes('<t:'));
+      // Discord does not render markdown in field names, so the progress bar lives in the value.
+      assert.equal(embed.data.fields?.[0]?.name, 'Claude 5.5 / Opus · weekly');
+      assert.ok(embed.data.fields?.[0]?.value.includes('**49%** remaining'));
+      assert.ok(embed.data.fields?.[0]?.value.includes('▰'));
+      assert.ok(embed.data.fields?.[0]?.value.includes('-# resets <t:'));
       assert.ok(embed.data.fields?.[0]?.value.includes('`Claude Sonnet 5.5`'));
 
-      assert.ok(embed.data.fields?.[1]?.name.startsWith('Gemini 4 Argon'));
-      assert.ok(embed.data.fields?.[1]?.name.includes('17%'));
+      assert.equal(embed.data.fields?.[1]?.name, 'Gemini 4 Argon · weekly');
+      assert.ok(embed.data.fields?.[1]?.value.includes('**17%** remaining'));
+    });
+
+    it('buildTestAlertEmbed matches the alert layout and honours options.version', () => {
+      const embed = buildTestAlertEmbed(
+        {
+          displayName: 'Gemini Models',
+          remainingFraction: 0.25,
+          models: ['Gemini 4 Hydrogen', 'Gemini 4 Neon'],
+        },
+        { baseUrl: 'https://agylity.example', version: '0.8.8' }
+      );
+
+      assert.equal(embed.title, '[Test] Gemini Models');
+      assert.equal(embed.fields?.length, 1);
+      assert.equal(embed.fields?.[0]?.name, 'Remaining · weekly');
+      assert.ok(embed.fields?.[0]?.value.includes('**25%** remaining'));
+      assert.ok(embed.fields?.[0]?.value.includes('Gemini `4 Hydrogen` • `4 Neon`'));
+      assert.equal(embed.footer?.text, 'Agylity v0.8.8 • Test notification');
+      assert.equal(embed.url, 'https://agylity.example/overview');
     });
 
     it('createRepoSelectMenu handles empty repository registry safely', () => {

@@ -400,7 +400,7 @@ export class DiscordNotifier implements Notifier {
     }
   }
 
-  async notifyDispatchStatus(status: DispatchStatusUpdate): Promise<void> {
+  async relayInteractionStatus(status: DispatchStatusUpdate): Promise<void> {
     const taskKey = status.taskId;
     const repoKey = status.repositoryName;
     // The repository key is a fallback for a status that names no task; with a task id present, a miss
@@ -411,30 +411,34 @@ export class DiscordNotifier implements Notifier {
         ? this.activeInteractions.get(repoKey)
         : undefined;
 
-    if (interaction) {
-      try {
-        const msg = (status.message?.trim() || dispatchProgressLine(status)).slice(0, 2000);
-        await interaction.editReply({ content: msg });
-      } catch (err: any) {
-        logger
-          .child('notify:discord')
-          .warn(
-            'notifyDispatchStatus: interaction.editReply failed for task %s in channel %s: %s',
-            status.taskId,
-            interaction.channelId,
-            err.message
-          );
+    if (!interaction) return;
+
+    try {
+      const msg = (status.message?.trim() || dispatchProgressLine(status)).slice(0, 2000);
+      await interaction.editReply({ content: msg });
+    } catch (err: any) {
+      logger
+        .child('notify:discord')
+        .warn(
+          'notifyDispatchStatus: interaction.editReply failed for task %s in channel %s: %s',
+          status.taskId,
+          interaction.channelId,
+          err.message
+        );
+    }
+    const st = normalizeStep(status);
+    if (isTerminalStep(st)) {
+      if (taskKey && this.activeInteractions.get(taskKey) === interaction) {
+        this.activeInteractions.delete(taskKey);
       }
-      const st = normalizeStep(status);
-      if (isTerminalStep(st)) {
-        if (taskKey && this.activeInteractions.get(taskKey) === interaction) {
-          this.activeInteractions.delete(taskKey);
-        }
-        if (repoKey && this.activeInteractions.get(repoKey) === interaction) {
-          this.activeInteractions.delete(repoKey);
-        }
+      if (repoKey && this.activeInteractions.get(repoKey) === interaction) {
+        this.activeInteractions.delete(repoKey);
       }
     }
+  }
+
+  async notifyDispatchStatus(status: DispatchStatusUpdate): Promise<void> {
+    await this.relayInteractionStatus(status);
 
     if (!(await this.ensureConnected()) || !this.client) return;
     const channelId = this.config.discordNotificationChannelId;

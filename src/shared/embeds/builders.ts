@@ -38,17 +38,19 @@ const embedTimestamp = (value?: string): string => {
     : new Date().toISOString();
 };
 
-const renderPoolFieldName = (pool: QuotaSnapshot, includePoolName = true): string => {
-  const weekly = pool.weekly ?? pool;
-  const label = includePoolName ? `${pool.displayName || pool.poolId || 'Quota Pool'} ` : '';
-  return `${label}${renderSquareProgressBar(weekly.remainingFraction)}`.slice(0, 256);
+const renderPoolFieldName = (pool: QuotaSnapshot): string => {
+  const label = (pool.displayName || pool.poolId || 'Quota Pool').trim();
+  return `${label} · weekly`.slice(0, 256);
 };
 
 const renderPoolFieldValue = (pool: QuotaSnapshot): string => {
   const weekly = pool.weekly ?? pool;
-  const lines = [`-# weekly · resets ${formatResetWindow(weekly.resetTime)}`];
+  const lines = [
+    `${renderSquareProgressBar(weekly.remainingFraction)} remaining`,
+    `-# resets ${formatResetWindow(weekly.resetTime)}`,
+  ];
   if (pool.models && pool.models.length > 0) {
-    lines.push(formatModelPills(pool.models));
+    lines.push(formatCompactModelPills(pool.models));
   }
   return lines.join('\n');
 };
@@ -142,29 +144,25 @@ export const buildTestAlertEmbed = (
   const resetTimestamp = formatResetWindow(resetIso);
   const fraction = samplePool?.remainingFraction ?? 0.25;
 
+  const valueLines = [
+    `${renderSquareProgressBar(fraction)} remaining`,
+    `-# resets ${resetTimestamp}`,
+    formatCompactModelPills(modelsList),
+  ].filter(Boolean);
+
   return {
-    title: `[Alert] Quota Milestone: ${poolName}`.slice(0, 256),
+    title: `[Test] ${poolName}`.slice(0, 256),
     description: `Milestone threshold: **3h** before quota reset.`,
-    color: 0xffa500,
+    color: 0xf6c177,
     fields: [
       {
-        name: 'Remaining Quota',
-        value: renderSquareProgressBar(fraction),
-        inline: true,
-      },
-      {
-        name: 'Reset Window',
-        value: resetTimestamp,
-        inline: true,
-      },
-      {
-        name: 'Monitored Models',
-        value: formatModelPills(modelsList).slice(0, 1024),
+        name: 'Remaining · weekly',
+        value: valueLines.join('\n').slice(0, 1024),
         inline: false,
       },
     ],
     url: buildDashboardLink(options?.baseUrl, '/overview'),
-    footer: { text: 'Agylity Quota Sentry • Test Notification Simulation' },
+    footer: { text: `${embedFooter(options?.version).text} • Test notification` },
     timestamp: new Date().toISOString(),
   };
 };
@@ -208,7 +206,7 @@ export const formatDispatchTitle = (status: DispatchStatusUpdate): string => {
   return formatPromptPreview(status.prompt ?? '', 100);
 };
 
-/** Repository and model as one subtext pill line, replacing the two separate inline fields. */
+/** Repository and model formatted as a single Discord subtext pill line. */
 export const formatDispatchMeta = (status: DispatchStatusUpdate): string => {
   const pills: string[] = [];
   const repository = status.repositoryName?.trim();

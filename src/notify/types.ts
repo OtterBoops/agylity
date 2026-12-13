@@ -48,6 +48,8 @@ export interface Notifier {
   initialize(): Promise<void>;
   notifyQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome>;
   notifyDispatchStatus(status: DispatchStatusUpdate): Promise<void>;
+  /** Updates interactive replies (such as a Discord slash-command modal) even when channel broadcasts are muted. */
+  relayInteractionStatus?(status: DispatchStatusUpdate): Promise<void>;
   notifyInfo(notice: InfoNotice): Promise<DeliveryOutcome | void>;
   updateConfig?(newConfig: Partial<ResolvedConfig>): Promise<void>;
   shutdown(): Promise<void>;

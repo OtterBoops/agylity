@@ -1,6 +1,6 @@
 // The payloads the embed builders render, kept free of config and process imports: the dashboard
 // reuses the builders for its live preview, and anything server-only here would drag `node:` and
-// zod across the client boundary. `src/notify/types.ts` re-exports all three.
+// zod across the client boundary.
 
 import type { QuotaSnapshot } from './contracts.js';
 import type { NotificationKind } from './notificationKinds.js';
@@ -19,7 +19,6 @@ export interface DispatchStatusUpdate {
   status?: DispatchStep;
   step?: DispatchStep | string;
   message?: string;
-  /** The task's own title, so an embed names the run instead of repeating its id. */
   title?: string;
   tier?: 'immediate' | 'backlog' | 'routine';
   scheduleMode?: 'immediate' | 'pre_reset';

@@ -3074,6 +3074,29 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           queue.getTask(task.id)?.summary,
           'Checked the last ten issues, all ten are fixed.'
         );
+
+        const fencedTask = queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Fenced bug hunt',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+        });
+        queue.claimNext({ runnerId: 'runner-1' });
+        queue.updateTaskStatus(fencedTask.id, {
+          status: 'no_changes',
+          runnerId: 'runner-1',
+          output: [
+            'Scanned the tree.',
+            '```',
+            'x'.repeat(4500),
+            '```',
+            'Everything in the tree already matches the spec.',
+          ].join('\n'),
+        });
+
+        const fencedListed = queue.listTasks({ limit: 5 }).find((row) => row.id === fencedTask.id)!;
+        assert.equal(fencedListed.output, undefined);
+        assert.equal(fencedListed.summary, 'Everything in the tree already matches the spec.');
+        assert.equal(queue.getTask(fencedTask.id)?.summary, fencedListed.summary);
       } finally {
         db.close();
         cleanup();

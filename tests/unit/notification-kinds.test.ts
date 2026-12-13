@@ -225,4 +225,32 @@ describe('Notifications: type registry and per-type switches', () => {
 
     assert.deepEqual(dispatched, ['completed']);
   });
+
+  it('still relays interactive replies when channel dispatch broadcasts are muted', async () => {
+    const channelBroadcasts: string[] = [];
+    const interactionRelays: string[] = [];
+    const fake: Notifier = {
+      channelName: 'discord:main',
+      initialize: async () => {},
+      shutdown: async () => {},
+      notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+      notifyDispatchStatus: async (status) => {
+        channelBroadcasts.push(String(status.status ?? status.step));
+      },
+      relayInteractionStatus: async (status) => {
+        interactionRelays.push(String(status.status ?? status.step));
+      },
+      notifyInfo: async () => ({ delivered: true, results: {} }),
+    };
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationSendEnabled: false,
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, dispatch_queued: false },
+    });
+
+    await composite.notifyDispatchStatus({ status: 'polling', taskId: 't1' });
+    await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+
+    assert.deepEqual(channelBroadcasts, []);
+    assert.deepEqual(interactionRelays, ['polling', 'completed']);
+  });
 });
