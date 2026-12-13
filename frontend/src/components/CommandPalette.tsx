@@ -12,14 +12,18 @@ import {
   faPlus,
   faRotate,
   faSearch,
+  faServer,
   faSliders,
   faTerminal,
   type IconDefinition,
 } from '@fortawesome/free-solid-svg-icons';
 import { Icon } from './Icon';
 import {
-  COORDINATOR_FIELDS,
+  DISPATCH_SAFETY_FIELDS,
+  GIT_GITHUB_FIELDS,
   NETWORK_SECURITY_FIELDS,
+  RUNNER_AUTH_FIELDS,
+  SCHEDULING_FIELDS,
   SENTRY_GENERAL_FIELDS,
   TELEMETRY_OVERRIDE_FIELDS,
 } from '../config/fields';
@@ -99,7 +103,8 @@ export const CommandPalette = ({
   const settingsFieldCommands: CommandItem[] = (
     [
       ['general', SENTRY_GENERAL_FIELDS],
-      ['coordinator', COORDINATOR_FIELDS],
+      ['coordinator', [...DISPATCH_SAFETY_FIELDS, ...SCHEDULING_FIELDS, ...GIT_GITHUB_FIELDS]],
+      ['runners', RUNNER_AUTH_FIELDS],
       ['advanced', [...NETWORK_SECURITY_FIELDS, ...TELEMETRY_OVERRIDE_FIELDS]],
     ] as Array<[string, typeof SENTRY_GENERAL_FIELDS]>
   ).flatMap(([section, fields]) =>
@@ -162,7 +167,7 @@ export const CommandPalette = ({
       title: 'Configure Notifications & Discord',
       category: 'Navigation',
       icon: faBell,
-      action: () => navigate('/settings/notifications'),
+      action: () => navigate('/notifications'),
     },
     {
       id: 'nav-coordinator',
@@ -186,6 +191,13 @@ export const CommandPalette = ({
             category: 'Navigation' as const,
             icon: faCodeBranch,
             action: () => navigate('/settings/repositories'),
+          },
+          {
+            id: 'nav-runners',
+            title: 'Configure Runners & Auth',
+            category: 'Navigation' as const,
+            icon: faServer,
+            action: () => navigate('/settings/runners'),
           },
         ]
       : []),

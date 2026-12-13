@@ -36,7 +36,7 @@ export const SwarmRunnersStrip = ({
   if (runners.length === 0) {
     return (
       <a
-        href="/settings#coordinator"
+        href="/settings#runners"
         class="flex items-center justify-between gap-3 rounded-xl border border-pine-highlight bg-pine-surface px-3 py-2 text-xs text-pine-subtle transition-colors hover:border-pine-iris/50 hover:text-pine-text"
       >
         <span>0 runners online</span>

@@ -9,6 +9,7 @@ import {
   faChartPie,
   faCheckToSlot,
   faBullhorn,
+  faCodeBranch,
   faCoins,
   faGear,
   faKey,
@@ -16,6 +17,7 @@ import {
   faNetworkWired,
   faRotate,
   faSearch,
+  faServer,
   faSliders,
   faXmark,
   type IconDefinition,
@@ -42,6 +44,7 @@ import {
 import { formatTime, useTimeFormat } from '../utils/time';
 import { dialogBackdropClickHandler, useDialogScrollLock } from '../utils/dialog';
 import { ConnectionInspectorModal } from './ConnectionInspectorModal';
+import { resolveSettingsSection, type SettingsSectionId } from '../utils/settingsHash';
 
 interface SidebarProps {
   coordinatorEnabled?: boolean;
@@ -212,27 +215,69 @@ export const Sidebar = ({
     { href: '/overview', label: 'Overview', icon: faChartPie },
     ...(coordinatorEnabled ? [{ href: '/tasks', label: 'Tasks', icon: faCheckToSlot }] : []),
     { href: '/alerts', label: 'Alerts', icon: faBell },
-    { href: '/notifications', label: 'Notifications', icon: faBullhorn },
     { href: '/logs', label: 'Logs', icon: faList },
   ];
 
-  // Settings is a group, not a destination: each section is its own sidebar entry, so the page no
-  // longer needs a second, in-content tab strip.
-  const [settingsHash, setSettingsHash] = useState(() =>
-    typeof window === 'undefined' ? 'general' : window.location.hash.replace(/^#/, '') || 'general'
-  );
+  const onSettingsPath = () =>
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/settings');
+
+  const [settingsLocation, setSettingsLocation] = useState<{
+    onSettings: boolean;
+    section: SettingsSectionId | null;
+  }>(() => ({ onSettings: onSettingsPath(), section: resolveSettingsSection() }));
+
   useEffect(() => {
-    const sync = () => setSettingsHash(window.location.hash.replace(/^#/, '') || 'general');
+    const sync = () =>
+      setSettingsLocation({ onSettings: onSettingsPath(), section: resolveSettingsSection() });
+    // The router's rewrite of `/settings/<section>` can land before this listener exists.
+    sync();
     window.addEventListener('hashchange', sync);
-    return () => window.removeEventListener('hashchange', sync);
+    window.addEventListener('popstate', sync);
+    return () => {
+      window.removeEventListener('hashchange', sync);
+      window.removeEventListener('popstate', sync);
+    };
   }, []);
 
-  const onSettings = typeof window !== 'undefined' && window.location.pathname === '/settings';
+  const sectionActive = (id: SettingsSectionId) =>
+    settingsLocation.onSettings && settingsLocation.section === id;
   const settingsItems: NavItem[] = [
-    { href: '/settings#general', label: 'General', icon: faGear },
-    { href: '/settings#coordinator', label: 'Coordinator', icon: faNetworkWired },
-    { href: '/settings#advanced', label: 'Advanced', icon: faSliders },
-  ].map((item) => ({ ...item, active: onSettings && settingsHash === item.href.split('#')[1] }));
+    {
+      href: '/settings#general',
+      label: 'General',
+      icon: faGear,
+      active: sectionActive('general'),
+    },
+    { href: '/notifications', label: 'Notifications', icon: faBullhorn, active: undefined },
+    {
+      href: '/settings#coordinator',
+      label: 'Coordinator',
+      icon: faNetworkWired,
+      active: sectionActive('coordinator'),
+    },
+    ...(coordinatorEnabled
+      ? [
+          {
+            href: '/settings#runners',
+            label: 'Runners',
+            icon: faServer,
+            active: sectionActive('runners'),
+          },
+          {
+            href: '/settings#repositories',
+            label: 'Repositories',
+            icon: faCodeBranch,
+            active: sectionActive('repositories'),
+          },
+        ]
+      : []),
+    {
+      href: '/settings#advanced',
+      label: 'Advanced',
+      icon: faSliders,
+      active: sectionActive('advanced'),
+    },
+  ];
 
   const [timeFormat] = useTimeFormat();
 

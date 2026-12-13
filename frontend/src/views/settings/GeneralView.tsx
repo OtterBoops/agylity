@@ -6,6 +6,7 @@ import { updateConfig } from '../../api';
 import { Icon } from '../../components/Icon';
 import { ToggleSwitch } from '../../components/ToggleSwitch';
 import { GeneralSettingsCard } from '../../components/GeneralSettingsCard';
+import { PoolGroupPoliciesCard } from '../../components/PoolGroupPoliciesCard';
 import { SettingsForm } from '../../components/SettingsForm';
 import { SettingsLayout } from '../../components/SettingsLayout';
 import { INSTANCE_FIELDS, SENTRY_GENERAL_FIELDS } from '../../config/fields';
@@ -88,6 +89,8 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
         onSaved={onChanged}
         searchQuery={searchQuery}
       />
+
+      <PoolGroupPoliciesCard config={config} onSaved={onChanged} />
     </SettingsLayout>
   );
 };

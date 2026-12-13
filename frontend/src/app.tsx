@@ -23,6 +23,7 @@ import {
 } from './api';
 import {
   readSettingsSection,
+  SECTION_BY_PATH,
   settingsSectionLabel,
   type SettingsSectionId,
 } from './utils/settingsHash';
@@ -46,17 +47,10 @@ const SETTINGS_PATHS = [
   '/settings',
   '/settings/general',
   '/settings/coordinator',
+  '/settings/runners',
   '/settings/repositories',
   '/settings/advanced',
 ];
-
-const SECTION_BY_PATH: Record<string, SettingsSectionId> = {
-  '/settings': 'general',
-  '/settings/general': 'general',
-  '/settings/coordinator': 'coordinator',
-  '/settings/repositories': 'coordinator',
-  '/settings/advanced': 'advanced',
-};
 
 const TITLES: Record<string, string> = {
   '/': 'Overview',
@@ -68,6 +62,7 @@ const TITLES: Record<string, string> = {
   '/settings': 'General',
   '/settings/general': 'General',
   '/settings/coordinator': 'Coordinator',
+  '/settings/runners': 'Runners',
   '/settings/repositories': 'Repositories',
   '/settings/advanced': 'Advanced',
 };

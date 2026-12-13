@@ -1,0 +1,169 @@
+import { useState, useEffect, useCallback } from 'preact/hooks';
+import { faArrowRight, faMinus, faNetworkWired, faPlus } from '@fortawesome/free-solid-svg-icons';
+import { Link } from 'preact-router/match';
+import type { ConfigData, SwarmRunnerRecord } from '../../types';
+import { getRunners, revokeRunner, setRunnerEnabled } from '../../api';
+import { Icon } from '../../components/Icon';
+import { RunnerRegistrationPanel } from '../../components/RunnerRegistrationPanel';
+import { SwarmRunnersGrid } from '../../components/SwarmRunnersGrid';
+import { SettingsForm } from '../../components/SettingsForm';
+import { SettingsLayout } from '../../components/SettingsLayout';
+import { RUNNER_AUTH_FIELDS } from '../../config/fields';
+import { pushErrorToast } from '../../state/toastStore';
+
+interface RunnersViewProps {
+  config: ConfigData;
+  onChanged: () => void;
+  searchQuery?: string;
+}
+
+export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps) => {
+  const [runners, setRunners] = useState<SwarmRunnerRecord[]>([]);
+  // Optimistic until the first poll answers: a transient failure must not accuse the config.
+  const [credentialsAvailable, setCredentialsAvailable] = useState(true);
+  const [showRegisterPanel, setShowRegisterPanel] = useState(false);
+
+  const isCoordinatorEnabled = Boolean(config.resolved?.coordinatorEnabled);
+
+  const refreshRunners = useCallback(() => {
+    getRunners()
+      .then((next) => {
+        setRunners(next.runners);
+        setCredentialsAvailable(next.credentialsAvailable);
+      })
+      .catch(() => {
+        // Keep the last known fleet: a failed poll is not an empty one.
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!isCoordinatorEnabled) return;
+    refreshRunners();
+    // A hidden tab has nothing to look at; it refreshes once when it comes back instead.
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      refreshRunners();
+    }, 8000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) refreshRunners();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isCoordinatorEnabled, refreshRunners]);
+
+  // A refused write must say so: the grid would otherwise keep showing the old state as success.
+  const handleToggleRunnerEnabled = async (runner: SwarmRunnerRecord) => {
+    try {
+      await setRunnerEnabled(runner.runnerId, !runner.enabled);
+    } catch (err) {
+      pushErrorToast(
+        runner.enabled ? 'Could not disable runner' : 'Could not enable runner',
+        err instanceof Error ? err.message : 'The control plane refused the request.'
+      );
+      return;
+    }
+    refreshRunners();
+  };
+
+  const handleRevokeRunner = async (runner: SwarmRunnerRecord) => {
+    try {
+      await revokeRunner(runner.runnerId);
+    } catch (err) {
+      pushErrorToast(
+        'Could not revoke runner',
+        err instanceof Error ? err.message : 'The control plane refused the request.'
+      );
+      return;
+    }
+    refreshRunners();
+  };
+
+  const coordinatorOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'http://agylity:8484';
+
+  if (!isCoordinatorEnabled) {
+    return (
+      <SettingsLayout>
+        <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+          <div class="mb-1 flex flex-wrap items-center gap-2">
+            <Icon icon={faNetworkWired} class="size-5 text-pine-subtle" />
+            <h2 class="text-lg font-semibold text-pine-text">Runners</h2>
+            <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
+              Coordinator Off
+            </span>
+          </div>
+          <p class="mt-1 text-sm text-pine-subtle">
+            Enable the Task Coordinator first to register and manage swarm pull runners.
+          </p>
+          <p class="mt-2 text-sm text-pine-subtle">
+            Enable it from{' '}
+            <Link
+              href="/settings#general"
+              class="inline-flex items-center gap-1 font-semibold text-pine-iris transition-colors hover:text-pine-foam"
+            >
+              <span>General Settings</span>
+              <Icon icon={faArrowRight} class="size-3" />
+            </Link>{' '}
+            to accept runners.
+          </p>
+        </div>
+      </SettingsLayout>
+    );
+  }
+
+  return (
+    <SettingsLayout>
+      <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div class="mb-1 flex flex-wrap items-center gap-2">
+              <Icon icon={faNetworkWired} class="size-5 text-pine-iris" />
+              <h2 class="text-lg font-semibold text-pine-text">Runners</h2>
+            </div>
+            <p class="text-xs text-pine-subtle">
+              Registered runners that pull tasks from this coordinator.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setShowRegisterPanel(!showRegisterPanel)}
+              class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-pine-iris/40 bg-pine-iris/15 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris hover:text-pine-base sm:text-sm"
+            >
+              <Icon icon={showRegisterPanel ? faMinus : faPlus} class="size-3" />
+              <span>{showRegisterPanel ? 'Hide Form' : 'New Runner'}</span>
+            </button>
+          </div>
+        </div>
+
+        {showRegisterPanel && (
+          <div class="mt-5">
+            <RunnerRegistrationPanel coordinatorOrigin={coordinatorOrigin} />
+          </div>
+        )}
+
+        <SwarmRunnersGrid
+          runners={runners}
+          credentialsAvailable={credentialsAvailable}
+          onToggleEnabled={handleToggleRunnerEnabled}
+          onRevoke={handleRevokeRunner}
+        />
+      </div>
+
+      <SettingsForm
+        title="Runner auth"
+        description="How a runner proves who it is when it claims a task."
+        fields={RUNNER_AUTH_FIELDS}
+        config={config}
+        onSaved={onChanged}
+        searchQuery={searchQuery}
+      />
+    </SettingsLayout>
+  );
+};

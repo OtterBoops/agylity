@@ -242,10 +242,10 @@ export const ExecutionInspectorContent = ({
 
       {live.status === 'queued' && noRunnerOnline && (
         <a
-          href="/settings/coordinator"
+          href="/settings#runners"
           onClick={(e) => {
             e.preventDefault();
-            void route('/settings/coordinator');
+            void route('/settings#runners');
           }}
           class="mt-3 flex items-center gap-1.5 rounded-lg border border-pine-gold/40 bg-pine-gold/10 px-3 py-2 text-xs font-semibold text-pine-gold transition-colors hover:bg-pine-gold/20"
         >

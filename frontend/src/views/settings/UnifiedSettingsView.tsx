@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { ConfigData } from '../../types';
 import { UnsavedBar } from '../../components/settings/UnsavedBar';
-import { readSettingsSection, type SettingsSectionId } from '../../utils/settingsHash';
+import { resolveSettingsSection, type SettingsSectionId } from '../../utils/settingsHash';
 import { AdvancedView } from './AdvancedView';
 import { CoordinatorView } from './CoordinatorView';
 import { GeneralView } from './GeneralView';
+import { RepositoriesView } from './RepositoriesView';
+import { RunnersView } from './RunnersView';
 
 interface UnifiedSettingsViewProps {
   config: ConfigData;
@@ -14,11 +16,11 @@ interface UnifiedSettingsViewProps {
 
 export const UnifiedSettingsView = ({ config, onChanged }: UnifiedSettingsViewProps) => {
   const [activeSection, setActiveSection] = useState<SettingsSectionId | null>(() =>
-    readSettingsSection()
+    resolveSettingsSection()
   );
 
   useEffect(() => {
-    const sync = () => setActiveSection(readSettingsSection());
+    const sync = () => setActiveSection(resolveSettingsSection());
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
@@ -32,6 +34,8 @@ export const UnifiedSettingsView = ({ config, onChanged }: UnifiedSettingsViewPr
       <section id={current} class="flex flex-col gap-4">
         {current === 'general' && <GeneralView config={config} onChanged={onChanged} />}
         {current === 'coordinator' && <CoordinatorView config={config} onChanged={onChanged} />}
+        {current === 'runners' && <RunnersView config={config} onChanged={onChanged} />}
+        {current === 'repositories' && <RepositoriesView config={config} onChanged={onChanged} />}
         {current === 'advanced' && <AdvancedView config={config} onChanged={onChanged} />}
       </section>
     </div>
