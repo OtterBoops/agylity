@@ -420,9 +420,6 @@ export const getBacklogTasks = (status?: string): Promise<BacklogTaskRecord[]> =
 export const getBacklogTask = (id: string): Promise<BacklogTaskRecord> =>
   api.get(`backlog/${encodeURIComponent(id)}`).json<BacklogTaskRecord>();
 
-export const clearFinishedBacklog = (): Promise<{ deleted: number }> =>
-  api.delete('backlog/finished').json<{ deleted: number }>();
-
 export const createBacklogTask = (
   input: Partial<BacklogTaskRecord> & {
     title: string;

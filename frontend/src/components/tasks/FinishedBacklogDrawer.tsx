@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { faExternalLinkAlt, faTimes, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faExternalLinkAlt, faTrash } from '@fortawesome/free-solid-svg-icons';
 import type { BacklogStatus, BacklogTaskRecord } from '../../types';
-import {
-  type BacklogPage,
-  clearFinishedBacklog,
-  deleteBacklogTask,
-  getBacklogPage,
-  getBacklogTask,
-} from '../../api';
+import { type BacklogPage, deleteBacklogTask, getBacklogPage, getBacklogTask } from '../../api';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { toneBadgeClass } from '../../utils/status';
-import { pushErrorToast, pushToast } from '../../state/toastStore';
+import { pushErrorToast } from '../../state/toastStore';
 import { Icon } from '../Icon';
 import { SlideOverDrawer } from '../SlideOverDrawer';
 import { STATUS_PILL_CLASS } from './badges';
@@ -49,8 +43,6 @@ export const FinishedBacklogDrawer = ({
   const [hasMore, setHasMore] = useState(false);
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
-  const [clearArmed, setClearArmed] = useState(false);
-  const [clearing, setClearing] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
 
@@ -144,29 +136,6 @@ export const FinishedBacklogDrawer = ({
     }
   };
 
-  const handleClear = async () => {
-    if (!clearArmed) {
-      setClearArmed(true);
-      return;
-    }
-    setClearing(true);
-    try {
-      const res = await clearFinishedBacklog();
-      pushToast({
-        tone: 'success',
-        title: `Cleared ${res.deleted} finished backlog item(s)`,
-      });
-      // A row whose run is still live survives the clear, so the refetch decides the count.
-      await loadPage(0, false);
-      setClearArmed(false);
-    } catch (err: any) {
-      setClearArmed(false);
-      pushErrorToast('Could not clear finished backlog', err?.message || String(err));
-    } finally {
-      setClearing(false);
-    }
-  };
-
   const repoLabel = (repositoryId: string): string =>
     repositoryLabel ? repositoryLabel(repositoryId) : repositoryId;
 
@@ -177,45 +146,15 @@ export const FinishedBacklogDrawer = ({
       width="inspector"
       onClosed={onClose}
     >
-      <div class="flex flex-wrap items-center gap-2">
-        <input
-          type="search"
-          data-drawer-focus
-          value={query}
-          onInput={(event) => setQuery(event.currentTarget.value)}
-          placeholder="Search finished items"
-          aria-label="Search finished backlog"
-          class="h-9 min-w-0 flex-1 rounded-lg border border-pine-highlight bg-pine-surface px-3 text-xs text-pine-text placeholder:text-pine-muted focus-visible:border-pine-iris focus-visible:ring-1 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-        />
-        {clearArmed ? (
-          <>
-            <button
-              type="button"
-              onClick={() => void handleClear()}
-              disabled={clearing}
-              class="min-h-11 cursor-pointer rounded-lg border border-pine-love/50 bg-pine-love/15 px-3 text-xs font-bold whitespace-nowrap text-pine-love disabled:opacity-50 sm:min-h-9"
-            >
-              {clearing ? 'Clearing...' : 'Confirm clear'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setClearArmed(false)}
-              aria-label="Cancel clear"
-              class="inline-flex size-11 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight text-pine-muted hover:text-pine-text sm:size-9"
-            >
-              <Icon icon={faTimes} class="size-3.5" />
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void handleClear()}
-            class="min-h-11 cursor-pointer rounded-lg border border-pine-love/30 bg-pine-love/10 px-3 text-xs font-semibold whitespace-nowrap text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base sm:min-h-9"
-          >
-            Clear finished
-          </button>
-        )}
-      </div>
+      <input
+        type="search"
+        data-drawer-focus
+        value={query}
+        onInput={(event) => setQuery(event.currentTarget.value)}
+        placeholder="Search finished items"
+        aria-label="Search finished backlog"
+        class="h-9 w-full rounded-lg border border-pine-highlight bg-pine-surface px-3 text-xs text-pine-text placeholder:text-pine-muted focus-visible:border-pine-iris focus-visible:ring-1 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+      />
 
       {loading ? (
         <p class="text-xs text-pine-subtle">Loading finished items...</p>
