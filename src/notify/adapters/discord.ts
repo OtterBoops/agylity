@@ -11,7 +11,11 @@ import type {
   DeliveryOutcome,
   InfoNotice,
 } from '../types.js';
-import { buildQuotaAlertEmbed, buildTestAlertEmbed } from '../../shared/embeds/index.js';
+import {
+  buildQuotaAlertEmbed,
+  buildTestAlertEmbed,
+  formatDispatchTitle,
+} from '../../shared/embeds/index.js';
 import { AGYLITY_VERSION } from '../../version.js';
 import type { DiscordNotifierOptions } from '../discord/types.js';
 import { renderDispatchEmbed, renderInfoEmbed } from '../discord/embeds.js';
@@ -29,6 +33,23 @@ const isSendableChannel = (channel: unknown): channel is SendableChannel =>
   typeof channel === 'object' &&
   channel !== null &&
   typeof (channel as SendableChannel).send === 'function';
+
+const STEP_LABEL: Record<string, string> = {
+  waking: 'Queued',
+  polling: 'Queued',
+  executing: 'In progress',
+  completed: 'Completed',
+  no_changes: 'No changes',
+  aborted: 'Aborted',
+  failed: 'Failed',
+};
+
+// Discord rejects empty content, so a relay with no message still gets the run name and its step.
+const dispatchProgressLine = (status: DispatchStatusUpdate): string => {
+  const label = STEP_LABEL[normalizeStep(status)] ?? 'In progress';
+  const title = formatDispatchTitle(status);
+  return title ? `${title} - ${label}` : label;
+};
 
 export { renderQuotaEmbed } from '../discord/embeds.js';
 export { createRepoSelectMenu, createDispatchModal } from '../discord/components.js';
@@ -392,9 +413,7 @@ export class DiscordNotifier implements Notifier {
 
     if (interaction) {
       try {
-        const step = status.status ?? (status.step as string) ?? 'executing';
-        // A blank relay is rejected by Discord as an empty message, so it falls back to the step.
-        const msg = (status.message?.trim() || `Step: ${step}`).slice(0, 2000);
+        const msg = (status.message?.trim() || dispatchProgressLine(status)).slice(0, 2000);
         await interaction.editReply({ content: msg });
       } catch (err: any) {
         logger

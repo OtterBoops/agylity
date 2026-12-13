@@ -10,6 +10,8 @@ import {
   notificationKindEnabled,
 } from '../../src/shared/notificationKinds.js';
 import { NotificationTypesSchema } from '../../src/config/env.js';
+import { logger } from '../../src/logs/logger.js';
+import { createMemorySink } from '../e2e/harness/index.js';
 
 const recordingNotifier = (): Notifier & { infos: number } => {
   const fake = {
@@ -91,6 +93,37 @@ describe('Notifications: type registry and per-type switches', () => {
     assert.equal(outcome.suppressed, true);
     // The taxonomy is untouched: muting the feed must not rewrite which kinds are enabled.
     assert.equal(notificationKindEnabled(DEFAULT_NOTIFICATION_TYPES, 'burn_kick'), true);
+  });
+
+  it('logs the master mute once per switch-off and re-arms when delivery resumes', async () => {
+    const sink = createMemorySink();
+    const detach = logger.addSink(sink.sink);
+    try {
+      const fake = recordingNotifier();
+      const composite = new CompositeNotifier([fake], undefined, {
+        notificationSendEnabled: false,
+        notificationTypes: DEFAULT_NOTIFICATION_TYPES,
+      });
+      const muteLines = () =>
+        sink.records.filter((record) => record.formatted.includes('switched off')).length;
+      const info = { kind: 'burn_kick' as const, title: 'Burn started', message: 'Routine #1.' };
+
+      await composite.notifyInfo(info);
+      await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+      assert.equal(muteLines(), 1);
+      assert.equal(fake.infos, 0);
+
+      await composite.updateConfig({ notificationSendEnabled: true });
+      await composite.notifyInfo(info);
+      assert.equal(fake.infos, 1, 'delivery resumes once the master switch is back on');
+
+      await composite.updateConfig({ notificationSendEnabled: false });
+      await composite.notifyInfo(info);
+      await composite.notifyInfo(info);
+      assert.equal(muteLines(), 2, 'the second mute logs again, and only once');
+    } finally {
+      detach();
+    }
   });
 
   it('skips delivery of a switched-off kind without dropping the other kinds', async () => {

@@ -294,7 +294,16 @@ export class Coordinator {
       for (const t of expiredTasks) {
         void this.notifyBestEffort({
           taskId: t.id,
+          title: t.title,
+          tier: t.tier,
+          scheduleMode: t.scheduleMode,
           repositoryName: t.repositoryName,
+          prompt: t.prompt,
+          branchName: t.branchName,
+          model: t.model,
+          effort: modelSupportsEffort(t.model) ? t.effort : undefined,
+          output: t.output,
+          requestedBy: t.requestedBy,
           status: 'failed',
           durationMs: t.durationMs,
           createdAt: t.createdAt,

@@ -175,6 +175,35 @@ describe('Shared: summarizeRunOutput', () => {
     assert.equal(summarizeRunOutput(output), 'Nothing to change.');
   });
 
+  it('keeps the prose that follows a closing fence', () => {
+    const output = ['```', 'npm test -- --watch', '```', 'The parser is clean again.'].join('\n');
+
+    assert.equal(summarizeRunOutput(output), 'The parser is clean again.');
+  });
+
+  it('keeps the prose after a fence that opened before the tail window', () => {
+    const output = [
+      'Reviewed the backlog.',
+      '```',
+      'x'.repeat(4300),
+      '```',
+      'All twelve are already triaged, nothing new to file.',
+    ].join('\n');
+
+    assert.equal(
+      summarizeRunOutput(output),
+      'All twelve are already triaged, nothing new to file.'
+    );
+  });
+
+  it('falls back to the earlier prose when the tail window never leaves a block', () => {
+    const output = ['The scheduler is still healthy.', '```', 'log line here\n'.repeat(400)].join(
+      '\n'
+    );
+
+    assert.equal(summarizeRunOutput(output), 'The scheduler is still healthy.');
+  });
+
   it('clips to the budget without splitting a surrogate pair', () => {
     const summary = summarizeRunOutput(`${'word '.repeat(40)}tail`, 40);
 

@@ -134,7 +134,7 @@ export class CompositeNotifier implements Notifier {
   // names each active destination as suppressed so the history shows what a switch silenced.
   private gate(kind: NotificationKind): DeliveryOutcome | undefined {
     if (this.lastConfig.notificationSendEnabled === false) {
-      if (!this.masterSilencedLogged === false) {
+      if (!this.masterSilencedLogged) {
         this.masterSilencedLogged = true;
         logger
           .child('notify')
@@ -264,6 +264,7 @@ export class CompositeNotifier implements Notifier {
 
   async updateConfig(newConfig: Partial<ResolvedConfig>): Promise<void> {
     this.lastConfig = { ...this.lastConfig, ...newConfig };
+    if (newConfig.notificationSendEnabled === true) this.masterSilencedLogged = false;
 
     if (newConfig.destinations !== undefined) {
       await this.syncDestinations(newConfig.destinations);

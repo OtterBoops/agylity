@@ -1,7 +1,7 @@
 // One title for the dashboard row, the branch slug, the commit subject and the PR title: four
 // surfaces that must never disagree, so they all resolve it here.
 
-import { tailWindow } from './text.js';
+import { headWindow, tailWindow } from './text.js';
 
 const ELLIPSIS = '…';
 
@@ -89,6 +89,41 @@ const meaningfulOutputLine = (rawLine: string): string => {
   return !line || RULE_LINE.test(line) ? '' : line;
 };
 
+const outputLines = (text: string, startInFence: boolean): string[] => {
+  const lines: string[] = [];
+  let inFence = startInFence;
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (CODE_FENCE.test(rawLine)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const line = meaningfulOutputLine(rawLine);
+    if (line) lines.push(line);
+  }
+  return lines;
+};
+
+// An odd number of fences in the dropped text means the window opens inside a block, so the first
+// closing fence it keeps ends that block instead of starting one.
+const opensInsideFence = (dropped: string): boolean =>
+  dropped.split(/\r?\n/).filter((rawLine) => CODE_FENCE.test(rawLine)).length % 2 === 1;
+
+const tailWindowLines = (tail: string): string[] => {
+  const window = tailWindow(tail, SUMMARY_WINDOW);
+  const cut = tail.length - window.length;
+  if (cut === 0) return outputLines(window, false);
+
+  const dropped = tail.slice(0, cut);
+  const continuesLine = window[0] !== '\n' && window[0] !== '\r';
+  const breakAt = window.search(/\r?\n/);
+  // Both halves of the line the cut split are unusable: a fragment is neither a fence nor a
+  // sentence, so it is dropped instead of being read as either.
+  const complete = continuesLine ? dropped.slice(0, dropped.lastIndexOf('\n') + 1) : dropped;
+  const kept = continuesLine ? (breakAt === -1 ? '' : window.slice(breakAt + 1)) : window;
+  return outputLines(kept, opensInsideFence(complete));
+};
+
 /**
  * One line of what a finished run actually did, for a row that has no PR or issue to point at.
  *
@@ -101,18 +136,9 @@ export const summarizeRunOutput = (
 ): string | undefined => {
   if (!output) return undefined;
 
-  const lines: string[] = [];
-  let inFence = false;
   const tail = output.replace(ANSI_ESCAPE, '');
-  for (const rawLine of tailWindow(tail, SUMMARY_WINDOW).split(/\r?\n/)) {
-    if (CODE_FENCE.test(rawLine)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    const line = meaningfulOutputLine(rawLine);
-    if (line) lines.push(line);
-  }
+  let lines = tailWindowLines(tail);
+  if (lines.length === 0) lines = outputLines(headWindow(tail, SUMMARY_WINDOW), false);
 
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const words = lines[index]!.split(' ').filter((token) => WORD_CHAR.test(token)).length;

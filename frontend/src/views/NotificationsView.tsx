@@ -11,7 +11,11 @@ import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
 import { testDestination, updateConfig } from '../api';
 import { DiscordChannelForm } from '../components/DiscordChannelForm';
 import { SettingsForm } from '../components/SettingsForm';
-import { DiscordEmbedSimulator, type SimulatorPreview } from '../components/DiscordEmbedSimulator';
+import {
+  DiscordEmbedSimulator,
+  previewKind,
+  type SimulatorPreview,
+} from '../components/DiscordEmbedSimulator';
 import { Icon } from '../components/Icon';
 import { NotificationActionBar } from '../components/NotificationActionBar';
 import { NotificationChannelCard } from '../components/NotificationChannelCard';
@@ -454,7 +458,7 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
       <DiscordEmbedSimulator
         preview={preview}
         onPreviewChange={setPreview}
-        pingOwner={pingsEnabled}
+        pingOwner={pingsEnabled && pingEvents.includes(previewKind(preview))}
         ownerUserId={ownerUserId}
       />
 

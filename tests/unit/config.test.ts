@@ -99,6 +99,21 @@ describe('Zod Configuration Schema & Preprocessors', () => {
     );
   });
 
+  it('trims baseUrl before validating it and still treats blank as unset', () => {
+    assert.equal(
+      validateConfigOverridePatch({ baseUrl: '  https://agylity.example.com  ' }).baseUrl,
+      'https://agylity.example.com'
+    );
+    // The trailing slash strip survives the trim, so a pasted URL keeps its canonical origin.
+    assert.equal(
+      validateConfigOverridePatch({ baseUrl: '  https://agylity.example.com//  ' }).baseUrl,
+      'https://agylity.example.com'
+    );
+    assert.equal(validateConfigOverridePatch({ baseUrl: '' }).baseUrl, '');
+    assert.equal(validateConfigOverridePatch({ baseUrl: '   ' }).baseUrl, '');
+    assert.throws(() => validateConfigOverridePatch({ baseUrl: 'agylity.example.com' }));
+  });
+
   it('prevents string boolean coercion trap: false coerced to true', () => {
     // Standard JS Boolean('false') === true is a dangerous pitfall
     assert.equal(booleanEnv.parse('false'), false);

@@ -7,10 +7,22 @@ import {
 } from '../../../src/shared/embeds/builders.ts';
 import type { StandardEmbed } from '../../../src/shared/embeds/types.ts';
 import { POOL_GROUP_DEFAULT_MODELS, POOL_GROUP_LABELS } from '../../../src/shared/models.ts';
+import type { NotificationKind } from '../../../src/shared/notificationKinds.ts';
 import { APP_VERSION } from '../utils/version';
 
 export type SimulatorPreview =
   'alert' | 'queued' | 'completed' | 'failed' | 'early_reset' | 'runner_health';
+
+const PREVIEW_KIND: Record<SimulatorPreview, NotificationKind> = {
+  alert: 'quota_alert',
+  queued: 'dispatch_queued',
+  completed: 'dispatch_completed',
+  failed: 'dispatch_failed',
+  early_reset: 'early_reset',
+  runner_health: 'runner_health',
+};
+
+export const previewKind = (preview: SimulatorPreview): NotificationKind => PREVIEW_KIND[preview];
 
 const PREVIEWS: { id: SimulatorPreview; label: string }[] = [
   { id: 'alert', label: 'Alert' },
@@ -29,12 +41,13 @@ interface DiscordEmbedSimulatorProps {
 }
 
 const EMBED_OPTIONS = { baseUrl: 'https://agylity.example', version: APP_VERSION };
-const now = Date.now();
-const minutesAgo = (minutes: number): string => new Date(now - minutes * 60_000).toISOString();
+const minutesAgo = (minutes: number, now: number): string =>
+  new Date(now - minutes * 60_000).toISOString();
 
 // One sample per preview, built by the same builders the daemon posts, so the sheet cannot drift
 // from what Discord actually receives.
 const buildPreview = (preview: SimulatorPreview): StandardEmbed => {
+  const now = Date.now();
   if (preview === 'alert') {
     return buildQuotaAlertEmbed(
       {
@@ -89,7 +102,7 @@ const buildPreview = (preview: SimulatorPreview): StandardEmbed => {
         effort: 'low',
         branchName: 'agy/preview-bug-hunt',
         prompt: 'Sweep the last twenty commits for regressions and file one issue per defect.',
-        createdAt: minutesAgo(1),
+        createdAt: minutesAgo(1, now),
         timestamp: new Date(now).toISOString(),
       },
       EMBED_OPTIONS
@@ -106,7 +119,7 @@ const buildPreview = (preview: SimulatorPreview): StandardEmbed => {
         model: 'gemini-4-hydrogen',
         effort: 'high',
         durationMs: 96_000,
-        createdAt: minutesAgo(2),
+        createdAt: minutesAgo(2, now),
         timestamp: new Date(now).toISOString(),
         error: 'npm run lint failed: prettier --check . (2 files)',
       },
@@ -125,7 +138,7 @@ const buildPreview = (preview: SimulatorPreview): StandardEmbed => {
       durationMs: 254_000,
       branchName: 'agy/preview-split-coordinator-settings',
       runnerName: 'runner-2',
-      createdAt: minutesAgo(6),
+      createdAt: minutesAgo(6, now),
       timestamp: new Date(now).toISOString(),
       output: [
         '[tool] run_command: npm run lint',
@@ -279,14 +292,12 @@ export const DiscordEmbedSimulator = ({
           style={{ borderLeft: `4px solid ${accent}` }}
         >
           {embed.url ? (
-            <a
-              href={embed.url}
-              target="_blank"
-              rel="noreferrer"
-              class="mb-1 block text-sm font-bold text-[#00a8fc] hover:underline"
+            <span
+              title={embed.url}
+              class="mb-1 block cursor-default text-sm font-bold text-[#00a8fc]"
             >
               {embed.title}
-            </a>
+            </span>
           ) : (
             <div class="mb-1 text-sm font-bold text-white">{embed.title}</div>
           )}

@@ -120,7 +120,7 @@ interface TaskListOptions extends TaskListFilters {
 
 const TASK_LIST_COLUMNS = [
   ...SWARM_TASK_COLUMNS.filter((column) => column.name !== 'output').map((column) => column.name),
-  'substr(output, -4000) AS output_tail',
+  "CASE WHEN status = 'no_changes' THEN substr(output, -4000) END AS output_tail",
 ].join(', ');
 
 export const OUTPUT_CAP = 512 * 1024;

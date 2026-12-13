@@ -1266,6 +1266,55 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.equal(sentToChannel.length, 1, 'task-b falls through to its own channel embed');
     });
 
+    it('names the run on an interaction edit when the relay carries no message', async () => {
+      const edits: any[] = [];
+      const notifier = new DiscordNotifier(
+        { discordNotificationChannelId: 'chan-alerts' },
+        {
+          client: {
+            channels: {
+              fetch: async () => ({
+                id: 'chan-alerts',
+                isTextBased: () => true,
+                send: async () => ({ id: 'msg' }),
+              }),
+            },
+          },
+        }
+      );
+      notifier.initialized = true;
+      notifier.activeInteractions.set('task-a', {
+        editReply: async (payload: any) => {
+          edits.push(payload);
+        },
+        lastMessageId: 'a',
+      });
+
+      await notifier.notifyDispatchStatus({
+        taskId: 'task-a',
+        status: 'polling',
+        title: 'Bug Hunt (Sonnet Low)',
+        tier: 'routine',
+        model: 'claude-sonnet-5-5',
+      });
+
+      assert.equal(edits.length, 1);
+      const named = String(edits[0]?.content ?? '');
+      assert.notEqual(named, 'Step: polling');
+      assert.ok(named.includes('Bug Hunt (Sonnet Low)'), named);
+      assert.ok(named.includes('Queued'), named);
+      assert.ok(named.length > 0 && named.length < 2000);
+
+      // A routine run with no title of its own still gets a status word rather than empty content.
+      await notifier.notifyDispatchStatus({
+        taskId: 'task-a',
+        status: 'executing',
+        tier: 'routine',
+        model: 'claude-sonnet-5-5',
+      });
+      assert.equal(String(edits[1]?.content ?? ''), 'In progress');
+    });
+
     it('reconnects on a later delivery instead of staying dead after a failed login', async () => {
       let loginAttempts = 0;
       const sent: any[] = [];

@@ -239,7 +239,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: 'quota_alert',
+    defaultLabel: 'quota_alert,dispatch_failed,auth_required,runner_health',
     example: 'comment',
     key: 'notificationPingEvents',
     value: [...DEFAULT_NOTIFICATION_PING_EVENTS],
@@ -754,8 +754,8 @@ export const CONFIG_REGISTRY = [
     value: undefined,
     overrideSchema: z
       .string()
-      .url()
-      .or(z.literal(''))
+      .trim()
+      .pipe(z.union([z.literal(''), z.string().url()]))
       .transform((value) => (value ? value.replace(/\/+$/, '') : value))
       .optional(),
     env: 'BASE_URL',
