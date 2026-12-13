@@ -34,9 +34,13 @@ export const BacklogTaskSchema = z.object({
 
 export const BacklogListResponseSchema = z.array(BacklogTaskSchema);
 
-/** GET reads `status` only: the handler ignores any other query parameter. */
+/** `scope=active` hides finished rows, `q` matches title, prompt or repository, and paging is offset-based. */
 export const BacklogListQuerySchema = z.object({
   status: BacklogStatusSchema.optional(),
+  scope: z.enum(['active', 'finished']).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  offset: z.number().int().min(0).optional(),
+  q: z.string().optional(),
 });
 
 export const BacklogCreateRequestSchema = z.object({
@@ -63,6 +67,11 @@ export const BacklogPatchRequestSchema = z.object({
 export const BacklogDeleteResponseSchema = z.object({
   ...SuccessSchema.shape,
   deleted: z.boolean(),
+});
+
+export const BacklogClearFinishedResponseSchema = z.object({
+  ...SuccessSchema.shape,
+  deleted: z.number(),
 });
 
 /** These codes also select the status line: safety blocks answer 400, origin conflicts 409. */

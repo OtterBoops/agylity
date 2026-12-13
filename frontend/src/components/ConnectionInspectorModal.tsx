@@ -7,7 +7,8 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from './Icon';
-import { checkHealth } from '../api';
+import { checkHealth, getRunners } from '../api';
+import type { NotificationDestination } from '../types';
 import { dialogBackdropClickHandler, useDialogScrollLock } from '../utils/dialog';
 import { describeProbe } from '../utils/probe';
 import { APP_VERSION, fetchLatestRelease, isNewerVersion } from '../utils/version';
@@ -35,6 +36,8 @@ export const ConnectionInspectorModal = ({
   const { config } = useStore(configStore);
   const [copied, setCopied] = useState(false);
   const [agyVersion, setAgyVersion] = useState<string | null>(null);
+  const [runnerCounts, setRunnerCounts] = useState<{ online: number; total: number } | null>(null);
+  const [runnersFailed, setRunnersFailed] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<{
     hasUpdate: boolean;
     latestVersion: string | null;
@@ -75,6 +78,27 @@ export const ConnectionInspectorModal = ({
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen || !coordinatorEnabled) return;
+    let mounted = true;
+    setRunnersFailed(false);
+    void getRunners()
+      .then((res) => {
+        if (!mounted) return;
+        setRunnerCounts({
+          online: res.runners.filter((runner) => runner.status !== 'offline').length,
+          total: res.runners.length,
+        });
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setRunnersFailed(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen, coordinatorEnabled]);
+
   useDialogScrollLock(isOpen);
 
   useEffect(() => {
@@ -93,10 +117,29 @@ export const ConnectionInspectorModal = ({
 
   const resolved = config.resolved ?? {};
   const probeIntervalSeconds = resolved.quotaCheckIntervalSeconds;
-  const channels = resolved.notificationChannels;
   const probeIntervalLabel =
-    typeof probeIntervalSeconds === 'number' ? `${probeIntervalSeconds}s` : '—';
-  const channelsLabel = Array.isArray(channels) && channels.length > 0 ? channels.join(', ') : '—';
+    typeof probeIntervalSeconds === 'number' ? `${probeIntervalSeconds}s` : 'Unknown';
+
+  const destinations: NotificationDestination[] = Array.isArray(resolved.destinations)
+    ? resolved.destinations
+    : [];
+  const enabledDestinations = destinations.filter((destination) => destination.enabled !== false);
+  const notificationSendEnabled = resolved.notificationSendEnabled !== false;
+  const enabledDestinationLabels = enabledDestinations.map(
+    (destination) => destination.label?.trim() || destination.type
+  );
+  const channelsLabel = !notificationSendEnabled
+    ? `Paused (${enabledDestinations.length} enabled)`
+    : enabledDestinationLabels.length > 0
+      ? enabledDestinationLabels.join(', ')
+      : 'None';
+
+  const githubTokenConfigured = config.secretsMeta?.githubToken?.isSet === true;
+  const runnersLabel = runnerCounts
+    ? `${runnerCounts.online} online / ${runnerCounts.total} total`
+    : runnersFailed
+      ? 'Unavailable'
+      : 'Checking...';
 
   const handleCopyDiagnostics = async () => {
     const diag = {
@@ -106,6 +149,14 @@ export const ConnectionInspectorModal = ({
       lastProbeAt: lastProbeAt || 'N/A',
       coordinatorEnabled,
       minHeadroomPercent,
+      destinations: destinations.map((destination) => ({
+        type: destination.type,
+        label: destination.label,
+        enabled: destination.enabled !== false,
+      })),
+      notificationSendEnabled,
+      runners: coordinatorEnabled ? runnerCounts : null,
+      githubTokenConfigured,
       url: window.location.href,
       timestamp: new Date().toISOString(),
     };
@@ -186,6 +237,20 @@ export const ConnectionInspectorModal = ({
         <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
           <dt class="text-pine-subtle">Autonomous Coordinator</dt>
           <dd class="font-mono text-pine-text">{coordinatorEnabled ? 'Enabled' : 'Disabled'}</dd>
+        </div>
+
+        {coordinatorEnabled && (
+          <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+            <dt class="text-pine-subtle">Connected Runners</dt>
+            <dd class="font-mono text-pine-text">{runnersLabel}</dd>
+          </div>
+        )}
+
+        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+          <dt class="text-pine-subtle">GitHub Token</dt>
+          <dd class="font-mono text-pine-text">
+            {githubTokenConfigured ? 'Configured' : 'Not set'}
+          </dd>
         </div>
 
         <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">

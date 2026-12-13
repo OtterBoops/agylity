@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
-import type { AlertEvent, DeliveryChannelResult, SentryAlertState } from '../types';
+import type {
+  AlertEvent,
+  DeliveryChannelResult,
+  NotificationDestination,
+  SentryAlertState,
+} from '../types';
 import { getAlertEvents } from '../api';
-import { formatTime, useTimeFormat } from '../utils/time';
+import { useTimeFormat } from '../utils/time';
+import { configStore, useStore } from '../state';
+import { formatCompactDateTime } from '../components/tasks/executionRow';
+import {
+  POOL_GROUP_LABELS,
+  POOL_GROUP_SHORT_LABELS,
+  type PoolGroup,
+} from '../../../src/shared/models.ts';
 import { TableHeadRow, TableRow, TableShell, TH } from '../components/TableShell';
 
 interface AlertsViewProps {
@@ -11,6 +23,13 @@ interface AlertsViewProps {
 const KIND_LABEL: Record<string, string> = {
   milestone: 'Milestone',
   early_reset: 'Early reset',
+};
+
+// Channels logged before instances existed carry a bare type name instead of `<type>:<id>`.
+const LEGACY_CHANNEL_LABELS: Record<string, string> = {
+  discord: 'Discord',
+  webhook: 'Webhook',
+  console: 'Console',
 };
 
 interface ChannelChipProps {
@@ -40,8 +59,23 @@ const ChannelChip = ({ name, result }: ChannelChipProps) => {
   );
 };
 
+const channelLabel = (key: string, destinations: readonly NotificationDestination[]): string => {
+  const [type, id] = key.split(':');
+  const destination = destinations.find((entry) => entry.type === type && entry.id === id);
+  return destination?.label || destination?.type || LEGACY_CHANNEL_LABELS[key] || key;
+};
+
+// A pool id is the group id or `<group>:<slug>`, so only the prefix names the group.
+const poolLabels = (poolId: string): { short: string; long: string } => {
+  const group = poolId.split(':')[0] as PoolGroup;
+  const short = POOL_GROUP_SHORT_LABELS[group];
+  return short ? { short, long: POOL_GROUP_LABELS[group] } : { short: poolId, long: poolId };
+};
+
 export const AlertsView = ({ alerts }: AlertsViewProps) => {
   const [timeFormat] = useTimeFormat();
+  const { config } = useStore(configStore);
+  const destinations: readonly NotificationDestination[] = config.resolved?.destinations ?? [];
   const [events, setEvents] = useState<AlertEvent[]>([]);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +106,7 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
   const pools = alerts?.pools ? Object.entries(alerts.pools) : [];
 
   return (
-    <div class="mx-auto w-full max-w-5xl">
+    <div class="mx-auto w-full max-w-5xl pb-8">
       <h2 class="mb-1 text-lg font-semibold text-pine-text">Sentry state</h2>
       <p class="mb-4 text-sm text-pine-subtle">
         What is armed for the current reset cycle, per pool.
@@ -102,20 +136,27 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
                 </td>
               </tr>
             ) : (
-              pools.map(([poolId, pool]) => (
-                <TableRow key={poolId}>
-                  <td class="truncate px-3.5 font-mono text-xs text-pine-iris">{poolId}</td>
-                  <td class="px-3.5 font-mono text-xs text-pine-text">
-                    {Math.round((pool.remainingFraction ?? 0) * 100)}%
-                  </td>
-                  <td class="truncate px-3.5 font-mono text-xs text-pine-gold">
-                    {(pool.firedMilestones ?? []).join(', ') || '-'}
-                  </td>
-                  <td class="truncate px-3.5 font-mono text-xs text-pine-subtle">
-                    {pool.lastAlertSentAt ? formatTime(pool.lastAlertSentAt, { timeFormat }) : '-'}
-                  </td>
-                </TableRow>
-              ))
+              pools.map(([poolId, pool]) => {
+                const label = poolLabels(poolId);
+                return (
+                  <TableRow key={poolId}>
+                    <td class="truncate px-3.5 font-mono text-xs text-pine-iris" title={label.long}>
+                      {label.short}
+                    </td>
+                    <td class="px-3.5 font-mono text-xs text-pine-text">
+                      {Math.round((pool.remainingFraction ?? 0) * 100)}%
+                    </td>
+                    <td class="truncate px-3.5 font-mono text-xs text-pine-gold">
+                      {(pool.firedMilestones ?? []).join(', ') || '-'}
+                    </td>
+                    <td class="truncate px-3.5 font-mono text-xs text-pine-subtle">
+                      {pool.lastAlertSentAt
+                        ? formatCompactDateTime(pool.lastAlertSentAt, timeFormat)
+                        : '-'}
+                    </td>
+                  </TableRow>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -161,34 +202,45 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
                 </td>
               </tr>
             ) : (
-              events.map((event) => (
-                <TableRow key={event.id}>
-                  <td class="truncate px-3.5 font-mono text-xs text-pine-subtle">
-                    {formatTime(event.firedAt, { timeFormat })}
-                  </td>
-                  <td class="truncate px-3.5 font-mono text-xs text-pine-iris">{event.poolId}</td>
-                  <td class="truncate px-3.5 text-xs text-pine-gold">
-                    {KIND_LABEL[event.kind] ?? event.kind}
-                    {event.kind === 'milestone' && event.milestoneHours !== null
-                      ? ` ${event.milestoneHours}h`
-                      : ''}
-                  </td>
-                  <td class="px-3.5 font-mono text-xs text-pine-text">
-                    {event.headroomPercent === null ? '-' : `${Math.round(event.headroomPercent)}%`}
-                  </td>
-                  <td class="px-3.5 text-xs text-pine-subtle">
-                    {Object.keys(event.channels).length === 0 ? (
-                      <span class="text-pine-subtle">no channel configured</span>
-                    ) : (
-                      <div class="flex flex-wrap items-center gap-1">
-                        {Object.entries(event.channels).map(([name, result]) => (
-                          <ChannelChip key={name} name={name} result={result} />
-                        ))}
-                      </div>
-                    )}
-                  </td>
-                </TableRow>
-              ))
+              events.map((event) => {
+                const label = poolLabels(event.poolId);
+                return (
+                  <TableRow key={event.id}>
+                    <td class="truncate px-3.5 font-mono text-xs text-pine-subtle">
+                      {formatCompactDateTime(event.firedAt, timeFormat)}
+                    </td>
+                    <td class="truncate px-3.5 font-mono text-xs text-pine-iris" title={label.long}>
+                      {label.short}
+                    </td>
+                    <td class="truncate px-3.5 text-xs text-pine-gold">
+                      {KIND_LABEL[event.kind] ?? event.kind}
+                      {event.kind === 'milestone' && event.milestoneHours !== null
+                        ? ` ${event.milestoneHours}h`
+                        : ''}
+                    </td>
+                    <td class="px-3.5 font-mono text-xs text-pine-text">
+                      {event.headroomPercent === null
+                        ? '-'
+                        : `${Math.round(event.headroomPercent)}%`}
+                    </td>
+                    <td class="px-3.5 text-xs text-pine-subtle">
+                      {Object.keys(event.channels).length === 0 ? (
+                        <span class="text-pine-subtle">no channel configured</span>
+                      ) : (
+                        <div class="flex flex-wrap items-center gap-1">
+                          {Object.entries(event.channels).map(([key, result]) => (
+                            <ChannelChip
+                              key={key}
+                              name={channelLabel(key, destinations)}
+                              result={result}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                  </TableRow>
+                );
+              })
             )}
           </tbody>
         </table>

@@ -16,7 +16,7 @@ import {
   isTerminalTaskStatus,
   type BacklogStatus,
 } from '../../coordinator/models.js';
-import type { BacklogTaskRecord } from '../../coordinator/queue.js';
+import type { BacklogScope, BacklogTaskRecord } from '../../coordinator/queue.js';
 import { FINISHED_BACKLOG_STATUS_VALUES } from '../../shared/contracts.js';
 import { withRelationshipDirective } from '../../shared/relationships.js';
 import { resolveGithubRepoSlug } from '../../shared/github.js';
@@ -41,10 +41,34 @@ export const handleBacklogTasks = async (
     if (statusParam && !parsedStatus?.success) {
       return sendJson(res, 400, { error: `Unknown backlog status: ${statusParam}` });
     }
-    const list = coordinator.queue.listBacklogTasks(
-      parsedStatus?.success ? parsedStatus.data : undefined
-    );
-    return sendJson(res, 200, list, { 'Cache-Control': 'no-store' });
+
+    const scopeParam = url.searchParams.get('scope');
+    if (scopeParam !== null && scopeParam !== 'active' && scopeParam !== 'finished') {
+      return sendJson(res, 400, { error: `Unknown backlog scope: ${scopeParam}` });
+    }
+    const scope: BacklogScope | undefined = scopeParam ?? undefined;
+
+    const limit = Number(url.searchParams.get('limit'));
+    if (url.searchParams.has('limit') && !(Number.isInteger(limit) && limit >= 1 && limit <= 500)) {
+      return sendJson(res, 400, { error: 'limit must be an integer between 1 and 500' });
+    }
+
+    const offset = Number(url.searchParams.get('offset'));
+    if (url.searchParams.has('offset') && !(Number.isInteger(offset) && offset >= 0)) {
+      return sendJson(res, 400, { error: 'offset must be an integer greater than or equal to 0' });
+    }
+
+    const list = coordinator.queue.listBacklogTasks({
+      status: parsedStatus?.success ? parsedStatus.data : undefined,
+      scope,
+      q: url.searchParams.get('q')?.trim() || undefined,
+      limit: url.searchParams.has('limit') ? limit : undefined,
+      offset: url.searchParams.has('offset') ? offset : undefined,
+    });
+    return sendJson(res, 200, list, {
+      'Cache-Control': 'no-store',
+      'X-Finished-Count': String(coordinator.queue.countBacklogTasks({ scope: 'finished' })),
+    });
   }
 
   if (method === 'POST') {
@@ -90,6 +114,24 @@ export const handleBacklogTasks = async (
   }
 
   return methodNotAllowed(res);
+};
+
+export const handleClearFinishedBacklog = (
+  _req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: WebServerOptions,
+  method: string
+): void => {
+  if (method !== 'DELETE') return methodNotAllowed(res);
+
+  const coordinator = resolveCoordinator(options);
+  let deleted = 0;
+  for (const row of coordinator.queue.listBacklogTasks({ scope: 'finished' })) {
+    // A row that settled while a run is still live keeps its history until that run ends.
+    if (hasInFlightRun(coordinator, row)) continue;
+    if (coordinator.queue.deleteBacklogTask(row.id)) deleted += 1;
+  }
+  return sendJson(res, 200, { success: true, deleted });
 };
 
 export const handleBacklogTaskById = async (

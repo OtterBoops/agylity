@@ -379,10 +379,49 @@ export const triggerRoutine = async (
   }
 };
 
+export interface BacklogPage {
+  tasks: BacklogTaskRecord[];
+  finishedCount: number | null;
+}
+
+const parseFinishedCount = (header: string | null): number | null => {
+  if (header === null) return null;
+  const parsed = Number(header);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+export const getBacklogPage = async (
+  params: {
+    scope?: 'active' | 'finished';
+    status?: string;
+    limit?: number;
+    offset?: number;
+    q?: string;
+  } = {}
+): Promise<BacklogPage> => {
+  const query = new URLSearchParams();
+  if (params.scope) query.set('scope', params.scope);
+  if (params.status) query.set('status', params.status);
+  if (params.limit !== undefined) query.set('limit', String(params.limit));
+  if (params.offset !== undefined) query.set('offset', String(params.offset));
+  const term = params.q?.trim();
+  if (term) query.set('q', term);
+  const suffix = query.toString();
+  const response = await api.get(`backlog${suffix ? `?${suffix}` : ''}`);
+  return {
+    tasks: await response.json<BacklogTaskRecord[]>(),
+    finishedCount: parseFinishedCount(response.headers.get('X-Finished-Count')),
+  };
+};
+
 export const getBacklogTasks = (status?: string): Promise<BacklogTaskRecord[]> =>
-  api
-    .get(`backlog${status ? `?status=${encodeURIComponent(status)}` : ''}`)
-    .json<BacklogTaskRecord[]>();
+  getBacklogPage({ status }).then((page) => page.tasks);
+
+export const getBacklogTask = (id: string): Promise<BacklogTaskRecord> =>
+  api.get(`backlog/${encodeURIComponent(id)}`).json<BacklogTaskRecord>();
+
+export const clearFinishedBacklog = (): Promise<{ deleted: number }> =>
+  api.delete('backlog/finished').json<{ deleted: number }>();
 
 export const createBacklogTask = (
   input: Partial<BacklogTaskRecord> & {

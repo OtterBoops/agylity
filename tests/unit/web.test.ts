@@ -3593,6 +3593,255 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
     });
   });
 
+  describe('10d. Finished Backlog Scope & Clearing', () => {
+    it('scopes the backlog list, pages it and keeps the bare list whole', async () => {
+      const { dir, cleanup } = makeTempDir('web_backlog_scope_');
+      const dbPath = path.join(dir, 'test.db');
+      const store = new ConfigStore(dbPath, { coordinatorEnabled: true });
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        const create = async (title: string) =>
+          ky
+            .post(`${base}/api/backlog`, {
+              json: { title, prompt: 'body', repositoryId: 'agylity' },
+              retry: 0,
+            })
+            .json<{ id: string }>();
+
+        const pending = await create('Pending row');
+        const completed = await create('Completed row');
+        const canceled = await create('Canceled row');
+        const failed = await create('Failed row');
+        setBacklogStatus(dbPath, completed.id, 'completed');
+        setBacklogStatus(dbPath, canceled.id, 'canceled');
+        setBacklogStatus(dbPath, failed.id, 'failed');
+
+        const idsFor = async (query: string): Promise<string[]> => {
+          const rows = await ky
+            .get(`${base}/api/backlog${query}`, { retry: 0 })
+            .json<Array<{ id: string }>>();
+          return rows.map((row) => row.id);
+        };
+
+        // No query parameter still means every row, which is what the dashboard relied on before.
+        assert.deepEqual(
+          [...(await idsFor(''))].sort(),
+          [pending.id, completed.id, canceled.id, failed.id].sort()
+        );
+        assert.deepEqual(
+          [...(await idsFor('?scope=active'))].sort(),
+          [pending.id, failed.id].sort()
+        );
+        // Finished rows come back newest first, and paging follows that order.
+        assert.deepEqual(await idsFor('?scope=finished'), [canceled.id, completed.id]);
+        assert.deepEqual(await idsFor('?scope=finished&limit=1&offset=1'), [completed.id]);
+        assert.deepEqual(await idsFor('?scope=active&status=failed'), [failed.id]);
+        assert.deepEqual(await idsFor('?limit=2&offset=2'), [canceled.id, failed.id]);
+        // An offset without a limit is a valid page, not a rejected request.
+        assert.deepEqual(await idsFor('?offset=3'), [failed.id]);
+
+        const bare = await ky.get(`${base}/api/backlog`, { retry: 0 });
+        assert.equal(bare.headers.get('cache-control'), 'no-store');
+        assert.equal(bare.headers.get('x-finished-count'), '2');
+
+        const finishedPage = await ky.get(`${base}/api/backlog?scope=finished&limit=1`, {
+          retry: 0,
+        });
+        assert.equal(finishedPage.headers.get('x-finished-count'), '2', 'the count is not paged');
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('searches title, repository and prompt, and treats % as a literal', async () => {
+      const { dir, cleanup } = makeTempDir('web_backlog_search_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        const create = async (body: Record<string, string>) =>
+          ky.post(`${base}/api/backlog`, { json: body, retry: 0 }).json<{ id: string }>();
+
+        const byTitle = await create({
+          title: 'Refactor parser',
+          prompt: 'move tokens',
+          repositoryId: 'agylity',
+        });
+        const byRepository = await create({
+          title: 'Flake hunt',
+          prompt: 'nightly sweep',
+          repositoryId: 'nebula',
+        });
+        const literalPercent = await create({
+          title: 'Latency 99% regression',
+          prompt: 'profile p99',
+          repositoryId: 'agylity',
+        });
+
+        const idsFor = async (q: string): Promise<string[]> => {
+          const rows = await ky
+            .get(`${base}/api/backlog?q=${encodeURIComponent(q)}`, { retry: 0 })
+            .json<Array<{ id: string }>>();
+          return rows.map((row) => row.id);
+        };
+
+        assert.deepEqual(await idsFor('PARSER'), [byTitle.id]);
+        assert.deepEqual(await idsFor('NEBULA'), [byRepository.id]);
+        assert.deepEqual(await idsFor('nightly'), [byRepository.id]);
+        assert.deepEqual(await idsFor('%'), [literalPercent.id]);
+        assert.deepEqual(await idsFor('_'), [], '_ is a wildcard to LIKE, not to this search');
+        assert.equal((await idsFor('   ')).length, 3, 'a blank q filters nothing');
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('refuses an unknown scope and an unreadable page parameter', async () => {
+      const { dir, cleanup } = makeTempDir('web_backlog_query_guard_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        await ky.post(`${base}/api/backlog`, {
+          json: { title: 'Only row', prompt: 'P', repositoryId: 'agylity' },
+          retry: 0,
+        });
+
+        for (const query of [
+          '?scope=all',
+          '?scope=',
+          '?limit=0',
+          '?limit=501',
+          '?limit=1.5',
+          '?limit=abc',
+          '?offset=-1',
+          '?offset=1.5',
+        ]) {
+          const res = await ky.get(`${base}/api/backlog${query}`, {
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 400, `expected 400 for ${query}`);
+          const body = await res.json<{ error?: string }>();
+          assert.ok(body.error, `a refused query must explain itself: ${query}`);
+        }
+
+        const scopeError = await ky
+          .get(`${base}/api/backlog?scope=all`, { retry: 0, throwHttpErrors: false })
+          .json<{ error: string }>();
+        assert.equal(scopeError.error, 'Unknown backlog scope: all');
+
+        const boundary = await ky.get(`${base}/api/backlog?limit=500`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(boundary.status, 200);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('clears only finished rows and refuses a non-DELETE verb', async () => {
+      const { dir, cleanup } = makeTempDir('web_backlog_clear_');
+      const dbPath = path.join(dir, 'test.db');
+      const store = new ConfigStore(dbPath, { coordinatorEnabled: true });
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+        const base = `http://127.0.0.1:${started.port}`;
+
+        const create = async (title: string) =>
+          ky
+            .post(`${base}/api/backlog`, {
+              json: { title, prompt: 'P', repositoryId: 'agylity' },
+              retry: 0,
+            })
+            .json<{ id: string }>();
+
+        const active = await create('Still pending');
+        const completed = await create('Already completed');
+        const canceled = await create('Already canceled');
+        setBacklogStatus(dbPath, completed.id, 'completed');
+        setBacklogStatus(dbPath, canceled.id, 'canceled');
+
+        const cleared = await ky.delete(`${base}/api/backlog/finished`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(cleared.status, 200);
+        assert.deepEqual(await cleared.json(), { success: true, deleted: 2 });
+
+        const remaining = await ky
+          .get(`${base}/api/backlog`, { retry: 0 })
+          .json<Array<{ id: string }>>();
+        assert.deepEqual(
+          remaining.map((row) => row.id),
+          [active.id],
+          'an active row may not be cleared with the finished history'
+        );
+
+        const after = await ky.get(`${base}/api/backlog`, { retry: 0 });
+        assert.equal(after.headers.get('x-finished-count'), '0');
+
+        // The literal segment must reach the clear route, not the /api/backlog/<id> parser.
+        for (const method of ['GET', 'POST'] as const) {
+          const res = await ky(`${base}/api/backlog/finished`, {
+            method,
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 405, `${method} /api/backlog/finished must be refused`);
+        }
+
+        const secondClear = await ky
+          .delete(`${base}/api/backlog/finished`, { retry: 0 })
+          .json<{ deleted: number }>();
+        assert.equal(secondClear.deleted, 0);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+  });
+
   describe('6. Runner Status Callbacks: Refusals & Token Telemetry', () => {
     const authHeaders = { 'x-agylity-runner-token': 'swarm-secret-token-999' };
 

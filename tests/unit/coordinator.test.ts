@@ -689,6 +689,187 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
+    it('splits backlog rows into active and finished scopes and counts each side', () => {
+      const { dir, cleanup } = makeTempDir('orch_backlog_scope_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const pending = queue.createBacklogTask({
+          title: 'Pending work',
+          prompt: 'ship the parser',
+          repositoryId: 'agylity',
+        });
+        const completed = queue.createBacklogTask({
+          title: 'Completed work',
+          prompt: 'nightly sweep',
+          repositoryId: 'nebula',
+        });
+        const canceled = queue.createBacklogTask({
+          title: 'Canceled work',
+          prompt: 'dropped idea',
+          repositoryId: 'agylity',
+        });
+        const failed = queue.createBacklogTask({
+          title: 'Failed work',
+          prompt: 'retry later',
+          repositoryId: 'agylity',
+        });
+        queue.updateBacklogTask(completed.id, { status: 'completed' });
+        queue.updateBacklogTask(canceled.id, { status: 'canceled' });
+        queue.updateBacklogTask(failed.id, { status: 'failed' });
+
+        // A failed row is still work in progress, so an unscoped list keeps every row.
+        assert.equal(queue.listBacklogTasks().length, 4);
+        assert.deepEqual(
+          queue.listBacklogTasks({ scope: 'active' }).map((row) => row.id),
+          [pending.id, failed.id]
+        );
+        // Finished rows are newest first so offset paging stays stable.
+        assert.deepEqual(
+          queue.listBacklogTasks({ scope: 'finished' }).map((row) => row.id),
+          [canceled.id, completed.id]
+        );
+        assert.deepEqual(
+          queue.listBacklogTasks({ scope: 'active', status: 'failed' }).map((row) => row.id),
+          [failed.id]
+        );
+
+        assert.equal(queue.countBacklogTasks(), 4);
+        assert.equal(queue.countBacklogTasks({ scope: 'active' }), 2);
+        assert.equal(queue.countBacklogTasks({ scope: 'finished' }), 2);
+        assert.equal(queue.countBacklogTasks({ status: 'canceled' }), 1);
+        // scope and status are ANDed, so a finished status cannot survive an active scope.
+        assert.equal(queue.countBacklogTasks({ scope: 'active', status: 'completed' }), 0);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('searches backlog title, prompt and repository with literal wildcards', () => {
+      const { dir, cleanup } = makeTempDir('orch_backlog_search_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const byTitle = queue.createBacklogTask({
+          title: 'Refactor parser',
+          prompt: 'move tokens',
+          repositoryId: 'agylity',
+        });
+        const byPrompt = queue.createBacklogTask({
+          title: 'Flake hunt',
+          prompt: 'nightly sweep',
+          repositoryId: 'nebula',
+        });
+        const literalPercent = queue.createBacklogTask({
+          title: 'Latency 99% regression',
+          prompt: 'profile p99',
+          repositoryId: 'agylity',
+        });
+
+        assert.deepEqual(
+          queue.listBacklogTasks({ q: 'PARSER' }).map((row) => row.id),
+          [byTitle.id]
+        );
+        assert.deepEqual(
+          queue.listBacklogTasks({ q: 'NEBULA' }).map((row) => row.id),
+          [byPrompt.id]
+        );
+        assert.deepEqual(
+          queue.listBacklogTasks({ q: 'nightly' }).map((row) => row.id),
+          [byPrompt.id]
+        );
+        // An unescaped `%` would match every row; the literal must match only the row carrying it.
+        assert.deepEqual(
+          queue.listBacklogTasks({ q: '%' }).map((row) => row.id),
+          [literalPercent.id]
+        );
+        // `_` is the other LIKE wildcard and stays literal here too.
+        assert.equal(queue.listBacklogTasks({ q: '_' }).length, 0);
+        assert.equal(queue.countBacklogTasks({ q: 'nightly' }), 1);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('pages backlog rows by limit and offset while the count stays whole', () => {
+      const { dir, cleanup } = makeTempDir('orch_backlog_offset_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const created: string[] = [];
+        for (const title of ['Alpha', 'Bravo', 'Charlie', 'Delta']) {
+          const row = queue.createBacklogTask({
+            title,
+            prompt: `body ${title}`,
+            repositoryId: 'agylity',
+          });
+          queue.updateBacklogTask(row.id, { status: 'completed' });
+          created.push(row.id);
+        }
+
+        const newestFirst = [...created].reverse();
+        assert.deepEqual(
+          queue.listBacklogTasks({ scope: 'finished' }).map((row) => row.id),
+          newestFirst
+        );
+        assert.deepEqual(
+          queue.listBacklogTasks({ scope: 'finished', limit: 2, offset: 1 }).map((row) => row.id),
+          newestFirst.slice(1, 3)
+        );
+        // An offset without a limit still pages rather than returning the whole table.
+        assert.deepEqual(
+          queue.listBacklogTasks({ scope: 'finished', offset: 2 }).map((row) => row.id),
+          newestFirst.slice(2)
+        );
+        assert.equal(queue.listBacklogTasks({ scope: 'finished', offset: 99 }).length, 0);
+        assert.equal(queue.countBacklogTasks({ scope: 'finished' }), 4);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('clears every finished backlog row and leaves active work alone', () => {
+      const { dir, cleanup } = makeTempDir('orch_backlog_clear_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const active = queue.createBacklogTask({
+          title: 'Active',
+          prompt: 'P',
+          repositoryId: 'agylity',
+        });
+        const completed = queue.createBacklogTask({
+          title: 'Completed',
+          prompt: 'P',
+          repositoryId: 'agylity',
+        });
+        const canceled = queue.createBacklogTask({
+          title: 'Canceled',
+          prompt: 'P',
+          repositoryId: 'agylity',
+        });
+        queue.updateBacklogTask(completed.id, { status: 'completed' });
+        queue.updateBacklogTask(canceled.id, { status: 'canceled' });
+
+        assert.equal(queue.clearFinishedBacklogTasks(), 2);
+        assert.deepEqual(
+          queue.listBacklogTasks().map((row) => row.id),
+          [active.id]
+        );
+        assert.equal(queue.clearFinishedBacklogTasks(), 0);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
     it('derives the queue title from the prompt when no title is supplied', () => {
       const { dir, cleanup } = makeTempDir('orch_title_enqueue_');
       const db = new AppDatabase(path.join(dir, 'test.db'));

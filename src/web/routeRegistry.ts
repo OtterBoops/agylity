@@ -31,6 +31,7 @@ import {
   handleBacklogTasks,
   handleBacklogTaskById,
   handleBulkBacklogTasks,
+  handleClearFinishedBacklog,
   handleSyncGithubBacklog,
 } from './controllers/backlog.js';
 import { handleRoutineTasks, handleRoutineTaskById } from './controllers/routines.js';
@@ -90,6 +91,7 @@ import {
 import {
   BacklogBulkRequestSchema,
   BacklogBulkResponseSchema,
+  BacklogClearFinishedResponseSchema,
   BacklogCreateRequestSchema,
   BacklogDeleteResponseSchema,
   BacklogListQuerySchema,
@@ -469,6 +471,18 @@ export const ROUTES: readonly RouteSpec[] = [
       },
     },
     invoke: ({ req, res, options, method }) => handleBulkBacklogTasks(req, res, options, method),
+  },
+  {
+    // Registered before /api/backlog/{id}, which would otherwise capture the literal segment.
+    path: '/api/backlog/finished',
+    methods: ['DELETE'],
+    auth: 'bearer',
+    summary: 'Delete every finished backlog row.',
+    operations: {
+      DELETE: { responses: { 200: BacklogClearFinishedResponseSchema } },
+    },
+    invoke: ({ req, res, options, method }) =>
+      handleClearFinishedBacklog(req, res, options, method),
   },
   {
     path: '/api/backlog',

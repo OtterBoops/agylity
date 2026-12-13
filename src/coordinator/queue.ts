@@ -12,6 +12,7 @@ import { readJsonColumn } from '../storage/json.js';
 import { RunnerRegistry } from './runnerRegistry.js';
 import { settleBacklogOrigin } from './backlogOrigin.js';
 import {
+  FINISHED_BACKLOG_STATUS_VALUES,
   HEARTBEAT_TAIL_BYTES,
   PR_POLICY_VALUES,
   ROUTINE_REPO_STRATEGY_VALUES,
@@ -118,6 +119,16 @@ interface TaskListOptions extends TaskListFilters {
   offset?: number;
 }
 
+export type BacklogScope = 'active' | 'finished';
+
+export interface BacklogListOptions {
+  status?: BacklogStatus;
+  scope?: BacklogScope;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
 const TASK_LIST_COLUMNS = [
   ...SWARM_TASK_COLUMNS.filter((column) => column.name !== 'output').map((column) => column.name),
   "CASE WHEN status = 'no_changes' THEN output END AS output_tail",
@@ -138,11 +149,16 @@ const ELIGIBLE_BACKLOG_SQL = `SELECT * FROM backlog_tasks
 
 const TERMINAL_STATUS_SQL = TERMINAL_TASK_STATUSES.map((s) => `'${s}'`).join(', ');
 
+const FINISHED_BACKLOG_PLACEHOLDERS = FINISHED_BACKLOG_STATUS_VALUES.map(() => '?').join(', ');
+
 const coerceCascade = (value: unknown, fallbackModel?: string): CascadeHop[] =>
   normalizeCascade(value, fallbackModel ?? DEFAULT_DISPATCH_MODEL);
 
 const coerceNumber = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+const floorOr = (value: number | undefined, fallback: number): number =>
+  value !== undefined && Number.isFinite(value) ? Math.floor(value) : fallback;
 
 // Attempt bookkeeping is a domain invariant, not a caller's choice: a row may never carry a negative
 // number of spent attempts or fewer than one allowed attempt.
@@ -1130,16 +1146,75 @@ export class TaskQueue {
     };
   }
 
-  public listBacklogTasks(status?: BacklogStatus): BacklogTaskRecord[] {
-    let query = 'SELECT * FROM backlog_tasks';
+  private buildBacklogFilter(options: Omit<BacklogListOptions, 'limit' | 'offset'>): {
+    whereClause: string;
+    params: any[];
+  } {
+    const conditions: string[] = [];
     const params: any[] = [];
-    if (status) {
-      query += ' WHERE status = ?';
-      params.push(status);
+
+    if (options.status) {
+      conditions.push('status = ?');
+      params.push(options.status);
     }
-    query += ' ORDER BY priority_order ASC, task_number ASC, created_at ASC';
-    const rows = this.rawDb.prepare(query).all(...params) as Array<Record<string, any>>;
+    if (options.scope) {
+      const membership = options.scope === 'finished' ? 'IN' : 'NOT IN';
+      conditions.push(`status ${membership} (${FINISHED_BACKLOG_PLACEHOLDERS})`);
+      params.push(...FINISHED_BACKLOG_STATUS_VALUES);
+    }
+
+    const term = options.q?.trim();
+    if (term) {
+      const lowered = term.toLowerCase();
+      // instr keeps `%` and `_` literal in a search term, where LIKE would widen them into wildcards.
+      conditions.push(
+        '(instr(lower(title), ?) > 0 OR instr(lower(prompt), ?) > 0 OR instr(lower(repository_id), ?) > 0)'
+      );
+      params.push(lowered, lowered, lowered);
+    }
+
+    return {
+      whereClause: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
+      params,
+    };
+  }
+
+  public listBacklogTasks(options: BacklogListOptions = {}): BacklogTaskRecord[] {
+    const { whereClause, params } = this.buildBacklogFilter(options);
+    // Finished rows arrive while a page is being read, so the newest-first order keeps paging stable.
+    const orderBy =
+      options.scope === 'finished'
+        ? 'ORDER BY task_number DESC, id DESC'
+        : 'ORDER BY priority_order ASC, task_number ASC, created_at ASC';
+    const pagedParams = [...params];
+    let pageClause = '';
+    if (options.limit !== undefined || options.offset !== undefined) {
+      // SQLite reads a negative limit as unbounded, which is what an offset without a limit needs.
+      const limit =
+        options.limit === undefined ? -1 : Math.min(500, Math.max(1, floorOr(options.limit, 500)));
+      pageClause = 'LIMIT ? OFFSET ?';
+      pagedParams.push(limit, Math.max(0, floorOr(options.offset, 0)));
+    }
+    const query = ['SELECT * FROM backlog_tasks', whereClause, orderBy, pageClause]
+      .filter(Boolean)
+      .join(' ');
+    const rows = this.rawDb.prepare(query).all(...pagedParams) as Array<Record<string, any>>;
     return rows.map((r) => this.mapRowToBacklogTask(r));
+  }
+
+  public countBacklogTasks(options: Omit<BacklogListOptions, 'limit' | 'offset'> = {}): number {
+    const { whereClause, params } = this.buildBacklogFilter(options);
+    const row = this.rawDb
+      .prepare(`SELECT COUNT(*) AS c FROM backlog_tasks ${whereClause}`)
+      .get(...params) as { c?: number } | undefined;
+    return Number(row?.c ?? 0);
+  }
+
+  public clearFinishedBacklogTasks(): number {
+    const info = this.rawDb
+      .prepare(`DELETE FROM backlog_tasks WHERE status IN (${FINISHED_BACKLOG_PLACEHOLDERS})`)
+      .run(...FINISHED_BACKLOG_STATUS_VALUES) as unknown as { changes?: number };
+    return Number(info?.changes ?? 0);
   }
 
   public getBacklogTask(id: string): BacklogTaskRecord | undefined {

@@ -8,14 +8,14 @@ import type {
   SwarmRunnerRecord,
   SwarmTask,
 } from '../types';
-import { FINISHED_BACKLOG_STATUS_VALUES } from '../../../src/shared/contracts.ts';
 import {
   bulkUpdateBacklog,
   cancelTask,
   deleteBacklogTask,
   deleteRoutine,
   dispatchBacklogTask,
-  getBacklogTasks,
+  getBacklogPage,
+  getBacklogTask,
   getRoutines,
   getRunners,
   getTasks,
@@ -33,6 +33,7 @@ import { ActiveRunCard } from './tasks/ActiveRunsBanner';
 import { BacklogCard } from './tasks/BacklogCard';
 import { ExecutionInspectorContent } from './tasks/ExecutionInspectorModal';
 import { ExecutionTable } from './tasks/ExecutionTable';
+import { FinishedBacklogDrawer } from './tasks/FinishedBacklogDrawer';
 import { MobileTaskCard } from './tasks/MobileTaskCard';
 import { STATUS_BUCKETS, statusMatchesBucket, type StatusBucketId } from './tasks/statusLabels';
 import { SlideOverDrawer } from './SlideOverDrawer';
@@ -60,8 +61,6 @@ const taskFilterParams = (raw: string): { q?: string; taskNumber?: number } => {
 };
 
 const SECTION = 'mt-6 flex flex-col first:mt-0';
-
-const FINISHED_BACKLOG_STATUSES: ReadonlySet<string> = new Set(FINISHED_BACKLOG_STATUS_VALUES);
 
 const GITHUB_SYNC_UNCONFIGURED_HINT = 'No repository has GitHub issue sync configured.';
 
@@ -124,7 +123,9 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
   const [backlogActionId, setBacklogActionId] = useState<string | null>(null);
   const [bulkNote, setBulkNote] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [showFinishedBacklog, setShowFinishedBacklog] = useState(false);
+  const [finishedCount, setFinishedCount] = useState(0);
+  const [finishedDrawerOpen, setFinishedDrawerOpen] = useState(false);
+  const [finishedFocusId, setFinishedFocusId] = useState<string | null>(null);
 
   // One slot per fetch: a success must only ever clear its own failure.
   const [executionsError, setExecutionsError] = useState<string | null>(null);
@@ -220,9 +221,13 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     }
   };
 
+  // Only the active scope is polled: a long finished history would otherwise ride every tick and
+  // push the sections below it down the page.
   const loadBacklog = useCallback(async () => {
     try {
-      setBacklogTasks(await getBacklogTasks());
+      const page = await getBacklogPage({ scope: 'active', limit: 500 });
+      setBacklogTasks(page.tasks);
+      if (page.finishedCount !== null) setFinishedCount(page.finishedCount);
       setBacklogError(null);
     } catch (err: any) {
       console.error('[agylity] could not load backlog', err);
@@ -329,12 +334,6 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     // id and report a live run as deleted.
     if (!executionsInitialLoaded) return;
     if (!routinesInitialLoaded || !backlogInitialLoaded) return;
-    // A finished backlog row is hidden by default; revealing it beats reporting it deleted. The
-    // flag guard is what lets the re-run scroll the card it just revealed.
-    if (!showFinishedBacklog && finishedBacklog.some((item) => item.id === searchId)) {
-      setShowFinishedBacklog(true);
-      return;
-    }
 
     // A dispatched row hands its card to ACTIVE RUNS, so that run card is what the link names.
     const linkedRun = backlogTasks.find((item) => item.id === searchId);
@@ -348,16 +347,35 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     }
 
     handledSearchId.current = searchId;
-    const card = document.getElementById(`task-row-${searchId}`);
-    if (!card) {
-      clearSearchId();
-      showNotification('error', 'The requested task or schedule was deleted or not found.');
-      return;
+    const targetId = searchId;
+    const card = document.getElementById(`task-row-${targetId}`);
+    if (card) {
+      card.scrollIntoView({ block: 'center' });
+      setHighlightedId(targetId);
+      const timer = setTimeout(() => setHighlightedId(null), 2500);
+      return () => clearTimeout(timer);
     }
-    card.scrollIntoView({ block: 'center' });
-    setHighlightedId(searchId);
-    const timer = setTimeout(() => setHighlightedId(null), 2500);
-    return () => clearTimeout(timer);
+
+    // A finished row is not on screen by default: the finished drawer is the only place it renders.
+    void getBacklogTask(targetId)
+      .then((row) => {
+        if (row.status === 'completed' || row.status === 'canceled') {
+          setFinishedFocusId(targetId);
+          setFinishedDrawerOpen(true);
+          return;
+        }
+        clearSearchId(targetId);
+        showNotification('error', 'The requested task or schedule was deleted or not found.');
+      })
+      .catch((err: any) => {
+        clearSearchId(targetId);
+        showNotification(
+          'error',
+          err?.response?.status === 404
+            ? 'The requested task or schedule was deleted or not found.'
+            : `Could not load the requested task: ${err?.message || String(err)}`
+        );
+      });
   }, [
     tasks,
     backlogTasks,
@@ -365,7 +383,6 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     executionsInitialLoaded,
     routinesInitialLoaded,
     backlogInitialLoaded,
-    showFinishedBacklog,
     showNotification,
   ]);
 
@@ -669,16 +686,12 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
   const runningBacklog = backlogTasks.filter((item) => linkedRunFor(item) !== undefined);
   // A dispatched row with no run on screen is drifted state, so it stays in the grid.
   const shownBacklog = backlogTasks.filter((item) => linkedRunFor(item) === undefined);
-  const finishedBacklog = shownBacklog.filter((item) => FINISHED_BACKLOG_STATUSES.has(item.status));
-  const activeBacklog = shownBacklog.filter((item) => !FINISHED_BACKLOG_STATUSES.has(item.status));
-  const visibleBacklog = showFinishedBacklog ? shownBacklog : activeBacklog;
 
-  const finishedCountLabel = finishedBacklog.length > 99 ? '99+' : String(finishedBacklog.length);
   const backlogEmptyCopy =
     backlogTasks.length === 0
       ? "No backlog work items queued. Create one with 'New Task' or pull them with 'Pull Issues'."
       : runningBacklog.length > 0
-        ? 'No backlog items waiting — active runs are shown above.'
+        ? 'No backlog items waiting: active runs are shown above.'
         : 'No active backlog items.';
 
   return (
@@ -744,31 +757,30 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
         </section>
 
         <section aria-labelledby="backlog-heading" class={SECTION}>
-          <SectionHeader id="backlog-heading" title="Backlog" count={activeBacklog.length}>
-            {finishedBacklog.length > 0 && (
+          <SectionHeader id="backlog-heading" title="Backlog" count={shownBacklog.length}>
+            {finishedCount > 0 && (
               <button
                 type="button"
-                aria-expanded={showFinishedBacklog}
-                aria-controls="backlog-grid"
-                onClick={() => setShowFinishedBacklog((prev) => !prev)}
+                onClick={() => {
+                  setFinishedFocusId(null);
+                  setFinishedDrawerOpen(true);
+                }}
                 class="min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-2.5 text-xs font-semibold whitespace-nowrap text-pine-subtle transition-colors hover:bg-pine-highlight hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden sm:min-h-8"
               >
-                {showFinishedBacklog
-                  ? `Hide finished (${finishedCountLabel})`
-                  : `Show finished (${finishedCountLabel})`}
+                Finished ({finishedCount > 99 ? '99+' : finishedCount})
               </button>
             )}
           </SectionHeader>
 
           {!backlogInitialLoaded ? (
             <EmptyCard>Loading backlog tasks...</EmptyCard>
-          ) : visibleBacklog.length === 0 ? (
+          ) : shownBacklog.length === 0 ? (
             <EmptyCard>
               {backlogError ? `Could not load backlog: ${backlogError}` : backlogEmptyCopy}
             </EmptyCard>
           ) : (
             <div id="backlog-grid" class={CARD_GRID}>
-              {visibleBacklog.map((item) => (
+              {shownBacklog.map((item) => (
                 <BacklogCard
                   key={item.id}
                   item={item}
@@ -981,6 +993,18 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
             renderOrigin={renderOriginLink}
           />
         </SlideOverDrawer>
+      )}
+
+      {finishedDrawerOpen && (
+        <FinishedBacklogDrawer
+          onClose={() => {
+            setFinishedDrawerOpen(false);
+            void loadBacklog();
+          }}
+          initialFocusId={finishedFocusId}
+          repositoryLabel={repoLabel}
+          onCountChange={(next) => setFinishedCount(next ?? 0)}
+        />
       )}
     </div>
   );
