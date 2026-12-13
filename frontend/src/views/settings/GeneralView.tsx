@@ -1,8 +1,5 @@
-import { useState } from 'preact/hooks';
-import { pushErrorToast } from '../../state/toastStore';
 import { faNetworkWired } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData } from '../../types';
-import { updateConfig } from '../../api';
 import { Icon } from '../../components/Icon';
 import { ToggleSwitch } from '../../components/ToggleSwitch';
 import { GeneralSettingsCard } from '../../components/GeneralSettingsCard';
@@ -10,6 +7,8 @@ import { PoolGroupPoliciesCard } from '../../components/PoolGroupPoliciesCard';
 import { SettingsForm } from '../../components/SettingsForm';
 import { SettingsLayout } from '../../components/SettingsLayout';
 import { INSTANCE_FIELDS, SENTRY_GENERAL_FIELDS } from '../../config/fields';
+import { configStore, setDraft } from '../../state/configStore';
+import { useStore } from '../../state/store';
 
 interface GeneralViewProps {
   config: ConfigData;
@@ -18,21 +17,10 @@ interface GeneralViewProps {
 }
 
 export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps) => {
-  const isCoordinatorEnabled = Boolean(config.resolved?.coordinatorEnabled);
-  const [isTogglingCoordinator, setIsTogglingCoordinator] = useState(false);
-
-  const handleToggleCoordinator = async () => {
-    setIsTogglingCoordinator(true);
-    try {
-      await updateConfig({ coordinatorEnabled: !isCoordinatorEnabled });
-      onChanged();
-    } catch (err: any) {
-      const message = err?.message || 'Failed to update the Task Coordinator state';
-      pushErrorToast('Could not update the Task Coordinator', message);
-    } finally {
-      setIsTogglingCoordinator(false);
-    }
-  };
+  const { drafts } = useStore(configStore);
+  const isCoordinatorEnabled = Boolean(
+    drafts.coordinatorEnabled ?? config.resolved?.coordinatorEnabled
+  );
 
   return (
     <SettingsLayout>
@@ -68,8 +56,7 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
           <div class="flex shrink-0 items-center">
             <ToggleSwitch
               checked={isCoordinatorEnabled}
-              disabled={isTogglingCoordinator}
-              onChange={handleToggleCoordinator}
+              onChange={(next) => setDraft('coordinatorEnabled', next)}
               label="Task Coordinator"
             />
           </div>
@@ -85,7 +72,7 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
         searchQuery={searchQuery}
       />
 
-      <PoolGroupPoliciesCard config={config} onSaved={onChanged} />
+      <PoolGroupPoliciesCard config={config} />
     </SettingsLayout>
   );
 };

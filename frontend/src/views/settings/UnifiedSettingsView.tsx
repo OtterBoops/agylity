@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { ConfigData } from '../../types';
-import { UnsavedBar } from '../../components/settings/UnsavedBar';
 import { resolveSettingsSection, type SettingsSectionId } from '../../utils/settingsHash';
 import { AdvancedView } from './AdvancedView';
 import { CoordinatorView } from './CoordinatorView';
@@ -29,8 +28,6 @@ export const UnifiedSettingsView = ({ config, onChanged }: UnifiedSettingsViewPr
 
   return (
     <div class="mx-auto flex w-full max-w-5xl flex-col gap-5">
-      <UnsavedBar />
-
       <section id={current} class="flex flex-col gap-4">
         {current === 'general' && <GeneralView config={config} onChanged={onChanged} />}
         {current === 'coordinator' && <CoordinatorView config={config} onChanged={onChanged} />}

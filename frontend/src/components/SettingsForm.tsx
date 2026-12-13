@@ -8,8 +8,8 @@ import {
 import type { FieldDef } from '../config/fields';
 import type { ConfigData, ReasoningEffort } from '../types';
 import { deleteConfigOverride } from '../api';
-import { clearDraft, configStore, dirtyKeys, saveDrafts, setDraft } from '../state/configStore';
-import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
+import { clearDraft, configStore, setDraft } from '../state/configStore';
+import { pushErrorToast } from '../state/toastStore';
 import { useStore } from '../state/store';
 import { ProvenanceBadge } from './settings/ProvenanceBadge';
 import { ToggleSwitch } from './ToggleSwitch';
@@ -57,7 +57,7 @@ export const SettingsForm = ({
   modelOptions = [],
   searchQuery,
 }: SettingsFormProps) => {
-  const { drafts, saving } = useStore(configStore);
+  const { drafts } = useStore(configStore);
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
 
   const resolved = config.resolved || {};
@@ -68,16 +68,12 @@ export const SettingsForm = ({
     supportedEfforts: o.supportedEfforts,
   }));
 
-  const formKeys = fields.map((f) => f.key);
-  const formKeySet = new Set(formKeys);
-  // Dirty keys compare against the server config: a filtered-out row still counts.
-  const formDirtyKeys = dirtyKeys(config).filter((key) => formKeySet.has(key));
-
   const query = (searchQuery ?? '').trim();
   const visibleFields = query ? fields.filter((f) => fieldMatches(f, query)) : fields;
 
   const valueOf = (field: FieldDef): string => {
-    if (drafts[field.key] !== undefined) return drafts[field.key];
+    const draft = drafts[field.key];
+    if (typeof draft === 'string') return draft;
     if (field.type === 'password') return '';
     const source = overrides[field.key] ?? resolved[field.key];
     const raw = toDisplay(source);
@@ -103,26 +99,6 @@ export const SettingsForm = ({
     dispatchModelId !== '' &&
     resolveModelEffort(modelEfforts, dispatchModelId).supported.length === 0;
 
-  const handleReset = () => {
-    for (const key of formKeys) clearDraft(key);
-  };
-
-  const handleSave = async (e: Event) => {
-    e.preventDefault();
-    if (formDirtyKeys.length === 0) return;
-
-    try {
-      await saveDrafts(formKeys);
-      pushSuccessToast(
-        'Settings saved',
-        `Saved ${formDirtyKeys.length} setting${formDirtyKeys.length === 1 ? '' : 's'}!`
-      );
-      onSaved();
-    } catch (err: any) {
-      pushErrorToast('Could not save settings', err?.message || 'Failed to save settings');
-    }
-  };
-
   const handleDropOverride = async (key: string) => {
     try {
       await deleteConfigOverride(key);
@@ -138,10 +114,10 @@ export const SettingsForm = ({
   const inputClass =
     'rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text placeholder-pine-subtle transition-colors outline-none focus:border-pine-iris';
 
+  // Preact types `autoComplete` on <form> only, so the spread is the one way to keep the attribute on a section.
   return (
-    <form
-      onSubmit={handleSave}
-      autoComplete="off"
+    <section
+      {...{ autoComplete: 'off' }}
       class="flex flex-col gap-5 rounded-xl border border-pine-highlight bg-pine-surface p-6"
     >
       <div>
@@ -278,39 +254,6 @@ export const SettingsForm = ({
           );
         })}
       </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-4 border-t border-pine-highlight pt-4">
-        <div>
-          {formDirtyKeys.length > 0 ? (
-            <span class="text-xs font-medium text-pine-gold">
-              {formDirtyKeys.length} unsaved {formDirtyKeys.length === 1 ? 'change' : 'changes'}
-            </span>
-          ) : (
-            <span class="text-xs text-pine-subtle">
-              Clear a field and save to fall back to environment default.
-            </span>
-          )}
-        </div>
-
-        <div class="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleReset}
-            disabled={saving || formDirtyKeys.length === 0}
-            class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-4 py-2 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-text disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Reset
-          </button>
-
-          <button
-            type="submit"
-            class="cursor-pointer rounded-lg bg-pine-iris px-4 py-2 text-xs font-semibold text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
-            disabled={saving || formDirtyKeys.length === 0}
-          >
-            {saving ? 'Saving...' : 'Save changes'}
-          </button>
-        </div>
-      </div>
-    </form>
+    </section>
   );
 };

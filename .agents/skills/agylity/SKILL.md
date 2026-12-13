@@ -364,6 +364,7 @@ Agylity uses zero external database dependencies, relying exclusively on Node 26
 - **Clean Alert Formatting (Anti-AI Invariant):**
   - Notification embeds and dispatch alerts must use clean, professional bracketed tags (`[Alert]`, `[Notice]`, `[Blocked]`, `[Success]`, `[Error]`) with zero decorative emojis.
   - Sentry polling intervals enforce a minimum 30s clamp (default: 60s) with cached cooldown to prevent Connect-RPC log flood.
+- **One save surface for every settings page.** `frontend/src/state/configStore.ts` holds the drafts: flat form fields as strings plus structured values (`coordinatorEnabled`, `poolGroupPolicies`, `notificationTypes`, `notificationSendEnabled`, `notificationPingsEnabled`, `notificationPingEvents`, `destinations`). `dirtyKeys()` compares a canonical form of each draft against the resolved config, so a switch flipped on and back off is not dirty, and `saveDrafts()` writes only the dirty keys in one `{ set, clear }` envelope after validating webhook `customHeaders` and duplicate enabled Discord bots. One sticky `<UnsavedBar />` at the bottom of `SettingsLayout` owns `Discard` and `Save changes` for all `/settings#*` sections and `/notifications`; a view must not grow its own footer bar or write `updateConfig` on a toggle, because that reintroduces the divergent per-card saves this replaced.
 - **Multi-Channel Configuration UI:**
   - Web UI notification settings must provide independent on/off toggles per destination channel, expanding relevant credentials and settings directly in-place.
 

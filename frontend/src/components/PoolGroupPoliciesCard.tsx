@@ -1,15 +1,13 @@
-import { useState } from 'preact/hooks';
 import { faSliders } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData } from '../types';
-import { updateConfig } from '../api';
-import { pushErrorToast } from '../state/toastStore';
 import { POOL_GROUP_LABELS, type PoolGroup } from '../../../src/shared/models.ts';
+import { configStore, setDraft } from '../state/configStore';
+import { useStore } from '../state/store';
 import { Icon } from './Icon';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PoolGroupPoliciesCardProps {
   config: ConfigData;
-  onSaved: () => void;
 }
 
 interface PoolPolicy {
@@ -49,37 +47,25 @@ const resolvePolicy = (raw: Partial<PoolPolicy> | undefined, defaults: PoolPolic
   dispatchEnabled: raw?.dispatchEnabled ?? defaults.dispatchEnabled,
 });
 
-export const PoolGroupPoliciesCard = ({ config, onSaved }: PoolGroupPoliciesCardProps) => {
-  const [savingKey, setSavingKey] = useState<string | null>(null);
+export const PoolGroupPoliciesCard = ({ config }: PoolGroupPoliciesCardProps) => {
+  const { drafts } = useStore(configStore);
 
-  const rawPolicies = (config.resolved?.poolGroupPolicies || {}) as Partial<
-    Record<PoolGroup, Partial<PoolPolicy>>
-  >;
+  const rawPolicies = (drafts.poolGroupPolicies ??
+    config.resolved?.poolGroupPolicies ??
+    {}) as Partial<Record<PoolGroup, Partial<PoolPolicy>>>;
   const currentPolicies: Record<PoolGroup, PoolPolicy> = {
     gemini: resolvePolicy(rawPolicies.gemini, POLICY_DEFAULTS.gemini),
     claude: resolvePolicy(rawPolicies.claude, POLICY_DEFAULTS.claude),
   };
 
-  const handleToggle = async (poolKey: PoolGroup, field: keyof PoolPolicy) => {
-    const key = `${poolKey}:${field}`;
-    setSavingKey(key);
-    try {
-      const updated = {
-        ...currentPolicies,
-        [poolKey]: {
-          ...currentPolicies[poolKey],
-          [field]: !currentPolicies[poolKey][field],
-        },
-      };
-      await updateConfig({ poolGroupPolicies: updated });
-      onSaved();
-    } catch (err: any) {
-      // The switch mirrors server state, so a failed write snaps back silently without this.
-      pushErrorToast('Pool policy not saved', err?.message || 'Failed to update the pool policy');
-    } finally {
-      setSavingKey(null);
-    }
-  };
+  const togglePolicy = (poolKey: PoolGroup, field: keyof PoolPolicy) =>
+    setDraft('poolGroupPolicies', {
+      ...currentPolicies,
+      [poolKey]: {
+        ...currentPolicies[poolKey],
+        [field]: !currentPolicies[poolKey][field],
+      },
+    });
 
   return (
     <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
@@ -97,8 +83,6 @@ export const PoolGroupPoliciesCard = ({ config, onSaved }: PoolGroupPoliciesCard
       <div class="divide-y divide-pine-highlight/40 border-t border-pine-highlight/40">
         {POOLS.map((pool) => {
           const policy = currentPolicies[pool.key];
-          const isAlertsLoading = savingKey === `${pool.key}:alertsEnabled`;
-          const isDispatchLoading = savingKey === `${pool.key}:dispatchEnabled`;
 
           return (
             <div
@@ -116,8 +100,7 @@ export const PoolGroupPoliciesCard = ({ config, onSaved }: PoolGroupPoliciesCard
                   <ToggleSwitch
                     size="sm"
                     checked={policy.alertsEnabled}
-                    disabled={isAlertsLoading}
-                    onChange={() => handleToggle(pool.key, 'alertsEnabled')}
+                    onChange={() => togglePolicy(pool.key, 'alertsEnabled')}
                     label={policy.alertsEnabled ? 'Disable pool alerts' : 'Enable pool alerts'}
                   />
                 </div>
@@ -128,8 +111,7 @@ export const PoolGroupPoliciesCard = ({ config, onSaved }: PoolGroupPoliciesCard
                     size="sm"
                     activeClass="bg-pine-pine"
                     checked={policy.dispatchEnabled}
-                    disabled={isDispatchLoading}
-                    onChange={() => handleToggle(pool.key, 'dispatchEnabled')}
+                    onChange={() => togglePolicy(pool.key, 'dispatchEnabled')}
                     label={
                       policy.dispatchEnabled
                         ? 'Disable swarm dispatches'

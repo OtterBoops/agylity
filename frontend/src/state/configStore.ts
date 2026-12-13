@@ -1,14 +1,21 @@
 import { createStore } from './store';
 import { getConfig, writeConfigEnvelope } from '../api';
 import { ALL_SETTINGS_FIELDS, normalizeModelId, toDisplay } from '../config/fields';
-import type { ConfigData } from '../types';
+import type { ConfigData, NotificationDestination, PoolGroup } from '../types';
+import { duplicateDiscordBotError } from '../../../src/shared/destinations.ts';
+import {
+  adoptLegacyNotificationTypes,
+  DEFAULT_NOTIFICATION_TYPES,
+  NOTIFICATION_KIND_VALUES,
+  normalizeNotificationPingEvents,
+} from '../../../src/shared/notificationKinds.ts';
 
 export interface ConfigState {
   config: ConfigData;
   loading: boolean;
   saving: boolean;
   error: string | null;
-  drafts: Record<string, string>;
+  drafts: Record<string, unknown>;
 }
 
 const initialState: ConfigState = {
@@ -26,7 +33,115 @@ export interface ConfigWriteResult extends ConfigData {
   cleared?: string[];
 }
 
+interface PoolPolicy {
+  alertsEnabled: boolean;
+  dispatchEnabled: boolean;
+}
+
 const FIELD_INDEX = new Map(ALL_SETTINGS_FIELDS.map((field) => [field.key, field]));
+
+const SECRET_MASKS = new Set(['••••••••', '********']);
+
+const POOL_GROUPS: readonly PoolGroup[] = ['gemini', 'claude'];
+
+// Mirrors POLICY_DEFAULTS in PoolGroupPoliciesCard: a drift here would save a policy the card never drew.
+const POOL_POLICY_DEFAULTS: Record<PoolGroup, PoolPolicy> = {
+  gemini: { alertsEnabled: true, dispatchEnabled: true },
+  claude: { alertsEnabled: false, dispatchEnabled: false },
+};
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+const asBool = (value: unknown, fallback: boolean): boolean =>
+  typeof value === 'boolean' ? value : fallback;
+
+const normalizeDestinationConfig = (
+  config: Record<string, unknown> | undefined
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(config ?? {}).map(([field, value]) => [
+      field,
+      typeof value === 'string' || value == null ? (value ?? '') : String(value),
+    ])
+  );
+
+export const normalizeDestinations = (raw: unknown): NotificationDestination[] =>
+  Array.isArray(raw)
+    ? raw.map((entry: any) => ({
+        id: String(entry?.id ?? ''),
+        type: entry?.type === 'webhook' ? 'webhook' : 'discord',
+        label: String(entry?.label ?? ''),
+        enabled: entry?.enabled !== false,
+        pingOwner: entry?.pingOwner !== false,
+        config: normalizeDestinationConfig(entry?.config),
+      }))
+    : [];
+
+// The backend parses this string as a flat header map, so a typo has to fail here, not on delivery.
+export const customHeadersError = (destination: NotificationDestination): string | null => {
+  if (destination.type !== 'webhook') return null;
+  const raw = String(destination.config.customHeaders ?? '').trim();
+  if (raw === '' || SECRET_MASKS.has(raw)) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return 'Custom headers must be a JSON object';
+    }
+    return null;
+  } catch {
+    return 'Custom headers must be valid JSON';
+  }
+};
+
+const destinationProblem = (destinations: NotificationDestination[]): string | null =>
+  destinations.map(customHeadersError).find((problem) => problem !== null) ??
+  duplicateDiscordBotError(destinations);
+
+const canonicalPoolPolicies = (raw: unknown): Record<PoolGroup, PoolPolicy> => {
+  const record = asRecord(raw);
+  return Object.fromEntries(
+    POOL_GROUPS.map((group) => {
+      const policy = asRecord(record[group]);
+      const defaults = POOL_POLICY_DEFAULTS[group];
+      return [
+        group,
+        {
+          alertsEnabled: asBool(policy.alertsEnabled, defaults.alertsEnabled),
+          dispatchEnabled: asBool(policy.dispatchEnabled, defaults.dispatchEnabled),
+        },
+      ];
+    })
+  ) as Record<PoolGroup, PoolPolicy>;
+};
+
+const canonicalNotificationTypes = (raw: unknown): Record<string, boolean> => {
+  const merged = {
+    ...DEFAULT_NOTIFICATION_TYPES,
+    ...asRecord(adoptLegacyNotificationTypes(raw)),
+  } as Record<string, unknown>;
+  const kinds: Record<string, boolean> = {};
+  for (const kind of NOTIFICATION_KIND_VALUES) {
+    kinds[kind] = asBool(merged[kind], DEFAULT_NOTIFICATION_TYPES[kind]);
+  }
+  return kinds;
+};
+
+// A switch flipped on and back off leaves the canonical form equal to the server's, so it drops out of the dirty set.
+const STRUCTURED_KEYS: Record<string, (raw: unknown) => unknown> = {
+  coordinatorEnabled: (raw) => raw === true,
+  poolGroupPolicies: canonicalPoolPolicies,
+  notificationTypes: canonicalNotificationTypes,
+  notificationSendEnabled: (raw) => raw !== false,
+  notificationPingsEnabled: (raw) => raw !== false,
+  notificationPingEvents: (raw) => normalizeNotificationPingEvents(raw),
+  destinations: (raw) => normalizeDestinations(raw),
+};
+
+const sameValue = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(left) === JSON.stringify(right);
 
 const isSecretField = (config: ConfigData, key: string): boolean => {
   if (config.secretsMeta && Object.hasOwn(config.secretsMeta, key)) return true;
@@ -73,7 +188,7 @@ const parseDraftValue = (key: string, raw: string): unknown => {
   return raw;
 };
 
-export const setDraft = (key: string, value: string): void => {
+export const setDraft = (key: string, value: unknown): void => {
   configStore.setState((prev) => ({ ...prev, drafts: { ...prev.drafts, [key]: value } }));
 };
 
@@ -87,9 +202,7 @@ export const clearDraft = (key: string): void => {
 };
 
 export const clearAllDrafts = (): void => {
-  configStore.setState((prev) =>
-    Object.keys(prev.drafts).length === 0 ? prev : { ...prev, drafts: {} }
-  );
+  configStore.setState((prev) => ({ ...prev, drafts: {}, error: null }));
 };
 
 export const dirtyKeys = (config: ConfigData): string[] => {
@@ -99,14 +212,20 @@ export const dirtyKeys = (config: ConfigData): string[] => {
   const dirty: string[] = [];
 
   for (const [key, draft] of Object.entries(drafts)) {
-    if (isSecretField(config, key)) {
-      if (draft.trim() !== '') dirty.push(key);
+    const canonicalize = STRUCTURED_KEYS[key];
+    if (canonicalize) {
+      if (!sameValue(canonicalize(draft), canonicalize(resolved[key]))) dirty.push(key);
       continue;
     }
+    if (isSecretField(config, key)) {
+      if (String(draft).trim() !== '') dirty.push(key);
+      continue;
+    }
+    const raw = String(draft);
     const current = toDisplay(overrides[key] ?? resolved[key]);
-    if (canonical(key, draft) === canonical(key, current)) continue;
+    if (canonical(key, raw) === canonical(key, current)) continue;
     // Blank only counts as dirty when an override exists behind it: saving it is a clear, not a no-op.
-    if (draft === '' && !Object.hasOwn(overrides, key)) continue;
+    if (raw === '' && !Object.hasOwn(overrides, key)) continue;
     dirty.push(key);
   }
 
@@ -145,6 +264,7 @@ const submitWrite = async (
               overrides: res.overrides,
               sources: res.sources ?? prev.config.sources,
               secretsMeta: res.secretsMeta,
+              destinationsMeta: res.destinationsMeta ?? prev.config.destinationsMeta,
             }
           : prev.config,
         drafts,
@@ -170,12 +290,26 @@ export const saveDrafts = async (keys?: string[]): Promise<ConfigWriteResult> =>
     return { success: true, cleared: [], ...state.config };
   }
 
+  if (scope.includes('destinations')) {
+    const problem = destinationProblem(normalizeDestinations(state.drafts.destinations));
+    if (problem) {
+      configStore.setState((prev) => ({ ...prev, error: problem }));
+      throw new Error(problem);
+    }
+  }
+
   const set: Record<string, unknown> = {};
   const clear: string[] = [];
   const savedKeys: string[] = [];
 
   for (const key of scope) {
-    const raw = state.drafts[key];
+    const canonicalize = STRUCTURED_KEYS[key];
+    if (canonicalize) {
+      set[key] = canonicalize(state.drafts[key]);
+      savedKeys.push(key);
+      continue;
+    }
+    const raw = String(state.drafts[key]);
     if (isSecretField(state.config, key)) {
       set[key] = raw.trim();
       savedKeys.push(key);
