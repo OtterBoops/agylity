@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { ConfigStore } from '../config/store.js';
 import { settleBacklogOrigin } from './backlogOrigin.js';
 import { createBurnKickTracker } from './burnKick.js';
+import { computeDispatchForecast } from './forecast.js';
 import {
   computeRoutineEligibility,
   orderRoutineCandidates,
@@ -971,6 +972,51 @@ export class Coordinator {
     const result = this.queue.heartbeatTask(taskId, runnerId, leaseDurationMs, outputTail);
     if (result?.applied) this.bus.emit(`task:updated:${taskId}`, result.task);
     return result;
+  }
+
+  public getDispatchForecast(nowMs: number = Date.now()) {
+    const resolved = this.configStore.resolveConfig();
+    const quotas = this.getActivePools();
+    const state = this.sentryState?.getState();
+    const runnersOnline = this.queue.runners
+      .listRunners()
+      .filter((runner) => runner.enabled && runner.status !== 'offline').length;
+    const activeRuns = this.queue.listActiveTasks().map((task) => ({
+      title: task.title,
+      poolGroup: task.poolGroup,
+      startedAt: task.claimedAt ?? task.createdAt,
+    }));
+    const pendingBacklog = this.queue.listEligibleBacklogTasks().map((item) => item.cascade);
+    const routines = this.queue.listRoutineTasks().map((routine) => ({
+      enabled: routine.enabled,
+      eligibility: this.computeRoutineEligibility(routine, quotas),
+    }));
+    return computeDispatchForecast({
+      nowMs,
+      coordinatorEnabled: resolved.coordinatorEnabled !== false,
+      routinesEnabled: resolved.routinesEnabled !== false,
+      authRequired: Boolean(state?.authRequired),
+      authErrorMessage: state?.authErrorMessage,
+      quotas,
+      defaultModel: resolved.defaultDispatchModel,
+      minDispatchHeadroomPercent: resolved.minDispatchHeadroomPercent,
+      quotaBurnMaxHours: resolved.quotaBurnMaxHours,
+      allowOverage: Boolean(resolved.allowOverage),
+      poolGroupPolicies: resolved.poolGroupPolicies,
+      autonomy: this.getAutonomyQuench(nowMs),
+      runnersOnline,
+      activeRuns,
+      backlog: {
+        pendingCascades: pendingBacklog,
+        activeCount: this.queue.countActiveBacklogTasks(),
+        concurrency: resolved.backlogConcurrency,
+        minHeadroomPercent: Math.max(
+          resolved.backlogMinHeadroomPercent ?? DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
+          resolved.minDispatchHeadroomPercent ?? 0
+        ),
+      },
+      routines,
+    });
   }
 
   public evaluateEligibility(params: {

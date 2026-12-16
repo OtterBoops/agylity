@@ -358,10 +358,8 @@ export const App = () => {
               title={title}
               isRefreshing={isRefreshing}
               refreshCooldown={refreshCooldown}
-              remainingCredits={remainingCredits}
               onRefresh={handleManualRefresh}
               onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-              onOpenAuthModal={() => setSessionModalOpen(true)}
             />
           </div>
         </header>
@@ -464,6 +462,7 @@ export const App = () => {
         onClose={() => setCommandPaletteOpen(false)}
         onRefresh={handleManualRefresh}
         onOpenDispatch={() => openComposer({})}
+        onOpenAuthModal={() => setSessionModalOpen(true)}
         coordinatorEnabled={isCoordinatorEnabled}
       />
 

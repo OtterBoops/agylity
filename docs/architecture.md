@@ -158,13 +158,15 @@ Zero-dependency IPv4/IPv6 and CIDR subnet parser (`src/net/ip.ts`):
 
 `GET /api/summary` is the flat read-only monitoring snapshot for external widgets. It keeps the original `geminiPercent`, `claudePercent` and `agyVersion` keys and adds `runnersOnline`, `runnersBusy`, `runnersTotal`, `tasksActive`, `tasksQueued`, `backlogPending`, `backlogPaused`, `remainingCredits`, `coordinatorEnabled`, `routinesEnabled`, `autonomyQuenched`, `autonomyRemainingMs`, `geminiResetTime`, `claudeResetTime`, `nextResetTime` and `nextResetHours`. It only reads state the server already holds (stored sentry state, the in-flight quota cache and the queue), so polling it never spawns an `agy` probe.
 
+`GET /api/dispatch/forecast` is the pool-aware autopilot forecast behind the Overview verdict strip. The pure module `src/coordinator/forecast.ts` combines live snapshots, per-pool dispatch policies, the burn window, autonomy quench, runner count, active runs, backlog concurrency and routine eligibility into a single payload: `headline` (the active run, active or soonest burn window, quench or holding reason naming the pool), `state`, `tone`, `pool`, the three `gates` (`manual`, `backlog`, `routines`, each with `status` and exact `reason`), `overageAllowed` and `warnings`. The client renders that payload verbatim; it never re-derives headroom, floor, quench or concurrency math.
+
 ### 3.9. Zero-DOM-Leak Control Plane Gate (`<ControlPlaneGate />`)
 
 In the Web UI, unauthenticated requests or active lockouts completely unmount the application shell:
 
 - Rather than displaying a dismissable translucent overlay over private dashboards, unauthenticated users see a solid, dedicated full-screen lock screen.
 - Zero dashboard views, navigation sidebars, settings forms, or embed simulators exist in the DOM until a valid Bearer token is verified.
-- Authenticated sessions provide in-place session locking from the TopBar, instantly purging local credentials and remounting the secure gate.
+- Authenticated sessions provide in-place session locking from the sidebar footer (also reachable through Ctrl+K), instantly purging local credentials and remounting the secure gate.
 
 ---
 
@@ -686,6 +688,7 @@ answers the same question is a second source of truth.
 | Runner enrolment, auth and presence                      | `src/coordinator/runnerRegistry.ts`                        |
 | When a backlog origin settles                            | `src/coordinator/backlogOrigin.ts`                         |
 | Whether a routine may fire                               | `src/coordinator/routinePolicy.ts`                         |
+| The pool-aware autopilot forecast                        | `src/coordinator/forecast.ts`                              |
 | Reconciling repo targets on a `repositories` edit        | `src/coordinator/repositoryReconcile.ts`                   |
 | The pre-reset burn-kick announcement                     | `src/coordinator/burnKick.ts`                              |
 | Model id and effort resolution                           | `src/shared/models.ts`                                     |

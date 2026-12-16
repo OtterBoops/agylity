@@ -5666,6 +5666,36 @@ describe('Web: Antigravity CLI version reporting', () => {
     }
   });
 
+  it('serves the synthesized dispatch forecast on GET /api/dispatch/forecast', async () => {
+    const { dir, cleanup } = makeTempDir('web_forecast_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+    let server: http.Server | undefined;
+    try {
+      const started = await startWebServer({
+        configStore: store,
+        host: '127.0.0.1',
+        port: 0,
+      });
+      server = started.server;
+
+      const forecast = await ky
+        .get(`http://127.0.0.1:${started.port}/api/dispatch/forecast`)
+        .json<any>();
+      assert.equal(typeof forecast.headline, 'string');
+      assert.equal(forecast.state, 'holding');
+      assert.equal(forecast.tone, 'holding');
+      assert.deepEqual(Object.keys(forecast.gates).sort(), ['backlog', 'manual', 'routines']);
+      assert.equal(typeof forecast.gates.manual.reason, 'string');
+      assert.equal(forecast.overageAllowed, false);
+      assert.ok(Array.isArray(forecast.warnings));
+      assert.ok(forecast.warnings.includes('0 runners online'));
+    } finally {
+      if (server) await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+
   describe('GitHub Backlog Sync (#14)', () => {
     const createMockResponse = (): {
       res: http.ServerResponse;

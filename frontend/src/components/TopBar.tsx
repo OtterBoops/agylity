@@ -1,24 +1,20 @@
-import { faCoins, faKey, faRotate, faSearch } from '@fortawesome/free-solid-svg-icons';
+import { faRotate, faSearch } from '@fortawesome/free-solid-svg-icons';
 import { Icon } from './Icon';
 
 interface TopBarProps {
   title: string;
   isRefreshing: boolean;
   refreshCooldown: number;
-  remainingCredits?: number | null;
   onRefresh: () => void;
   onOpenCommandPalette?: () => void;
-  onOpenAuthModal?: () => void;
 }
 
 export const TopBar = ({
   title,
   isRefreshing,
   refreshCooldown,
-  remainingCredits,
   onRefresh,
   onOpenCommandPalette,
-  onOpenAuthModal,
 }: TopBarProps) => {
   return (
     // Equal shares (min-w-0 flex-1) keep the title truncating instead of shifting the search bar.
@@ -50,26 +46,6 @@ export const TopBar = ({
       </div>
 
       <div class="flex shrink-0 items-center justify-end gap-1.5 sm:min-w-0 sm:flex-1 sm:gap-2">
-        {typeof remainingCredits === 'number' && (
-          <div
-            class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-surface px-2.5 text-xs font-semibold text-pine-text"
-            title="Available Google AI Credits / Flex Tokens"
-          >
-            <Icon icon={faCoins} class="size-3 text-pine-iris" />
-            <span class="font-mono text-pine-iris">{remainingCredits}</span>
-          </div>
-        )}
-
-        <button
-          type="button"
-          class="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-surface text-pine-iris transition-colors hover:bg-pine-overlay focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-          onClick={onOpenAuthModal}
-          title="Configure Control-Plane Auth Token"
-          aria-label="Configure Control-Plane Auth Token"
-        >
-          <Icon icon={faKey} class="size-3.5" />
-        </button>
-
         <button
           type="button"
           class="inline-flex size-9 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-surface text-pine-text transition-colors hover:bg-pine-overlay focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"

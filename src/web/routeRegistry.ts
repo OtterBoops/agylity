@@ -8,7 +8,7 @@ import {
   handleDismissAlerts,
 } from './controllers/quota.js';
 import { handleGetAlertEvents } from './controllers/alerts.js';
-import { handleDispatchEligibility } from './controllers/eligibility.js';
+import { handleDispatchEligibility, handleDispatchForecast } from './controllers/eligibility.js';
 import { handleGetLogs } from './controllers/logs.js';
 import { handleConfigEndpoint, handleDeleteConfigOverride } from './controllers/config.js';
 import { handleTestNotify } from './controllers/notify.js';
@@ -57,6 +57,7 @@ import {
 import {
   DispatchEligibilityQuerySchema,
   DispatchEligibilitySchema,
+  DispatchForecastSchema,
   HealthResponseSchema,
   LogsQuerySchema,
   LogsResponseSchema,
@@ -331,6 +332,21 @@ export const ROUTES: readonly RouteSpec[] = [
     },
     invoke: ({ req, res, options, url, method }) =>
       handleDispatchEligibility(req, res, options, url, method),
+  },
+  {
+    path: '/api/dispatch/forecast',
+    methods: ['GET'],
+    auth: 'bearer',
+    summary: 'Pool-aware autopilot forecast and per-tier gate statuses.',
+    operations: {
+      GET: {
+        responses: {
+          200: DispatchForecastSchema,
+          500: ErrorResponseSchema,
+        },
+      },
+    },
+    invoke: ({ req, res, options, method }) => handleDispatchForecast(req, res, options, method),
   },
   {
     path: '/api/tasks',

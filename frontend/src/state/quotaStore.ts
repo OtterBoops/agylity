@@ -4,6 +4,7 @@ import type { QuotaSnapshot, SentryAlertState } from '../types';
 
 const QUOTA_CACHE_KEY = 'agylity.quotaCache.v1';
 const VERDICT_CACHE_KEY = 'agylity.verdictCache.v1';
+const FORECAST_CACHE_KEY = 'agylity.forecastCache.v1';
 const RUNNERS_CACHE_KEY = 'agylity.runnersCache.v1';
 
 export const readUiCache = <T>(key: string): T | null => {
@@ -30,13 +31,14 @@ export const clearOverviewUiCache = (): void => {
   try {
     localStorage.removeItem(QUOTA_CACHE_KEY);
     localStorage.removeItem(VERDICT_CACHE_KEY);
+    localStorage.removeItem(FORECAST_CACHE_KEY);
     localStorage.removeItem(RUNNERS_CACHE_KEY);
   } catch {
     // Ignore storage errors.
   }
 };
 
-export { VERDICT_CACHE_KEY, RUNNERS_CACHE_KEY };
+export { FORECAST_CACHE_KEY, RUNNERS_CACHE_KEY };
 
 interface CachedQuotaPayload {
   quota: QuotaSnapshot[];

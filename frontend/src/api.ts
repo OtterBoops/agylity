@@ -15,7 +15,7 @@ import type {
   RoutineTaskRecord,
   PrPolicy,
   AlertEventPage,
-  DispatchEligibility,
+  DispatchForecast,
   CascadeHop,
   NotificationDestination,
 } from './types';
@@ -499,13 +499,8 @@ interface GithubSyncResult {
 export const syncGithubBacklog = (): Promise<GithubSyncResult> =>
   api.post('backlog/sync-github').json<GithubSyncResult>();
 
-export const getDispatchEligibility = (params: { model?: string; allowOverage?: boolean } = {}) => {
-  const query = new URLSearchParams();
-  if (params.model) query.set('model', params.model);
-  if (params.allowOverage) query.set('allowOverage', '1');
-  const suffix = query.toString();
-  return api.get(`dispatch/eligibility${suffix ? `?${suffix}` : ''}`).json<DispatchEligibility>();
-};
+export const getDispatchForecast = (): Promise<DispatchForecast> =>
+  api.get('dispatch/forecast').json<DispatchForecast>();
 
 export const getAlertEvents = (params: { limit?: number; before?: string; pool?: string } = {}) => {
   const query = new URLSearchParams();

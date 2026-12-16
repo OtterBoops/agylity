@@ -8,6 +8,7 @@ import {
   faChartPie,
   faCheckToSlot,
   faCodeBranch,
+  faKey,
   faNetworkWired,
   faPlus,
   faRotate,
@@ -74,6 +75,7 @@ interface CommandPaletteProps {
   onClose: () => void;
   onRefresh: () => void;
   onOpenDispatch: () => void;
+  onOpenAuthModal?: () => void;
   coordinatorEnabled: boolean;
 }
 
@@ -82,6 +84,7 @@ export const CommandPalette = ({
   onClose,
   onRefresh,
   onOpenDispatch,
+  onOpenAuthModal,
   coordinatorEnabled,
 }: CommandPaletteProps) => {
   const [query, setQuery] = useState('');
@@ -202,6 +205,20 @@ export const CommandPalette = ({
         ]
       : []),
     ...settingsFieldCommands,
+    ...(onOpenAuthModal
+      ? [
+          {
+            id: 'act-auth-token',
+            title: 'Configure Control-Plane Auth Token',
+            category: 'Action' as const,
+            icon: faKey,
+            action: () => {
+              onClose();
+              onOpenAuthModal();
+            },
+          },
+        ]
+      : []),
     {
       id: 'act-new-task',
       title: 'Create New Task...',

@@ -285,6 +285,28 @@ export interface NotificationDestination {
   config: Record<string, unknown>;
 }
 
+export type ForecastTierStatus = 'ready' | 'holding' | 'blocked' | 'off';
+
+export interface ForecastTierGate {
+  status: ForecastTierStatus;
+  reason: string;
+}
+
+export interface DispatchForecast {
+  evaluatedAt: string;
+  headline: string;
+  state: 'running' | 'burning' | 'armed' | 'quenched' | 'holding';
+  tone: ForecastTierStatus;
+  pool: PoolGroup | null;
+  gates: {
+    manual: ForecastTierGate;
+    backlog: ForecastTierGate;
+    routines: ForecastTierGate;
+  };
+  overageAllowed: boolean;
+  warnings: string[];
+}
+
 export interface AlertEvent {
   id: number;
   firedAt: string;

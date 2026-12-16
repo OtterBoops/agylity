@@ -12,7 +12,10 @@ export type {
   BurnSample,
   CascadeHop,
   DeliveryChannelResult,
+  DispatchForecast,
   EarlyResetNotice,
+  ForecastTierGate,
+  ForecastTierStatus,
   EarlyResetPool,
   LogEntry,
   LogLevel,
@@ -88,37 +91,4 @@ export interface RepositoryConfig {
   path: string;
   cloneUrl?: string;
   defaultBranch?: string;
-}
-
-interface DispatchPoolView {
-  poolId: string;
-  displayName: string;
-  weeklyPercent: number | null;
-  shortTermPercent: number | null;
-  effectivePercent: number;
-  limitingWindow: 'weekly' | 'short_term';
-  hoursUntilReset: number | null;
-  resetTime: string | null;
-}
-
-export interface DispatchEligibility {
-  evaluatedAt: string;
-  accepts: boolean;
-  willRunNow: boolean;
-  code: string | null;
-  reason: string | null;
-  model: string;
-  poolGroup: string | null;
-  pool: DispatchPoolView | null;
-  floorPercent: number;
-  allowOverage: boolean;
-  autonomy: { quenched: boolean; remainingMs: number };
-  runners: { online: number };
-  telemetry: {
-    probeSource: string;
-    lastProbeAt: string | null;
-    authRequired: boolean;
-    authErrorMessage: string | null;
-  };
-  warnings: string[];
 }

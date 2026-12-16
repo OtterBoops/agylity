@@ -425,15 +425,6 @@ export const Sidebar = ({
         </div>
 
         <div class="flex shrink-0 items-center gap-1.5">
-          {typeof remainingCredits === 'number' && (
-            <div
-              class="inline-flex h-10 items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay/60 px-2.5 text-xs font-semibold text-pine-text"
-              title="Available Google AI Credits / Flex Tokens"
-            >
-              <Icon icon={faCoins} class="size-3 text-pine-iris" />
-              <span class="font-mono text-pine-iris">{remainingCredits}</span>
-            </div>
-          )}
           {onRefresh && (
             <button
               type="button"
@@ -548,6 +539,16 @@ export const Sidebar = ({
               )}
             </button>
 
+            {typeof remainingCredits === 'number' && (
+              <div class="flex items-center justify-between border-t border-pine-highlight/60 pt-2 text-xs">
+                <span class="flex items-center gap-1.5 text-pine-subtle">
+                  <Icon icon={faCoins} class="size-3 text-pine-iris" />
+                  <span>AI Credits</span>
+                </span>
+                <span class="font-mono font-semibold text-pine-iris">{remainingCredits}</span>
+              </div>
+            )}
+
             <div class="flex items-center justify-between border-t border-pine-highlight/60 pt-2 font-mono text-xs text-pine-muted">
               <a
                 href={versionHref}
@@ -660,6 +661,31 @@ export const Sidebar = ({
                 )}
               </button>
 
+              {(typeof remainingCredits === 'number' || onOpenAuthModal) && (
+                <div class="flex items-center gap-1.5 border-t border-pine-highlight/60 pt-2">
+                  {typeof remainingCredits === 'number' && (
+                    <div
+                      class="inline-flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay/60 px-2.5 text-xs font-semibold text-pine-text"
+                      title="Available Google AI Credits / Flex Tokens"
+                    >
+                      <Icon icon={faCoins} class="size-3 shrink-0 text-pine-iris" />
+                      <span class="truncate font-mono text-pine-iris">{remainingCredits}</span>
+                    </div>
+                  )}
+                  {onOpenAuthModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenAuthModal}
+                      title="Configure Control-Plane Auth Token"
+                      aria-label="Configure Control-Plane Auth Token"
+                      class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/60 text-pine-iris transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+                    >
+                      <Icon icon={faKey} class="size-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-pine-highlight pt-2 font-mono text-xs text-pine-subtle">
                 <a
                   href={versionHref}
@@ -710,6 +736,29 @@ export const Sidebar = ({
               <span class="max-w-full truncate font-mono text-xs leading-none text-pine-subtle">
                 {railVersionLabel}
               </span>
+            </div>
+          )}
+          {railActive && (typeof remainingCredits === 'number' || onOpenAuthModal) && (
+            <div class="mt-2 flex flex-col items-center gap-1">
+              {typeof remainingCredits === 'number' && (
+                <span
+                  class="font-mono text-xs text-pine-iris"
+                  title="Available Google AI Credits / Flex Tokens"
+                >
+                  {remainingCredits}
+                </span>
+              )}
+              {onOpenAuthModal && (
+                <button
+                  type="button"
+                  onClick={onOpenAuthModal}
+                  title="Configure Control-Plane Auth Token"
+                  aria-label="Configure Control-Plane Auth Token"
+                  class="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/60 text-pine-iris transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+                >
+                  <Icon icon={faKey} class="size-3.5" />
+                </button>
+              )}
             </div>
           )}
         </div>

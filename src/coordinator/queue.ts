@@ -568,6 +568,17 @@ export class TaskQueue {
     return rows.map((row) => this.mapRowToTask(row));
   }
 
+  public listActiveTasks(): SwarmTask[] {
+    const rows = this.rawDb
+      .prepare(
+        `SELECT * FROM swarm_tasks
+         WHERE status IN ('claimed', 'executing')
+         ORDER BY COALESCE(claimed_at, created_at) ASC`
+      )
+      .all() as Array<Record<string, any>>;
+    return rows.map((row) => this.mapRowToTask(row));
+  }
+
   // `q` is a LIKE term: `%%` would match every row and a stray `_` would silently widen a wildcard,
   // so the three metacharacters are escaped.
   private static escapeLikeTerm(term: string): string {

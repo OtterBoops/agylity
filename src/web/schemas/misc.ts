@@ -62,6 +62,28 @@ export const DispatchEligibilityQuerySchema = z.object({
   allowOverage: z.enum(['1', 'true', '0', 'false']).optional(),
 });
 
+export const ForecastTierStatusSchema = z.enum(['ready', 'holding', 'blocked', 'off']);
+
+export const ForecastTierGateSchema = z.object({
+  status: ForecastTierStatusSchema,
+  reason: z.string(),
+});
+
+export const DispatchForecastSchema = z.object({
+  evaluatedAt: z.string(),
+  headline: z.string(),
+  state: z.enum(['running', 'burning', 'armed', 'quenched', 'holding']),
+  tone: ForecastTierStatusSchema,
+  pool: PoolGroupSchema.nullable(),
+  gates: z.object({
+    manual: ForecastTierGateSchema,
+    backlog: ForecastTierGateSchema,
+    routines: ForecastTierGateSchema,
+  }),
+  overageAllowed: z.boolean(),
+  warnings: z.array(z.string()),
+});
+
 export const DispatchEligibilitySchema = z.object({
   evaluatedAt: z.string(),
   accepts: z.boolean(),

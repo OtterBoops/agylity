@@ -43,6 +43,24 @@ const findPool = (pools: QuotaSnapshot[], poolGroup: string | null): QuotaSnapsh
   return pools.find((pool) => pool.poolId === poolGroup || pool.poolGroup === poolGroup);
 };
 
+export const handleDispatchForecast = (
+  _req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: WebServerOptions,
+  method: string
+): void => {
+  if (method !== 'GET') return methodNotAllowed(res);
+  try {
+    const coordinator = resolveCoordinator(options);
+    return sendJson(res, 200, coordinator.getDispatchForecast(), { 'Cache-Control': 'no-store' });
+  } catch (err: any) {
+    return sendJson(res, 500, {
+      error: 'Failed to compute dispatch forecast',
+      code: err?.code,
+    });
+  }
+};
+
 export const handleDispatchEligibility = (
   _req: http.IncomingMessage,
   res: http.ServerResponse,
