@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { checkHealth } from '../api';
 import { pushErrorToast } from '../state/toastStore';
 import type { SwarmRunnerRecord } from '../types';
+import { Card } from './Card';
 import { Icon } from './Icon';
 import { MissingCredentialsBadge } from './tasks/MissingCredentialsBadge';
 import { runnerStatusBadgeClass } from '../utils/status';
@@ -66,20 +67,22 @@ export const SwarmRunnersGrid = ({
   };
 
   return (
-    <div class="mt-5 border-t border-pine-highlight pt-4">
-      <div class="mb-2.5 flex items-center justify-between">
+    <div class="flex flex-col gap-3">
+      <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-pine-text">
           Registered Swarm Runners ({runners.length})
         </h3>
       </div>
 
       {runners.length === 0 ? (
-        <div class="rounded-lg border border-pine-highlight bg-pine-overlay/25 p-4 text-xs text-pine-subtle">
-          No runners registered yet. Click <strong class="text-pine-text">New Runner</strong> above
-          to generate a registration token and connect a Docker or CLI runner.
-        </div>
+        <Card class="p-4">
+          <p class="text-xs text-pine-subtle">
+            No runners registered yet. Click <strong class="text-pine-text">New Runner</strong>{' '}
+            above to generate a registration token and connect a Docker or CLI runner.
+          </p>
+        </Card>
       ) : (
-        <div class="flex flex-col divide-y divide-pine-highlight/40 border-t border-pine-highlight/40">
+        <div class="flex flex-col gap-3">
           {runners.map((r) => {
             const isMutating = mutatingId === r.runnerId;
             const isConfirmingRevoke = confirmRevokeId === r.runnerId;
@@ -87,72 +90,76 @@ export const SwarmRunnersGrid = ({
             const missingCredentials = !credentialsAvailable && r.status === 'idle';
 
             return (
-              <div
+              <Card
                 key={r.runnerId}
-                class="flex flex-col gap-3 py-3 lg:flex-row lg:items-center lg:justify-between"
+                class="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between"
               >
-                <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <span class="font-mono text-sm font-semibold wrap-break-word text-pine-text">
-                    {r.name}
-                  </span>
-                  <span class="font-mono text-xs text-pine-subtle">{r.runnerId}</span>
-
-                  {missingCredentials ? (
-                    <MissingCredentialsBadge />
-                  ) : (
-                    <span
-                      class={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold tracking-wide whitespace-nowrap uppercase ${runnerStatusBadgeClass(r.status)}`}
-                    >
-                      {r.status}
+                <div class="flex min-w-0 flex-1 flex-col gap-2">
+                  <div class="flex min-w-0 flex-wrap items-center gap-2">
+                    <span class="font-mono text-sm font-semibold wrap-break-word text-pine-text">
+                      {r.name}
                     </span>
-                  )}
+                    <span class="font-mono text-xs text-pine-subtle">{r.runnerId}</span>
 
-                  {!r.enabled && (
-                    <span class="inline-flex items-center rounded-md border border-pine-highlight bg-pine-overlay px-2 py-0.5 text-xs font-semibold tracking-wide whitespace-nowrap text-pine-subtle uppercase">
-                      Paused
-                    </span>
-                  )}
+                    {missingCredentials ? (
+                      <MissingCredentialsBadge />
+                    ) : (
+                      <span
+                        class={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold tracking-wide whitespace-nowrap uppercase ${runnerStatusBadgeClass(r.status)}`}
+                      >
+                        {r.status}
+                      </span>
+                    )}
 
-                  {r.systemInfo?.platform && (
-                    <span class="rounded-sm bg-pine-overlay/60 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-subtle">
-                      {r.systemInfo.platform}/{r.systemInfo.arch || 'x64'}
-                    </span>
-                  )}
+                    {!r.enabled && (
+                      <span class="inline-flex items-center rounded-md border border-pine-highlight bg-pine-overlay px-2 py-0.5 text-xs font-semibold tracking-wide whitespace-nowrap text-pine-subtle uppercase">
+                        Paused
+                      </span>
+                    )}
+                  </div>
 
-                  {r.systemInfo?.agyVersion && (
-                    <span
-                      class={`rounded-sm px-2 py-0.5 font-mono text-xs whitespace-nowrap ${
-                        coordinatorAgyVersion && r.systemInfo.agyVersion !== coordinatorAgyVersion
-                          ? 'bg-pine-gold/15 text-pine-gold'
-                          : 'bg-pine-overlay/60 text-pine-subtle'
-                      }`}
-                      title={
-                        coordinatorAgyVersion && r.systemInfo.agyVersion !== coordinatorAgyVersion
-                          ? `This runner reports agy ${r.systemInfo.agyVersion}; the coordinator runs ${coordinatorAgyVersion}`
-                          : 'agy build reported by this runner'
-                      }
-                    >
-                      agy {r.systemInfo.agyVersion}
-                    </span>
-                  )}
+                  <div class="flex flex-wrap items-center gap-2">
+                    {r.systemInfo?.platform && (
+                      <span class="rounded-sm bg-pine-overlay/60 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-subtle">
+                        {r.systemInfo.platform}/{r.systemInfo.arch || 'x64'}
+                      </span>
+                    )}
 
-                  {r.activeTaskId && (
-                    <a
-                      href="#tasks"
-                      class="rounded-sm border border-pine-gold/40 bg-pine-gold/20 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-gold hover:underline"
-                    >
-                      task:{r.activeTaskId.slice(-6)}
-                    </a>
-                  )}
+                    {r.systemInfo?.agyVersion && (
+                      <span
+                        class={`rounded-sm px-2 py-0.5 font-mono text-xs whitespace-nowrap ${
+                          coordinatorAgyVersion && r.systemInfo.agyVersion !== coordinatorAgyVersion
+                            ? 'bg-pine-gold/15 text-pine-gold'
+                            : 'bg-pine-overlay/60 text-pine-subtle'
+                        }`}
+                        title={
+                          coordinatorAgyVersion && r.systemInfo.agyVersion !== coordinatorAgyVersion
+                            ? `This runner reports agy ${r.systemInfo.agyVersion}; the coordinator runs ${coordinatorAgyVersion}`
+                            : 'agy build reported by this runner'
+                        }
+                      >
+                        agy {r.systemInfo.agyVersion}
+                      </span>
+                    )}
 
-                  {r.labels?.map((lbl) => (
-                    <span
-                      key={lbl}
-                      class="rounded-sm bg-pine-iris/15 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-iris"
-                    >
-                      {lbl}
-                    </span>
-                  ))}
+                    {r.activeTaskId && (
+                      <a
+                        href="#tasks"
+                        class="rounded-sm border border-pine-gold/40 bg-pine-gold/20 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-gold hover:underline"
+                      >
+                        task:{r.activeTaskId.slice(-6)}
+                      </a>
+                    )}
+
+                    {r.labels?.map((lbl) => (
+                      <span
+                        key={lbl}
+                        class="rounded-sm bg-pine-iris/15 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-iris"
+                      >
+                        {lbl}
+                      </span>
+                    ))}
+                  </div>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-3 lg:shrink-0">
@@ -205,7 +212,7 @@ export const SwarmRunnersGrid = ({
                     )}
                   </div>
                 </div>
-              </div>
+              </Card>
             );
           })}
         </div>

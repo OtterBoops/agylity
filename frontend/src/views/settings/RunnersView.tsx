@@ -4,6 +4,7 @@ import { Link } from 'preact-router/match';
 import type { ConfigData, SwarmRunnerRecord } from '../../types';
 import { getRunners, revokeRunner, setRunnerEnabled } from '../../api';
 import { Icon } from '../../components/Icon';
+import { Card } from '../../components/Card';
 import { RunnerRegistrationPanel } from '../../components/RunnerRegistrationPanel';
 import { SwarmRunnersGrid } from '../../components/SwarmRunnersGrid';
 import { SettingsForm } from '../../components/SettingsForm';
@@ -118,7 +119,7 @@ export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps
 
   return (
     <SettingsLayout>
-      <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+      <Card class="flex flex-col gap-4 p-4">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div class="mb-1 flex flex-wrap items-center gap-2">
@@ -130,31 +131,25 @@ export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps
             </p>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setShowRegisterPanel(!showRegisterPanel)}
-              class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-pine-iris/40 bg-pine-iris/15 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris hover:text-pine-base sm:text-sm"
-            >
-              <Icon icon={showRegisterPanel ? faMinus : faPlus} class="size-3" />
-              <span>{showRegisterPanel ? 'Hide Form' : 'New Runner'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowRegisterPanel(!showRegisterPanel)}
+            class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-pine-iris/40 bg-pine-iris/15 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris hover:text-pine-base sm:text-sm"
+          >
+            <Icon icon={showRegisterPanel ? faMinus : faPlus} class="size-3" />
+            <span>{showRegisterPanel ? 'Hide Form' : 'New Runner'}</span>
+          </button>
         </div>
 
-        {showRegisterPanel && (
-          <div class="mt-5">
-            <RunnerRegistrationPanel coordinatorOrigin={coordinatorOrigin} />
-          </div>
-        )}
+        {showRegisterPanel && <RunnerRegistrationPanel coordinatorOrigin={coordinatorOrigin} />}
+      </Card>
 
-        <SwarmRunnersGrid
-          runners={runners}
-          credentialsAvailable={credentialsAvailable}
-          onToggleEnabled={handleToggleRunnerEnabled}
-          onRevoke={handleRevokeRunner}
-        />
-      </div>
+      <SwarmRunnersGrid
+        runners={runners}
+        credentialsAvailable={credentialsAvailable}
+        onToggleEnabled={handleToggleRunnerEnabled}
+        onRevoke={handleRevokeRunner}
+      />
 
       <SettingsForm
         title="Runner auth"

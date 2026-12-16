@@ -3,6 +3,7 @@ import { faArrowUpRightFromSquare, faCodeBranch } from '@fortawesome/free-solid-
 import type { ConfigData } from '../types';
 import { updateConfig } from '../api';
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
+import { Card } from './Card';
 import { Icon } from './Icon';
 import { parseGithubSlugFromUrl } from '../../../src/shared/github.ts';
 
@@ -187,9 +188,9 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
   };
 
   return (
-    <div class="flex flex-col rounded-xl border border-pine-highlight bg-pine-surface p-6">
-      <div class="mb-5">
-        <div class="mb-1 flex flex-wrap items-center gap-2">
+    <div class="flex flex-col gap-4">
+      <Card class="flex flex-col gap-3 p-4">
+        <div class="flex flex-wrap items-center gap-2">
           <Icon icon={faCodeBranch} class="size-4.5 text-pine-iris" />
           <h2 class="text-lg font-semibold text-pine-text">Repositories</h2>
           <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
@@ -199,113 +200,126 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
         <p class="text-xs text-pine-subtle">
           Local git repositories that runner containers clone before a task starts.
         </p>
-      </div>
 
-      <form onSubmit={handleAddRepo} class="mb-5 flex flex-col gap-2 sm:flex-row">
-        <input
-          id="repo-input"
-          aria-label="Repository name or Git clone URL"
-          type="text"
-          class={`flex-1 ${inputClass}`}
-          placeholder="e.g. OtterBoops/agylity or https://github.com/OtterBoops/agylity.git"
-          value={newRepoInput}
-          onInput={(e) => setNewRepoInput((e.target as HTMLInputElement).value)}
-        />
-        <button
-          type="submit"
-          disabled={isSaving || !newRepoInput.trim()}
-          class="cursor-pointer rounded-lg bg-pine-iris px-4 py-2 text-sm font-semibold text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
-        >
-          {isSaving ? 'Adding...' : 'Add Repository'}
-        </button>
-      </form>
+        <form onSubmit={handleAddRepo} class="flex flex-col gap-2 sm:flex-row">
+          <input
+            id="repo-input"
+            aria-label="Repository name or Git clone URL"
+            type="text"
+            class={`flex-1 ${inputClass}`}
+            placeholder="e.g. OtterBoops/agylity or https://github.com/OtterBoops/agylity.git"
+            value={newRepoInput}
+            onInput={(e) => setNewRepoInput((e.target as HTMLInputElement).value)}
+          />
+          <button
+            type="submit"
+            disabled={isSaving || !newRepoInput.trim()}
+            class="cursor-pointer rounded-lg bg-pine-iris px-4 py-2 text-sm font-semibold text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
+          >
+            {isSaving ? 'Adding...' : 'Add Repository'}
+          </button>
+        </form>
+      </Card>
 
       {current.length === 0 ? (
-        <p class="text-sm text-pine-subtle">No repositories configured yet.</p>
+        <Card class="p-4">
+          <p class="text-sm text-pine-subtle">No repositories configured yet.</p>
+        </Card>
       ) : (
-        <div class="flex flex-col divide-y divide-pine-highlight/40 border-t border-pine-highlight/40">
+        <div class="flex flex-col gap-3">
           {current.map((r) =>
             editingId === r.id && draft ? (
-              <form
-                key={r.id}
-                onSubmit={handleSaveRepo}
-                aria-label={`Edit repository ${r.name}`}
-                class="flex flex-col gap-2 py-3"
-              >
-                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
-                    aria-label="Repository name"
-                    type="text"
-                    class={`${inputClass} font-mono`}
-                    placeholder="Name"
-                    value={draft.name}
-                    onInput={(e) => updateDraft({ name: (e.target as HTMLInputElement).value })}
-                  />
-                  <input
-                    aria-label="Repository path"
-                    type="text"
-                    class={`${inputClass} font-mono`}
-                    placeholder="Path"
-                    value={draft.path}
-                    onInput={(e) => updateDraft({ path: (e.target as HTMLInputElement).value })}
-                  />
-                  <input
-                    aria-label="Default branch"
-                    type="text"
-                    class={`${inputClass} font-mono`}
-                    placeholder="main"
-                    value={draft.defaultBranch || ''}
-                    onInput={(e) =>
-                      updateDraft({ defaultBranch: (e.target as HTMLInputElement).value })
-                    }
-                  />
-                  <input
-                    aria-label="Git clone URL"
-                    type="text"
-                    class={`${inputClass} font-mono`}
-                    placeholder="Git clone URL"
-                    value={draft.cloneUrl || ''}
-                    onInput={(e) => updateDraft({ cloneUrl: (e.target as HTMLInputElement).value })}
-                  />
-                </div>
-                <div class="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    disabled={isSaving}
-                    class="cursor-pointer rounded-lg bg-pine-iris px-3 py-1.5 text-xs font-semibold text-pine-base transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
-                  >
-                    {isSaving ? 'Saving...' : 'Save'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={cancelEditRepo}
-                    disabled={isSaving}
-                    class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-semibold text-pine-text transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
+              <Card key={r.id} class="p-4">
+                <form
+                  onSubmit={handleSaveRepo}
+                  aria-label={`Edit repository ${r.name}`}
+                  class="flex flex-col gap-3"
+                >
+                  <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      aria-label="Repository name"
+                      type="text"
+                      class={`${inputClass} font-mono`}
+                      placeholder="Name"
+                      value={draft.name}
+                      onInput={(e) => updateDraft({ name: (e.target as HTMLInputElement).value })}
+                    />
+                    <input
+                      aria-label="Repository path"
+                      type="text"
+                      class={`${inputClass} font-mono`}
+                      placeholder="Path"
+                      value={draft.path}
+                      onInput={(e) => updateDraft({ path: (e.target as HTMLInputElement).value })}
+                    />
+                    <input
+                      aria-label="Default branch"
+                      type="text"
+                      class={`${inputClass} font-mono`}
+                      placeholder="main"
+                      value={draft.defaultBranch || ''}
+                      onInput={(e) =>
+                        updateDraft({ defaultBranch: (e.target as HTMLInputElement).value })
+                      }
+                    />
+                    <input
+                      aria-label="Git clone URL"
+                      type="text"
+                      class={`${inputClass} font-mono`}
+                      placeholder="Git clone URL"
+                      value={draft.cloneUrl || ''}
+                      onInput={(e) =>
+                        updateDraft({ cloneUrl: (e.target as HTMLInputElement).value })
+                      }
+                    />
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={isSaving}
+                      class="cursor-pointer rounded-lg bg-pine-iris px-3 py-1.5 text-xs font-semibold text-pine-base transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
+                    >
+                      {isSaving ? 'Saving...' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cancelEditRepo}
+                      disabled={isSaving}
+                      class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-semibold text-pine-text transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </Card>
             ) : (
-              <div
+              <Card
                 key={r.id}
-                class="flex flex-col gap-2 py-3 lg:flex-row lg:items-center lg:justify-between"
+                class="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between"
               >
-                <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <span class="font-mono text-sm font-semibold text-pine-text">{r.name}</span>
-                  {r.defaultBranch && (
-                    <span class="rounded-sm bg-pine-overlay px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-subtle">
-                      {r.defaultBranch}
+                <div class="flex min-w-0 flex-1 flex-col gap-2">
+                  <div class="flex min-w-0 flex-wrap items-center gap-2">
+                    <span class="font-mono text-sm font-semibold wrap-break-word text-pine-text">
+                      {r.name}
                     </span>
-                  )}
-                  {r.cloneUrl && <CloneUrl cloneUrl={r.cloneUrl} />}
-                  {hasCustomPath(r) && (
-                    <span class="rounded-sm bg-pine-overlay/60 px-2 py-0.5 font-mono text-xs text-pine-foam">
-                      {r.path}
-                    </span>
+                    {r.defaultBranch && (
+                      <span class="rounded-sm bg-pine-overlay px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-subtle">
+                        {r.defaultBranch}
+                      </span>
+                    )}
+                  </div>
+                  {(r.cloneUrl || hasCustomPath(r)) && (
+                    <div class="flex min-w-0 flex-wrap items-center gap-2">
+                      {r.cloneUrl && <CloneUrl cloneUrl={r.cloneUrl} />}
+                      {hasCustomPath(r) && (
+                        <span class="rounded-sm bg-pine-overlay/60 px-2 py-0.5 font-mono text-xs text-pine-foam">
+                          {r.path}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
-                <div class="flex items-center gap-2 self-start lg:self-auto">
+                <div class="flex shrink-0 items-center gap-2 self-start lg:self-auto">
                   <button
                     type="button"
                     onClick={() => startEditRepo(r)}
@@ -324,7 +338,7 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                     Remove
                   </button>
                 </div>
-              </div>
+              </Card>
             )
           )}
         </div>
