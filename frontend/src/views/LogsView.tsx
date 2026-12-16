@@ -1,4 +1,11 @@
-import { faCheck, faCopy, faDownload, faPause, faPlay } from '@fortawesome/free-solid-svg-icons';
+import {
+  faArrowDown,
+  faCheck,
+  faCopy,
+  faDownload,
+  faPause,
+  faPlay,
+} from '@fortawesome/free-solid-svg-icons';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { LogEntry, LogLevel } from '../types';
 import { getLogs } from '../api';
@@ -28,6 +35,8 @@ export const LogsView = () => {
   const [enabled, setEnabled] = useState(true);
   const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
+  const [autoscroll, setAutoscroll] = useState(true);
+  const [atBottom, setAtBottom] = useState(true);
   const [copied, setCopied] = useState(false);
   const lastId = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -82,15 +91,24 @@ export const LogsView = () => {
   }, [entries, q]);
 
   useEffect(() => {
-    if (!paused && !q && scroller.current) {
-      const isNearBottom =
-        scroller.current.scrollHeight - scroller.current.scrollTop - scroller.current.clientHeight <
-        50;
-      if (isNearBottom) {
-        scroller.current.scrollTop = scroller.current.scrollHeight;
-      }
-    }
-  }, [entries.length, paused, q]);
+    if (!autoscroll || !scroller.current) return;
+    scroller.current.scrollTop = scroller.current.scrollHeight;
+    setAtBottom(true);
+  }, [entries.length, paused, q, autoscroll]);
+
+  const jumpToBottom = () => {
+    if (!scroller.current) return;
+    scroller.current.scrollTop = scroller.current.scrollHeight;
+    setAtBottom(true);
+  };
+
+  const handleScrollerScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 40;
+    setAtBottom(nearBottom);
+    if (!nearBottom && autoscroll) setAutoscroll(false);
+  };
 
   const handleCopyLogs = async () => {
     if (visible.length === 0) return;
@@ -126,7 +144,7 @@ export const LogsView = () => {
 
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-4">
-      <div class="flex min-h-96 flex-1 flex-col overflow-hidden rounded-xl border border-pine-highlight">
+      <div class="relative flex min-h-96 flex-1 flex-col overflow-hidden rounded-xl border border-pine-highlight">
         <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-pine-highlight bg-pine-surface px-3 py-2">
           <input
             type="search"
@@ -148,6 +166,35 @@ export const LogsView = () => {
             >
               <Icon icon={paused ? faPlay : faPause} class="size-3 text-pine-iris" />
               <span>{paused ? 'Resume' : 'Pause'}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={autoscroll}
+              class={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                autoscroll
+                  ? 'border-pine-iris/50 bg-pine-iris/10 text-pine-text'
+                  : 'border-pine-highlight bg-pine-overlay text-pine-subtle hover:bg-pine-highlight hover:text-pine-text'
+              }`}
+              onClick={() => setAutoscroll((current) => !current)}
+              title="Automatically follow new log lines"
+            >
+              <Icon
+                icon={faArrowDown}
+                class={`size-3 ${autoscroll ? 'text-pine-iris' : 'text-pine-muted'}`}
+              />
+              <span>Autoscroll</span>
+            </button>
+
+            <button
+              type="button"
+              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={jumpToBottom}
+              disabled={visible.length === 0}
+              title="Scroll to newest log lines"
+            >
+              <Icon icon={faArrowDown} class="size-3 text-pine-iris" />
+              <span>Scroll to bottom</span>
             </button>
 
             <button
@@ -188,6 +235,7 @@ export const LogsView = () => {
 
         <div
           ref={scroller}
+          onScroll={handleScrollerScroll}
           class="min-h-0 flex-1 overflow-y-auto bg-pine-sunken p-4 font-mono text-xs/relaxed"
         >
           {!enabled ? (
@@ -216,6 +264,18 @@ export const LogsView = () => {
             ))
           )}
         </div>
+
+        {!atBottom && visible.length > 0 && (
+          <button
+            type="button"
+            onClick={jumpToBottom}
+            class="absolute right-4 bottom-4 z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-pine-iris/50 bg-pine-surface px-3 py-1.5 text-xs font-medium text-pine-iris shadow-lg transition-colors hover:bg-pine-iris hover:text-pine-base"
+            aria-label="Jump to latest log lines"
+          >
+            <Icon icon={faArrowDown} class="size-3" />
+            <span>Jump to latest</span>
+          </button>
+        )}
       </div>
 
       <p class="text-xs text-pine-subtle">

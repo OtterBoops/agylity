@@ -468,6 +468,13 @@ export class RemoteSwarmRunner {
     this.noteCoordinatorCredentials(res.credentialsAvailable, res.leaseBlocked);
     const task = res.task;
     if (!task) return null;
+    this.log.debug(
+      'Runner %s leased task %s "%s" (%s)',
+      this.runnerId,
+      task.id,
+      task.title,
+      task.repositoryName
+    );
 
     const taskAbort = new AbortController();
     this.taskAbortController = taskAbort;

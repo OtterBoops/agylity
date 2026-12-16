@@ -682,6 +682,7 @@ export class Coordinator {
     } catch (backlogErr) {
       this.log.error('Error evaluating backlog tasks: %s', backlogErr);
     }
+    const backlogSpawned = spawned.length;
 
     if (resolved.routinesEnabled !== false) {
       try {
@@ -691,6 +692,17 @@ export class Coordinator {
         this.log.error('Error evaluating routine tasks: %s', routineErr);
       }
     }
+
+    this.log.debug(
+      'Autonomous evaluation: spawned %d (backlog=%d, routines=%d); active backlog=%d/%s, pending backlog=%d, enabled routines=%d',
+      spawned.length,
+      backlogSpawned,
+      spawned.length - backlogSpawned,
+      this.queue.countActiveBacklogTasks(),
+      resolved.backlogConcurrency ?? DEFAULT_BACKLOG_CONCURRENCY,
+      this.queue.listEligibleBacklogTasks().length,
+      this.queue.listRoutineTasks().filter((routine) => routine.enabled).length
+    );
 
     return spawned;
   }
@@ -705,6 +717,10 @@ export class Coordinator {
       this.queue.listRoutineTasks().filter((t) => t.enabled)
     );
     if (routines.length === 0 || snapshots.length === 0) {
+      this.log.debug(
+        'Routine evaluation skipped: %s',
+        routines.length === 0 ? 'no enabled routines' : 'no quota snapshots'
+      );
       return Promise.resolve([]);
     }
 
@@ -1464,7 +1480,7 @@ export class Coordinator {
     abortSignal?: AbortSignal
   ): Promise<SwarmTask | null> {
     const tryClaim = (): SwarmTask | null => {
-      return this.queue.claimNext({
+      const claimed = this.queue.claimNext({
         runnerId: pollReq.runnerId,
         runnerName: pollReq.runnerName,
         labels: pollReq.labels,
@@ -1512,6 +1528,17 @@ export class Coordinator {
           return { allowed: false, resolvedModel: primary.resolvedModel };
         },
       });
+      if (claimed) {
+        this.log.debug(
+          'Runner %s leased task %s "%s" (%s, pool=%s)',
+          pollReq.runnerId,
+          claimed.id,
+          claimed.title,
+          claimed.repositoryName,
+          claimed.poolGroup
+        );
+      }
+      return claimed;
     };
 
     // A claim nobody reads strands the task until its lease expires, so a hung-up client gets nothing.

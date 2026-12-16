@@ -390,6 +390,11 @@ export const handleSyncGithubBacklog = async (
     failures.push({ repositoryId, reason });
   };
   const existingBacklog = coordinator.queue.listBacklogTasks();
+  options.logger?.debug?.(
+    'GitHub backlog sync starting for %d repository(ies) with label "%s"',
+    config.repositories.length,
+    targetLabel
+  );
   // Finished or canceled rows are history: only active rows block re-importing an issue.
   const existingKeys = new Set(
     existingBacklog
@@ -500,6 +505,14 @@ export const handleSyncGithubBacklog = async (
       markFailed(repo.id, `import failed: ${reason}`);
     }
   }
+
+  options.logger?.debug?.(
+    'GitHub backlog sync complete: imported=%d canceled=%d refreshed=%d failedRepos=%d',
+    importedCount,
+    canceledCount,
+    refreshedCount,
+    failedRepos.length
+  );
 
   if (importedCount > 0 || canceledCount > 0 || failedRepos.length > 0 || refreshedCount > 0) {
     options.logger?.info?.(

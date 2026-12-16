@@ -127,6 +127,21 @@ export class CompositeNotifier implements Notifier {
         logger.child('notify:composite').error('%s delivery error:', label, res.reason);
       }
     });
+    const okChannels = Object.entries(channelResults)
+      .filter(([, result]) => result.success)
+      .map(([name]) => name);
+    const failedChannels = Object.entries(channelResults)
+      .filter(([, result]) => !result.success)
+      .map(([name, result]) => `${name}:${result.error ?? 'failed'}`);
+    logger
+      .child('notify:composite')
+      .debug(
+        '%s delivery: delivered=%s, ok=[%s], failed=[%s]',
+        label,
+        delivered,
+        okChannels.join(', ') || (this.notifiers.length === 0 ? 'no destinations' : 'none'),
+        failedChannels.join('; ') || 'none'
+      );
     return { delivered, results: channelResults };
   }
 
@@ -140,6 +155,7 @@ export class CompositeNotifier implements Notifier {
           .child('notify')
           .info('Notification delivery is switched off; events are logged and recorded only');
       }
+      logger.child('notify').debug('Suppressed "%s" notification: delivery is switched off', kind);
       return this.suppressedOutcome();
     }
     if (notificationKindEnabled(this.lastConfig.notificationTypes, kind)) return undefined;
@@ -152,6 +168,7 @@ export class CompositeNotifier implements Notifier {
           kind
         );
     }
+    logger.child('notify').debug('Suppressed "%s" notification: type is switched off', kind);
     return this.suppressedOutcome();
   }
 
