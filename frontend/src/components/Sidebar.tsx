@@ -319,6 +319,8 @@ export const Sidebar = ({
   const buildChannel = build?.channel ?? DEFAULT_BUILD_CHANNEL;
   const buildCommit = build?.commit ?? null;
   const versionLabel = formatBuildLabel(buildChannel, APP_VERSION, buildCommit);
+  const footerVersionLabel =
+    updateInfo.hasUpdate && buildChannel === 'main' ? 'main' : versionLabel;
   const versionHref =
     buildChannel === 'main' && buildCommit
       ? mainCommitUrl(buildCommit)
@@ -571,7 +573,7 @@ export const Sidebar = ({
                 rel="noopener noreferrer"
                 class="hover:text-pine-text"
               >
-                {versionLabel}
+                {footerVersionLabel}
               </a>
               {updateInfo.hasUpdate ? (
                 <a
@@ -741,7 +743,7 @@ export const Sidebar = ({
                         : 'Agylity Releases on GitHub'
                     }
                   >
-                    <span>{versionLabel}</span>
+                    <span>{footerVersionLabel}</span>
                   </a>
 
                   {updateInfo.hasUpdate ? (
