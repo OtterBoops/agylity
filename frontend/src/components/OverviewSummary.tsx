@@ -19,6 +19,7 @@ import { Card } from './Card';
 import { MissingCredentialsBadge } from './tasks/MissingCredentialsBadge';
 import { formatRelativeTime, formatTime, useTimeFormat } from '../utils/time';
 import { readUiCache, RUNNERS_CACHE_KEY, writeUiCache } from '../state/quotaStore';
+import { toPercentFloor } from '../../../src/shared/percent.ts';
 
 const KIND_LABEL: Record<string, string> = {
   milestone: 'Milestone',
@@ -172,8 +173,25 @@ export const OverviewSummary = ({
   }, null);
 
   const belowFloor = quota.some((pool) => {
-    const fraction = pool.weekly?.remainingFraction ?? pool.remainingFraction;
-    return Math.floor(Number((fraction * 100).toPrecision(12))) < minHeadroomPercent;
+    const fractions: number[] = [];
+    const addBucket = (bucket: typeof pool.weekly): void => {
+      if (!bucket || bucket.disabled === true) return;
+      if (
+        typeof bucket.remainingFraction === 'number' &&
+        Number.isFinite(bucket.remainingFraction)
+      ) {
+        fractions.push(bucket.remainingFraction);
+      }
+    };
+    if (typeof pool.remainingFraction === 'number' && Number.isFinite(pool.remainingFraction)) {
+      fractions.push(pool.remainingFraction);
+    }
+    addBucket(pool.weekly);
+    addBucket(pool.shortTerm);
+    for (const bucket of pool.buckets ?? []) addBucket(bucket);
+    if (fractions.length === 0) return false;
+    const floorPercent = toPercentFloor(Math.max(0, Math.min(1, Math.min(...fractions))));
+    return floorPercent < minHeadroomPercent;
   });
   const firedMilestones = Object.entries(alerts?.pools ?? {}).flatMap(([poolId, pool]) =>
     pool.firedMilestones.map((milestone) => `${poolId} ${milestone}`)

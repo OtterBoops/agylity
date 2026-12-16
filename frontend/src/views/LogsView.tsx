@@ -95,10 +95,10 @@ export const LogsView = () => {
   const latestVisible = visible[visible.length - 1];
 
   useEffect(() => {
-    if (paused || !autoscroll || !scroller.current) return;
+    if (!autoscroll || !scroller.current) return;
     scroller.current.scrollTop = scroller.current.scrollHeight;
     setAtBottom(true);
-  }, [latestVisible?.id, visible.length, paused, autoscroll]);
+  }, [latestVisible?.id, visible.length, autoscroll]);
 
   const jumpToBottom = () => {
     setAutoscroll(true);

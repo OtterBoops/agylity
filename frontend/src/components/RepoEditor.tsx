@@ -209,9 +209,6 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
             {current.length} registered
           </span>
         </div>
-        <p class="text-xs text-pine-subtle">
-          Local git repositories that runner containers clone before a task starts.
-        </p>
 
         <form onSubmit={handleAddRepo} class="flex flex-col gap-2 sm:flex-row">
           <input

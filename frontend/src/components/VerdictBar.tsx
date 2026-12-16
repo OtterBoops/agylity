@@ -70,7 +70,7 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
   const noRunners = warnings.includes('0 runners online');
 
   return (
-    <div class="flex w-full flex-col gap-2 rounded-xl border border-pine-highlight bg-pine-surface px-4 py-2 text-xs md:h-9 md:flex-row md:items-center md:gap-3 md:py-0">
+    <div class="flex w-full flex-col gap-2 rounded-xl border border-pine-highlight bg-pine-surface px-4 py-2 text-xs md:min-h-9 md:flex-row md:items-center md:gap-3 md:py-1.5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <span class={`size-[6px] shrink-0 rounded-full ${TONE_DOT[tone]}`} aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate text-pine-text" title={headline}>

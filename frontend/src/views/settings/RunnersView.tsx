@@ -126,9 +126,6 @@ export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps
               <Icon icon={faNetworkWired} class="size-5 text-pine-iris" />
               <h2 class="text-lg font-semibold text-pine-text">Runners</h2>
             </div>
-            <p class="text-xs text-pine-subtle">
-              Registered runners that pull tasks from this coordinator.
-            </p>
           </div>
 
           <button
@@ -153,7 +150,6 @@ export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps
 
       <SettingsForm
         title="Runner auth"
-        description="How a runner proves who it is when it claims a task."
         fields={RUNNER_AUTH_FIELDS}
         config={config}
         onSaved={onChanged}
