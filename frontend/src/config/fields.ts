@@ -100,26 +100,26 @@ export const DISPATCH_SAFETY_FIELDS: FieldDef[] = [
     label: 'Default dispatch model',
     type: 'select',
     options: MODEL_OPTIONS,
-    hint: 'Explicit model passed via --model when dispatching tasks (prevents accidental Claude drain).',
+    hint: 'Default model used when a dispatch names none; Claude options bill the Claude pool.',
   },
   {
     key: 'defaultDispatchEffort',
     label: 'Default reasoning effort',
     type: 'select',
     options: EFFORT_OPTIONS,
-    hint: 'Reasoning effort level passed to agy --effort.',
+    hint: 'Reasoning effort passed to agy --effort when the model supports it.',
   },
   {
     key: 'minDispatchHeadroomPercent',
     label: 'AI safety floor (%)',
     type: 'number',
-    hint: 'Block dispatches while quota is below this floor to prevent paid overages (default: 10). Set to 0 to disable the floor.',
+    hint: 'Blocks dispatch below this headroom to prevent paid overages (default: 10; 0 disables).',
   },
   {
     key: 'allowOverage',
     label: 'Allow billable overage',
     type: 'boolean',
-    hint: 'Whether usage past 0% quota may draw purchased credits. The language server does not report this, so set it to match your account.',
+    hint: 'Whether usage past 0% quota may draw purchased credits; the language server does not report this, so match your account.',
   },
 ];
 
@@ -131,28 +131,28 @@ export const SCHEDULING_FIELDS: FieldDef[] = [
     colSpan: 2,
     onLabel: 'Enabled',
     offLabel: 'Disabled',
-    hint: 'Master switch for Tier 3 routine tasks. When disabled, no routine fires regardless of its own toggle.',
+    hint: 'Master switch for routine tasks; off keeps every routine idle.',
   },
   {
     key: 'quotaBurnMaxHours',
     label: 'Routine pre-reset window (hours)',
     type: 'number',
     placeholder: '4',
-    hint: 'Maximum hours remaining before pool reset to trigger scheduled maintenance routines (default: 4h).',
+    hint: 'Fallback pre-reset window for routines that set none (default: 4h).',
   },
   {
     key: 'quotaBurnMinHeadroomPercent',
     label: 'Routine minimum headroom floor (%)',
     type: 'number',
     placeholder: '30',
-    hint: 'Minimum remaining pool quota required to trigger scheduled maintenance routines (default: 30%).',
+    hint: 'Minimum headroom for pre-reset dispatch once its window opens (default: 30%).',
   },
   {
     key: 'backlogMinHeadroomPercent',
     label: 'Backlog minimum headroom (%)',
     type: 'number',
     placeholder: '40',
-    hint: 'Minimum remaining pool quota required to spawn a backlog task (default: 40%). The global AI safety floor still applies whenever it is higher.',
+    hint: 'Backlog spawn floor (default: 40%); the global safety floor still wins when higher.',
   },
   {
     key: 'backlogConcurrency',
@@ -163,7 +163,7 @@ export const SCHEDULING_FIELDS: FieldDef[] = [
       { value: 'single', label: 'One globally (Single backlog task at a time)' },
       { value: 'per_runner', label: 'One per online runner (Parallel even on the same repo)' },
     ],
-    hint: 'How many Tier 2 backlog items the autonomous scheduler may run at once, bounded by online enabled runners.',
+    hint: 'Cap on active backlog tasks, bounded by online enabled runners.',
   },
 ];
 
@@ -173,35 +173,35 @@ export const GIT_GITHUB_FIELDS: FieldDef[] = [
     label: 'Commit author name',
     type: 'text',
     placeholder: 'OtterBoops',
-    hint: 'Name runners commit as. Falls back to the environment, then to the account behind the GitHub token.',
+    hint: 'Commit author name; falls back to the environment, then the GitHub token account.',
   },
   {
     key: 'gitAuthorEmail',
     label: 'Commit author email',
     type: 'text',
     placeholder: '12345+OtterBoops@users.noreply.github.com',
-    hint: 'Address runners commit with, resolved in the same order. Any other identity is rewritten before the push.',
+    hint: 'Commit author email with the same fallback order; any other identity is rewritten before push.',
   },
   {
     key: 'githubToken',
     label: 'GitHub token',
     type: 'password',
     colSpan: 2,
-    hint: 'Encrypted at rest with AES-256-GCM. Used for branch pushes, pull requests, issue filing and backlog sync. The coordinator leases it to runners per task, so runners no longer need their own copy.',
+    hint: 'Encrypted at rest; covers pushes, PRs, issues and backlog sync, and is leased per task to runners.',
   },
   {
     key: 'githubBacklogLabel',
     label: 'GitHub backlog label',
     type: 'text',
     placeholder: 'backlog',
-    hint: 'Issue label the GitHub backlog sync imports as pending work (default: backlog).',
+    hint: 'Issue label the backlog sync imports as pending work (default: backlog).',
   },
   {
     key: 'prPolicy',
     label: 'Pull Request policy',
     type: 'select',
     options: PR_POLICY_OPTIONS,
-    hint: 'Restricts autonomous tasks (routines and pre-reset triggers) from opening code PRs. Code issues are filed as GitHub Issues instead.',
+    hint: 'Restricts autonomous runs (routines and pre-reset) from opening code PRs; code issues are filed instead.',
   },
 ];
 
@@ -211,7 +211,7 @@ export const RUNNER_AUTH_FIELDS: FieldDef[] = [
     label: 'Fallback shared runner secret (optional)',
     type: 'password',
     colSpan: 2,
-    hint: 'Encrypted at rest with AES-256-GCM. Optional fallback token alongside per-runner registration tokens.',
+    hint: 'Encrypted at rest; optional fallback token beside per-runner registration tokens.',
   },
   {
     key: 'allowTokenlessRunner',
@@ -219,7 +219,7 @@ export const RUNNER_AUTH_FIELDS: FieldDef[] = [
     type: 'boolean',
     onLabel: 'Allowed',
     offLabel: 'Blocked',
-    hint: 'Only applies to remotes that are not GitHub. Leave this off for GitHub repositories: their rounds need the coordinator-held token.',
+    hint: 'Only for non-GitHub remotes; leave off for GitHub repos, which need the coordinator-held token.',
   },
 ];
 
@@ -238,7 +238,7 @@ export const INSTANCE_FIELDS: FieldDef[] = [
     type: 'text',
     colSpan: 2,
     placeholder: 'https://agylity.example.com',
-    hint: 'Public origin of the dashboard, used for clickable links in Discord and webhook embeds. Trailing slashes are stripped. Leave empty for plain, unlinked embeds.',
+    hint: 'Public origin for links in Discord and webhook embeds; trailing slashes are stripped, empty leaves embeds unlinked.',
   },
 ];
 
@@ -249,7 +249,7 @@ export const DISCORD_OWNER_FIELDS: FieldDef[] = [
     type: 'text',
     colSpan: 2,
     placeholder: 'e.g. 123456789012345678',
-    hint: 'The single Discord user allowed to query quotas and trigger tasks. Left empty, the first Discord user to interact is pinned for the session.',
+    hint: 'The only Discord user allowed to query quotas and trigger tasks; empty pins the first interacting user for the session.',
   },
 ];
 
@@ -258,7 +258,7 @@ export const SENTRY_GENERAL_FIELDS: FieldDef[] = [
     key: 'quotaCheckIntervalSeconds',
     label: 'Polling interval (seconds)',
     type: 'number',
-    hint: 'How often to check rolling quota (default: 60s, minimum: 15s).',
+    hint: 'How often to poll rolling quota (default: 60s, minimum: 15s).',
   },
   {
     key: 'quotaMilestoneHours',
@@ -272,7 +272,7 @@ export const SENTRY_GENERAL_FIELDS: FieldDef[] = [
     key: 'quotaAlertThresholdPercent',
     label: 'Alert quota threshold (%)',
     type: 'number',
-    hint: 'Only fire milestones if at least this much quota remains unused (default: 25).',
+    hint: 'Minimum unused quota to fire milestones (default: 25%).',
   },
 ];
 
@@ -282,7 +282,7 @@ export const NETWORK_SECURITY_FIELDS: FieldDef[] = [
     label: 'Allowed IP Ranges / CIDRs (Whitelist)',
     type: 'list',
     placeholder: '127.0.0.1, 192.168.0.0/16, 198.51.100.42',
-    hint: 'Leave empty to allow all incoming traffic (off by default). When entries are added, all non-whitelisted IPs receive HTTP 403 Forbidden.',
+    hint: 'Empty allows all traffic; otherwise non-whitelisted IPs receive HTTP 403.',
   },
   {
     key: 'trustedProxies',
@@ -292,7 +292,7 @@ export const NETWORK_SECURITY_FIELDS: FieldDef[] = [
       { value: 'false', label: 'Disabled (Direct socket remoteAddress)' },
       { value: 'true', label: 'Enabled (Honour only the header selected below)' },
     ],
-    hint: 'Resolves the client IP from the single proxy header selected in the field below; the other proxy headers are ignored.',
+    hint: 'Resolve the client IP from the single proxy header below; other proxy headers are ignored.',
   },
   {
     key: 'trustedProxyHeader',
@@ -303,7 +303,7 @@ export const NETWORK_SECURITY_FIELDS: FieldDef[] = [
       { value: 'cf-connecting-ip', label: 'CF-Connecting-IP (Cloudflare)' },
       { value: 'x-real-ip', label: 'X-Real-IP (nginx/Caddy set_real_ip)' },
     ],
-    hint: 'The selected header is the only one trusted; a value in either of the other two is ignored.',
+    hint: 'Only this header is trusted; values in either other header are ignored.',
   },
 ];
 
@@ -313,7 +313,7 @@ export const TELEMETRY_OVERRIDE_FIELDS: FieldDef[] = [
     label: 'Language Server RPC URL',
     type: 'text',
     placeholder: 'http://127.0.0.1:60643',
-    hint: 'Custom Antigravity Language Server Connect-RPC URL (optional).',
+    hint: 'Optional custom Connect-RPC endpoint; leave empty for the CLI probe and local IDE fallback.',
   },
 ];
 
@@ -323,7 +323,7 @@ export const RUNTIME_FIELDS: FieldDef[] = [
     label: 'Antigravity CLI refresh interval (hours)',
     type: 'number',
     placeholder: '24',
-    hint: 'Hours between background agy update runs on this coordinator; 0 disables them. Runners read AGY_UPDATE_INTERVAL_HOURS from their own environment.',
+    hint: 'Hours between background agy updates on the coordinator; 0 disables. Runners read AGY_UPDATE_INTERVAL_HOURS from their own environment.',
   },
   {
     key: 'logLevel',
@@ -335,7 +335,7 @@ export const RUNTIME_FIELDS: FieldDef[] = [
       { value: 'warn', label: 'Warn' },
       { value: 'error', label: 'Error' },
     ],
-    hint: 'Verbosity of the daemon log stream and the in-memory log buffer. Applies immediately.',
+    hint: 'Applies immediately to the daemon log stream and in-memory log buffer.',
   },
 ];
 

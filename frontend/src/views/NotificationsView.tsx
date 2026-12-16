@@ -387,13 +387,7 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
         </div>
       </section>
 
-      <SettingsForm
-        title="Owner"
-        description="The Discord identity that owner pings mention, and the only user allowed to query quotas from Discord."
-        fields={DISCORD_OWNER_FIELDS}
-        config={config}
-        onSaved={onSaved}
-      />
+      <SettingsForm title="Owner" fields={DISCORD_OWNER_FIELDS} config={config} onSaved={onSaved} />
 
       <DiscordEmbedSimulator
         preview={preview}

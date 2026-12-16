@@ -17,7 +17,6 @@ export const AdvancedView = ({ config, onChanged, searchQuery }: AdvancedViewPro
   <SettingsLayout>
     <SettingsForm
       title="Network &amp; Access Control"
-      description="Restrict which clients may reach this instance and how client IPs are resolved behind reverse proxies."
       fields={NETWORK_SECURITY_FIELDS}
       config={config}
       onSaved={onChanged}
@@ -26,7 +25,6 @@ export const AdvancedView = ({ config, onChanged, searchQuery }: AdvancedViewPro
 
     <SettingsForm
       title="Language Server Telemetry"
-      description="Point the sentry at a custom Antigravity Language Server Connect-RPC endpoint."
       fields={TELEMETRY_OVERRIDE_FIELDS}
       config={config}
       onSaved={onChanged}
@@ -35,7 +33,6 @@ export const AdvancedView = ({ config, onChanged, searchQuery }: AdvancedViewPro
 
     <SettingsForm
       title="Daemon Runtime"
-      description="Background Antigravity CLI maintenance and the verbosity of the daemon log stream."
       fields={RUNTIME_FIELDS}
       config={config}
       onSaved={onChanged}

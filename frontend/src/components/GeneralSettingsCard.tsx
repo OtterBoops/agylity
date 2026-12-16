@@ -14,14 +14,9 @@ export const GeneralSettingsCard = () => {
 
   return (
     <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
-      <div class="mb-4">
-        <div class="mb-1 flex items-center gap-2">
-          <Icon icon={faGear} class="size-4.5 text-pine-iris" />
-          <h2 class="text-lg font-semibold text-pine-text">General Settings</h2>
-        </div>
-        <p class="text-xs text-pine-subtle">
-          Global application display preferences and regional formatting.
-        </p>
+      <div class="mb-5 flex items-center gap-2">
+        <Icon icon={faGear} class="size-4.5 text-pine-iris" />
+        <h2 class="text-lg font-semibold text-pine-text">General Settings</h2>
       </div>
 
       <div class="flex flex-col gap-4 border-t border-pine-highlight pt-4">
@@ -30,17 +25,11 @@ export const GeneralSettingsCard = () => {
             <div class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-pine-highlight bg-pine-overlay/60 text-pine-foam">
               <Icon icon={faClock} class="size-4" />
             </div>
-            <div>
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-sm font-semibold text-pine-text">Clock Time Format</span>
-                <span class="rounded-sm bg-pine-overlay px-2 py-0.5 font-mono text-xs font-semibold whitespace-nowrap text-pine-subtle">
-                  Preview: {formatTime(now, { includeSeconds: true, timeFormat })}
-                </span>
-              </div>
-              <p class="mt-0.5 text-xs text-pine-subtle">
-                Format timestamps across logs, sentry telemetry, runner heartbeats, and dispatch
-                history.
-              </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-semibold text-pine-text">Clock Time Format</span>
+              <span class="rounded-sm bg-pine-overlay px-2 py-0.5 font-mono text-xs font-semibold whitespace-nowrap text-pine-subtle">
+                Preview: {formatTime(now, { includeSeconds: true, timeFormat })}
+              </span>
             </div>
           </div>
 

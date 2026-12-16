@@ -69,15 +69,9 @@ export const PoolGroupPoliciesCard = ({ config }: PoolGroupPoliciesCardProps) =>
 
   return (
     <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
-      <div class="mb-5">
-        <div class="mb-1 flex items-center gap-2">
-          <Icon icon={faSliders} class="size-4.5 text-pine-iris" />
-          <h2 class="text-lg font-semibold text-pine-text">Per-Pool Policy Toggles</h2>
-        </div>
-        <p class="text-xs text-pine-subtle">
-          Granularly enable or disable quota threshold alerts and Swarm task dispatches for each
-          model pool.
-        </p>
+      <div class="mb-5 flex items-center gap-2">
+        <Icon icon={faSliders} class="size-4.5 text-pine-iris" />
+        <h2 class="text-lg font-semibold text-pine-text">Per-Pool Policy Toggles</h2>
       </div>
 
       <div class="divide-y divide-pine-highlight/40 border-t border-pine-highlight/40">

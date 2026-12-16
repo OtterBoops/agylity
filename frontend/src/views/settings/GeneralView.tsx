@@ -26,7 +26,6 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
     <SettingsLayout>
       <SettingsForm
         title="Instance identity"
-        description="The public origin this dashboard is reached at, so links inside Discord and webhook embeds point back here."
         fields={INSTANCE_FIELDS}
         config={config}
         onSaved={onChanged}
@@ -38,7 +37,7 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
       <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
         <div class="flex items-center justify-between gap-4">
           <div class="min-w-0 flex-1">
-            <div class="mb-1 flex flex-wrap items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <Icon icon={faNetworkWired} class="size-4.5 text-pine-iris" />
               <h2 class="text-lg font-semibold text-pine-text">Task Coordinator</h2>
               {!isCoordinatorEnabled && (
@@ -47,13 +46,12 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
                 </span>
               )}
             </div>
-            <p class="text-xs text-pine-subtle">
-              Enable or disable autonomous background execution and swarm pull runners. When
-              disabled, Agylity operates in pure Quota Sentry mode (monitoring &amp; alerting only).
-            </p>
           </div>
 
-          <div class="flex shrink-0 items-center">
+          <div class="flex shrink-0 items-center gap-3">
+            <span class="text-xs text-pine-subtle">
+              {isCoordinatorEnabled ? 'Autonomous execution enabled' : 'Quota Sentry only'}
+            </span>
             <ToggleSwitch
               checked={isCoordinatorEnabled}
               onChange={(next) => setDraft('coordinatorEnabled', next)}
@@ -65,7 +63,6 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
 
       <SettingsForm
         title="Quota Sentry &amp; Alerting"
-        description="Control how often rolling quota is polled and when milestone warnings fire before a pool reset."
         fields={SENTRY_GENERAL_FIELDS}
         config={config}
         onSaved={onChanged}
