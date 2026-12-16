@@ -16,7 +16,6 @@ import {
   handlePostDispatch,
   handleGetModels,
   handleGetTasks,
-  handleClearFailedTasks,
   handleGetTaskById,
   handlePollTasks,
   handleRunnerHeartbeat,
@@ -84,8 +83,8 @@ import {
   RunnerRegisterResponseSchema,
   RunnerRevokeResponseSchema,
   RunnersResponseSchema,
-  TaskClearFailedResponseSchema,
   TaskConflictResponseSchema,
+  TaskDeleteResponseSchema,
   TaskDetailResponseSchema,
   TaskListQuerySchema,
   TaskListResponseSchema,
@@ -372,18 +371,6 @@ export const ROUTES: readonly RouteSpec[] = [
     invoke: ({ req, res, options, url, method }) => handleGetTasks(req, res, options, url, method),
   },
   {
-    path: '/api/tasks/failed',
-    methods: ['DELETE'],
-    auth: 'bearer',
-    summary: 'Delete every failed or aborted task execution.',
-    operations: {
-      DELETE: {
-        responses: { 200: TaskClearFailedResponseSchema },
-      },
-    },
-    invoke: ({ req, res, options, method }) => handleClearFailedTasks(req, res, options, method),
-  },
-  {
     path: '/api/tasks/poll',
     methods: ['POST'],
     auth: 'runner',
@@ -472,12 +459,19 @@ export const ROUTES: readonly RouteSpec[] = [
   },
   {
     path: '/api/tasks/{id}',
-    methods: ['GET'],
+    methods: ['GET', 'DELETE'],
     auth: 'bearer',
-    summary: 'One task, including its output and a change fingerprint.',
+    summary: 'One task, including its output and a change fingerprint, or delete a finished task.',
     operations: {
       GET: {
         responses: { 200: TaskDetailResponseSchema, 404: ErrorResponseSchema },
+      },
+      DELETE: {
+        responses: {
+          200: TaskDeleteResponseSchema,
+          404: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+        },
       },
     },
     invoke: ({ req, res, options, pathname, method }) =>

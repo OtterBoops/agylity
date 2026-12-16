@@ -62,6 +62,8 @@ interface ExecutionInspectorProps {
   task: SwarmTask;
   onAbort?: (taskId: string) => void;
   onRetry?: (taskId: string) => void;
+  onDelete?: (taskId: string) => void;
+  deleteArmed?: boolean;
   actionLoading?: boolean;
   noRunnerOnline?: boolean;
   renderOrigin: (task: SwarmTask) => ComponentChildren;
@@ -73,6 +75,8 @@ export const ExecutionInspectorContent = ({
   task,
   onAbort,
   onRetry,
+  onDelete,
+  deleteArmed = false,
   actionLoading,
   noRunnerOnline,
   renderOrigin,
@@ -191,7 +195,7 @@ export const ExecutionInspectorContent = ({
               id={headingId}
               tabIndex={-1}
               data-drawer-focus
-              class="text-base font-bold wrap-break-word text-pine-text"
+              class="text-base font-bold wrap-break-word text-pine-text focus:outline-hidden"
             >
               {heading}
             </h2>
@@ -227,6 +231,20 @@ export const ExecutionInspectorContent = ({
               Retry
             </button>
           )}
+          {!canAbort && onDelete && (
+            <button
+              type="button"
+              onClick={() => onDelete(live.id)}
+              disabled={actionLoading}
+              class={`h-9 cursor-pointer rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden disabled:opacity-50 ${
+                deleteArmed
+                  ? 'border-pine-love bg-pine-love text-pine-base'
+                  : 'border-pine-love/40 text-pine-love hover:bg-pine-love/15'
+              }`}
+            >
+              {deleteArmed ? 'Confirm delete' : 'Delete'}
+            </button>
+          )}
           {onRequestClose && (
             <button
               type="button"
@@ -242,10 +260,10 @@ export const ExecutionInspectorContent = ({
 
       {live.status === 'queued' && noRunnerOnline && (
         <a
-          href="/settings#runners"
+          href="/settings/runners"
           onClick={(e) => {
             e.preventDefault();
-            void route('/settings#runners');
+            void route('/settings/runners');
           }}
           class="mt-3 flex items-center gap-1.5 rounded-lg border border-pine-gold/40 bg-pine-gold/10 px-3 py-2 text-xs font-semibold text-pine-gold transition-colors hover:bg-pine-gold/20"
         >

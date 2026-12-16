@@ -413,18 +413,6 @@ export const handleGetTasks = (
   return sendJson(res, 200, { tasks, total, offset, limit }, NO_STORE);
 };
 
-export const handleClearFailedTasks = (
-  _req: http.IncomingMessage,
-  res: http.ServerResponse,
-  options: WebServerOptions,
-  method: string
-): void => {
-  if (method !== 'DELETE') return methodNotAllowed(res);
-  const coordinator = resolveCoordinator(options);
-  const deleted = coordinator.queue.clearFailedTasks();
-  return sendJson(res, 200, { deleted }, NO_STORE);
-};
-
 export const handlePollTasks = async (
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -539,12 +527,24 @@ export const handleGetTaskById = (
   pathname: string,
   method: string
 ): void => {
-  if (method !== 'GET') return methodNotAllowed(res);
+  if (method !== 'GET' && method !== 'DELETE') return methodNotAllowed(res);
   const match = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
   const taskId = match?.[1] ? safeDecodeSegment(match[1]) : '';
   if (!taskId) return sendJson(res, 400, { error: 'taskId is required' });
 
   const coordinator = resolveCoordinator(options);
+
+  if (method === 'DELETE') {
+    const result = coordinator.queue.deleteTask(taskId);
+    if (!result.deleted) {
+      if (result.reason === 'active') {
+        return sendJson(res, 409, { error: 'Cannot delete an active run; abort it first' });
+      }
+      return sendJson(res, 404, { error: `Task ${taskId} not found` });
+    }
+    return sendJson(res, 200, { deleted: true, id: taskId }, NO_STORE);
+  }
+
   const task = coordinator.queue.getTask(taskId);
   if (!task) return sendJson(res, 404, { error: `Task ${taskId} not found` });
   const fingerprint = createHash('sha1')

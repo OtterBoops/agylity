@@ -49,6 +49,7 @@ import { resolveSettingsSection, type SettingsSectionId } from '../utils/setting
 
 interface SidebarProps {
   coordinatorEnabled?: boolean;
+  coordinatorReady?: boolean;
   lastProbeSource?: string;
   lastProbeAt?: string;
   minHeadroomPercent?: number;
@@ -85,15 +86,19 @@ const ProbeDot = ({ color, size = 'size-2' }: { color: string; size?: string }) 
 
 const NavCollapse = ({
   revealed,
+  animate,
   children,
 }: {
   revealed: boolean;
+  animate: boolean;
   children: ComponentChildren;
 }) => (
   <div
-    class={`grid transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none ${
-      revealed ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-    }`}
+    class={`grid ${
+      animate
+        ? 'transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none'
+        : ''
+    }${revealed ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
     inert={!revealed}
     aria-hidden={!revealed}
   >
@@ -103,6 +108,7 @@ const NavCollapse = ({
 
 export const Sidebar = ({
   coordinatorEnabled = false,
+  coordinatorReady = false,
   lastProbeSource,
   lastProbeAt,
   minHeadroomPercent = 10,
@@ -116,6 +122,12 @@ export const Sidebar = ({
 }: SidebarProps) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [animateCoordinatorNav, setAnimateCoordinatorNav] = useState(false);
+
+  useEffect(() => {
+    if (!coordinatorReady) return;
+    setAnimateCoordinatorNav(true);
+  }, [coordinatorReady]);
   const mobileNavRef = useRef<HTMLDialogElement>(null);
   const mobileToggleRef = useRef<HTMLButtonElement>(null);
 
@@ -239,38 +251,26 @@ export const Sidebar = ({
     { href: '/logs', label: 'Logs', icon: faList },
   ];
 
-  const onSettingsPath = () =>
+  const onSettings =
     typeof window !== 'undefined' && window.location.pathname.startsWith('/settings');
-
-  // Read live: pushState fires no event, and App re-renders the Sidebar on every router change.
-  const onSettings = onSettingsPath();
-  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(() =>
-    resolveSettingsSection()
-  );
-
-  useEffect(() => {
-    const sync = () => setSettingsSection(resolveSettingsSection());
-    // The router's rewrite of `/settings/<section>` can land before this listener exists.
-    sync();
-    window.addEventListener('hashchange', sync);
-    window.addEventListener('popstate', sync);
-    return () => {
-      window.removeEventListener('hashchange', sync);
-      window.removeEventListener('popstate', sync);
-    };
-  }, []);
+  const settingsSection = resolveSettingsSection();
 
   const sectionActive = (id: SettingsSectionId) => onSettings && settingsSection === id;
   const settingsItems: NavItem[] = [
     {
-      href: '/settings#general',
+      href: '/settings/general',
       label: 'General',
       icon: faGear,
       active: sectionActive('general'),
     },
-    { href: '/notifications', label: 'Notifications', icon: faBullhorn, active: undefined },
     {
-      href: '/settings#advanced',
+      href: '/settings/notifications',
+      label: 'Notifications',
+      icon: faBullhorn,
+      active: undefined,
+    },
+    {
+      href: '/settings/advanced',
       label: 'Advanced',
       icon: faSliders,
       active: sectionActive('advanced'),
@@ -278,19 +278,19 @@ export const Sidebar = ({
   ];
   const coordinatorItems: NavItem[] = [
     {
-      href: '/settings#coordinator',
+      href: '/settings/coordinator',
       label: 'Coordinator',
       icon: faNetworkWired,
       active: sectionActive('coordinator'),
     },
     {
-      href: '/settings#runners',
+      href: '/settings/runners',
       label: 'Runners',
       icon: faServer,
       active: sectionActive('runners'),
     },
     {
-      href: '/settings#repositories',
+      href: '/settings/repositories',
       label: 'Repositories',
       icon: faCodeBranch,
       active: sectionActive('repositories'),
@@ -319,9 +319,6 @@ export const Sidebar = ({
   const buildChannel = build?.channel ?? DEFAULT_BUILD_CHANNEL;
   const buildCommit = build?.commit ?? null;
   const versionLabel = formatBuildLabel(buildChannel, APP_VERSION, buildCommit);
-  // The 4rem rail cannot fit `main · <sha>`, so it shows the bare SHA and leaves the full
-  // channel label to the tooltip and the expanded footer.
-  const railVersionLabel = buildChannel === 'main' && buildCommit ? buildCommit : `v${APP_VERSION}`;
   const versionHref =
     buildChannel === 'main' && buildCommit
       ? mainCommitUrl(buildCommit)
@@ -338,14 +335,32 @@ export const Sidebar = ({
     rootClass = 'flex flex-col pt-3 first:pt-0'
   ) => (
     <div class={rootClass}>
-      {!collapsed && title ? (
-        <div class="flex items-center gap-2 px-2 py-0.5">
-          <span class="text-xs font-bold tracking-widest text-pine-subtle uppercase">{title}</span>
-          <span class="h-px flex-1 bg-pine-highlight/30" />
-        </div>
-      ) : (
-        <div class="my-1 h-px w-full bg-pine-highlight/30" title={title ?? undefined} />
-      )}
+      <div class="relative flex h-5 items-center">
+        {title ? (
+          <>
+            <span
+              class={`text-xs font-bold tracking-widest text-pine-subtle uppercase transition-opacity duration-150 ${
+                collapsed ? 'opacity-0' : 'opacity-100'
+              }`}
+            >
+              {title}
+            </span>
+            <span
+              class={`ml-2 h-px flex-1 bg-pine-highlight/30 transition-opacity duration-150 ${
+                collapsed ? 'opacity-0' : 'opacity-100'
+              }`}
+            />
+            <div
+              class={`pointer-events-none absolute inset-x-0 h-px bg-pine-highlight/30 transition-opacity duration-150 ${
+                collapsed ? 'opacity-100' : 'opacity-0'
+              }`}
+              title={title}
+            />
+          </>
+        ) : (
+          <div class="h-px w-full bg-pine-highlight/30" />
+        )}
+      </div>
       <div class="flex flex-col">
         {items.map((item) => {
           // Spacing rides the direct child of the list, so a collapsed wrapper leaves no gap.
@@ -358,32 +373,32 @@ export const Sidebar = ({
                 item.active === undefined ? 'bg-pine-iris/15 font-semibold !text-pine-iris' : ''
               }
               title={collapsed ? item.label : undefined}
-              class={`group relative flex w-full cursor-pointer items-center rounded-xl transition-all duration-150 ${
-                item.revealed === undefined ? 'mt-0.5 first:mt-0' : 'mt-0.5'
+              class={`group relative mt-0.5 flex cursor-pointer items-center gap-3 overflow-hidden rounded-xl px-3 py-2 text-left text-sm font-medium whitespace-nowrap transition-[width,background-color,color] duration-200 ease-out first:mt-0 ${
+                collapsed ? 'w-14' : 'w-full'
               } ${
                 item.active
                   ? 'bg-pine-iris/15 font-semibold text-pine-iris'
                   : 'text-pine-subtle hover:bg-pine-overlay/60 hover:text-pine-text'
-              } ${
-                collapsed
-                  ? 'justify-center px-1 py-2'
-                  : 'gap-3 px-3 py-2 text-left text-sm font-medium whitespace-nowrap'
               }`}
             >
               <div class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/40 text-pine-subtle transition-colors group-hover:bg-pine-overlay group-hover:text-pine-text group-[.text-pine-iris]:border-pine-iris/30 group-[.text-pine-iris]:text-pine-iris">
                 <Icon icon={item.icon} class="size-4" />
               </div>
-              {!collapsed && (
-                <>
-                  <span class="shrink-0 whitespace-nowrap group-[.text-pine-iris]:text-pine-iris">
-                    {item.label}
-                  </span>
-                  {item.badge && (
-                    <span class="ml-auto rounded-sm border border-pine-highlight bg-pine-overlay px-1.5 py-0.5 text-xs font-semibold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
-                      {item.badge}
-                    </span>
-                  )}
-                </>
+              <span
+                class={`shrink-0 whitespace-nowrap transition-opacity duration-150 group-[.text-pine-iris]:text-pine-iris ${
+                  collapsed ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                {item.label}
+              </span>
+              {item.badge && (
+                <span
+                  class={`ml-auto rounded-sm border border-pine-highlight bg-pine-overlay px-1.5 py-0.5 text-xs font-semibold tracking-wider whitespace-nowrap text-pine-subtle uppercase transition-opacity duration-150 ${
+                    collapsed ? 'opacity-0' : 'opacity-100'
+                  }`}
+                >
+                  {item.badge}
+                </span>
               )}
             </Link>
           );
@@ -391,7 +406,7 @@ export const Sidebar = ({
           return item.revealed === undefined ? (
             link
           ) : (
-            <NavCollapse key={item.href} revealed={item.revealed}>
+            <NavCollapse key={item.href} revealed={item.revealed} animate={animateCoordinatorNav}>
               {link}
             </NavCollapse>
           );
@@ -404,12 +419,23 @@ export const Sidebar = ({
     <>
       <div class="sticky top-0 z-40 flex h-14 w-full items-center justify-between gap-2 border-b border-pine-highlight bg-pine-surface px-4 md:hidden">
         <div class="flex min-w-0 items-center gap-2.5">
+          <button
+            ref={mobileToggleRef}
+            type="button"
+            onClick={() => (mobileOpen ? closeMobileNav() : openMobileNav())}
+            class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/60 text-pine-text transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileOpen}
+            aria-controls="mobile-nav"
+          >
+            <Icon icon={mobileOpen ? faXmark : faBars} class="size-4" />
+          </button>
           <Link
             href="/overview"
             aria-label="Agylity home"
-            class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay"
+            class="flex size-10 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay"
           >
-            <svg viewBox="0 0 24 24" fill="none" class="size-4.5 text-pine-iris" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" class="size-5 text-pine-iris" aria-hidden="true">
               <path
                 fill-rule="evenodd"
                 clip-rule="evenodd"
@@ -437,17 +463,6 @@ export const Sidebar = ({
               <Icon icon={faRotate} class={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             </button>
           )}
-          <button
-            ref={mobileToggleRef}
-            type="button"
-            onClick={() => (mobileOpen ? closeMobileNav() : openMobileNav())}
-            class="flex size-10 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/60 text-pine-text transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-            aria-label="Toggle navigation menu"
-            aria-expanded={mobileOpen}
-            aria-controls="mobile-nav"
-          >
-            <Icon icon={mobileOpen ? faXmark : faBars} class="size-4" />
-          </button>
         </div>
       </div>
 
@@ -459,7 +474,7 @@ export const Sidebar = ({
           setMobileOpen(false);
           mobileToggleRef.current?.focus();
         }}
-        class="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-72 max-w-[85vw] translate-x-full overscroll-contain border-l border-pine-highlight bg-pine-surface p-0 text-pine-text opacity-0 transition-[translate,opacity,display,overlay] transition-discrete duration-200 ease-out backdrop:bg-black/0 backdrop:transition-[background-color,display,overlay] backdrop:transition-discrete backdrop:duration-200 open:translate-x-0 open:opacity-100 open:backdrop:bg-black/60 motion-reduce:transition-none motion-reduce:backdrop:transition-none md:hidden starting:open:translate-x-full starting:open:opacity-0 starting:open:backdrop:bg-black/0"
+        class="fixed inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-72 max-w-[85vw] -translate-x-full overscroll-contain border-r border-pine-highlight bg-pine-surface p-0 text-pine-text opacity-0 transition-[translate,opacity,display,overlay] transition-discrete duration-200 ease-out backdrop:bg-black/0 backdrop:transition-[background-color,display,overlay] backdrop:transition-discrete backdrop:duration-200 open:translate-x-0 open:opacity-100 open:backdrop:bg-black/60 motion-reduce:transition-none motion-reduce:backdrop:transition-none md:hidden starting:open:-translate-x-full starting:open:opacity-0 starting:open:backdrop:bg-black/0"
         onClick={dialogBackdropClickHandler(mobileNavRef, closeMobileNav)}
       >
         <div class="flex size-full flex-col gap-4 overflow-y-auto overscroll-contain p-4">
@@ -479,7 +494,7 @@ export const Sidebar = ({
           <nav class="flex flex-col">
             {renderNavSection('Monitor', monitorItems, false, closeMobileNav)}
             {renderNavSection('Settings', settingsItems, false, closeMobileNav)}
-            <NavCollapse revealed={coordinatorEnabled}>
+            <NavCollapse revealed={coordinatorEnabled} animate={animateCoordinatorNav}>
               {renderNavSection(
                 'Coordinator',
                 coordinatorItems,
@@ -578,16 +593,12 @@ export const Sidebar = ({
       </dialog>
 
       <aside
-        class={`hidden md:flex md:h-full md:shrink-0 md:flex-col md:justify-between md:overflow-y-auto md:border-r md:border-pine-highlight md:bg-pine-surface/95 ${
-          isCollapsed ? 'md:w-16' : 'md:w-16 xl:w-60 2xl:w-64'
+        class={`hidden motion-reduce:transition-none md:flex md:h-full md:shrink-0 md:flex-col md:justify-between md:overflow-x-hidden md:overflow-y-auto md:border-r md:border-pine-highlight md:bg-pine-surface/95 md:transition-[width] md:duration-200 md:ease-out ${
+          isCollapsed ? 'md:w-[84px]' : 'md:w-[84px] xl:w-60 2xl:w-64'
         }`}
       >
-        <div class={railActive ? 'px-2 py-4' : 'px-3 py-4 md:px-3.5 md:py-4'}>
-          <div
-            class={`mb-6 flex items-center transition-all ${
-              railActive ? 'flex-col justify-center gap-2 px-0' : 'justify-between px-1'
-            }`}
-          >
+        <div class="px-3.5 py-4 xl:w-60 2xl:w-64">
+          <div class="mb-6 flex h-9 items-center px-2.5">
             <Link
               href="/overview"
               class="flex cursor-pointer items-center gap-2.5"
@@ -608,28 +619,20 @@ export const Sidebar = ({
                   />
                 </svg>
               </div>
-              {!railActive && (
-                <span class="text-xl leading-none font-bold tracking-tight text-pine-text">
-                  Agylity
-                </span>
-              )}
+              <span
+                class={`text-xl leading-none font-bold tracking-tight whitespace-nowrap text-pine-text transition-opacity duration-150 ${
+                  railActive ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                Agylity
+              </span>
             </Link>
-
-            <button
-              type="button"
-              onClick={toggleCollapse}
-              class="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-transparent text-pine-muted transition-colors hover:border-pine-highlight hover:bg-pine-overlay hover:text-pine-text"
-              title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            >
-              <Icon icon={isCollapsed ? faAnglesRight : faAnglesLeft} class="size-3.5" />
-            </button>
           </div>
 
           <nav class="flex flex-col">
             {renderNavSection('Monitor', monitorItems, railActive)}
             {renderNavSection('Settings', settingsItems, railActive)}
-            <NavCollapse revealed={coordinatorEnabled}>
+            <NavCollapse revealed={coordinatorEnabled} animate={animateCoordinatorNav}>
               {renderNavSection(
                 'Coordinator',
                 coordinatorItems,
@@ -641,126 +644,124 @@ export const Sidebar = ({
           </nav>
         </div>
 
-        <div class={railActive ? 'p-2' : 'p-3 pt-0'}>
-          {!railActive ? (
-            <div class="flex flex-col gap-2 rounded-xl border border-pine-highlight bg-pine-surface p-3 transition-colors hover:border-pine-iris/60">
-              <button
-                type="button"
-                onClick={() => setInspectorOpen(true)}
-                class="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-                title="Click to view detailed system telemetry"
-              >
-                <span class="flex min-w-0 items-center gap-2">
-                  <ProbeDot color={probeColor} />
+        <div
+          class={`flex flex-col gap-2 p-2 pt-0 xl:p-3 xl:pt-0 ${railActive ? 'items-center' : 'xl:w-60 2xl:w-64'}`}
+        >
+          <div
+            class={`flex flex-col overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface transition-[width,padding,border-color] duration-200 ease-out hover:border-pine-iris/60 ${
+              railActive ? 'w-10 p-1' : 'w-full p-3'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(true)}
+              class={`flex w-full cursor-pointer items-center text-left text-xs focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden ${
+                railActive ? 'h-8 justify-center' : 'justify-between gap-2'
+              }`}
+              title={railActive ? railTitle : 'Click to view detailed system telemetry'}
+              aria-label={
+                railActive
+                  ? `Connection status: ${railTitle}. Activate to inspect telemetry.`
+                  : undefined
+              }
+            >
+              <span class="flex min-w-0 items-center gap-2">
+                <ProbeDot color={probeColor} />
+                {!railActive && (
                   <span class="truncate font-medium text-pine-text">{probeStatus}</span>
-                </span>
-                {lastProbeAt && (
-                  <span class="shrink-0 font-mono text-xs text-pine-subtle" title={lastProbeAt}>
-                    {formatTime(lastProbeAt, { includeSeconds: false, timeFormat })}
-                  </span>
                 )}
-              </button>
-
-              {(typeof remainingCredits === 'number' || onOpenAuthModal) && (
-                <div class="flex items-center gap-1.5 border-t border-pine-highlight/60 pt-2">
-                  {typeof remainingCredits === 'number' && (
-                    <div
-                      class="inline-flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay/60 px-2.5 text-xs font-semibold text-pine-text"
-                      title="Available Google AI Credits / Flex Tokens"
-                    >
-                      <Icon icon={faCoins} class="size-3 shrink-0 text-pine-iris" />
-                      <span class="truncate font-mono text-pine-iris">{remainingCredits}</span>
-                    </div>
-                  )}
-                  {onOpenAuthModal && (
-                    <button
-                      type="button"
-                      onClick={onOpenAuthModal}
-                      title="Configure Control-Plane Auth Token"
-                      aria-label="Configure Control-Plane Auth Token"
-                      class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/60 text-pine-iris transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-                    >
-                      <Icon icon={faKey} class="size-3.5" />
-                    </button>
-                  )}
-                </div>
+              </span>
+              {!railActive && lastProbeAt && (
+                <span class="shrink-0 font-mono text-xs text-pine-subtle" title={lastProbeAt}>
+                  {formatTime(lastProbeAt, { includeSeconds: false, timeFormat })}
+                </span>
               )}
+            </button>
 
-              <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-pine-highlight pt-2 font-mono text-xs text-pine-subtle">
-                <a
-                  href={versionHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1 whitespace-nowrap transition-colors hover:text-pine-text"
-                  title={
-                    buildChannel === 'main' && buildCommit
-                      ? `Commit ${buildCommit} on main`
-                      : 'Agylity Releases on GitHub'
-                  }
+            <div
+              class={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                railActive ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'
+              }`}
+              inert={railActive}
+              aria-hidden={railActive}
+            >
+              <div class="flex flex-col gap-2 overflow-hidden">
+                {(typeof remainingCredits === 'number' || onOpenAuthModal) && (
+                  <div class="mt-2 flex items-center gap-1.5 border-t border-pine-highlight/60 pt-2">
+                    {typeof remainingCredits === 'number' && (
+                      <div
+                        class="inline-flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay/60 px-2.5 text-xs font-semibold text-pine-text"
+                        title="Available Google AI Credits / Flex Tokens"
+                      >
+                        <Icon icon={faCoins} class="size-3 shrink-0 text-pine-iris" />
+                        <span class="truncate font-mono text-pine-iris">{remainingCredits}</span>
+                      </div>
+                    )}
+                    {onOpenAuthModal && (
+                      <button
+                        type="button"
+                        onClick={onOpenAuthModal}
+                        title="Configure Control-Plane Auth Token"
+                        aria-label="Configure Control-Plane Auth Token"
+                        class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/60 text-pine-iris transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+                      >
+                        <Icon icon={faKey} class="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div
+                  class={`flex items-center justify-between gap-2 overflow-hidden border-t border-pine-highlight pt-2 font-mono text-xs whitespace-nowrap text-pine-subtle ${
+                    typeof remainingCredits === 'number' || onOpenAuthModal ? '' : 'mt-2'
+                  }`}
                 >
-                  <span>{versionLabel}</span>
-                </a>
-
-                {updateInfo.hasUpdate ? (
                   <a
-                    href={updateInfo.url || RELEASES_LATEST_URL}
+                    href={versionHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    class="inline-flex shrink-0 items-center gap-1 rounded-sm bg-pine-iris/20 px-1.5 py-0.5 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris/30"
-                    title={updateInfo.title ?? undefined}
+                    class="inline-flex min-w-0 items-center gap-1 truncate whitespace-nowrap transition-colors hover:text-pine-text"
+                    title={
+                      buildChannel === 'main' && buildCommit
+                        ? `Commit ${buildCommit} on main`
+                        : 'Agylity Releases on GitHub'
+                    }
                   >
-                    <span>Update {updateInfo.label}</span>
-                    <Icon icon={faArrowUpRightFromSquare} class="size-2.5 shrink-0" />
+                    <span>{versionLabel}</span>
                   </a>
-                ) : (
-                  <span class="text-xs whitespace-nowrap text-pine-subtle">Up to date</span>
-                )}
+
+                  {updateInfo.hasUpdate ? (
+                    <a
+                      href={updateInfo.url || RELEASES_LATEST_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex shrink-0 items-center gap-1 rounded-sm bg-pine-iris/20 px-1.5 py-0.5 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris/30"
+                      title={updateInfo.title ?? undefined}
+                    >
+                      <span>Update {updateInfo.label}</span>
+                      <Icon icon={faArrowUpRightFromSquare} class="size-2.5 shrink-0" />
+                    </a>
+                  ) : (
+                    <span class="text-xs whitespace-nowrap text-pine-subtle">Up to date</span>
+                  )}
+                </div>
               </div>
             </div>
-          ) : (
-            <div
-              role="button"
-              tabIndex={0}
-              aria-label={`Connection status: ${railTitle}. Activate to inspect telemetry.`}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setInspectorOpen(true);
-                }
-              }}
-              onClick={() => setInspectorOpen(true)}
-              class="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-pine-highlight bg-pine-surface px-0 py-2 text-center transition-colors hover:border-pine-iris/60"
-              title={railTitle}
-            >
-              <ProbeDot color={probeColor} size="size-2.5" />
-              <span class="max-w-full truncate font-mono text-xs leading-none text-pine-subtle">
-                {railVersionLabel}
-              </span>
-            </div>
-          )}
-          {railActive && (typeof remainingCredits === 'number' || onOpenAuthModal) && (
-            <div class="mt-2 flex flex-col items-center gap-1">
-              {typeof remainingCredits === 'number' && (
-                <span
-                  class="font-mono text-xs text-pine-iris"
-                  title="Available Google AI Credits / Flex Tokens"
-                >
-                  {remainingCredits}
-                </span>
-              )}
-              {onOpenAuthModal && (
-                <button
-                  type="button"
-                  onClick={onOpenAuthModal}
-                  title="Configure Control-Plane Auth Token"
-                  aria-label="Configure Control-Plane Auth Token"
-                  class="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/60 text-pine-iris transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-                >
-                  <Icon icon={faKey} class="size-3.5" />
-                </button>
-              )}
-            </div>
-          )}
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              toggleCollapse();
+            }}
+            class="hidden h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-xs font-medium text-pine-subtle hover:bg-pine-overlay/60 hover:text-pine-text xl:flex"
+            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={railActive ? 'Expand sidebar' : undefined}
+          >
+            <Icon icon={isCollapsed ? faAnglesRight : faAnglesLeft} class="size-3" />
+            {!railActive && <span>Collapse</span>}
+          </button>
         </div>
       </aside>
 

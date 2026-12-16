@@ -1,4 +1,5 @@
 import {
+  faAnglesDown,
   faArrowDown,
   faCheck,
   faCopy,
@@ -40,6 +41,7 @@ export const LogsView = () => {
   const [copied, setCopied] = useState(false);
   const lastId = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
+  const rearmAutoscroll = useRef(false);
 
   useEffect(() => {
     if (paused) return;
@@ -101,10 +103,24 @@ export const LogsView = () => {
   }, [latestVisible?.id, visible.length, autoscroll]);
 
   const jumpToBottom = () => {
-    setAutoscroll(true);
-    if (!scroller.current) return;
-    scroller.current.scrollTop = scroller.current.scrollHeight;
-    setAtBottom(true);
+    const el = scroller.current;
+    if (!el) return;
+    rearmAutoscroll.current = true;
+    const start = el.scrollTop;
+    const distance = el.scrollHeight - el.clientHeight - start;
+    if (distance <= 0) {
+      handleScrollerScroll();
+      return;
+    }
+    const durationMs = 220;
+    const startedAt = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startedAt) / durationMs);
+      const eased = 1 - (1 - t) ** 3;
+      el.scrollTop = start + distance * eased;
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   };
 
   const handleScrollerScroll = () => {
@@ -112,7 +128,12 @@ export const LogsView = () => {
     if (!el) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 40;
     setAtBottom(nearBottom);
-    if (!nearBottom && autoscroll) setAutoscroll(false);
+    if (nearBottom && rearmAutoscroll.current) {
+      rearmAutoscroll.current = false;
+      setAutoscroll(true);
+    } else if (!nearBottom && autoscroll) {
+      setAutoscroll(false);
+    }
   };
 
   const handleCopyLogs = async () => {
@@ -149,7 +170,7 @@ export const LogsView = () => {
 
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-4">
-      <div class="relative flex min-h-96 flex-1 flex-col overflow-hidden rounded-xl border border-pine-highlight">
+      <div class="relative flex max-h-[calc(100dvh-9.5rem)] min-h-96 flex-1 flex-col overflow-hidden rounded-xl border border-pine-highlight md:max-h-none">
         <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-pine-highlight bg-pine-surface px-3 py-2">
           <input
             type="search"
@@ -185,21 +206,10 @@ export const LogsView = () => {
               title="Automatically follow new log lines"
             >
               <Icon
-                icon={faArrowDown}
+                icon={faAnglesDown}
                 class={`size-3 ${autoscroll ? 'text-pine-iris' : 'text-pine-muted'}`}
               />
               <span>Autoscroll</span>
-            </button>
-
-            <button
-              type="button"
-              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight disabled:cursor-not-allowed disabled:opacity-50"
-              onClick={jumpToBottom}
-              disabled={visible.length === 0}
-              title="Scroll to newest log lines"
-            >
-              <Icon icon={faArrowDown} class="size-3 text-pine-iris" />
-              <span>Scroll to bottom</span>
             </button>
 
             <button
@@ -274,11 +284,11 @@ export const LogsView = () => {
           <button
             type="button"
             onClick={jumpToBottom}
-            class="absolute right-4 bottom-4 z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-pine-iris/50 bg-pine-surface px-3 py-1.5 text-xs font-medium text-pine-iris shadow-lg transition-colors hover:bg-pine-iris hover:text-pine-base"
-            aria-label="Jump to latest log lines"
+            title="Scroll to bottom"
+            aria-label="Scroll to bottom"
+            class="absolute right-6 bottom-5 z-10 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-pine-iris/50 bg-pine-surface text-pine-iris shadow-lg transition-colors hover:bg-pine-iris hover:text-pine-base"
           >
-            <Icon icon={faArrowDown} class="size-3" />
-            <span>Jump to latest</span>
+            <Icon icon={faArrowDown} class="size-3.5" />
           </button>
         )}
       </div>

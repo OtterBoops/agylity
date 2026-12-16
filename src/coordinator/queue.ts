@@ -647,11 +647,17 @@ export class TaskQueue {
     return Number(row?.c ?? 0);
   }
 
-  public clearFailedTasks(): number {
-    const result = this.rawDb
-      .prepare("DELETE FROM swarm_tasks WHERE status IN ('failed', 'aborted')")
-      .run();
-    return Number(result.changes);
+  public deleteTask(id: string): { deleted: boolean; reason?: 'not_found' | 'active' } {
+    return this.inTransaction(() => {
+      const row = this.rawDb.prepare('SELECT status FROM swarm_tasks WHERE id = ?').get(id) as
+        { status?: string } | undefined;
+      if (!row) return { deleted: false, reason: 'not_found' };
+      if (row.status === 'claimed' || row.status === 'executing') {
+        return { deleted: false, reason: 'active' };
+      }
+      this.rawDb.prepare('DELETE FROM swarm_tasks WHERE id = ?').run(id);
+      return { deleted: true };
+    });
   }
 
   public claimNext(options: ClaimTaskOptions): SwarmTask | null {

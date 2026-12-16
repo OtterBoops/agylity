@@ -1,9 +1,8 @@
-import { faExternalLinkAlt } from '@fortawesome/free-solid-svg-icons';
 import type { SwarmTask } from '../../types';
 import { resolveTaskTitle } from '../../../../src/shared/titles.ts';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { formatDuration, useTimeFormat } from '../../utils/time';
-import { Icon } from '../Icon';
+import { Checkbox } from '../Checkbox';
 import { TableHeadRow, TableRow, TableShell, TH } from '../TableShell';
 import { ACTIVE_TASK_STATUSES } from './badges';
 import { formatCompactDateTime, githubPrLabel, summarizeIssueLinks } from './executionRow';
@@ -28,8 +27,6 @@ interface ExecutionTableProps {
 }
 
 const CELL = 'truncate px-2.5 align-middle';
-
-const CHECKBOX = 'block size-3.5 cursor-pointer accent-pine-iris';
 
 export const ExecutionTable = ({
   tasks,
@@ -98,12 +95,10 @@ export const ExecutionTable = ({
           <TableHeadRow>
             {selectable && (
               <TH>
-                <input
-                  type="checkbox"
-                  aria-label="Select all visible tasks"
+                <Checkbox
+                  ariaLabel="Select all visible tasks"
                   checked={allSelected}
                   onChange={onToggleAll}
-                  class={CHECKBOX}
                 />
               </TH>
             )}
@@ -167,13 +162,10 @@ export const ExecutionTable = ({
                 >
                   {selectable && (
                     <td class={CELL}>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select task ${task.taskNumber}`}
+                      <Checkbox
+                        ariaLabel={`Select task ${task.taskNumber}`}
                         checked={selectedIds?.has(task.id) ?? false}
-                        onClick={(event) => event.stopPropagation()}
                         onChange={() => onToggleSelected?.(task.id)}
-                        class={CHECKBOX}
                       />
                     </td>
                   )}
@@ -239,10 +231,9 @@ export const ExecutionTable = ({
                           rel="noreferrer"
                           onClick={(event) => event.stopPropagation()}
                           aria-label="Open pull request"
-                          class="inline-flex items-center gap-1 font-mono text-xs text-pine-iris hover:text-pine-foam"
+                          class="inline-flex items-center rounded-md border border-pine-iris/30 bg-pine-iris/10 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-iris tabular-nums transition-colors hover:bg-pine-iris/20 hover:text-pine-foam"
                         >
                           {githubPrLabel(task.prUrl)}
-                          <Icon icon={faExternalLinkAlt} class="size-3.5" />
                         </a>
                       ) : issues.links.length > 0 ? (
                         <>
@@ -255,9 +246,11 @@ export const ExecutionTable = ({
                               onClick={(event) => event.stopPropagation()}
                               aria-label={`Open issue ${issue.label}`}
                               title={`Open issue ${issue.label}`}
-                              class="inline-flex shrink-0 items-center font-mono text-xs text-pine-iris hover:text-pine-foam"
+                              class="inline-flex shrink-0 items-center rounded-md border border-pine-iris/30 bg-pine-iris/10 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-iris tabular-nums transition-colors hover:bg-pine-iris/20 hover:text-pine-foam"
                             >
-                              {issue.label}
+                              {issues.links.length === 1 && issues.overflow === 0
+                                ? `IS ${issue.label}`
+                                : issue.label}
                             </a>
                           ))}
                           {issues.overflow > 0 && (

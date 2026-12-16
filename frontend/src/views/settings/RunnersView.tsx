@@ -104,7 +104,7 @@ export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps
           <p class="mt-2 text-sm text-pine-subtle">
             Enable it from{' '}
             <Link
-              href="/settings#general"
+              href="/settings/general"
               class="inline-flex items-center gap-1 font-semibold text-pine-iris transition-colors hover:text-pine-foam"
             >
               <span>General Settings</span>

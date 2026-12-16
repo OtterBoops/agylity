@@ -1,12 +1,14 @@
-import { useState, useEffect, useRef, useCallback } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'preact/hooks';
 import Router, { route, type RouterOnChangeArgs } from 'preact-router';
+import { faArrowUp } from '@fortawesome/free-solid-svg-icons';
+import { Icon } from './components/Icon';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { ControlPlaneGate } from './components/ControlPlaneGate';
 import { SessionModal } from './components/SessionModal';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastStack } from './components/ToastStack';
-import { TasksView } from './components/TasksView';
+import { TasksView, type PendingTaskInspection } from './components/TasksView';
 import { AlertsView } from './views/AlertsView';
 import { NotificationsView } from './views/NotificationsView';
 import { OverviewView } from './views/OverviewView';
@@ -21,12 +23,7 @@ import {
   updateRoutine,
   triggerDispatch,
 } from './api';
-import {
-  readSettingsSection,
-  SECTION_BY_PATH,
-  settingsSectionLabel,
-  type SettingsSectionId,
-} from './utils/settingsHash';
+import { SECTION_BY_PATH, settingsSectionLabel } from './utils/settingsHash';
 import { NotFoundView } from './views/NotFoundView';
 import { DEFAULT_DISPATCH_MODEL } from '../../src/shared/models.ts';
 import { checkHealth, getAuthToken } from './api';
@@ -42,7 +39,18 @@ import {
   clearOverviewUiCache,
 } from './state';
 
-// Every legacy /settings/* path renders the same page; the hash picks the section.
+const COORDINATOR_CACHE_KEY = 'agylity.coordinatorEnabled';
+
+const readCachedCoordinatorEnabled = (): boolean => {
+  try {
+    return (
+      typeof localStorage !== 'undefined' && localStorage.getItem(COORDINATOR_CACHE_KEY) === 'true'
+    );
+  } catch {
+    return false;
+  }
+};
+
 const SETTINGS_PATHS = [
   '/settings',
   '/settings/general',
@@ -58,67 +66,76 @@ const TITLES: Record<string, string> = {
   '/tasks': 'Tasks',
   '/logs': 'Logs',
   '/alerts': 'Alerts',
-  '/notifications': 'Notifications',
   '/settings': 'General',
   '/settings/general': 'General',
+  '/settings/notifications': 'Notifications',
   '/settings/coordinator': 'Coordinator',
   '/settings/runners': 'Runners',
   '/settings/repositories': 'Repositories',
   '/settings/advanced': 'Advanced',
 };
 
-// Bookmarks and palette entries still point at the retired settings tab.
-const onLegacyNotifications = () =>
-  typeof window !== 'undefined' &&
-  (window.location.pathname === '/settings/notifications' ||
-    (window.location.pathname === '/settings' && window.location.hash === '#notifications'));
-
 export const App = () => {
-  const [section, setSection] = useState<SettingsSectionId | null>(() => {
-    if (typeof window === 'undefined') return null;
-    return readSettingsSection() ?? SECTION_BY_PATH[window.location.pathname] ?? null;
-  });
   const [currentUrl, setCurrentUrl] = useState(() => {
     if (typeof window === 'undefined') return '/';
-    // Rewritten before the Router mounts, so the legacy URL never reaches a route table entry.
-    if (onLegacyNotifications()) {
-      window.history.replaceState(null, '', '/notifications');
-      return '/notifications';
-    }
-    // Only a bare /settings needs the hash; rewriting would stomp a section the nav chose.
-    if (window.location.pathname === '/settings' && !readSettingsSection()) {
-      window.history.replaceState(null, '', '/settings#general');
+    if (window.location.pathname === '/settings') {
+      window.history.replaceState(null, '', '/settings/general');
+      return '/settings/general';
     }
     return window.location.pathname;
   });
+  const [fullUrl, setFullUrl] = useState(() =>
+    typeof window === 'undefined' ? '/' : `${window.location.pathname}${window.location.search}`
+  );
 
-  useEffect(() => {
-    if (!onLegacyNotifications()) return;
-    window.history.replaceState(null, '', '/notifications');
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-    route('/notifications', true);
+  useLayoutEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    window.scrollTo(0, 0);
+    setShowBackToTop(false);
   }, [currentUrl]);
 
   useEffect(() => {
-    const sync = () => setSection(readSettingsSection());
-    window.addEventListener('hashchange', sync);
-    window.addEventListener('popstate', sync);
+    const update = () => {
+      const containerTop = scrollContainerRef.current?.scrollTop ?? 0;
+      setShowBackToTop(containerTop > 300 || window.scrollY > 300);
+    };
+    const el = scrollContainerRef.current;
+    el?.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('scroll', update, { passive: true });
     return () => {
-      window.removeEventListener('hashchange', sync);
-      window.removeEventListener('popstate', sync);
+      el?.removeEventListener('scroll', update);
+      window.removeEventListener('scroll', update);
     };
   }, []);
 
+  const scrollToTop = () => {
+    const el = scrollContainerRef.current;
+    const startEl = el?.scrollTop ?? 0;
+    const startWin = window.scrollY;
+    if (startEl <= 0 && startWin <= 0) return;
+    const durationMs = 220;
+    const startedAt = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startedAt) / durationMs);
+      const factor = 1 - (1 - (1 - t) ** 3);
+      if (el && startEl > 0) el.scrollTop = startEl * factor;
+      if (startWin > 0) window.scrollTo(0, startWin * factor);
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+
   const handleRouteChange = (e: RouterOnChangeArgs) => {
+    setFullUrl(e.url);
     const path = e.url.split(/[?#]/)[0] || '/';
+    if (path === '/settings') {
+      setCurrentUrl('/settings/general');
+      route('/settings/general', true);
+      return;
+    }
     setCurrentUrl(path);
-    const fromPath = SECTION_BY_PATH[path];
-    if (!fromPath) return;
-    const hashInUrl = /#([a-z-]+)$/.exec(e.url)?.[1] as SettingsSectionId | undefined;
-    const next = hashInUrl ?? readSettingsSection() ?? fromPath;
-    setSection(next);
-    window.history.replaceState(null, '', `/settings#${next}`);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
   };
   const { quota, alerts, lastUpdated: quotaUpdatedAt, error: quotaError } = useStore(quotaStore);
   const { config } = useStore(configStore);
@@ -136,6 +153,9 @@ export const App = () => {
   // The keymap reads the refresh handler through a ref; depending on cooldown re-bound the listener per refresh.
   const manualRefreshRef = useRef<() => void>(() => {});
   const composerDrawerApi = useRef<SlideOverDrawerHandle | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+  const [pendingInspection, setPendingInspection] = useState<PendingTaskInspection | null>(null);
 
   const openComposer = useCallback((initial: { backlog?: any; routine?: any } = {}) => {
     setComposerError(null);
@@ -308,14 +328,25 @@ export const App = () => {
   };
 
   const title =
-    (onSettings ? settingsSectionLabel(section) : null) ?? (TITLES[currentUrl] || 'Not Found');
-  const isCoordinatorEnabled = Boolean(config.resolved?.coordinatorEnabled);
+    (onSettings ? settingsSectionLabel(SECTION_BY_PATH[currentUrl] ?? null) : null) ??
+    (TITLES[currentUrl] || 'Not Found');
+  const coordinatorReady = typeof config.resolved?.coordinatorEnabled === 'boolean';
+  const isCoordinatorEnabled = coordinatorReady
+    ? Boolean(config.resolved?.coordinatorEnabled)
+    : readCachedCoordinatorEnabled();
+
+  useEffect(() => {
+    if (!coordinatorReady) return;
+    try {
+      localStorage.setItem(COORDINATOR_CACHE_KEY, String(isCoordinatorEnabled));
+    } catch {}
+  }, [coordinatorReady, isCoordinatorEnabled]);
   const remainingCredits =
     quota.find((q) => typeof q.remainingCredits === 'number')?.remainingCredits ?? null;
 
   if (isCheckingAuth) {
     return (
-      <div class="flex size-full min-h-full items-center justify-center bg-pine-base text-pine-muted">
+      <div class="fixed inset-0 flex items-center justify-center bg-pine-base text-pine-muted">
         <div class="flex items-center gap-3">
           <div class="size-4 animate-spin rounded-full border-2 border-pine-iris border-t-transparent" />
           <span class="font-mono text-xs">Connecting to Agylity...</span>
@@ -339,6 +370,7 @@ export const App = () => {
     <div class="min-h-full bg-pine-base text-sm text-pine-text md:flex md:h-full md:overflow-hidden">
       <Sidebar
         coordinatorEnabled={isCoordinatorEnabled}
+        coordinatorReady={coordinatorReady}
         lastProbeSource={alerts?.lastProbeSource}
         lastProbeAt={alerts?.lastProbeAt}
         minHeadroomPercent={config.resolved?.minDispatchHeadroomPercent ?? 10}
@@ -364,9 +396,12 @@ export const App = () => {
           </div>
         </header>
 
-        <div class="flex min-h-0 min-w-0 flex-1 scrollbar-gutter-stable flex-col p-4 sm:p-6 md:overflow-y-auto md:p-6 2xl:p-8">
+        <div
+          ref={scrollContainerRef}
+          class="flex min-h-0 min-w-0 flex-1 scrollbar-gutter-stable flex-col p-4 sm:p-6 md:overflow-y-auto md:p-6 2xl:p-8"
+        >
           <div class="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col 2xl:max-w-none">
-            <main class="flex min-h-0 flex-1 flex-col">
+            <main key={currentUrl} class="flex min-h-0 flex-1 flex-col">
               <Router onChange={handleRouteChange}>
                 <OverviewView
                   path="/"
@@ -390,14 +425,26 @@ export const App = () => {
                   onAlertsChanged={refreshAlerts}
                   coordinatorEnabled={Boolean(config.resolved?.coordinatorEnabled)}
                 />
-                <TasksView path="/tasks" onRefresh={fetchAll} onOpenComposer={openComposer} />
+                <TasksView
+                  path="/tasks"
+                  routeUrl={fullUrl}
+                  pendingInspection={pendingInspection}
+                  onClearPendingInspection={() => setPendingInspection(null)}
+                  onRefresh={fetchAll}
+                  onOpenComposer={openComposer}
+                />
                 <LogsView path="/logs" />
                 <AlertsView path="/alerts" alerts={alerts} />
-                <NotificationsView path="/notifications" config={config} onSaved={fetchAll} />
+                <NotificationsView
+                  path="/settings/notifications"
+                  config={config}
+                  onSaved={fetchAll}
+                />
                 {SETTINGS_PATHS.map((path) => (
                   <UnifiedSettingsView
                     key={path}
                     path={path}
+                    section={SECTION_BY_PATH[path] ?? 'general'}
                     config={config}
                     onChanged={fetchAll}
                   />
@@ -408,6 +455,18 @@ export const App = () => {
           </div>
         </div>
       </div>
+
+      {showBackToTop && currentUrl !== '/logs' && (
+        <button
+          type="button"
+          onClick={scrollToTop}
+          title="Back to top"
+          aria-label="Back to top"
+          class="fixed right-6 bottom-6 z-20 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-pine-iris/50 bg-pine-surface text-pine-iris shadow-lg transition-colors hover:bg-pine-iris hover:text-pine-base"
+        >
+          <Icon icon={faArrowUp} class="size-3.5" />
+        </button>
+      )}
 
       {composer && (
         <SlideOverDrawer
@@ -463,6 +522,14 @@ export const App = () => {
         onRefresh={handleManualRefresh}
         onOpenDispatch={() => openComposer({})}
         onOpenAuthModal={() => setSessionModalOpen(true)}
+        onInspectTask={(task) => {
+          setPendingInspection({ task });
+          if (currentUrl !== '/tasks') route('/tasks');
+        }}
+        onFocusTask={(targetId) => {
+          setPendingInspection({ targetId });
+          if (currentUrl !== '/tasks') route('/tasks');
+        }}
         coordinatorEnabled={isCoordinatorEnabled}
       />
 

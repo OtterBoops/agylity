@@ -85,8 +85,8 @@ export const QuotaGrid = ({
   const cellCount = quota.length + absentPoolGroups.length;
 
   useEffect(() => {
-    const id = requestAnimationFrame(() => setBarsRevealed(true));
-    return () => cancelAnimationFrame(id);
+    const timer = setTimeout(() => setBarsRevealed(true), 180);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -280,14 +280,14 @@ export const QuotaGrid = ({
                 class="relative h-1 bg-pine-sunken"
               >
                 <div
-                  class={`h-full transition-[width,background-color] duration-700 ease-out ${barColor}`}
+                  class={`h-full transition-[width,background-color] duration-500 ease-in-out ${barColor}`}
                   style={{
                     width: `${barsRevealed ? Math.min(100, Math.max(0, weeklyPct)) : 0}%`,
                   }}
                 />
                 {minHeadroomPercent > 0 && (
                   <div
-                    class="absolute inset-y-0 left-0 bg-pine-love/70 transition-[width] duration-700 ease-out"
+                    class="absolute inset-y-0 left-0 bg-pine-love/70 transition-[width] duration-500 ease-in-out"
                     style={{
                       width: `${barsRevealed ? Math.min(weeklyPct, Math.max(0, minHeadroomPercent)) : 0}%`,
                     }}
@@ -349,7 +349,7 @@ export const QuotaGrid = ({
                   class="h-1 overflow-hidden bg-pine-sunken"
                 >
                   <div
-                    class="h-full bg-pine-iris/75 transition-[width] duration-700 ease-out"
+                    class="h-full bg-pine-iris/75 transition-[width] duration-500 ease-in-out"
                     style={{
                       width: `${barsRevealed ? Math.min(100, Math.max(0, shortTermPct)) : 0}%`,
                     }}

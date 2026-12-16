@@ -227,8 +227,8 @@ export const getTasks = (
   return api.get(`tasks${suffix ? `?${suffix}` : ''}`, signal ? { signal } : {}).json<TaskPage>();
 };
 
-export const clearFailedTasks = (): Promise<{ deleted: number }> =>
-  api.delete('tasks/failed').json<{ deleted: number }>();
+export const deleteTask = (id: string): Promise<{ deleted: boolean; id: string }> =>
+  api.delete(`tasks/${encodeURIComponent(id)}`).json<{ deleted: boolean; id: string }>();
 
 export const getTask = async (id: string): Promise<{ task: SwarmTask; fingerprint?: string }> => {
   const body = await api

@@ -82,7 +82,7 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
           </a>
         )}
         {forecast && !stale && noRunners && (
-          <a href="/settings#runners" class="shrink-0 text-pine-gold hover:underline">
+          <a href="/settings/runners" class="shrink-0 text-pine-gold hover:underline">
             0 runners
           </a>
         )}

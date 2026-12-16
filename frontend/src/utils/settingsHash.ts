@@ -17,17 +17,8 @@ export const SECTION_BY_PATH: Record<string, SettingsSectionId> = {
   '/settings/advanced': 'advanced',
 };
 
-export const readSettingsSection = (): SettingsSectionId | null => {
-  const raw = (typeof window === 'undefined' ? '' : window.location.hash).replace(/^#/, '');
-  return SETTINGS_SECTIONS.some((section) => section.id === raw)
-    ? (raw as SettingsSectionId)
-    : null;
-};
-
-// A hand-typed or bookmarked `/settings/<section>` carries no hash until the router rewrites it.
 export const resolveSettingsSection = (): SettingsSectionId | null =>
-  readSettingsSection() ??
-  (typeof window === 'undefined' ? null : (SECTION_BY_PATH[window.location.pathname] ?? null));
+  typeof window === 'undefined' ? null : (SECTION_BY_PATH[window.location.pathname] ?? null);
 
 export const settingsSectionLabel = (id: SettingsSectionId | null): string | null =>
   SETTINGS_SECTIONS.find((section) => section.id === id)?.label ?? null;

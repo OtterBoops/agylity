@@ -213,7 +213,7 @@ export const OverviewSummary = ({
 
   return (
     <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-      <SummarySection title="Runners" href="/settings#runners" actionLabel="Manage">
+      <SummarySection title="Runners" href="/settings/runners" actionLabel="Manage">
         {!coordinatorEnabled ? (
           <p>Coordinator is disabled.</p>
         ) : runnersError ? (

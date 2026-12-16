@@ -85,8 +85,9 @@ export const TaskListQuerySchema = z.object({
   offset: z.number().optional(),
 });
 
-export const TaskClearFailedResponseSchema = z.object({
-  deleted: z.number(),
+export const TaskDeleteResponseSchema = z.object({
+  deleted: z.boolean(),
+  id: z.string(),
 });
 
 export const TaskListResponseSchema = z.object({

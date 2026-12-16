@@ -11,14 +11,15 @@ import type {
 import {
   bulkUpdateBacklog,
   cancelTask,
-  clearFailedTasks,
   deleteBacklogTask,
   deleteRoutine,
+  deleteTask,
   dispatchBacklogTask,
   getBacklogPage,
   getBacklogTask,
   getRoutines,
   getRunners,
+  getTask,
   getTasks,
   retryTask,
   syncGithubBacklog,
@@ -42,7 +43,15 @@ import { RoutineCard } from './tasks/RoutineCard';
 import { runnerCoversRepo } from './tasks/runners';
 import { TaskOriginLabel, type TaskOriginLists } from './tasks/TaskOrigin';
 
+export interface PendingTaskInspection {
+  task?: SwarmTask;
+  targetId?: string;
+}
+
 interface TasksViewProps {
+  routeUrl?: string;
+  pendingInspection?: PendingTaskInspection | null;
+  onClearPendingInspection?: () => void;
   onRefresh?: () => void;
   onOpenComposer?: (initial?: { backlog?: any; routine?: any }) => void;
 }
@@ -65,13 +74,16 @@ const SECTION = 'mt-6 flex flex-col first:mt-0';
 
 const GITHUB_SYNC_UNCONFIGURED_HINT = 'No repository has GitHub issue sync configured.';
 
-/** Drops `?id=` once its target is gone, so the next poll does not re-open or re-scroll it. */
+/** Drops `?id=` (and any consumed `?tab=` / `?status=`) once handled. */
 const clearSearchId = (expectedId?: string): void => {
   try {
     const url = new URL(window.location.href);
     const current = url.searchParams.get('id');
-    if (current === null || (expectedId !== undefined && current !== expectedId)) return;
+    if (expectedId !== undefined && current !== expectedId) return;
+    if (current === null && !url.searchParams.has('tab') && !url.searchParams.has('status')) return;
     url.searchParams.delete('id');
+    url.searchParams.delete('tab');
+    url.searchParams.delete('status');
     window.history.replaceState({}, '', url.toString());
   } catch {}
 };
@@ -117,12 +129,18 @@ const bucketStatusParam = (bucket: StatusBucketId): string | undefined => {
   return entry?.statuses ? entry.statuses.join(',') : undefined;
 };
 
-export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) => {
+export const TasksView = ({
+  routeUrl,
+  pendingInspection,
+  onClearPendingInspection,
+  onRefresh,
+  onOpenComposer,
+}: TasksViewProps = {}) => {
   const [tasks, setTasks] = useState<SwarmTask[]>([]);
   const [executionsInitialLoaded, setExecutionsInitialLoaded] = useState(false);
   const [bucket, setBucket] = useState<StatusBucketId>(initialStatusBucket);
-  const [confirmingClearFailed, setConfirmingClearFailed] = useState(false);
-  const [clearingFailed, setClearingFailed] = useState(false);
+  const [pendingDeleteTaskId, setPendingDeleteTaskId] = useState<string | null>(null);
+  const [filterBarStuck, setFilterBarStuck] = useState(false);
   const [query, setQuery] = useState('');
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [pendingAbortId, setPendingAbortId] = useState<string | null>(null);
@@ -155,6 +173,9 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
   const [syncingGithub, setSyncingGithub] = useState(false);
 
   const abortConfirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deleteConfirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const filterSentinelRef = useRef<HTMLDivElement | null>(null);
+  const filterBarRef = useRef<HTMLDivElement | null>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedTasksLimit = useRef(TASK_PAGE_SIZE);
   const executionsRequest = useRef(0);
@@ -189,6 +210,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
   useEffect(
     () => () => {
       if (abortConfirmTimer.current) clearTimeout(abortConfirmTimer.current);
+      if (deleteConfirmTimer.current) clearTimeout(deleteConfirmTimer.current);
       if (highlightTimer.current) clearTimeout(highlightTimer.current);
     },
     []
@@ -308,25 +330,81 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
   useEffect(() => {
     if (appliedSearchTerm.current === searchTerm && appliedBucket.current === bucket) return;
     appliedSearchTerm.current = searchTerm;
-    appliedBucket.current = bucket;
-    setConfirmingClearFailed(false);
+    setBucket(bucket);
     loadedTasksLimit.current = TASK_PAGE_SIZE;
     loadExecutions();
   }, [searchTerm, bucket, loadExecutions]);
 
-  const handledTabScroll = useRef(false);
   useEffect(() => {
-    if (handledTabScroll.current) return;
-    handledTabScroll.current = true;
-    let tab: string | null = null;
     try {
-      tab = new URLSearchParams(window.location.search).get('tab');
-    } catch {
-      tab = null;
+      const url = new URL(window.location.href);
+      const tab = url.searchParams.get('tab');
+      const status = url.searchParams.get('status');
+      if (!tab && !status) return;
+      if (status && STATUS_BUCKETS.some((entry) => entry.id === status)) {
+        setBucket(status as StatusBucketId);
+      }
+      if (tab === 'executions') {
+        document.getElementById('executions-heading')?.scrollIntoView({ block: 'start' });
+      }
+      url.searchParams.delete('tab');
+      url.searchParams.delete('status');
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+  }, [routeUrl]);
+
+  useEffect(() => {
+    if (!pendingInspection) return;
+    if (pendingInspection.task) {
+      setSelectedTask(pendingInspection.task);
+      onClearPendingInspection?.();
+      return;
     }
-    if (!tab) return;
-    document.getElementById('executions-heading')?.scrollIntoView({ block: 'start' });
-  }, []);
+    const targetId = pendingInspection.targetId;
+    if (!targetId) {
+      onClearPendingInspection?.();
+      return;
+    }
+    if (!routinesInitialLoaded || !backlogInitialLoaded) return;
+    const routine = routines.find((item) => item.id === targetId);
+    const backlogItem = backlogTasks.find((item) => item.id === targetId);
+    const run = backlogItem ? linkedRunFor(backlogItem) : undefined;
+    const scrollTargetId = run?.id ?? targetId;
+    const card = document.getElementById(`task-row-${scrollTargetId}`);
+    onClearPendingInspection?.();
+    if (run) {
+      setSelectedTask(run);
+    } else if (routine) {
+      onOpenComposer?.({ routine });
+    } else if (backlogItem) {
+      onOpenComposer?.({ backlog: backlogItem });
+    }
+    if (card) {
+      card.scrollIntoView({ block: 'center' });
+      setHighlightedId(scrollTargetId);
+      const timer = setTimeout(() => setHighlightedId(null), 2500);
+      return () => clearTimeout(timer);
+    }
+    if (!run && !routine && !backlogItem) {
+      void getBacklogTask(targetId)
+        .then((row) => {
+          if (row.status === 'completed' || row.status === 'canceled') {
+            setFinishedFocusId(targetId);
+            setFinishedDrawerOpen(true);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [
+    pendingInspection,
+    onClearPendingInspection,
+    onOpenComposer,
+    routinesInitialLoaded,
+    backlogInitialLoaded,
+    routines,
+    backlogTasks,
+    tasks,
+  ]);
 
   // ?id= is applied once per targeted id. Left in the URL it is re-matched on every poll,
   // which re-opens the inspector or re-scrolls cards the user moved away from.
@@ -350,12 +428,25 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     if (task) {
       handledSearchId.current = searchId;
       setSelectedTask(task);
+      clearSearchId(searchId);
       return;
     }
 
-    // Executions are the authority for a task id; a card lookup before they land would strip the
-    // id and report a live run as deleted.
-    if (!executionsInitialLoaded) return;
+    if (!executionsInitialLoaded) {
+      let cancelled = false;
+      const targetId = searchId;
+      void getTask(targetId)
+        .then(({ task: fresh }) => {
+          if (cancelled || handledSearchId.current === targetId) return;
+          handledSearchId.current = targetId;
+          setSelectedTask(fresh);
+          clearSearchId(targetId);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
     if (!routinesInitialLoaded || !backlogInitialLoaded) return;
 
     // A dispatched row hands its card to ACTIVE RUNS, so that run card is what the link names.
@@ -363,6 +454,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     const run = linkedRun ? linkedRunFor(linkedRun) : undefined;
     if (run) {
       handledSearchId.current = searchId;
+      clearSearchId(searchId);
       document.getElementById(`task-row-${run.id}`)?.scrollIntoView({ block: 'center' });
       setHighlightedId(run.id);
       const timer = setTimeout(() => setHighlightedId(null), 2500);
@@ -373,6 +465,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     const targetId = searchId;
     const card = document.getElementById(`task-row-${targetId}`);
     if (card) {
+      clearSearchId(targetId);
       card.scrollIntoView({ block: 'center' });
       setHighlightedId(targetId);
       const timer = setTimeout(() => setHighlightedId(null), 2500);
@@ -400,6 +493,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
         );
       });
   }, [
+    routeUrl,
     tasks,
     backlogTasks,
     routines,
@@ -432,6 +526,86 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     const fresh = tasks.find((t) => t.id === selectedTask.id);
     if (fresh && fresh.updatedAt !== selectedTask.updatedAt) setSelectedTask(fresh);
   }, [tasks, selectedTask]);
+
+  useEffect(() => {
+    const update = () => {
+      const sentinel = filterSentinelRef.current;
+      const bar = filterBarRef.current;
+      if (!sentinel || !bar) return;
+      setFilterBarStuck(
+        bar.getBoundingClientRect().top > sentinel.getBoundingClientRect().bottom + 1
+      );
+    };
+    window.addEventListener('scroll', update, { passive: true, capture: true });
+    return () => window.removeEventListener('scroll', update, { capture: true });
+  }, []);
+
+  const handleDeleteTask = async (taskId: string) => {
+    markLoading(taskId);
+    try {
+      await deleteTask(taskId);
+      setSelectedIds((prev) => {
+        if (!prev.has(taskId)) return prev;
+        const next = new Set(prev);
+        next.delete(taskId);
+        return next;
+      });
+      if (selectedTask?.id === taskId) closeInspector();
+      loadExecutions();
+      onRefresh?.();
+    } catch (err: any) {
+      showNotification('error', `Failed to delete run: ${err?.message || String(err)}`);
+    } finally {
+      clearLoading(taskId);
+    }
+  };
+
+  const requestDeleteTask = (taskId: string) => {
+    if (pendingDeleteTaskId === taskId) {
+      if (deleteConfirmTimer.current) clearTimeout(deleteConfirmTimer.current);
+      setPendingDeleteTaskId(null);
+      void handleDeleteTask(taskId);
+      return;
+    }
+    setPendingDeleteTaskId(taskId);
+    if (deleteConfirmTimer.current) clearTimeout(deleteConfirmTimer.current);
+    deleteConfirmTimer.current = setTimeout(
+      () => setPendingDeleteTaskId(null),
+      ABORT_CONFIRM_WINDOW_MS
+    );
+  };
+
+  const handleDeleteSelected = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    setBulkNote(null);
+    let deleted = 0;
+    let skipped = 0;
+    for (const id of ids) {
+      const task = tasks.find((entry) => entry.id === id);
+      if (task && ACTIVE_TASK_STATUSES.has(task.status)) {
+        skipped++;
+        continue;
+      }
+      try {
+        await deleteTask(id);
+        deleted++;
+      } catch {
+        skipped++;
+      }
+    }
+    setBulkBusy(false);
+    setSelectedIds(new Set());
+    loadExecutions();
+    onRefresh?.();
+    showNotification(
+      'success',
+      skipped > 0
+        ? `Deleted ${deleted} run${deleted === 1 ? '' : 's'} (${skipped} active skipped).`
+        : `Deleted ${deleted} run${deleted === 1 ? '' : 's'}.`
+    );
+  };
 
   const handleCancelTask = async (taskId: string) => {
     markLoading(taskId);
@@ -691,8 +865,6 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
   const bucketLabel = STATUS_BUCKETS.find((entry) => entry.id === bucket)?.label ?? 'All';
   const visibleTasks = tasks.filter((task) => statusMatchesBucket(task.status, bucket));
   const activeFilterLabel = searchTerm ? `${bucketLabel} \u00b7 "${searchTerm}"` : bucketLabel;
-  const executionRange =
-    tasks.length === 0 ? `0 of ${totalTasks}` : `1\u2013${tasks.length} of ${totalTasks}`;
   const hasMoreTasks = tasks.length < totalTasks;
   const clearFilters = () => {
     setBucket('all');
@@ -873,10 +1045,20 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
             id="executions-heading"
             title="Execution History"
             count={totalTasks || tasks.length}
-          />
+          >
+            {hasMoreTasks && (
+              <span class="font-mono text-xs text-pine-subtle tabular-nums">
+                showing {tasks.length}
+              </span>
+            )}
+          </SectionHeader>
 
-          <div class="flex flex-col gap-4">
-            <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-col">
+            <div ref={filterSentinelRef} aria-hidden="true" class="h-0" />
+            <div
+              ref={filterBarRef}
+              class="sticky z-10 mb-2 flex flex-wrap items-center gap-2 bg-pine-base py-2 max-md:top-13 md:-top-6 2xl:-top-8"
+            >
               <div
                 role="group"
                 aria-label="Filter executions by status"
@@ -906,71 +1088,44 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
                 onInput={(event) => setQuery(event.currentTarget.value)}
                 placeholder="Filter by title, repo, model or #"
                 aria-label="Filter executions"
-                class="h-9 min-w-0 flex-1 rounded-lg border border-pine-highlight bg-pine-surface px-3 text-xs text-pine-text placeholder:text-pine-muted focus-visible:border-pine-iris focus-visible:ring-1 focus-visible:ring-pine-iris focus-visible:outline-hidden sm:max-w-xs"
+                class="h-9 w-full min-w-0 rounded-lg border border-pine-highlight bg-pine-surface px-3 text-xs text-pine-text placeholder:text-pine-muted focus-visible:border-pine-iris focus-visible:ring-1 focus-visible:ring-pine-iris focus-visible:outline-hidden sm:w-auto sm:max-w-xs sm:flex-1"
               />
 
-              {bucket === 'failed' && visibleTasks.length > 0 && (
-                <button
-                  type="button"
-                  disabled={clearingFailed}
-                  onClick={async () => {
-                    if (!confirmingClearFailed) {
-                      setConfirmingClearFailed(true);
-                      return;
-                    }
-                    setClearingFailed(true);
-                    try {
-                      const res = await clearFailedTasks();
-                      setConfirmingClearFailed(false);
+              {(() => {
+                const selectedTasks = visibleTasks.filter((task) => selectedIds.has(task.id));
+                const hasActiveSelected = selectedTasks.some((task) =>
+                  ACTIVE_TASK_STATUSES.has(task.status)
+                );
+                const hasFailedSelected = selectedTasks.some(
+                  (task) => task.status === 'failed' || task.status === 'aborted'
+                );
+                const hasDeletableSelected = selectedTasks.some(
+                  (task) => !ACTIVE_TASK_STATUSES.has(task.status)
+                );
+                return (
+                  <BulkActionBar
+                    selectedCount={selectedIds.size}
+                    busy={bulkBusy}
+                    note={bulkNote}
+                    onStopAndPause={hasActiveSelected ? handleStopAndPause : undefined}
+                    onRetryFailed={hasFailedSelected ? handleRetryFailed : undefined}
+                    onDelete={hasDeletableSelected ? handleDeleteSelected : undefined}
+                    onClear={() => {
+                      setBulkNote(null);
                       setSelectedIds(new Set());
-                      loadExecutions();
-                      onRefresh?.();
-                      showNotification(
-                        'success',
-                        `Cleared ${res.deleted} failed run${res.deleted === 1 ? '' : 's'}.`
-                      );
-                    } catch (err: any) {
-                      showNotification(
-                        'error',
-                        `Failed to clear runs: ${err?.message || String(err)}`
-                      );
-                    } finally {
-                      setClearingFailed(false);
-                    }
-                  }}
-                  onBlur={() => setConfirmingClearFailed(false)}
-                  class={`min-h-9 cursor-pointer rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                    confirmingClearFailed
-                      ? 'border-pine-love bg-pine-love text-pine-base'
-                      : 'border-pine-love/40 bg-pine-love/10 text-pine-love hover:bg-pine-love/20'
-                  }`}
-                >
-                  {clearingFailed
-                    ? 'Clearing...'
-                    : confirmingClearFailed
-                      ? 'Confirm clear?'
-                      : 'Clear failed'}
-                </button>
+                    }}
+                  />
+                );
+              })()}
+              {filterBarStuck && (
+                <div
+                  aria-hidden="true"
+                  class="pointer-events-none absolute inset-x-0 -bottom-2 h-2 bg-linear-to-b from-black/25 to-transparent"
+                />
               )}
-
-              <span class="ml-auto font-mono text-xs text-pine-subtle tabular-nums">
-                {executionRange}
-              </span>
             </div>
 
             <div class="hidden lg:block">
-              <BulkActionBar
-                selectedCount={selectedIds.size}
-                busy={bulkBusy}
-                note={bulkNote}
-                onStopAndPause={handleStopAndPause}
-                onRetryFailed={handleRetryFailed}
-                onClear={() => {
-                  setBulkNote(null);
-                  setSelectedIds(new Set());
-                }}
-              />
-
               <ExecutionTable
                 tasks={visibleTasks}
                 loadError={executionsError}
@@ -1055,6 +1210,8 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
             task={selectedTask}
             onAbort={handleCancelTask}
             onRetry={handleRetryTask}
+            onDelete={requestDeleteTask}
+            deleteArmed={pendingDeleteTaskId === selectedTask.id}
             actionLoading={actionLoading.has(selectedTask.id)}
             noRunnerOnline={!runnerCoversRepo(runners, selectedTask.repositoryId)}
             renderOrigin={renderOriginLink}

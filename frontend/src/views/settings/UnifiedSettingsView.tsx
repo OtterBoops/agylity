@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'preact/hooks';
 import type { ConfigData } from '../../types';
 import { resolveSettingsSection, type SettingsSectionId } from '../../utils/settingsHash';
 import { AdvancedView } from './AdvancedView';
@@ -11,20 +10,11 @@ interface UnifiedSettingsViewProps {
   config: ConfigData;
   onChanged: () => void;
   path?: string;
+  section?: SettingsSectionId;
 }
 
-export const UnifiedSettingsView = ({ config, onChanged }: UnifiedSettingsViewProps) => {
-  const [activeSection, setActiveSection] = useState<SettingsSectionId | null>(() =>
-    resolveSettingsSection()
-  );
-
-  useEffect(() => {
-    const sync = () => setActiveSection(resolveSettingsSection());
-    window.addEventListener('hashchange', sync);
-    return () => window.removeEventListener('hashchange', sync);
-  }, []);
-
-  const current = activeSection ?? 'general';
+export const UnifiedSettingsView = ({ config, onChanged, section }: UnifiedSettingsViewProps) => {
+  const current = section ?? resolveSettingsSection() ?? 'general';
 
   return (
     <div class="mx-auto flex w-full max-w-5xl flex-col gap-5">

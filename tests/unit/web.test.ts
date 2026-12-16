@@ -4470,15 +4470,24 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         const listRes = await ky.get(`${base}/api/tasks`, { retry: 0 });
         assert.equal(listRes.headers.get('cache-control'), 'no-store');
 
-        // Comma-separated statuses match any listed status, and DELETE /api/tasks/failed clears them.
+        // Comma-separated statuses match any listed status, and DELETE /api/tasks/:id deletes a run.
         await ky.post(`${base}/api/tasks/${percent.taskId}/cancel`, { retry: 0 });
         const failedOrAborted = await list('?status=failed,aborted');
         assert.equal(failedOrAborted.total, 1);
         assert.equal(failedOrAborted.tasks[0]?.id, percent.taskId);
 
-        const cleared = await ky.delete(`${base}/api/tasks/failed`, { retry: 0 }).json<any>();
-        assert.equal(cleared.deleted, 1);
+        const deleted = await ky
+          .delete(`${base}/api/tasks/${percent.taskId}`, { retry: 0 })
+          .json<any>();
+        assert.equal(deleted.deleted, true);
+        assert.equal(deleted.id, percent.taskId);
         assert.equal((await list('?status=failed,aborted')).total, 0);
+
+        const missingDelete = await ky.delete(`${base}/api/tasks/${percent.taskId}`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(missingDelete.status, 404);
       } finally {
         await closeWebServer(server);
         store.close();

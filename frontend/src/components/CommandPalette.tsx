@@ -76,6 +76,8 @@ interface CommandPaletteProps {
   onRefresh: () => void;
   onOpenDispatch: () => void;
   onOpenAuthModal?: () => void;
+  onInspectTask?: (task: SwarmTask) => void;
+  onFocusTask?: (id: string, tab: 'schedules' | 'executions') => void;
   coordinatorEnabled: boolean;
 }
 
@@ -85,6 +87,8 @@ export const CommandPalette = ({
   onRefresh,
   onOpenDispatch,
   onOpenAuthModal,
+  onInspectTask,
+  onFocusTask,
   coordinatorEnabled,
 }: CommandPaletteProps) => {
   const [query, setQuery] = useState('');
@@ -118,7 +122,7 @@ export const CommandPalette = ({
       icon: faSliders,
       keywords: `${field.key} ${field.hint ?? ''} ${section}`,
       action: () => {
-        navigate(`/settings#${section}`);
+        navigate(`/settings/${section}`);
         // The field only exists after the section renders, so scroll once it has.
         setTimeout(() => {
           const el = document.getElementById(`f-${field.key}`);
@@ -170,7 +174,7 @@ export const CommandPalette = ({
       title: 'Configure Notifications & Discord',
       category: 'Navigation',
       icon: faBell,
-      action: () => navigate('/notifications'),
+      action: () => navigate('/settings/notifications'),
     },
     {
       id: 'nav-coordinator',
@@ -260,7 +264,14 @@ export const CommandPalette = ({
       title: taskLabel(item.taskNumber, item.title, item.prompt),
       category: 'Tasks & Routines',
       icon: faCheckToSlot,
-      action: () => navigate(`/tasks?tab=schedules&id=${encodeURIComponent(item.id)}`),
+      action: () => {
+        if (onFocusTask) {
+          onFocusTask(item.id, 'schedules');
+          onClose();
+          return;
+        }
+        navigate(`/tasks?tab=schedules&id=${encodeURIComponent(item.id)}`);
+      },
     }));
 
   const routineCommands = linkedTaskCommands(liveTasks.routines, 'routine');
@@ -279,6 +290,11 @@ export const CommandPalette = ({
     .map(({ task, ...row }) => ({
       ...row,
       action: () => {
+        if (onInspectTask) {
+          onInspectTask(task);
+          onClose();
+          return;
+        }
         const tab = isActiveTaskStatus(task.status) ? 'schedules' : 'executions';
         navigate(`/tasks?tab=${tab}&id=${encodeURIComponent(task.id)}`);
       },
