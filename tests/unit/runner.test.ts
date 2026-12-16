@@ -3205,7 +3205,7 @@ const startCoordinatorStub = async (options: { task: SwarmTask | null; pollStatu
         send(200, { success: true });
         return;
       }
-      if (url === '/api/runner/heartbeat') {
+      if (url === '/api/runners/heartbeat') {
         send(200, { success: true });
         return;
       }

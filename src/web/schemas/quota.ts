@@ -41,6 +41,22 @@ export const SummaryResponseSchema = z.object({
   geminiPercent: z.number().nullable(),
   claudePercent: z.number().nullable(),
   agyVersion: z.string().nullable(),
+  runnersOnline: z.number(),
+  runnersBusy: z.number(),
+  runnersTotal: z.number(),
+  tasksActive: z.number(),
+  tasksQueued: z.number(),
+  backlogPending: z.number(),
+  backlogPaused: z.number(),
+  remainingCredits: z.number().nullable(),
+  coordinatorEnabled: z.boolean(),
+  routinesEnabled: z.boolean(),
+  autonomyQuenched: z.boolean(),
+  autonomyRemainingMs: z.number(),
+  geminiResetTime: z.string().nullable(),
+  claudeResetTime: z.string().nullable(),
+  nextResetTime: z.string().nullable(),
+  nextResetHours: z.number().nullable(),
 });
 
 export const BurnSampleSchema = z.object({

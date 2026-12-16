@@ -74,6 +74,7 @@ import { removeIssueLabel } from './githubIssues.js';
 // A queued backlog task that no runner claims in this window returns to its origin, so a pool dip or
 // an offline runner cannot wedge the tier behind a run nothing will ever pick up.
 const BACKLOG_QUEUE_TTL_MS = 2 * 60 * 60 * 1000;
+const AUTONOMY_QUENCH_MS = 2 * 60 * 60 * 1000;
 
 // A live row stacks another run behind it; the claim path runs one at a time per origin.
 const BACKLOG_DISPATCHABLE_STATUSES: ReadonlySet<string> = new Set<string>([
@@ -240,6 +241,14 @@ export class Coordinator {
 
   public getLastManualDispatchAt(): number {
     return this.lastManualDispatchAt;
+  }
+
+  public getAutonomyQuench(nowMs: number = Date.now()): { quenched: boolean; remainingMs: number } {
+    const remainingMs =
+      this.lastManualDispatchAt > 0
+        ? Math.max(0, this.lastManualDispatchAt + AUTONOMY_QUENCH_MS - nowMs)
+        : 0;
+    return { quenched: remainingMs > 0, remainingMs };
   }
 
   public setLastManualDispatchAt(timestampMs: number): void {
@@ -539,8 +548,7 @@ export class Coordinator {
     }
 
     const now = Date.now();
-    const isQuenched = now - this.lastManualDispatchAt < 2 * 3600 * 1000;
-    if (isQuenched) {
+    if (this.getAutonomyQuench(now).quenched) {
       this.log.debug('Autonomous task scheduling quenched (manual activity within past 2h)');
       return [];
     }

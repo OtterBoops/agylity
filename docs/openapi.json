@@ -603,12 +603,91 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "runnersOnline": {
+                      "type": "number"
+                    },
+                    "runnersBusy": {
+                      "type": "number"
+                    },
+                    "runnersTotal": {
+                      "type": "number"
+                    },
+                    "tasksActive": {
+                      "type": "number"
+                    },
+                    "tasksQueued": {
+                      "type": "number"
+                    },
+                    "backlogPending": {
+                      "type": "number"
+                    },
+                    "backlogPaused": {
+                      "type": "number"
+                    },
+                    "remainingCredits": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "coordinatorEnabled": {
+                      "type": "boolean"
+                    },
+                    "routinesEnabled": {
+                      "type": "boolean"
+                    },
+                    "autonomyQuenched": {
+                      "type": "boolean"
+                    },
+                    "autonomyRemainingMs": {
+                      "type": "number"
+                    },
+                    "geminiResetTime": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "claudeResetTime": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "nextResetTime": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "nextResetHours": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
                     "geminiPercent",
                     "claudePercent",
-                    "agyVersion"
+                    "agyVersion",
+                    "runnersOnline",
+                    "runnersBusy",
+                    "runnersTotal",
+                    "tasksActive",
+                    "tasksQueued",
+                    "backlogPending",
+                    "backlogPaused",
+                    "remainingCredits",
+                    "coordinatorEnabled",
+                    "routinesEnabled",
+                    "autonomyQuenched",
+                    "autonomyRemainingMs",
+                    "geminiResetTime",
+                    "claudeResetTime",
+                    "nextResetTime",
+                    "nextResetHours"
                   ],
                   "additionalProperties": false
                 }
@@ -910,9 +989,9 @@
         }
       }
     },
-    "/api/alerts/dismiss": {
+    "/api/alerts/early-reset/dismiss": {
       "post": {
-        "summary": "Dismiss the named alerts.",
+        "summary": "Dismiss the early-reset notice.",
         "security": [
           {
             "bearerAuth": []
@@ -4291,7 +4370,7 @@
         }
       }
     },
-    "/api/runner/heartbeat": {
+    "/api/runners/heartbeat": {
       "post": {
         "summary": "Runner heartbeat carrying the live output tail.",
         "security": [
@@ -10387,7 +10466,7 @@
         }
       }
     },
-    "/api/routines/{id}/trigger": {
+    "/api/routines/{id}/dispatch": {
       "post": {
         "summary": "Queue a routine run now.",
         "parameters": [

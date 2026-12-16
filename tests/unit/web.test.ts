@@ -755,7 +755,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       }
     });
 
-    it('POST /api/alerts/dismiss clears the early-reset notice and GET reflects it', async () => {
+    it('POST /api/alerts/early-reset/dismiss clears the early-reset notice and GET reflects it', async () => {
       const { dir, cleanup } = makeTempDir('web_test_alerts_dismiss_');
       const store = new ConfigStore(path.join(dir, 'test.db'), {});
       const sentryState = new SentryStateManager({ db: store.getDatabase() });
@@ -795,7 +795,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(before.earlyResetNotice.pools.length, 1);
         assert.equal(before.earlyResetNotice.pools[0].poolId, 'gemini');
 
-        const res = await ky.post(`${base}/api/alerts/dismiss`, { retry: 0 });
+        const res = await ky.post(`${base}/api/alerts/early-reset/dismiss`, { retry: 0 });
         assert.equal(res.status, 200);
         const body = await res.json<any>();
         assert.deepEqual(body, { success: true, dismissed: true, earlyResetNotice: null });
@@ -806,7 +806,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         // Dismissal is POST-only.
         await assert.rejects(
           async () => {
-            await ky.get(`${base}/api/alerts/dismiss`, { retry: 0 });
+            await ky.get(`${base}/api/alerts/early-reset/dismiss`, { retry: 0 });
           },
           (err: any) => err.response?.status === 405
         );
@@ -3096,7 +3096,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(created.eligibility.state, 'disabled');
 
         const triggered = await ky.post(
-          `${base}/api/routines/${encodeURIComponent(created.id)}/trigger`,
+          `${base}/api/routines/${encodeURIComponent(created.id)}/dispatch`,
           { retry: 0, throwHttpErrors: false }
         );
         assert.equal(triggered.status, 200);
@@ -4506,7 +4506,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       }
     });
 
-    it('POST /api/routines/:id/trigger stamps lastTriggeredResetTime from the matching active pool', async () => {
+    it('POST /api/routines/:id/dispatch stamps lastTriggeredResetTime from the matching active pool', async () => {
       const { dir, cleanup } = makeTempDir('web_routine_trigger_stamp_');
       const resetTime = poolResetTime();
       const store = new ConfigStore(path.join(dir, 'test.db'), {
@@ -4546,7 +4546,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(routine.lastTriggeredResetTime, undefined);
 
         const triggered = await ky
-          .post(`${base}/api/routines/${routine.id}/trigger`, { retry: 0 })
+          .post(`${base}/api/routines/${routine.id}/dispatch`, { retry: 0 })
           .json<any>();
         assert.equal(triggered.success, true);
         assert.ok(triggered.taskId);
@@ -4988,7 +4988,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(poll.task?.status, 'claimed');
 
         const first = await ky
-          .post(`${base}/api/runner/heartbeat`, {
+          .post(`${base}/api/runners/heartbeat`, {
             headers: runnerHeaders,
             json: {
               taskId: disp.taskId,
@@ -5007,7 +5007,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         // 20000 chars: only the last 16384 may be persisted.
         const longTail = 'H'.repeat(5000) + 'T'.repeat(15000);
         const second = await ky
-          .post(`${base}/api/runner/heartbeat`, {
+          .post(`${base}/api/runners/heartbeat`, {
             headers: runnerHeaders,
             json: {
               taskId: disp.taskId,
@@ -5063,7 +5063,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
 
         const warm = await ky
-          .post(`${base}/api/runner/heartbeat`, {
+          .post(`${base}/api/runners/heartbeat`, {
             headers: runnerHeaders,
             json: {
               taskId: disp.taskId,
@@ -5086,7 +5086,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           .json<any>();
         assert.equal(failed.task.status, 'failed');
 
-        const refusedRes = await ky.post(`${base}/api/runner/heartbeat`, {
+        const refusedRes = await ky.post(`${base}/api/runners/heartbeat`, {
           headers: runnerHeaders,
           json: {
             taskId: disp.taskId,
@@ -5130,7 +5130,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
 
       try {
         const base = `http://127.0.0.1:${port}`;
-        const url = `${base}/api/runner/heartbeat`;
+        const url = `${base}/api/runners/heartbeat`;
 
         const anonymous = await ky.post(url, {
           json: { taskId: 'any-task' },
@@ -5555,11 +5555,110 @@ describe('Web: Antigravity CLI version reporting', () => {
       server = started.server;
 
       const summary = await ky.get(`http://127.0.0.1:${started.port}/api/summary`).json<any>();
-      assert.deepEqual(summary, {
-        geminiPercent: 87,
-        claudePercent: 25,
-        agyVersion: '1.5.11',
+      assert.equal(summary.geminiPercent, 87);
+      assert.equal(summary.claudePercent, 25);
+      assert.equal(summary.agyVersion, '1.5.11');
+      assert.equal(summary.geminiResetTime, resetTime);
+      assert.equal(summary.claudeResetTime, resetTime);
+      assert.equal(summary.nextResetTime, resetTime);
+      assert.ok(summary.nextResetHours > 23.5 && summary.nextResetHours <= 24);
+      assert.equal(summary.runnersOnline, 0);
+      assert.equal(summary.tasksActive, 0);
+      assert.equal(summary.backlogPending, 0);
+      assert.equal(summary.remainingCredits, null);
+      assert.equal(summary.autonomyQuenched, false);
+    } finally {
+      if (server) await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+
+  it('reports runner, queue, credit and autonomy metrics on GET /api/summary', async () => {
+    const { dir, cleanup } = makeTempDir('web_summary_metrics_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {
+      coordinatorEnabled: true,
+      routinesEnabled: true,
+    });
+    const coordinator = new Coordinator({ configStore: store });
+    const queue = coordinator.queue;
+    queue.runners.registerRunnerHeartbeat({
+      runnerId: 'r-online',
+      name: 'online',
+      status: 'busy',
+      activeTaskId: 'task-x',
+    });
+    queue.runners.registerRunnerHeartbeat({ runnerId: 'r-idle', name: 'idle', status: 'idle' });
+    queue.runners.registerRunnerHeartbeat({
+      runnerId: 'r-offline',
+      name: 'offline',
+      status: 'offline',
+    });
+    const enqueue = (prompt: string) =>
+      queue.enqueue({
+        repositoryName: 'agylity',
+        repositoryPath: '/repos/agylity',
+        prompt,
+        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        prPolicy: 'all',
+        pushBranch: false,
+        autoCreatePr: false,
       });
+    const claimed = enqueue('claimed');
+    const executing = enqueue('executing');
+    enqueue('queued');
+    const rawDb = store.getDatabase().getRawDb();
+    rawDb.prepare("UPDATE swarm_tasks SET status = 'claimed' WHERE id = ?").run(claimed.id);
+    rawDb.prepare("UPDATE swarm_tasks SET status = 'executing' WHERE id = ?").run(executing.id);
+    queue.createBacklogTask({ title: 'Pending item', prompt: 'p', repositoryId: 'agylity' });
+    const paused = queue.createBacklogTask({
+      title: 'Paused item',
+      prompt: 'p',
+      repositoryId: 'agylity',
+    });
+    queue.updateBacklogTask(paused.id, { status: 'paused' });
+    coordinator.setLastManualDispatchAt(Date.now());
+    const resetTime = new Date(Date.now() + 5 * 3600 * 1000).toISOString();
+    const quotaClient: QuotaClient = {
+      fetchQuota: async () => [],
+      getCachedSnapshots: () => [
+        {
+          poolId: 'gemini',
+          poolGroup: 'gemini',
+          displayName: 'Gemini Models',
+          remainingFraction: 0.5,
+          resetTime,
+          hoursUntilReset: 5,
+          models: ['gemini-4-hydrogen'],
+          remainingCredits: 17,
+        },
+      ],
+    };
+    let server: http.Server | undefined;
+
+    try {
+      const started = await startWebServer({
+        configStore: store,
+        coordinator,
+        quotaClient,
+        host: '127.0.0.1',
+        port: 0,
+      });
+      server = started.server;
+
+      const summary = await ky.get(`http://127.0.0.1:${started.port}/api/summary`).json<any>();
+      assert.equal(summary.runnersOnline, 2);
+      assert.equal(summary.runnersBusy, 1);
+      assert.equal(summary.runnersTotal, 3);
+      assert.equal(summary.tasksActive, 2);
+      assert.equal(summary.tasksQueued, 1);
+      assert.equal(summary.backlogPending, 1);
+      assert.equal(summary.backlogPaused, 1);
+      assert.equal(summary.remainingCredits, 17);
+      assert.equal(summary.coordinatorEnabled, true);
+      assert.equal(summary.routinesEnabled, true);
+      assert.equal(summary.autonomyQuenched, true);
+      assert.ok(summary.autonomyRemainingMs > 0);
     } finally {
       if (server) await closeWebServer(server);
       store.close();
@@ -6421,14 +6520,14 @@ describe('Control plane: malformed bodies never crash a route', () => {
         ['POST', '/api/backlog/bulk'],
         ['POST', '/api/routines'],
         ['PATCH', '/api/routines/probe-id'],
-        ['POST', '/api/alerts/dismiss'],
+        ['POST', '/api/alerts/early-reset/dismiss'],
         ['POST', '/api/notify/test'],
         ['POST', '/api/tasks/probe-id/cancel'],
         ['POST', '/api/tasks/probe-id/retry'],
         ['POST', '/api/tasks/poll'],
         ['POST', '/api/runners/register'],
         ['PATCH', '/api/runners/probe-id'],
-        ['POST', '/api/routines/probe-id/trigger'],
+        ['POST', '/api/routines/probe-id/dispatch'],
       ];
 
       for (const [method, path] of targets) {

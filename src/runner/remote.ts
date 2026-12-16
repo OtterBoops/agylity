@@ -668,7 +668,7 @@ export class RemoteSwarmRunner {
     outputTail: string
   ): Promise<boolean> {
     try {
-      const res = await ky.post(`${baseUrl}/api/runner/heartbeat`, {
+      const res = await ky.post(`${baseUrl}/api/runners/heartbeat`, {
         headers,
         json: { taskId, runnerId: this.runnerId, outputTail: outputTail || undefined },
         retry: 0,

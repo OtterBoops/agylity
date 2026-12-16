@@ -197,10 +197,10 @@ export const ROUTES: readonly RouteSpec[] = [
     invoke: ({ req, res, options, method }) => handleGetAlerts(req, res, options, method),
   },
   {
-    path: '/api/alerts/dismiss',
+    path: '/api/alerts/early-reset/dismiss',
     methods: ['POST'],
     auth: 'bearer',
-    summary: 'Dismiss the named alerts.',
+    summary: 'Dismiss the early-reset notice.',
     operations: {
       POST: {
         responses: {
@@ -360,7 +360,7 @@ export const ROUTES: readonly RouteSpec[] = [
       handlePollTasks(req, res, options, method, shutdownSignal),
   },
   {
-    path: '/api/runner/heartbeat',
+    path: '/api/runners/heartbeat',
     methods: ['POST'],
     auth: 'runner',
     summary: 'Runner heartbeat carrying the live output tail.',
@@ -564,7 +564,7 @@ export const ROUTES: readonly RouteSpec[] = [
       handleRoutineTasks(req, res, options, url, method),
   },
   {
-    path: '/api/routines/{id}/trigger',
+    path: '/api/routines/{id}/dispatch',
     methods: ['POST'],
     auth: 'bearer',
     summary: 'Queue a routine run now.',

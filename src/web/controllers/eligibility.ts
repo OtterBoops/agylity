@@ -7,8 +7,6 @@ import { calculateHoursUntilReset } from '../../sentry/models.js';
 import { toPercentFloor } from '../../shared/percent.js';
 import { calculateEffectiveHeadroomPercent } from '../../coordinator/models.js';
 
-const AUTONOMY_QUENCH_MS = 2 * 60 * 60 * 1000;
-
 const bucketPercent = (bucket: QuotaSnapshot['weekly']): number | null => {
   if (!bucket || bucket.disabled === true) return null;
   if (typeof bucket.remainingFraction !== 'number') return null;
@@ -80,9 +78,8 @@ export const handleDispatchEligibility = (
       .filter((runner) => runner.enabled && runner.status !== 'offline').length;
     const willRunNow = onlineRunners > 0;
 
-    const lastManualDispatchAt = coordinator.getLastManualDispatchAt();
-    const quenchRemainingMs =
-      lastManualDispatchAt > 0 ? Math.max(0, lastManualDispatchAt + AUTONOMY_QUENCH_MS - nowMs) : 0;
+    const autonomy = coordinator.getAutonomyQuench(nowMs);
+    const quenchRemainingMs = autonomy.remainingMs;
 
     const telemetryState = options.sentryState?.getState();
 

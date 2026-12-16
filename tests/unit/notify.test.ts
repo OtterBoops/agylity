@@ -2284,7 +2284,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       const prompt = [
         '## Summary',
         '',
-        'Multiple task lifecycle paths (`POST /api/tasks/:id/cancel`, `POST /api/tasks/:id/retry`, `POST /api/backlog/:id/dispatch`, and `POST /api/routines/:id/trigger`) violate SQLite state invariants for `backlog_tasks` and `routine_tasks`, causing premature retries, permanently wedged `dispatched` rows, and stale `attemptCount` values across restarts.',
+        'Multiple task lifecycle paths (`POST /api/tasks/:id/cancel`, `POST /api/tasks/:id/retry`, `POST /api/backlog/:id/dispatch`, and `POST /api/routines/:id/dispatch`) violate SQLite state invariants for `backlog_tasks` and `routine_tasks`, causing premature retries, permanently wedged `dispatched` rows, and stale `attemptCount` values across restarts.',
       ].join('\n');
 
       // A queued ad-hoc dispatch names itself from the prompt; a finished embed never shows one.

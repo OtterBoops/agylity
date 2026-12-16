@@ -225,14 +225,14 @@ export const handleRoutineTaskById = async (
   pathname: string,
   method: string
 ): Promise<void> => {
-  const match = /^\/api\/routines\/([^/]+)(?:\/(trigger))?$/.exec(pathname);
+  const match = /^\/api\/routines\/([^/]+)(?:\/(dispatch))?$/.exec(pathname);
   const id = match?.[1] ? safeDecodeSegment(match[1]) : '';
   const action = match?.[2];
   if (!id) return sendJson(res, 400, { error: 'id is required' });
 
   const coordinator = resolveCoordinator(options);
 
-  if (action === 'trigger') {
+  if (action === 'dispatch') {
     if (method !== 'POST') return sendJson(res, 405, { error: 'Method Not Allowed' });
     const rt = coordinator.queue.getRoutineTask(id);
     if (!rt) return sendJson(res, 404, { error: `Routine task ${id} not found` });

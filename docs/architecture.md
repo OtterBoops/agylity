@@ -156,6 +156,8 @@ Zero-dependency IPv4/IPv6 and CIDR subnet parser (`src/net/ip.ts`):
 
 `GET /api/health` also carries **build provenance**: `buildChannel` (`release` | `main` | `dev`, failing open to `dev` when `BUILD_CHANNEL` is unset or unrecognised) and `buildCommit` (the 7-character short SHA, or `null`). Both are baked into the coordinator image as Docker build args, which CI supplies per ref — `release` on tag builds, `main` on branch builds. The dashboard reads them to label the sidebar version indicator: a `main` build renders `main · <sha>` and compares its SHA against the newest commit on `main` (a different short SHA is the update signal, since commits have no ordering to compare), while `release` and `dev` builds keep the `v{APP_VERSION}` label and the GitHub Releases semver comparison. `src/shared/build.ts` owns the validation and label rules for both sides.
 
+`GET /api/summary` is the flat read-only monitoring snapshot for external widgets. It keeps the original `geminiPercent`, `claudePercent` and `agyVersion` keys and adds `runnersOnline`, `runnersBusy`, `runnersTotal`, `tasksActive`, `tasksQueued`, `backlogPending`, `backlogPaused`, `remainingCredits`, `coordinatorEnabled`, `routinesEnabled`, `autonomyQuenched`, `autonomyRemainingMs`, `geminiResetTime`, `claudeResetTime`, `nextResetTime` and `nextResetHours`. It only reads state the server already holds (stored sentry state, the in-flight quota cache and the queue), so polling it never spawns an `agy` probe.
+
 ### 3.9. Zero-DOM-Leak Control Plane Gate (`<ControlPlaneGate />`)
 
 In the Web UI, unauthenticated requests or active lockouts completely unmount the application shell:
@@ -380,7 +382,7 @@ lets the dashboard link a run back to the item that produced it.
   to no pool is refused rather than charged to another group's headroom; an id the active catalog
   withholds is first substituted by the newest model of its own group.
 - **Origin runs stack; execution is serialized**: `POST /api/tasks/:id/retry`,
-  `POST /api/backlog/:id/dispatch` and `POST /api/routines/:id/trigger` all funnel through
+  `POST /api/backlog/:id/dispatch` and `POST /api/routines/:id/dispatch` all funnel through
   `coordinator.dispatch`, which enqueues another run for an origin that already has one in flight
   instead of refusing. `claimNext` is what enforces one execution per origin: a queued run whose
   `origin_id` already has a `claimed`/`executing` run is skipped, so stacked runs execute in order
@@ -433,7 +435,7 @@ A runner cycle is gated in four places, and every gate fails safe rather than bu
    shell out on every cycle; a CLI auth failure backs off 30 seconds and logs a `[Blocked]` line telling
    the operator to authenticate (`docker exec -it agylity agy`). Without this gate an unauthenticated
    CLI would be discovered only after a clone and a full agent run.
-2. **Lease heartbeat (while executing)**: `POST /api/runner/heartbeat` every 10 seconds with `taskId`,
+2. **Lease heartbeat (while executing)**: `POST /api/runners/heartbeat` every 10 seconds with `taskId`,
    `runnerId` and a tail of the live output. A `409` means the lease is gone — the task was cancelled or
    reaped and now belongs to someone else — so the runner aborts the task immediately. Every other
    outcome (5xx, timeout, transport error) is logged and ignored: a coordinator hiccup must never kill

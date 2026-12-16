@@ -2,6 +2,7 @@ import type http from 'node:http';
 import { sendJson, methodNotAllowed } from '../http.js';
 import { logger } from '../../logs/logger.js';
 import type { WebServerOptions } from '../types.js';
+import { resolveCoordinator } from './dispatch.js';
 import type { PoolGroup, QuotaSnapshot } from '../../sentry/models.js';
 import { computeBurnProjection, snapshotsFromSentryState } from '../../sentry/models.js';
 import {
@@ -110,6 +111,8 @@ export const handleGetSummary = (
 ): void => {
   if (method !== 'GET') return methodNotAllowed(res);
 
+  const resolved = options.configStore.resolveConfig();
+  const coordinator = resolveCoordinator(options);
   const snapshots = options.sentryState
     ? snapshotsFromSentryState(options.sentryState.getState())
     : [];
@@ -117,6 +120,28 @@ export const handleGetSummary = (
     const match = snapshots.find((s) => s.poolGroup === poolGroup || s.poolId === poolGroup);
     return match ? Math.round(match.remainingFraction * 100) : null;
   };
+  const resetFor = (poolGroup: PoolGroup): string | null => {
+    const match = snapshots.find((s) => s.poolGroup === poolGroup || s.poolId === poolGroup);
+    const resetTime = match?.resetTime?.trim();
+    return resetTime ? resetTime : null;
+  };
+  const nowMs = Date.now();
+  const upcomingResets = snapshots
+    .map((snapshot) => snapshot.resetTime?.trim() ?? '')
+    .filter((value) => value !== '')
+    .map((value) => ({ value, ms: Date.parse(value) }))
+    .filter((entry) => Number.isFinite(entry.ms) && entry.ms > nowMs)
+    .sort((a, b) => a.ms - b.ms);
+  const nextReset = upcomingResets[0];
+  const cachedSnapshots = options.quotaClient?.getCachedSnapshots?.() ?? [];
+  const creditSource = cachedSnapshots.length > 0 ? cachedSnapshots : snapshots;
+  const remainingCredits =
+    creditSource.find((snapshot) => typeof snapshot.remainingCredits === 'number')
+      ?.remainingCredits ?? null;
+
+  const runners = coordinator.listRunners();
+  const onlineRunners = runners.filter((runner) => runner.enabled && runner.status !== 'offline');
+  const autonomy = coordinator.getAutonomyQuench(nowMs);
 
   return sendJson(
     res,
@@ -125,6 +150,24 @@ export const handleGetSummary = (
       geminiPercent: percentFor('gemini'),
       claudePercent: percentFor('claude'),
       agyVersion: options.agyUpdater?.getCachedVersion() ?? null,
+      runnersOnline: onlineRunners.length,
+      runnersBusy: onlineRunners.filter((runner) => runner.status === 'busy').length,
+      runnersTotal: runners.length,
+      tasksActive:
+        coordinator.queue.countTasks({ status: 'claimed' }) +
+        coordinator.queue.countTasks({ status: 'executing' }),
+      tasksQueued: coordinator.queue.countTasks({ status: 'queued' }),
+      backlogPending: coordinator.queue.countBacklogTasks({ status: 'pending' }),
+      backlogPaused: coordinator.queue.countBacklogTasks({ status: 'paused' }),
+      remainingCredits,
+      coordinatorEnabled: resolved.coordinatorEnabled !== false,
+      routinesEnabled: resolved.routinesEnabled !== false,
+      autonomyQuenched: autonomy.quenched,
+      autonomyRemainingMs: autonomy.remainingMs,
+      geminiResetTime: resetFor('gemini'),
+      claudeResetTime: resetFor('claude'),
+      nextResetTime: nextReset?.value ?? null,
+      nextResetHours: nextReset ? Math.round(((nextReset.ms - nowMs) / 3_600_000) * 10) / 10 : null,
     },
     { 'Cache-Control': 'no-store' }
   );

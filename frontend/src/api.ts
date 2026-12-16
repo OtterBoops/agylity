@@ -150,7 +150,7 @@ export const getAlerts = (): Promise<SentryAlertState | null> =>
     .catch(() => null);
 
 export const dismissEarlyReset = (): Promise<{ success: boolean; dismissed: boolean }> =>
-  api.post('alerts/dismiss').json<{ success: boolean; dismissed: boolean }>();
+  api.post('alerts/early-reset/dismiss').json<{ success: boolean; dismissed: boolean }>();
 
 export const getConfig = (): Promise<ConfigData> =>
   api
@@ -363,7 +363,7 @@ export const triggerRoutine = async (
 ): Promise<{ success: boolean; taskId?: string; error?: string; code?: string }> => {
   try {
     return await api
-      .post(`routines/${encodeURIComponent(id)}/trigger`)
+      .post(`routines/${encodeURIComponent(id)}/dispatch`)
       .json<{ success: boolean; taskId?: string; error?: string; code?: string }>();
   } catch (err) {
     if (isHTTPError(err)) {
