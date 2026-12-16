@@ -62,8 +62,8 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
       ? `Stale forecast from ${probeAge(forecast.evaluatedAt)} · poll failing`
       : forecast.headline
     : failed
-      ? 'Autopilot forecast unavailable'
-      : 'Checking autopilot forecast...';
+      ? 'Swarm forecast unavailable'
+      : 'Checking swarm forecast...';
 
   const warnings = forecast?.warnings ?? [];
   const authRequired = warnings.some((warning) => /auth|re-auth/i.test(warning));

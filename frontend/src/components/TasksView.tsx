@@ -11,6 +11,7 @@ import type {
 import {
   bulkUpdateBacklog,
   cancelTask,
+  clearFailedTasks,
   deleteBacklogTask,
   deleteRoutine,
   dispatchBacklogTask,
@@ -101,10 +102,27 @@ const EmptyCard = ({ children }: { children: ComponentChildren }) => (
   </div>
 );
 
+const initialStatusBucket = (): StatusBucketId => {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('status');
+    if (raw && STATUS_BUCKETS.some((entry) => entry.id === raw)) {
+      return raw as StatusBucketId;
+    }
+  } catch {}
+  return 'all';
+};
+
+const bucketStatusParam = (bucket: StatusBucketId): string | undefined => {
+  const entry = STATUS_BUCKETS.find((candidate) => candidate.id === bucket);
+  return entry?.statuses ? entry.statuses.join(',') : undefined;
+};
+
 export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) => {
   const [tasks, setTasks] = useState<SwarmTask[]>([]);
   const [executionsInitialLoaded, setExecutionsInitialLoaded] = useState(false);
-  const [bucket, setBucket] = useState<StatusBucketId>('all');
+  const [bucket, setBucket] = useState<StatusBucketId>(initialStatusBucket);
+  const [confirmingClearFailed, setConfirmingClearFailed] = useState(false);
+  const [clearingFailed, setClearingFailed] = useState(false);
   const [query, setQuery] = useState('');
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [pendingAbortId, setPendingAbortId] = useState<string | null>(null);
@@ -179,7 +197,8 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
   const loadExecutions = useCallback(() => {
     const request = ++executionsRequest.current;
     const limit = Math.max(TASK_PAGE_SIZE, loadedTasksLimit.current);
-    getTasks({ ...taskFilterParams(searchTermRef.current), limit, offset: 0 })
+    const status = bucketStatusParam(bucket);
+    getTasks({ ...taskFilterParams(searchTermRef.current), status, limit, offset: 0 })
       .then((res) => {
         if (request !== executionsRequest.current) return;
         loadedTasksLimit.current = Math.max(TASK_PAGE_SIZE, res.tasks.length);
@@ -194,7 +213,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
         setExecutionsError(err?.message || String(err));
         setExecutionsInitialLoaded(true);
       });
-  }, []);
+  }, [bucket]);
 
   const handleLoadMore = async () => {
     if (loadingMore) return;
@@ -204,6 +223,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
     try {
       const res = await getTasks({
         ...taskFilterParams(searchTermRef.current),
+        status: bucketStatusParam(bucket),
         limit: TASK_PAGE_SIZE,
         offset,
       });
@@ -284,12 +304,15 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
   }, [loadExecutions, loadBacklog, loadRoutines, loadRunners]);
 
   const appliedSearchTerm = useRef(searchTerm);
+  const appliedBucket = useRef(bucket);
   useEffect(() => {
-    if (appliedSearchTerm.current === searchTerm) return;
+    if (appliedSearchTerm.current === searchTerm && appliedBucket.current === bucket) return;
     appliedSearchTerm.current = searchTerm;
+    appliedBucket.current = bucket;
+    setConfirmingClearFailed(false);
     loadedTasksLimit.current = TASK_PAGE_SIZE;
     loadExecutions();
-  }, [searchTerm, loadExecutions]);
+  }, [searchTerm, bucket, loadExecutions]);
 
   const handledTabScroll = useRef(false);
   useEffect(() => {
@@ -695,7 +718,7 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
         : 'No active backlog items.';
 
   return (
-    <div class="flex flex-col gap-5 2xl:gap-7">
+    <div class="flex flex-col gap-5 pb-8 2xl:gap-7">
       <div class="flex flex-wrap items-center gap-2 border-b border-pine-highlight pb-4">
         <button
           type="button"
@@ -885,6 +908,50 @@ export const TasksView = ({ onRefresh, onOpenComposer }: TasksViewProps = {}) =>
                 aria-label="Filter executions"
                 class="h-9 min-w-0 flex-1 rounded-lg border border-pine-highlight bg-pine-surface px-3 text-xs text-pine-text placeholder:text-pine-muted focus-visible:border-pine-iris focus-visible:ring-1 focus-visible:ring-pine-iris focus-visible:outline-hidden sm:max-w-xs"
               />
+
+              {bucket === 'failed' && visibleTasks.length > 0 && (
+                <button
+                  type="button"
+                  disabled={clearingFailed}
+                  onClick={async () => {
+                    if (!confirmingClearFailed) {
+                      setConfirmingClearFailed(true);
+                      return;
+                    }
+                    setClearingFailed(true);
+                    try {
+                      const res = await clearFailedTasks();
+                      setConfirmingClearFailed(false);
+                      setSelectedIds(new Set());
+                      loadExecutions();
+                      onRefresh?.();
+                      showNotification(
+                        'success',
+                        `Cleared ${res.deleted} failed run${res.deleted === 1 ? '' : 's'}.`
+                      );
+                    } catch (err: any) {
+                      showNotification(
+                        'error',
+                        `Failed to clear runs: ${err?.message || String(err)}`
+                      );
+                    } finally {
+                      setClearingFailed(false);
+                    }
+                  }}
+                  onBlur={() => setConfirmingClearFailed(false)}
+                  class={`min-h-9 cursor-pointer rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    confirmingClearFailed
+                      ? 'border-pine-love bg-pine-love text-pine-base'
+                      : 'border-pine-love/40 bg-pine-love/10 text-pine-love hover:bg-pine-love/20'
+                  }`}
+                >
+                  {clearingFailed
+                    ? 'Clearing...'
+                    : confirmingClearFailed
+                      ? 'Confirm clear?'
+                      : 'Clear failed'}
+                </button>
+              )}
 
               <span class="ml-auto font-mono text-xs text-pine-subtle tabular-nums">
                 {executionRange}

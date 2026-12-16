@@ -368,12 +368,25 @@ export const handleGetTasks = (
 
   const statusParam = url.searchParams.get('status')?.trim();
   let status: TaskStatus | undefined;
+  let statuses: TaskStatus[] | undefined;
   if (statusParam) {
-    const parsedStatus = TaskStatusSchema.safeParse(statusParam);
-    if (!parsedStatus.success) {
-      return sendJson(res, 400, { error: `Unknown task status: ${statusParam}` }, NO_STORE);
+    const parts = statusParam
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part !== '');
+    const parsedStatuses: TaskStatus[] = [];
+    for (const part of parts) {
+      const parsedStatus = TaskStatusSchema.safeParse(part);
+      if (!parsedStatus.success) {
+        return sendJson(res, 400, { error: `Unknown task status: ${part}` }, NO_STORE);
+      }
+      parsedStatuses.push(parsedStatus.data);
     }
-    status = parsedStatus.data;
+    if (parsedStatuses.length === 1) {
+      status = parsedStatuses[0];
+    } else if (parsedStatuses.length > 1) {
+      statuses = parsedStatuses;
+    }
   }
 
   const taskNumberParam = url.searchParams.get('taskNumber')?.trim();
@@ -392,12 +405,24 @@ export const handleGetTasks = (
   }
 
   const q = url.searchParams.get('q')?.trim() || undefined;
-  const filters = { status, q, taskNumber };
+  const filters = { status, statuses, q, taskNumber };
 
   const tasks = coordinator.queue.listTasks({ ...filters, limit, offset });
   const total = coordinator.queue.countTasks(filters);
 
   return sendJson(res, 200, { tasks, total, offset, limit }, NO_STORE);
+};
+
+export const handleClearFailedTasks = (
+  _req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: WebServerOptions,
+  method: string
+): void => {
+  if (method !== 'DELETE') return methodNotAllowed(res);
+  const coordinator = resolveCoordinator(options);
+  const deleted = coordinator.queue.clearFailedTasks();
+  return sendJson(res, 200, { deleted }, NO_STORE);
 };
 
 export const handlePollTasks = async (

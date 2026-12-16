@@ -78,11 +78,15 @@ export const TaskSummarySchema = SwarmTaskSchema.omit({ output: true });
 export const TaskDetailResponseSchema = SwarmTaskSchema.extend({ fingerprint: z.string() });
 
 export const TaskListQuerySchema = z.object({
-  status: TaskStatusSchema.optional(),
+  status: z.string().optional(),
   taskNumber: z.number().optional(),
   q: z.string().optional(),
   limit: z.number().optional(),
   offset: z.number().optional(),
+});
+
+export const TaskClearFailedResponseSchema = z.object({
+  deleted: z.number(),
 });
 
 export const TaskListResponseSchema = z.object({

@@ -624,6 +624,10 @@ export class SentryStateManager {
     return this.store.listAlertEvents(options);
   }
 
+  clearAlertEvents(): number {
+    return this.store.clearAlertEvents();
+  }
+
   getPoolState(poolId: string): SentryPoolState | undefined {
     return this.state.pools[poolId];
   }

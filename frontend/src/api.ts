@@ -227,6 +227,9 @@ export const getTasks = (
   return api.get(`tasks${suffix ? `?${suffix}` : ''}`, signal ? { signal } : {}).json<TaskPage>();
 };
 
+export const clearFailedTasks = (): Promise<{ deleted: number }> =>
+  api.delete('tasks/failed').json<{ deleted: number }>();
+
 export const getTask = async (id: string): Promise<{ task: SwarmTask; fingerprint?: string }> => {
   const body = await api
     .get(`tasks/${encodeURIComponent(id)}`)
@@ -499,13 +502,19 @@ export const syncGithubBacklog = (): Promise<GithubSyncResult> =>
 export const getDispatchForecast = (): Promise<DispatchForecast> =>
   api.get('dispatch/forecast').json<DispatchForecast>();
 
-export const getAlertEvents = (params: { limit?: number; before?: string; pool?: string } = {}) => {
+export const getAlertEvents = (
+  params: { limit?: number; before?: string; pool?: string; kind?: string } = {}
+) => {
   const query = new URLSearchParams();
   query.set('limit', String(params.limit ?? 50));
   if (params.before) query.set('before', params.before);
   if (params.pool) query.set('pool', params.pool);
+  if (params.kind) query.set('kind', params.kind);
   return api.get(`alerts/events?${query.toString()}`).json<AlertEventPage>();
 };
+
+export const clearAlertEvents = (): Promise<{ cleared: number }> =>
+  api.delete('alerts/events').json<{ cleared: number }>();
 
 export const bulkUpdateBacklog = (
   ids: string[],

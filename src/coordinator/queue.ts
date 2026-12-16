@@ -113,6 +113,7 @@ export interface TaskStatusPatch {
 
 interface TaskListFilters {
   status?: TaskStatus;
+  statuses?: TaskStatus[];
   scheduleMode?: ScheduleMode;
   q?: string;
   taskNumber?: number;
@@ -589,7 +590,10 @@ export class TaskQueue {
     const conditions: string[] = [];
     const params: any[] = [];
 
-    if (options.status) {
+    if (options.statuses && options.statuses.length > 0) {
+      conditions.push(`status IN (${options.statuses.map(() => '?').join(', ')})`);
+      params.push(...options.statuses);
+    } else if (options.status) {
       conditions.push('status = ?');
       params.push(options.status);
     }
@@ -641,6 +645,13 @@ export class TaskQueue {
       .prepare(`SELECT COUNT(*) AS c FROM swarm_tasks ${whereClause}`)
       .get(...params) as { c?: number } | undefined;
     return Number(row?.c ?? 0);
+  }
+
+  public clearFailedTasks(): number {
+    const result = this.rawDb
+      .prepare("DELETE FROM swarm_tasks WHERE status IN ('failed', 'aborted')")
+      .run();
+    return Number(result.changes);
   }
 
   public claimNext(options: ClaimTaskOptions): SwarmTask | null {

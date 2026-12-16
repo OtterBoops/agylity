@@ -1349,6 +1349,19 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         filtered.events.map((event) => event.poolId),
         ['claude', 'claude', 'claude']
       );
+
+      // Clearing alert history hides existing rows while preserving cycle deduplication.
+      manager.recordCycleAlert({
+        poolId: 'gemini',
+        resetTime: '2026-04-12T10:00:00Z',
+        kind: 'early_reset',
+        headroomPercent: 100,
+        firedAt: '2026-04-12T06:00:00Z',
+      });
+      const cleared = manager.clearAlertEvents();
+      assert.equal(cleared, 6);
+      assert.equal(manager.listAlertEvents().events.length, 0);
+      assert.equal(manager.hasEarlyResetAlert('gemini', '2026-04-12T10:00:00Z'), true);
     });
   });
 

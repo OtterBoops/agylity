@@ -7,7 +7,7 @@ import {
   handleGetAlerts,
   handleDismissAlerts,
 } from './controllers/quota.js';
-import { handleGetAlertEvents } from './controllers/alerts.js';
+import { handleAlertEvents } from './controllers/alerts.js';
 import { handleDispatchEligibility, handleDispatchForecast } from './controllers/eligibility.js';
 import { handleGetLogs } from './controllers/logs.js';
 import { handleConfigEndpoint, handleDeleteConfigOverride } from './controllers/config.js';
@@ -16,6 +16,7 @@ import {
   handlePostDispatch,
   handleGetModels,
   handleGetTasks,
+  handleClearFailedTasks,
   handleGetTaskById,
   handlePollTasks,
   handleRunnerHeartbeat,
@@ -43,6 +44,7 @@ import { ErrorResponseSchema } from './schemas/common.js';
 import {
   AlertDismissResponseSchema,
   AlertEventPageSchema,
+  AlertEventsClearResponseSchema,
   AlertEventsQuerySchema,
   QuotaResponseSchema,
   SentryAlertStateSchema,
@@ -82,6 +84,7 @@ import {
   RunnerRegisterResponseSchema,
   RunnerRevokeResponseSchema,
   RunnersResponseSchema,
+  TaskClearFailedResponseSchema,
   TaskConflictResponseSchema,
   TaskDetailResponseSchema,
   TaskListQuerySchema,
@@ -215,9 +218,9 @@ export const ROUTES: readonly RouteSpec[] = [
   },
   {
     path: '/api/alerts/events',
-    methods: ['GET'],
+    methods: ['GET', 'DELETE'],
     auth: 'bearer',
-    summary: 'Keyset-paginated alert history.',
+    summary: 'Keyset-paginated alert history, or clear history.',
     operations: {
       GET: {
         request: { query: AlertEventsQuerySchema },
@@ -227,9 +230,16 @@ export const ROUTES: readonly RouteSpec[] = [
           503: ErrorResponseSchema,
         },
       },
+      DELETE: {
+        responses: {
+          200: AlertEventsClearResponseSchema,
+          500: ErrorResponseSchema,
+          503: ErrorResponseSchema,
+        },
+      },
     },
     invoke: ({ req, res, options, url, method }) =>
-      handleGetAlertEvents(req, res, options, url, method),
+      handleAlertEvents(req, res, options, url, method),
   },
   {
     path: '/api/logs',
@@ -337,7 +347,7 @@ export const ROUTES: readonly RouteSpec[] = [
     path: '/api/dispatch/forecast',
     methods: ['GET'],
     auth: 'bearer',
-    summary: 'Pool-aware autopilot forecast and per-tier gate statuses.',
+    summary: 'Pool-aware swarm forecast and per-tier gate statuses.',
     operations: {
       GET: {
         responses: {
@@ -360,6 +370,18 @@ export const ROUTES: readonly RouteSpec[] = [
       },
     },
     invoke: ({ req, res, options, url, method }) => handleGetTasks(req, res, options, url, method),
+  },
+  {
+    path: '/api/tasks/failed',
+    methods: ['DELETE'],
+    auth: 'bearer',
+    summary: 'Delete every failed or aborted task execution.',
+    operations: {
+      DELETE: {
+        responses: { 200: TaskClearFailedResponseSchema },
+      },
+    },
+    invoke: ({ req, res, options, method }) => handleClearFailedTasks(req, res, options, method),
   },
   {
     path: '/api/tasks/poll',

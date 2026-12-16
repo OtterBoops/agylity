@@ -500,42 +500,31 @@ export const UnifiedTaskComposer = ({
                         key={id}
                         class="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-pine-overlay px-2 py-1"
                       >
-                        {repoStrategy !== 'parallel' && (
-                          <span class="w-6 shrink-0 font-mono text-xs text-pine-subtle">
-                            #{index + 1}
-                          </span>
-                        )}
+                        <span class="w-6 shrink-0 font-mono text-xs text-pine-subtle">
+                          #{index + 1}
+                        </span>
                         <span class="min-w-0 flex-1 truncate text-xs font-medium text-pine-text">
                           {name}
                         </span>
-                        {repoStrategy !== 'parallel' && index === 0 && (
-                          <span class="shrink-0 rounded-sm bg-pine-base px-1.5 py-0.5 font-mono text-[10px] font-bold whitespace-nowrap text-pine-iris">
-                            primary
-                          </span>
-                        )}
                         <span class="ml-auto flex shrink-0 items-center">
-                          {repoStrategy !== 'parallel' && (
-                            <>
-                              <button
-                                type="button"
-                                class={chipButtonClass}
-                                onClick={() => moveRepository(index, -1)}
-                                disabled={index === 0}
-                                aria-label={`Move ${name} up`}
-                              >
-                                <Icon icon={faArrowUp} class="size-3" />
-                              </button>
-                              <button
-                                type="button"
-                                class={chipButtonClass}
-                                onClick={() => moveRepository(index, 1)}
-                                disabled={index === repositoryIds.length - 1}
-                                aria-label={`Move ${name} down`}
-                              >
-                                <Icon icon={faArrowDown} class="size-3" />
-                              </button>
-                            </>
-                          )}
+                          <button
+                            type="button"
+                            class={chipButtonClass}
+                            onClick={() => moveRepository(index, -1)}
+                            disabled={index === 0}
+                            aria-label={`Move ${name} up`}
+                          >
+                            <Icon icon={faArrowUp} class="size-3" />
+                          </button>
+                          <button
+                            type="button"
+                            class={chipButtonClass}
+                            onClick={() => moveRepository(index, 1)}
+                            disabled={index === repositoryIds.length - 1}
+                            aria-label={`Move ${name} down`}
+                          >
+                            <Icon icon={faArrowDown} class="size-3" />
+                          </button>
                           <button
                             type="button"
                             class={chipButtonClass}
@@ -613,12 +602,6 @@ export const UnifiedTaskComposer = ({
                 )
               )}
             </div>
-
-            {repoStrategy !== 'parallel' && (
-              <p class={hintClass}>
-                Order sets the primary target: the first repository runs first.
-              </p>
-            )}
           </fieldset>
         )}
 

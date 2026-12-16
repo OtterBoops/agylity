@@ -34,7 +34,10 @@ export interface ListAlertEventsOptions {
   limit?: number;
   before?: string | null;
   poolId?: string | null;
+  kind?: string | null;
 }
+
+const ALERTS_CLEARED_MAX_ID_KEY = 'alerts_cleared_max_id';
 
 interface StoredProbe {
   lastProbeAt?: string;
@@ -364,7 +367,8 @@ export class SentryStore {
       this.db.exec('DELETE FROM pool_state');
       this.db.exec('DELETE FROM pool_milestones');
       this.db.exec('DELETE FROM pool_samples');
-      this.db.exec('DELETE FROM probe_state');
+      // Preserve the cleared-history watermark across full state replacements.
+      this.db.prepare('DELETE FROM probe_state WHERE k != ?').run(ALERTS_CLEARED_MAX_ID_KEY);
       this.db.exec('DELETE FROM early_reset_notice');
       this.writeProbe(probe);
       for (const [poolId, pool] of Object.entries(pools)) {
@@ -406,6 +410,36 @@ export class SentryStore {
       .run(cutoff, ALERT_EVENT_RETENTION_ROWS);
   }
 
+  private getAlertsClearedMaxId(): number {
+    const row = this.db
+      .prepare('SELECT v FROM probe_state WHERE k = ?')
+      .get(ALERTS_CLEARED_MAX_ID_KEY) as { v?: string } | undefined;
+    const parsed = Number(row?.v ?? 0);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  }
+
+  public clearAlertEvents(): number {
+    return this.inTransaction(() => {
+      const prevMaxId = this.getAlertsClearedMaxId();
+      const stats = this.db
+        .prepare(
+          'SELECT COALESCE(MAX(id), 0) AS maxId, COUNT(*) AS visible FROM alert_events WHERE id > ?'
+        )
+        .get(prevMaxId) as { maxId?: number; visible?: number } | undefined;
+      const maxId = Number(stats?.maxId ?? 0);
+      const visible = Number(stats?.visible ?? 0);
+      if (maxId > prevMaxId) {
+        this.db
+          .prepare(
+            `INSERT INTO probe_state (k, v) VALUES (?, ?)
+             ON CONFLICT(k) DO UPDATE SET v = excluded.v`
+          )
+          .run(ALERTS_CLEARED_MAX_ID_KEY, String(maxId));
+      }
+      return visible;
+    });
+  }
+
   public listAlertEvents(options: ListAlertEventsOptions = {}): AlertEventPage {
     const requested = options.limit ?? DEFAULT_ALERT_EVENT_LIMIT;
     const limit = Math.min(
@@ -415,9 +449,18 @@ export class SentryStore {
 
     const conditions: string[] = [];
     const params: any[] = [];
+    const clearedMaxId = this.getAlertsClearedMaxId();
+    if (clearedMaxId > 0) {
+      conditions.push('id > ?');
+      params.push(clearedMaxId);
+    }
     if (options.poolId) {
       conditions.push('pool_id = ?');
       params.push(options.poolId);
+    }
+    if (options.kind) {
+      conditions.push('kind = ?');
+      params.push(options.kind);
     }
 
     const cursor = parseCursor(options.before ?? null);

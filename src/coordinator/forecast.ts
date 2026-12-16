@@ -339,7 +339,7 @@ const buildHeadline = (
   if (upcoming) {
     const waitMs = (upcoming.hoursUntilReset - input.quotaBurnMaxHours) * 3_600_000;
     return {
-      headline: `Autopilot armed · ${poolLabel(upcoming.poolGroup)} burn in ${formatDuration(waitMs, false)}`,
+      headline: `Swarm ready · ${poolLabel(upcoming.poolGroup)} burn in ${formatDuration(waitMs, false)}`,
       state: 'armed',
       tone: 'ready',
       pool: upcoming.poolGroup,

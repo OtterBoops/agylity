@@ -116,7 +116,7 @@ describe('ComputeDispatchForecast', () => {
 
   it('anchors the upcoming window to the soonest opening pool', () => {
     const forecast = computeDispatchForecast(baseInput({ routines: armedRoutine() }));
-    assert.equal(forecast.headline, 'Autopilot armed · Gemini burn in 3h 12m');
+    assert.equal(forecast.headline, 'Swarm ready · Gemini burn in 3h 12m');
     assert.equal(forecast.state, 'armed');
     assert.equal(forecast.pool, 'gemini');
   });
@@ -282,7 +282,7 @@ describe('ComputeDispatchForecast', () => {
       })
     );
     assert.equal(forecast.overageAllowed, true);
-    assert.equal(forecast.headline, 'Autopilot armed · Claude burn in 18h 0m');
+    assert.equal(forecast.headline, 'Swarm ready · Claude burn in 18h 0m');
     assert.equal(forecast.state, 'armed');
     assert.equal(forecast.pool, 'claude');
   });
@@ -358,7 +358,7 @@ describe('ComputeDispatchForecast', () => {
     const pendingBacklog = computeDispatchForecast(
       baseInput({ backlog: backlog({ pendingItems: [pendingItem()] }) })
     );
-    assert.equal(pendingBacklog.headline, 'Autopilot armed · Gemini burn in 3h 12m');
+    assert.equal(pendingBacklog.headline, 'Swarm ready · Gemini burn in 3h 12m');
     assert.equal(pendingBacklog.state, 'armed');
   });
 });

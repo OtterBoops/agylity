@@ -108,6 +108,11 @@ export const AlertEventsQuerySchema = z.object({
   limit: z.number().optional(),
   before: z.string().optional(),
   pool: z.string().optional(),
+  kind: z.string().optional(),
+});
+
+export const AlertEventsClearResponseSchema = z.object({
+  cleared: z.number(),
 });
 
 export const DeliveryChannelResultSchema = z.object({

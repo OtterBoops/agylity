@@ -130,7 +130,7 @@ describe('Control plane: OpenAPI contract', () => {
       (paths[path]![method]!.parameters ?? []).map((param) => param.name);
 
     assert.deepEqual(namesOf('/api/tasks/{id}', 'get'), ['id']);
-    assert.deepEqual(namesOf('/api/alerts/events', 'get'), ['limit', 'before', 'pool']);
+    assert.deepEqual(namesOf('/api/alerts/events', 'get'), ['limit', 'before', 'pool', 'kind']);
   });
 
   it('defaults the OpenAPI document version to AGYLITY_VERSION', () => {

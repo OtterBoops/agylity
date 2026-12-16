@@ -5,9 +5,10 @@ import type {
   NotificationDestination,
   SentryAlertState,
 } from '../types';
-import { getAlertEvents } from '../api';
+import { clearAlertEvents, getAlertEvents } from '../api';
 import { useTimeFormat } from '../utils/time';
 import { configStore, useStore } from '../state';
+import { pushErrorToast, pushToast } from '../state/toastStore';
 import { formatCompactDateTime } from '../components/tasks/executionRow';
 import {
   POOL_GROUP_LABELS,
@@ -80,21 +81,33 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
   const [nextBefore, setNextBefore] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [kindFilter, setKindFilter] = useState<'all' | 'milestone' | 'early_reset'>('all');
+  const [poolFilter, setPoolFilter] = useState<string>('');
+  const [confirmingClear, setConfirmingClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
-  const load = useCallback(async (before?: string) => {
-    setLoading(true);
-    try {
-      const page = await getAlertEvents({ limit: 50, before });
-      setEvents((prev) => (before ? [...prev, ...page.events] : page.events));
-      setNextBefore(page.nextBefore);
-      setError(null);
-    } catch (err: any) {
-      console.error('[agylity] could not load alert history', err);
-      setError(err?.message || 'Could not load alert history');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const load = useCallback(
+    async (before?: string) => {
+      setLoading(true);
+      try {
+        const page = await getAlertEvents({
+          limit: 50,
+          before,
+          pool: poolFilter || undefined,
+          kind: kindFilter === 'all' ? undefined : kindFilter,
+        });
+        setEvents((prev) => (before ? [...prev, ...page.events] : page.events));
+        setNextBefore(page.nextBefore);
+        setError(null);
+      } catch (err: any) {
+        console.error('[agylity] could not load alert history', err);
+        setError(err?.message || 'Could not load alert history');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [poolFilter, kindFilter]
+  );
 
   // A delivered alert only shows up after a new probe, so the probe stamp is the refresh trigger.
   const lastProbeAt = alerts?.lastProbeAt ?? null;
@@ -166,6 +179,88 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
       <p class="mb-4 text-sm text-pine-subtle">
         Every alert that reached the notifier, newest first.
       </p>
+
+      <div class="mb-4 flex flex-wrap items-center gap-2">
+        <div
+          role="group"
+          aria-label="Filter alerts by kind"
+          class="flex flex-wrap gap-1 rounded-lg border border-pine-highlight bg-pine-surface p-1"
+        >
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'milestone', label: 'Milestone' },
+              { id: 'early_reset', label: 'Early reset' },
+            ] as const
+          ).map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              aria-pressed={kindFilter === entry.id}
+              onClick={() => setKindFilter(entry.id)}
+              class={`cursor-pointer rounded-md px-3 py-1 text-xs font-semibold whitespace-nowrap uppercase transition-colors ${
+                kindFilter === entry.id
+                  ? 'bg-pine-iris text-pine-base'
+                  : 'text-pine-subtle hover:bg-pine-overlay/60 hover:text-pine-text'
+              }`}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+
+        {pools.length > 1 && (
+          <select
+            aria-label="Filter alerts by pool"
+            value={poolFilter}
+            onChange={(event) => setPoolFilter((event.target as HTMLSelectElement).value)}
+            class="h-9 cursor-pointer rounded-lg border border-pine-highlight bg-pine-surface px-3 text-xs text-pine-text outline-none focus:border-pine-iris"
+          >
+            <option value="">All pools</option>
+            {pools.map(([poolId]) => (
+              <option key={poolId} value={poolId}>
+                {poolLabels(poolId).short}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {events.length > 0 && (
+          <button
+            type="button"
+            disabled={clearing}
+            onClick={async () => {
+              if (!confirmingClear) {
+                setConfirmingClear(true);
+                return;
+              }
+              setClearing(true);
+              try {
+                const res = await clearAlertEvents();
+                setConfirmingClear(false);
+                setEvents([]);
+                setNextBefore(null);
+                pushToast({
+                  tone: 'success',
+                  title: `Cleared ${res.cleared} alert${res.cleared === 1 ? '' : 's'}.`,
+                });
+              } catch (err: any) {
+                pushErrorToast(`Failed to clear alert history: ${err?.message || String(err)}`);
+              } finally {
+                setClearing(false);
+              }
+            }}
+            onBlur={() => setConfirmingClear(false)}
+            class={`ml-auto min-h-9 cursor-pointer rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              confirmingClear
+                ? 'border-pine-love bg-pine-love text-pine-base'
+                : 'border-pine-love/40 bg-pine-love/10 text-pine-love hover:bg-pine-love/20'
+            }`}
+          >
+            {clearing ? 'Clearing...' : confirmingClear ? 'Confirm clear?' : 'Clear history'}
+          </button>
+        )}
+      </div>
 
       {error && (
         <p

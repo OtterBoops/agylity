@@ -4469,6 +4469,16 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         // The list is live state and must never be cached.
         const listRes = await ky.get(`${base}/api/tasks`, { retry: 0 });
         assert.equal(listRes.headers.get('cache-control'), 'no-store');
+
+        // Comma-separated statuses match any listed status, and DELETE /api/tasks/failed clears them.
+        await ky.post(`${base}/api/tasks/${percent.taskId}/cancel`, { retry: 0 });
+        const failedOrAborted = await list('?status=failed,aborted');
+        assert.equal(failedOrAborted.total, 1);
+        assert.equal(failedOrAborted.tasks[0]?.id, percent.taskId);
+
+        const cleared = await ky.delete(`${base}/api/tasks/failed`, { retry: 0 }).json<any>();
+        assert.equal(cleared.deleted, 1);
+        assert.equal((await list('?status=failed,aborted')).total, 0);
       } finally {
         await closeWebServer(server);
         store.close();
@@ -5371,6 +5381,12 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         // The limit is clamped, not trusted.
         const clamped = await ky.get(`${baseUrl}/api/alerts/events?limit=9999`).json<any>();
         assert.equal(clamped.events.length, 3);
+
+        // DELETE /api/alerts/events clears visible history without removing cycle dedupe.
+        const cleared = await ky.delete(`${baseUrl}/api/alerts/events`).json<any>();
+        assert.equal(cleared.cleared, 3);
+        const afterClear = await ky.get(`${baseUrl}/api/alerts/events`).json<any>();
+        assert.equal(afterClear.events.length, 0);
       } finally {
         if (server) await closeWebServer(server);
         store.close();

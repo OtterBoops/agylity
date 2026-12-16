@@ -21,8 +21,8 @@ export const GeneralSettingsCard = () => {
 
       <div class="flex flex-col gap-4 border-t border-pine-highlight pt-4">
         <div class="flex flex-wrap items-center justify-between gap-4 py-1">
-          <div class="flex min-w-0 items-start gap-3">
-            <div class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-pine-highlight bg-pine-overlay/60 text-pine-foam">
+          <div class="flex min-w-0 items-center gap-3">
+            <div class="flex size-8 shrink-0 items-center justify-center rounded-md border border-pine-highlight bg-pine-overlay/60 text-pine-foam">
               <Icon icon={faClock} class="size-4" />
             </div>
             <div class="flex flex-wrap items-center gap-2">

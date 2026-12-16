@@ -269,8 +269,13 @@ export const OverviewSummary = ({
               {summary.backlogPaused > 0 ? ` · ${summary.backlogPaused} paused` : ''}
             </p>
             {failedTasks !== null && failedTasks > 0 && (
-              <p class="text-pine-love">
-                {failedTasks} failed run{failedTasks === 1 ? '' : 's'}
+              <p>
+                <a
+                  href="/tasks?tab=executions&status=failed"
+                  class="text-pine-love hover:underline"
+                >
+                  {failedTasks} failed run{failedTasks === 1 ? '' : 's'}
+                </a>
               </p>
             )}
             {queuedWithoutRunner && <p class="text-pine-gold">Queued with no runner online.</p>}
