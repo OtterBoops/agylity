@@ -1,4 +1,5 @@
 import { resetTimeMs } from '../../../src/shared/resetTime.ts';
+import type { TimeFormat } from './time.ts';
 
 /*
  * Everything a quota card says about its reset window is derived here, not in the component: the
@@ -48,13 +49,18 @@ export const resetWindowLabel = (
   return `${verb} in ${formatCountdown(remainingMs)}`;
 };
 
-export const resetDateLabel = (rawResetTime: string | null | undefined): string => {
+export const resetDateLabel = (
+  rawResetTime: string | null | undefined,
+  timeFormat?: TimeFormat
+): string => {
   const deadlineMs = resetTimeMs(rawResetTime);
   if (deadlineMs === null) return '';
+  const hour12 = timeFormat ? timeFormat === '12h' : undefined;
   return new Date(deadlineMs).toLocaleDateString(undefined, {
     weekday: 'short',
-    hour: 'numeric',
-    minute: 'numeric',
+    hour: timeFormat === '24h' ? '2-digit' : 'numeric',
+    minute: '2-digit',
+    hour12,
   });
 };
 

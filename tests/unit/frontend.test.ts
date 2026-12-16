@@ -42,7 +42,10 @@ const resetWindowLabel = quota.resetWindowLabel as (
   nowMs: number,
   verb?: 'Resets' | 'Refreshes'
 ) => string;
-const resetDateLabel = quota.resetDateLabel as (rawResetTime: string | null | undefined) => string;
+const resetDateLabel = quota.resetDateLabel as (
+  rawResetTime: string | null | undefined,
+  timeFormat?: '12h' | '24h'
+) => string;
 const quotaStatus = quota.quotaStatus as (input: {
   weeklyPercent: number;
   shortTermPercent: number | null;
@@ -169,6 +172,15 @@ describe('Frontend: quota reset-window helpers', () => {
     // The label owns the verb, so an expired window must read "Resetting now".
     assert.equal(resetWindowLabel(past, NOW_MS), 'Resetting now');
     assert.equal(resetWindowLabel(past, NOW_MS, 'Refreshes'), 'Refreshing now');
+  });
+
+  it('honors 12h and 24h timeFormat in resetDateLabel', () => {
+    const sampleDate = '2026-12-20T00:49:00.000Z';
+    const label12 = resetDateLabel(sampleDate, '12h');
+    const label24 = resetDateLabel(sampleDate, '24h');
+    assert.ok(label12.length > 0 && label24.length > 0);
+    assert.match(label12, /\b(AM|PM)\b/i);
+    assert.doesNotMatch(label24, /\b(AM|PM)\b/i);
   });
 
   it('calls a full pool whose window never opened idle instead of wasting quota', () => {

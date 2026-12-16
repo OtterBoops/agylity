@@ -2918,6 +2918,18 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(projection.projectedRemainingAtResetPercent, 0);
     });
 
+    it('excludes stale samples older than the 4-hour lookback window', () => {
+      // A stale spike 5 hours ago must not dilute or exaggerate the recent 1-hour burn rate.
+      const projection = computeBurnProjection({
+        samples: [sampleAt(300, 0.99), sampleAt(60, 0.8), sampleAt(0, 0.72)],
+        resetTime: cycleReset,
+        nowMs: NOW_MS,
+      });
+
+      assert.ok(projection);
+      assert.ok(Math.abs(projection.burnRatePerHour - 0.08) < 1e-9);
+    });
+
     it('attaches a burn projection only to pools carrying enough samples', () => {
       const snapshots = snapshotsFromSentryState(
         {

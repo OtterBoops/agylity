@@ -16,7 +16,7 @@ import {
   resetWindowState,
   type QuotaTone,
 } from '../utils/quota.ts';
-import { formatTime } from '../utils/time';
+import { formatTime, useTimeFormat } from '../utils/time';
 
 interface QuotaGridProps {
   quota: QuotaSnapshot[];
@@ -33,6 +33,8 @@ const burnPercentPerHour = (projection: QuotaBurnProjection): number =>
 // Mirrors the server's toPercentFloor: rounding up would show a pool clearing a floor the gate blocks.
 const percentFloor = (fraction: number): number =>
   Math.floor(Number((fraction * 100).toPrecision(12)));
+
+const WEEKLY_CYCLE_HOURS = 7 * 24;
 
 const STATUS_CLASSES: Record<QuotaTone, { tone: string; bar: string }> = {
   ready: { tone: 'text-pine-iris', bar: 'bg-pine-iris' },
@@ -54,6 +56,7 @@ export const QuotaGrid = ({
 }: QuotaGridProps) => {
   const [now, setNow] = useState(Date.now());
   const [barsRevealed, setBarsRevealed] = useState(false);
+  const [timeFormat] = useTimeFormat();
   const catalog = useModelCatalog();
 
   const catalogLabelsByPoolGroup = new Map<string, { models: string[]; routes: string[] }>();
@@ -202,15 +205,22 @@ export const QuotaGrid = ({
         const { tone: statusTone, bar: barColor } = STATUS_CLASSES[tone];
 
         const weeklyCountdown = resetWindowLabel(weeklyResetTime, now, 'Resets');
-        const weeklyDateStr = resetDateLabel(weeklyResetTime);
+        const weeklyDateStr = resetDateLabel(weeklyResetTime, timeFormat);
 
-        // Burn projection rides in the reset footer: no extra row, no chip that can clip.
         const projection = pool.burnProjection;
         const projectionText = projection
           ? projection.hoursUntilFloor === null
             ? `~${projection.projectedRemainingAtResetPercent}% at reset`
             : `floor in ~${Math.round(projection.hoursUntilFloor)}h`
           : null;
+        const budgetRate =
+          weeklyHours > 0 ? ((weeklyFraction * 100) / weeklyHours).toFixed(1) : null;
+        const expectedWeeklyPct =
+          windowActive && weeklyHours > 0 && weeklyHours <= WEEKLY_CYCLE_HOURS
+            ? (weeklyHours / WEEKLY_CYCLE_HOURS) * 100
+            : null;
+        const paceTickPos =
+          expectedWeeklyPct !== null ? Math.min(98, Math.max(2, expectedWeeklyPct)) : null;
 
         let paceLabel = null;
         if (weeklyPct < minHeadroomPercent) {
@@ -219,14 +229,27 @@ export const QuotaGrid = ({
               Floor engaged
             </span>
           );
-        } else if (weeklyHours > 0) {
-          const burnRate = ((weeklyFraction * 100) / weeklyHours).toFixed(1);
+        } else if (projection) {
+          const observedBurn = burnPercentPerHour(projection).toFixed(1);
+          paceLabel = (
+            <span
+              class="font-mono text-xs font-semibold whitespace-nowrap text-pine-iris"
+              title={
+                budgetRate
+                  ? `Observed burn over last 4h (target budget: ~${budgetRate}%/hr to reset)`
+                  : 'Observed burn over last 4h'
+              }
+            >
+              ~{observedBurn}%/hr burn
+            </span>
+          );
+        } else if (budgetRate) {
           paceLabel = (
             <span
               class="font-mono text-xs font-semibold whitespace-nowrap text-pine-iris"
               title="Target consumption pace to fully utilize pool before reset"
             >
-              ~{burnRate}%/hr pace
+              ~{budgetRate}%/hr budget
             </span>
           );
         }
@@ -295,38 +318,47 @@ export const QuotaGrid = ({
                     aria-hidden="true"
                   />
                 )}
+                {paceTickPos !== null && expectedWeeklyPct !== null && (
+                  <span
+                    class="pointer-events-none absolute -inset-y-0.5 z-10 w-0.5 -translate-x-1/2 rounded-full bg-pine-text/60"
+                    style={{ left: `${paceTickPos.toFixed(2)}%` }}
+                    title={`7-day linear pace target: ${Math.round(expectedWeeklyPct)}% remaining`}
+                    aria-hidden="true"
+                  />
+                )}
               </div>
-              <div class="mt-0.5 flex flex-col gap-0.5 text-xs text-pine-subtle">
-                <div class="flex items-center justify-between gap-2">
+              <div class="mt-0.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-pine-subtle">
+                <span class="flex flex-wrap items-center gap-1.5">
+                  {paceLabel && <span>{paceLabel}</span>}
+                  {paceLabel && projectionText && (
+                    <span aria-hidden="true" class="text-pine-muted">
+                      ·
+                    </span>
+                  )}
+                  {projectionText && (
+                    <span
+                      class="whitespace-nowrap"
+                      title={
+                        projection
+                          ? `Projected from a burn rate of ${burnPercentPerHour(projection).toFixed(1)}%/hour`
+                          : undefined
+                      }
+                    >
+                      {projectionText}
+                    </span>
+                  )}
+                </span>
+                <span class="flex flex-wrap items-center gap-1.5">
                   <span class="font-mono text-pine-text">{weeklyCountdown}</span>
                   {weeklyDateStr && (
-                    <span class="font-mono whitespace-nowrap">{weeklyDateStr}</span>
+                    <>
+                      <span aria-hidden="true" class="text-pine-muted">
+                        ·
+                      </span>
+                      <span class="font-mono whitespace-nowrap">{weeklyDateStr}</span>
+                    </>
                   )}
-                </div>
-                {(paceLabel || projectionText) && (
-                  <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                    <span class="flex flex-wrap items-center gap-1.5">
-                      {paceLabel && <span>{paceLabel}</span>}
-                      {paceLabel && projectionText && (
-                        <span aria-hidden="true" class="text-pine-muted">
-                          ·
-                        </span>
-                      )}
-                      {projectionText && (
-                        <span
-                          class="whitespace-nowrap"
-                          title={
-                            projection
-                              ? `Projected from a burn rate of ${burnPercentPerHour(projection).toFixed(1)}%/hour`
-                              : undefined
-                          }
-                        >
-                          {projectionText}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                )}
+                </span>
               </div>
             </div>
 
