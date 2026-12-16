@@ -1285,6 +1285,45 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       });
     });
 
+    it('planRepositoryReconciliation claims distinct candidates and ignores absent clone URLs', () => {
+      const base = { name: 'repo', defaultBranch: 'main' };
+      const prev = [
+        { ...base, id: 'p1', path: '/repos/shared' },
+        {
+          ...base,
+          id: 'p2',
+          path: '/repos/shared',
+          cloneUrl: 'https://github.com/test-owner/two.git',
+        },
+        { ...base, id: 'p3', path: '/repos/dup' },
+        { ...base, id: 'p4', path: '/repos/dup' },
+        { ...base, id: 'p5', path: '/repos/old5' },
+        { ...base, id: 'p6', path: '/repos/old6', cloneUrl: '' },
+      ];
+      const next = [
+        { ...base, id: 'a1', path: '/repos/shared' },
+        {
+          ...base,
+          id: 'a2',
+          path: '/repos/other',
+          cloneUrl: 'https://github.com/test-owner/two.git',
+        },
+        { ...base, id: 'a3', path: '/repos/dup' },
+        { ...base, id: 'a4', path: '/repos/dup' },
+        { ...base, id: 'a5', path: '/repos/new5' },
+        { ...base, id: 'a6', path: '/repos/new6', cloneUrl: '' },
+      ];
+      assert.deepEqual(planRepositoryReconciliation(prev, next), {
+        renames: [
+          { from: 'p1', to: 'a1' },
+          { from: 'p2', to: 'a2' },
+          { from: 'p3', to: 'a3' },
+          { from: 'p4', to: 'a4' },
+        ],
+        removed: ['p5', 'p6'],
+      });
+    });
+
     it('DELETE /api/config/:key rejects unknown and prototype keys with 400', async () => {
       const { dir, cleanup } = makeTempDir('web_test_config_delete_guard_');
       const store = new ConfigStore(path.join(dir, 'test.db'), {});

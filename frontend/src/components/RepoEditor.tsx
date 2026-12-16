@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { faArrowUpRightFromSquare, faCodeBranch } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData } from '../types';
-import { updateConfig } from '../api';
+import { writeConfigEnvelope } from '../api';
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
 import { Card } from './Card';
 import { Icon } from './Icon';
@@ -29,6 +29,18 @@ const hasCustomPath = (repo: Repo): boolean =>
 const githubWebUrl = (cloneUrl: string): string | null => {
   const slug = parseGithubSlugFromUrl(cloneUrl);
   return slug ? `https://github.com/${slug}` : null;
+};
+
+const notifyRepoWrite = (
+  successTitle: string,
+  successMessage: string | undefined,
+  warnings: string[] | undefined
+) => {
+  if (warnings && warnings.length > 0) {
+    pushErrorToast(`${successTitle} with warnings`, warnings.join(' · '));
+    return;
+  }
+  pushSuccessToast(successTitle, successMessage);
 };
 
 // SSH clone URLs are not browsable, so only the mapped GitHub web page becomes a link.
@@ -117,9 +129,9 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
 
     const updated = [...current, newRepo];
     try {
-      await updateConfig({ repositories: updated });
+      const result = await writeConfigEnvelope({ set: { repositories: updated } });
       setNewRepoInput('');
-      pushSuccessToast('Repository added', `Added repository "${newRepo.name}".`);
+      notifyRepoWrite('Repository added', `Added repository "${newRepo.name}".`, result.warnings);
       onSaved();
     } catch (err: any) {
       pushErrorToast('Could not add repository', err?.message || 'Failed to add repository');
@@ -132,8 +144,8 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
     setIsSaving(true);
     const updated = current.filter((r) => r.id !== id);
     try {
-      await updateConfig({ repositories: updated });
-      pushSuccessToast('Repository removed');
+      const result = await writeConfigEnvelope({ set: { repositories: updated } });
+      notifyRepoWrite('Repository removed', undefined, result.warnings);
       onSaved();
     } catch (err: any) {
       pushErrorToast('Could not remove repository', err?.message || 'Failed to remove repository');
@@ -175,10 +187,10 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
     };
     const updated = current.map((r) => (r.id === editingId ? entry : r));
     try {
-      await updateConfig({ repositories: updated });
+      const result = await writeConfigEnvelope({ set: { repositories: updated } });
       setEditingId(null);
       setDraft(null);
-      pushSuccessToast('Repository updated', `Updated repository "${entry.name}".`);
+      notifyRepoWrite('Repository updated', `Updated repository "${entry.name}".`, result.warnings);
       onSaved();
     } catch (err: any) {
       pushErrorToast('Could not update repository', err?.message || 'Failed to update repository');

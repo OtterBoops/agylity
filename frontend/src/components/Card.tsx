@@ -7,7 +7,9 @@ interface CardProps {
 
 export const Card = ({ children, class: className }: CardProps) => (
   <div
-    class={`rounded-xl border border-pine-highlight bg-pine-surface${className ? `${className}` : ''}`}
+    class={['rounded-xl border border-pine-highlight bg-pine-surface', className]
+      .filter(Boolean)
+      .join(' ')}
   >
     {children}
   </div>

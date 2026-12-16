@@ -158,11 +158,6 @@ export const getConfig = (): Promise<ConfigData> =>
     .json<ConfigData>()
     .catch(() => ({ resolved: {}, overrides: {} }));
 
-export const updateConfig = (
-  overrides: Record<string, unknown>
-): Promise<ConfigData & { success: boolean }> =>
-  api.post('config', { json: overrides }).json<ConfigData & { success: boolean }>();
-
 interface ConfigWriteEnvelope {
   set?: Record<string, unknown>;
   clear?: string[];
@@ -170,11 +165,11 @@ interface ConfigWriteEnvelope {
 
 export const writeConfigEnvelope = async (
   payload: ConfigWriteEnvelope
-): Promise<ConfigData & { success: boolean; cleared?: string[] }> => {
+): Promise<ConfigData & { success: boolean; cleared?: string[]; warnings?: string[] }> => {
   try {
     return await api
       .post('config', { json: payload })
-      .json<ConfigData & { success: boolean; cleared?: string[] }>();
+      .json<ConfigData & { success: boolean; cleared?: string[]; warnings?: string[] }>();
   } catch (err) {
     if (isHTTPError(err)) {
       let body: { error?: unknown } | null = null;
@@ -191,8 +186,10 @@ export const writeConfigEnvelope = async (
   }
 };
 
-export const deleteConfigOverride = (key: string): Promise<{ success: boolean }> =>
-  api.delete(`config/${encodeURIComponent(key)}`).json<{ success: boolean }>();
+export const deleteConfigOverride = (
+  key: string
+): Promise<{ success: boolean; warnings?: string[] }> =>
+  api.delete(`config/${encodeURIComponent(key)}`).json<{ success: boolean; warnings?: string[] }>();
 
 export const cancelTask = (id: string): Promise<{ success: boolean }> =>
   api.post(`tasks/${encodeURIComponent(id)}/cancel`).json<{ success: boolean }>();

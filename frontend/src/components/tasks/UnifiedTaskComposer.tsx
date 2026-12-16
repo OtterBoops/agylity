@@ -286,14 +286,18 @@ export const UnifiedTaskComposer = ({
         setAddRepoMenuOpen(false);
       }
     };
+    // Capture phase so Escape closes the menu without also closing the parent drawer.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAddRepoMenuOpen(false);
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setAddRepoMenuOpen(false);
     };
     document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [addRepoMenuOpen]);
 
@@ -493,7 +497,7 @@ export const UnifiedTaskComposer = ({
                     const name = routineRepoOptions.find((repo) => repo.id === id)?.name ?? id;
                     return (
                       <li
-                        key={`${id}-${index}`}
+                        key={id}
                         class="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-pine-overlay px-2 py-1"
                       >
                         {repoStrategy !== 'parallel' && (
@@ -510,24 +514,28 @@ export const UnifiedTaskComposer = ({
                           </span>
                         )}
                         <span class="ml-auto flex shrink-0 items-center">
-                          <button
-                            type="button"
-                            class={chipButtonClass}
-                            onClick={() => moveRepository(index, -1)}
-                            disabled={index === 0}
-                            aria-label={`Move ${name} up`}
-                          >
-                            <Icon icon={faArrowUp} class="size-3" />
-                          </button>
-                          <button
-                            type="button"
-                            class={chipButtonClass}
-                            onClick={() => moveRepository(index, 1)}
-                            disabled={index === repositoryIds.length - 1}
-                            aria-label={`Move ${name} down`}
-                          >
-                            <Icon icon={faArrowDown} class="size-3" />
-                          </button>
+                          {repoStrategy !== 'parallel' && (
+                            <>
+                              <button
+                                type="button"
+                                class={chipButtonClass}
+                                onClick={() => moveRepository(index, -1)}
+                                disabled={index === 0}
+                                aria-label={`Move ${name} up`}
+                              >
+                                <Icon icon={faArrowUp} class="size-3" />
+                              </button>
+                              <button
+                                type="button"
+                                class={chipButtonClass}
+                                onClick={() => moveRepository(index, 1)}
+                                disabled={index === repositoryIds.length - 1}
+                                aria-label={`Move ${name} down`}
+                              >
+                                <Icon icon={faArrowDown} class="size-3" />
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             class={chipButtonClass}

@@ -555,6 +555,9 @@ export class Coordinator {
     }
 
     const spawned: SwarmTask[] = [];
+    let activeCount = 0;
+    let activeBacklogMeasured = false;
+    let pendingBacklogCount: number | undefined;
 
     try {
       // The tier gates at spawn and dispenses with the pre-reset window, so claim time only has to
@@ -574,11 +577,13 @@ export class Coordinator {
       const maxActiveBacklog = concurrencyMode === 'single' ? 1 : Math.max(1, onlineRunners);
 
       const activeBacklogTasks = this.queue.listActiveBacklogTasks();
-      let activeCount = activeBacklogTasks.length;
+      activeCount = activeBacklogTasks.length;
+      activeBacklogMeasured = true;
       const activeRepos = new Set(activeBacklogTasks.map((t) => t.repositoryId.toLowerCase()));
 
       if (activeCount < maxActiveBacklog) {
         const candidates = this.queue.listEligibleBacklogTasks();
+        pendingBacklogCount = candidates.length;
         for (const nextBacklog of candidates) {
           if (activeCount >= maxActiveBacklog) {
             this.log.debug(
@@ -693,16 +698,20 @@ export class Coordinator {
       }
     }
 
-    this.log.debug(
-      'Autonomous evaluation: spawned %d (backlog=%d, routines=%d); active backlog=%d/%s, pending backlog=%d, enabled routines=%d',
-      spawned.length,
-      backlogSpawned,
-      spawned.length - backlogSpawned,
-      this.queue.countActiveBacklogTasks(),
-      resolved.backlogConcurrency ?? DEFAULT_BACKLOG_CONCURRENCY,
-      this.queue.listEligibleBacklogTasks().length,
-      this.queue.listRoutineTasks().filter((routine) => routine.enabled).length
-    );
+    if (this.log.getLevel() === 'debug') {
+      this.log.debug(
+        'Autonomous evaluation: spawned %d (backlog=%d, routines=%d); active backlog=%d/%s, pending backlog=%d, enabled routines=%d',
+        spawned.length,
+        backlogSpawned,
+        spawned.length - backlogSpawned,
+        activeBacklogMeasured ? activeCount : this.queue.countActiveBacklogTasks(),
+        resolved.backlogConcurrency ?? DEFAULT_BACKLOG_CONCURRENCY,
+        pendingBacklogCount === undefined
+          ? this.queue.listEligibleBacklogTasks().length
+          : Math.max(0, pendingBacklogCount - backlogSpawned),
+        this.queue.listRoutineTasks().filter((routine) => routine.enabled).length
+      );
+    }
 
     return spawned;
   }
@@ -1002,7 +1011,13 @@ export class Coordinator {
       poolGroup: task.poolGroup,
       startedAt: task.claimedAt ?? task.createdAt,
     }));
-    const pendingBacklog = this.queue.listEligibleBacklogTasks().map((item) => item.cascade);
+    const pendingBacklog = this.queue.listEligibleBacklogTasks().map((item) => ({
+      repositoryId: item.repositoryId,
+      cascade: item.cascade,
+    }));
+    const activeBacklogRepositoryIds = this.queue
+      .listActiveBacklogTasks()
+      .map((task) => task.repositoryId);
     const routines = this.queue.listRoutineTasks().map((routine) => ({
       enabled: routine.enabled,
       eligibility: this.computeRoutineEligibility(routine, quotas),
@@ -1022,8 +1037,10 @@ export class Coordinator {
       autonomy: this.getAutonomyQuench(nowMs),
       runnersOnline,
       activeRuns,
+      catalog: this.activeModelCatalog(),
       backlog: {
-        pendingCascades: pendingBacklog,
+        pendingItems: pendingBacklog,
+        activeRepositoryIds: activeBacklogRepositoryIds,
         activeCount: this.queue.countActiveBacklogTasks(),
         concurrency: resolved.backlogConcurrency,
         minHeadroomPercent: Math.max(

@@ -37,11 +37,19 @@ export const planRepositoryReconciliation = (
   for (const repo of previous) {
     if (nextIds.has(repo.id.toLowerCase())) continue;
     const match =
-      added.find((candidate) => repo.path !== '' && candidate.path === repo.path) ??
       added.find(
-        (candidate) => repo.cloneUrl !== undefined && candidate.cloneUrl === repo.cloneUrl
+        (candidate) =>
+          !claimed.has(candidate.id.toLowerCase()) &&
+          repo.path !== '' &&
+          candidate.path === repo.path
+      ) ??
+      added.find(
+        (candidate) =>
+          !claimed.has(candidate.id.toLowerCase()) &&
+          Boolean(repo.cloneUrl) &&
+          candidate.cloneUrl === repo.cloneUrl
       );
-    if (match && !claimed.has(match.id.toLowerCase())) {
+    if (match) {
       claimed.add(match.id.toLowerCase());
       renames.push({ from: repo.id, to: match.id });
     } else {

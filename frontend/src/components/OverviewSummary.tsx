@@ -147,7 +147,7 @@ export const OverviewSummary = ({
     const refresh = () => {
       if (document.hidden) return;
       loadAlertEvents();
-      loadCoordinatorState();
+      if (coordinatorEnabled) loadCoordinatorState();
     };
 
     refresh();
@@ -158,7 +158,7 @@ export const OverviewSummary = ({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, []);
+  }, [coordinatorEnabled]);
 
   const onlineRunners = runners.filter((runner) => runner.enabled && runner.status !== 'offline');
   const busyRunners = onlineRunners.filter((runner) => runner.status === 'busy');
@@ -195,7 +195,7 @@ export const OverviewSummary = ({
 
   return (
     <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-      <SummarySection title="Runners" href="/settings/runners" actionLabel="Manage">
+      <SummarySection title="Runners" href="/settings#runners" actionLabel="Manage">
         {!coordinatorEnabled ? (
           <p>Coordinator is disabled.</p>
         ) : runnersError ? (

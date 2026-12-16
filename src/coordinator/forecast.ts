@@ -14,11 +14,17 @@ import {
   evaluateModelPreferenceChain,
   poolHoursUntilReset,
   resolvePoolGroupForModelOrNull,
+  type AgyModelCatalogEntry,
 } from './models.js';
 
 export interface ForecastRoutineState {
   enabled: boolean;
   eligibility: RoutineEligibilityStatus;
+}
+
+export interface ForecastPendingBacklogItem {
+  repositoryId: string;
+  cascade: readonly CascadeHop[];
 }
 
 export interface DispatchForecastInput {
@@ -36,8 +42,10 @@ export interface DispatchForecastInput {
   autonomy: { quenched: boolean; remainingMs: number };
   runnersOnline: number;
   activeRuns: Array<{ title: string; poolGroup: PoolGroup; startedAt: string }>;
+  catalog: readonly AgyModelCatalogEntry[];
   backlog: {
-    pendingCascades: readonly CascadeHop[][];
+    pendingItems: readonly ForecastPendingBacklogItem[];
+    activeRepositoryIds: readonly string[];
     activeCount: number;
     concurrency: BacklogConcurrency;
     minHeadroomPercent: number;
@@ -70,16 +78,13 @@ interface PoolCandidate {
 }
 
 const evaluatePool = (pool: QuotaSnapshot, input: DispatchForecastInput): PoolCandidate | null => {
-  if (input.poolGroupPolicies[pool.poolGroup]?.dispatchEnabled === false && !input.allowOverage) {
+  if (input.poolGroupPolicies[pool.poolGroup]?.dispatchEnabled === false) {
     return null;
   }
   const hoursUntilReset = poolHoursUntilReset(pool, input.nowMs);
   if (hoursUntilReset === null || hoursUntilReset <= 0) return null;
   const headroomPercent = calculateEffectiveHeadroomPercent(pool);
-  if (
-    !input.allowOverage &&
-    (headroomPercent === null || headroomPercent < input.minDispatchHeadroomPercent)
-  ) {
+  if (headroomPercent === null || headroomPercent < input.minDispatchHeadroomPercent) {
     return null;
   }
   return {
@@ -111,7 +116,7 @@ const poolWarnings = (input: DispatchForecastInput): string[] => {
       .sort((a, b) => b - a)[0];
     if (best === undefined) {
       warnings.push(`${label} telemetry unavailable`);
-    } else if (!input.allowOverage && best < input.minDispatchHeadroomPercent) {
+    } else if (best < input.minDispatchHeadroomPercent) {
       warnings.push(`${label} headroom ${best}% below ${input.minDispatchHeadroomPercent}% floor`);
     }
   }
@@ -130,16 +135,16 @@ const evaluateManualGate = (input: DispatchForecastInput): ForecastTierGate => {
   const poolGroup = resolvePoolGroupForModelOrNull(input.defaultModel);
   if (!poolGroup) return gate('blocked', `Unknown default model ${input.defaultModel}`);
   const label = poolLabel(poolGroup);
-  if (input.poolGroupPolicies[poolGroup]?.dispatchEnabled === false && !input.allowOverage) {
+  if (input.poolGroupPolicies[poolGroup]?.dispatchEnabled === false) {
     return gate('blocked', `${label} dispatch disabled by pool policy`);
   }
   const pool = input.quotas.find((entry) => entry.poolGroup === poolGroup);
   if (!pool) return gate('blocked', `${label} telemetry unavailable`);
   const headroom = calculateEffectiveHeadroomPercent(pool);
-  if (headroom === null && !input.allowOverage) {
+  if (headroom === null) {
     return gate('blocked', `${label} telemetry unavailable`);
   }
-  if (headroom !== null && headroom < input.minDispatchHeadroomPercent && !input.allowOverage) {
+  if (headroom < input.minDispatchHeadroomPercent) {
     return gate(
       'blocked',
       `${label} at ${headroom}% headroom, below the ${input.minDispatchHeadroomPercent}% floor`
@@ -165,7 +170,7 @@ const evaluateBacklogGate = (input: DispatchForecastInput): ForecastTierGate => 
       `Autonomy quenched · ${formatDuration(input.autonomy.remainingMs, false)} left`
     );
   }
-  if (input.backlog.pendingCascades.length === 0) {
+  if (input.backlog.pendingItems.length === 0) {
     return gate('off', 'No pending backlog items');
   }
   if (input.quotas.length === 0) return gate('blocked', 'No live quota telemetry');
@@ -178,16 +183,26 @@ const evaluateBacklogGate = (input: DispatchForecastInput): ForecastTierGate => 
   }
   if (input.runnersOnline === 0) return gate('holding', '0 runners online');
 
+  let pendingItems = input.backlog.pendingItems;
+  if (input.backlog.concurrency === 'per_repo') {
+    const activeRepos = new Set(input.backlog.activeRepositoryIds.map((id) => id.toLowerCase()));
+    pendingItems = pendingItems.filter((item) => !activeRepos.has(item.repositoryId.toLowerCase()));
+    if (pendingItems.length === 0) {
+      return gate('holding', 'All pending backlog repositories already have an active run');
+    }
+  }
+
   let lastReason = 'No pending backlog item is dispatchable';
-  for (const cascade of input.backlog.pendingCascades) {
+  for (const item of pendingItems) {
     const choice = evaluateModelPreferenceChain({
-      cascade: [...cascade],
+      cascade: [...item.cascade],
       defaultModel: input.defaultModel,
       pools: input.quotas,
-      minHeadroomPercent: input.allowOverage ? 0 : input.backlog.minHeadroomPercent,
+      minHeadroomPercent: input.backlog.minHeadroomPercent,
       isPoolDispatchEnabled: (poolGroup) =>
-        input.allowOverage || input.poolGroupPolicies[poolGroup]?.dispatchEnabled !== false,
+        input.poolGroupPolicies[poolGroup]?.dispatchEnabled !== false,
       nowMs: input.nowMs,
+      catalog: input.catalog,
     });
     if (choice.allowed && choice.selectedModel) {
       return gate('ready', `Backlog item dispatchable on ${poolLabel(choice.poolGroup ?? null)}`);
@@ -283,6 +298,18 @@ const buildHeadline = (
   if (input.runnersOnline === 0) {
     return {
       headline: 'Holding · 0 runners online',
+      state: 'holding',
+      tone: 'holding',
+      pool: null,
+    };
+  }
+  const enabledRoutineCount = input.routines.filter((routine) => routine.enabled).length;
+  if (
+    (!input.routinesEnabled || enabledRoutineCount === 0) &&
+    input.backlog.pendingItems.length === 0
+  ) {
+    return {
+      headline: 'Holding · No armed autonomous work',
       state: 'holding',
       tone: 'holding',
       pool: null,

@@ -90,13 +90,18 @@ export const LogsView = () => {
     return entries.filter((e) => !q || e.message.toLowerCase().includes(q));
   }, [entries, q]);
 
+  // entries caps at MAX_LINES, so entries.length stops changing; latest visible id still changes
+  // when new lines replace old ones, and non-matching lines under a filter do not trigger a scroll.
+  const latestVisible = visible[visible.length - 1];
+
   useEffect(() => {
-    if (!autoscroll || !scroller.current) return;
+    if (paused || !autoscroll || !scroller.current) return;
     scroller.current.scrollTop = scroller.current.scrollHeight;
     setAtBottom(true);
-  }, [entries.length, paused, q, autoscroll]);
+  }, [latestVisible?.id, visible.length, paused, autoscroll]);
 
   const jumpToBottom = () => {
+    setAutoscroll(true);
     if (!scroller.current) return;
     scroller.current.scrollTop = scroller.current.scrollHeight;
     setAtBottom(true);
