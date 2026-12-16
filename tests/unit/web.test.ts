@@ -20,6 +20,7 @@ import { handleSyncGithubBacklog } from '../../src/web/controllers/backlog.js';
 import { listOpenIssues } from '../../src/web/githubIssues.js';
 import { resolveGithubRepoSlug } from '../../src/shared/github.js';
 import { Coordinator } from '../../src/coordinator/coordinator.js';
+import { planRepositoryReconciliation } from '../../src/coordinator/repositoryReconcile.js';
 import {
   formatBuildLabel,
   isNewerMainCommit,
@@ -1176,6 +1177,112 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         store.close();
         cleanup();
       }
+    });
+
+    it('POST /api/config reconciles routine and backlog references on repository rename and removal', async () => {
+      const { dir, cleanup } = makeTempDir('web_test_config_repo_reconcile_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      store.setOverride('repositories', [
+        { id: 'repo-a', name: 'repo-a', path: '/repos/a', defaultBranch: 'main' },
+        { id: 'repo-b', name: 'repo-b', path: '/repos/b', defaultBranch: 'main' },
+      ]);
+      const queue = new TaskQueue(store.getDatabase());
+      const kept = queue.createRoutineTask({
+        title: 'Keeps A and B',
+        prompt: 'p',
+        repositoryIds: ['repo-a', 'repo-b'],
+        repoStrategy: 'parallel',
+      });
+      const emptied = queue.createRoutineTask({
+        title: 'Only B',
+        prompt: 'p',
+        repositoryIds: ['repo-b'],
+        repoStrategy: 'first_only',
+      });
+      const renamedItem = queue.createBacklogTask({
+        title: 'On A',
+        prompt: 'p',
+        repositoryId: 'repo-a',
+      });
+      const removedItem = queue.createBacklogTask({
+        title: 'On B',
+        prompt: 'p',
+        repositoryId: 'repo-b',
+      });
+      let server: http.Server | undefined;
+
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+
+        const res = await ky
+          .post(`http://127.0.0.1:${started.port}/api/config`, {
+            json: {
+              repositories: [
+                { id: 'repo-a2', name: 'repo-a2', path: '/repos/a', defaultBranch: 'main' },
+              ],
+            },
+          })
+          .json<any>();
+
+        assert.equal(res.success, true);
+        assert.equal(res.warnings.length, 3);
+        assert.match(res.warnings[0], /2 routine\(s\) and 1 backlog item\(s\)/);
+        assert.match(res.warnings[1], new RegExp(`Routine #${emptied.taskNumber}`));
+        assert.match(res.warnings[2], new RegExp(`Backlog item #${removedItem.taskNumber}`));
+
+        const keptAfter = queue.getRoutineTask(kept.id)!;
+        assert.deepEqual(keptAfter.repositoryIds, ['repo-a2']);
+        assert.equal(keptAfter.repositoryId, 'repo-a2');
+        const emptiedAfter = queue.getRoutineTask(emptied.id)!;
+        assert.deepEqual(emptiedAfter.repositoryIds, []);
+        assert.equal(emptiedAfter.enabled, false);
+        assert.equal(queue.getBacklogTask(renamedItem.id)!.repositoryId, 'repo-a2');
+        const canceled = queue.getBacklogTask(removedItem.id)!;
+        assert.equal(canceled.status, 'canceled');
+        assert.match(String(canceled.lastError), /removed from configuration/);
+      } finally {
+        if (server) await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('planRepositoryReconciliation matches renames by path or clone URL and flags removals', () => {
+      const prev = [
+        { id: 'alpha', name: 'a', path: '/repos/alpha', defaultBranch: 'main' },
+        { id: 'beta', name: 'b', path: '/repos/beta', defaultBranch: 'main' },
+        {
+          id: 'gamma',
+          name: 'g',
+          path: '/repos/gamma',
+          cloneUrl: 'https://github.com/test-owner/gamma.git',
+          defaultBranch: 'main',
+        },
+        { id: 'delta', name: 'd', path: '/repos/delta', defaultBranch: 'main' },
+      ];
+      const next = [
+        { id: 'beta', name: 'b', path: '/repos/beta', defaultBranch: 'main' },
+        { id: 'alpha2', name: 'a2', path: '/repos/alpha', defaultBranch: 'main' },
+        {
+          id: 'gamma2',
+          name: 'g2',
+          path: '/repos/elsewhere',
+          cloneUrl: 'https://github.com/test-owner/gamma.git',
+          defaultBranch: 'main',
+        },
+      ];
+      assert.deepEqual(planRepositoryReconciliation(prev, next), {
+        renames: [
+          { from: 'alpha', to: 'alpha2' },
+          { from: 'gamma', to: 'gamma2' },
+        ],
+        removed: ['delta'],
+      });
     });
 
     it('DELETE /api/config/:key rejects unknown and prototype keys with 400', async () => {

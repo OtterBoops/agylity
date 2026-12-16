@@ -26,8 +26,10 @@ export const ConfigUpdateRequestSchema = z.union([
 export const ConfigUpdateResponseSchema = ConfigViewSchema.extend({
   success: z.boolean(),
   cleared: z.array(z.string()),
+  warnings: z.array(z.string()),
 });
 
 export const ConfigDeleteResponseSchema = ConfigViewSchema.extend({
   success: z.boolean(),
+  warnings: z.array(z.string()),
 });

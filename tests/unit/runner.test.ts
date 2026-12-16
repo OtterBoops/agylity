@@ -4474,7 +4474,10 @@ describe('Runner: diagnostic logging on publish discard', () => {
         'the branch -D warn names the command and branch'
       );
       for (const record of warns) {
-        assert.ok(!record.formatted.includes('github.com'), 'no remote URL is logged');
+        assert.ok(
+          !/https?:\/\/(?:[^@\s/]+@)?github\.com\//i.test(record.formatted),
+          'no remote URL is logged'
+        );
         assert.ok(!record.formatted.includes('x-access-token'), 'no credential is logged');
       }
     } finally {

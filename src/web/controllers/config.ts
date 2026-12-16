@@ -17,6 +17,9 @@ import type { NotificationDestination } from '../../shared/contracts.js';
 import { logger } from '../../logs/logger.js';
 import { isPlainJsonObject } from './patchFields.js';
 import { isValidIpRange } from '../../net/ip.js';
+import { planRepositoryReconciliation } from '../../coordinator/repositoryReconcile.js';
+import { TaskQueue } from '../../coordinator/queue.js';
+import type { RepositoryEntry } from '../../config/env.js';
 
 const isSecretSet = (value: unknown): boolean => {
   if (typeof value === 'string') return value.trim() !== '';
@@ -61,6 +64,35 @@ const getDestinationsMeta = (
 ): Record<string, Record<string, { isSet: boolean }>> => {
   if (!Array.isArray(config.destinations)) return {};
   return maskNotificationDestinations(config.destinations as NotificationDestination[]).meta;
+};
+
+const reconcileRepositories = (
+  options: WebServerOptions,
+  previous: readonly RepositoryEntry[],
+  next: readonly RepositoryEntry[]
+): string[] => {
+  const plan = planRepositoryReconciliation(previous, next);
+  if (plan.renames.length === 0 && plan.removed.length === 0) return [];
+  const result = new TaskQueue(options.configStore.getDatabase()).reconcileRepositoryReferences(
+    plan
+  );
+  const warnings: string[] = [];
+  if (result.routinesUpdated > 0 || result.backlogUpdated > 0) {
+    warnings.push(
+      `Updated repository references on ${result.routinesUpdated} routine(s) and ${result.backlogUpdated} backlog item(s).`
+    );
+  }
+  for (const rt of result.routinesDisabled) {
+    warnings.push(
+      `Routine #${rt.taskNumber} "${rt.title}" was disabled because its last target repository was removed.`
+    );
+  }
+  for (const item of result.backlogCanceled) {
+    warnings.push(
+      `Backlog item #${item.taskNumber} "${item.title}" was canceled because its repository was removed.`
+    );
+  }
+  return warnings;
 };
 
 /** The client view of the store, shared by every write and read so no response drops a field. */
@@ -219,6 +251,8 @@ export const handleConfigEndpoint = async (
       options.configStore.setOverride(key, value);
     };
 
+    const previousRepositories = options.configStore.resolveConfig().repositories;
+
     // Deletes first so an explicit `set` of the same key wins over its `clear`.
     for (const key of keysToClear) handleClear(key);
 
@@ -228,8 +262,14 @@ export const handleConfigEndpoint = async (
 
     const keys = typeof payload.key === 'string' ? [payload.key] : Object.keys(patchToValidate);
     const touched = [...keys, ...cleared];
+    const warnings = reconcileRepositories(
+      options,
+      previousRepositories,
+      options.configStore.resolveConfig().repositories
+    );
     log.info('Configuration updated via Web API (keys: %s)', touched.join(', ') || 'none');
-    return sendJson(res, 200, { success: true, ...configView(options), cleared });
+    for (const warning of warnings) log.warn('Configuration write: %s', warning);
+    return sendJson(res, 200, { success: true, ...configView(options), cleared, warnings });
   }
 
   return methodNotAllowed(res);
@@ -254,7 +294,14 @@ export const handleDeleteConfigOverride = (
   if (!isWritableConfigKey(decodedKey)) {
     return sendJson(res, 400, { error: `Unknown configuration key: ${decodedKey}` });
   }
+  const previousRepositories = options.configStore.resolveConfig().repositories;
   options.configStore.deleteOverride(decodedKey);
+  const warnings = reconcileRepositories(
+    options,
+    previousRepositories,
+    options.configStore.resolveConfig().repositories
+  );
   log.info('Configuration override deleted via Web API: %s', decodedKey);
-  return sendJson(res, 200, { success: true, ...configView(options) });
+  for (const warning of warnings) log.warn('Configuration write: %s', warning);
+  return sendJson(res, 200, { success: true, ...configView(options), warnings });
 };

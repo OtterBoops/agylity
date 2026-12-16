@@ -362,6 +362,13 @@ lets the dashboard link a run back to the item that produced it.
   run of the fan-out settles. Routing decisions live in `routineSpawnTargets`
   (`src/coordinator/routinePolicy.ts`) and are shared by the autonomous tick and the manual trigger
   (`coordinator.triggerRoutineRun`).
+- **Repository edits reconcile references.** Writing `repositories` via `POST /api/config` (or clearing
+  the override) diffs the resolved lists in `planRepositoryReconciliation`
+  (`src/coordinator/repositoryReconcile.ts`): a vanished id whose replacement keeps the same `path` or
+  `cloneUrl` is a rename and rewrites routine `repositoryIds` plus pending/paused backlog
+  `repository_id`; an unmatched vanished id is a removal, pruning it from routine targets, disabling
+  routines left with none, and canceling pending/paused backlog rows on it. The response carries
+  `warnings` naming each affected routine and backlog item.
 - **Burn kick notice**: the first time a pool's pre-reset window opens in a reset cycle — from a routine
   spawn or from an opportunistic `pre_reset` task being claimed — one silent `[Notice]` is delivered
   through every configured channel. A ready-to-run backlog spawn is not a burn and announces nothing.
@@ -677,6 +684,7 @@ answers the same question is a second source of truth.
 | Runner enrolment, auth and presence                      | `src/coordinator/runnerRegistry.ts`                        |
 | When a backlog origin settles                            | `src/coordinator/backlogOrigin.ts`                         |
 | Whether a routine may fire                               | `src/coordinator/routinePolicy.ts`                         |
+| Reconciling repo targets on a `repositories` edit        | `src/coordinator/repositoryReconcile.ts`                   |
 | The pre-reset burn-kick announcement                     | `src/coordinator/burnKick.ts`                              |
 | Model id and effort resolution                           | `src/shared/models.ts`                                     |
 | Spawning, killing and streaming a child process          | `src/runner/exec.ts`                                       |

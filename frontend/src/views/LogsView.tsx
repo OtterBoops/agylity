@@ -3,9 +3,17 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { LogEntry, LogLevel } from '../types';
 import { getLogs } from '../api';
 import { Icon } from '../components/Icon';
-import { formatTime, useTimeFormat } from '../utils/time';
+import { formatTime, useTimeFormat, type TimeFormat } from '../utils/time';
 
 const MAX_LINES = 1000;
+
+const formatLogTimestamp = (ts: number | string, timeFormat: TimeFormat): string => {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${date} ${formatTime(d, { includeSeconds: true, timeFormat })}`;
+};
 
 const LEVEL_STYLE: Record<LogLevel, string> = {
   debug: 'text-pine-subtle',
@@ -197,7 +205,7 @@ export const LogsView = () => {
               >
                 <span class="flex shrink-0 items-center gap-2">
                   <span class="font-mono text-xs text-pine-subtle">
-                    {formatTime(e.ts, { includeSeconds: true, timeFormat })}
+                    {formatLogTimestamp(e.ts, timeFormat)}
                   </span>
                   <span class={`font-bold uppercase ${LEVEL_STYLE[e.level]}`}>{e.level}</span>
                 </span>

@@ -1785,6 +1785,12 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -1794,7 +1800,8 @@
                     "secretsMeta",
                     "destinationsMeta",
                     "success",
-                    "cleared"
+                    "cleared",
+                    "warnings"
                   ],
                   "additionalProperties": false
                 }
@@ -2014,6 +2021,12 @@
                     },
                     "success": {
                       "type": "boolean"
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -2022,7 +2035,8 @@
                     "sources",
                     "secretsMeta",
                     "destinationsMeta",
-                    "success"
+                    "success",
+                    "warnings"
                   ],
                   "additionalProperties": false
                 }
