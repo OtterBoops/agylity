@@ -12,6 +12,7 @@ const status = await importClient('../../frontend/src/utils/status.ts');
 const statusLabels = await importClient('../../frontend/src/components/tasks/statusLabels.ts');
 const executionRow = await importClient('../../frontend/src/components/tasks/executionRow.ts');
 const quota = await importClient('../../frontend/src/utils/quota.ts');
+const time = await importClient('../../frontend/src/utils/time.ts');
 
 interface DisplayInput {
   status: string;
@@ -49,6 +50,10 @@ const quotaStatus = quota.quotaStatus as (input: {
   weeklyHours: number;
   windowActive: boolean;
 }) => { tone: string; text: string };
+const formatRelativeTime = time.formatRelativeTime as (
+  date: Date | string | number | null | undefined,
+  nowMs?: number
+) => string;
 
 describe('Frontend: derived issue-filed display status', () => {
   it('treats only a completed run with issues and no PR as an issue deliverable', () => {
@@ -241,6 +246,19 @@ describe('Frontend: quota reset-window helpers', () => {
     });
     assert.equal(highFloorAtBoundary.tone, 'ready');
     assert.equal(highFloorAtBoundary.text, 'Ready to burn');
+  });
+});
+
+describe('Frontend: relative time labels', () => {
+  it('formats elapsed time across minute, hour and day boundaries', () => {
+    const now = Date.parse('2026-12-16T12:00:00.000Z');
+    assert.equal(formatRelativeTime(null, now), '');
+    assert.equal(formatRelativeTime('not-a-date', now), '');
+    assert.equal(formatRelativeTime(now - 10_000, now), 'just now');
+    assert.equal(formatRelativeTime(now - 5 * 60_000, now), '5m ago');
+    assert.equal(formatRelativeTime(now - 3 * 3_600_000, now), '3h ago');
+    assert.equal(formatRelativeTime(now - 2 * 86_400_000, now), '2d ago');
+    assert.equal(formatRelativeTime(now + 60_000, now), 'just now');
   });
 });
 

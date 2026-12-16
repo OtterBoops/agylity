@@ -279,6 +279,30 @@ export const getModels = (): Promise<ModelsResponse> =>
     }));
 
 // A failed poll must reach the caller: an empty list is a real answer, not an error stand-in.
+export interface SummaryMetrics {
+  geminiPercent: number | null;
+  claudePercent: number | null;
+  agyVersion: string | null;
+  runnersOnline: number;
+  runnersBusy: number;
+  runnersTotal: number;
+  tasksActive: number;
+  tasksQueued: number;
+  backlogPending: number;
+  backlogPaused: number;
+  remainingCredits: number | null;
+  coordinatorEnabled: boolean;
+  routinesEnabled: boolean;
+  autonomyQuenched: boolean;
+  autonomyRemainingMs: number;
+  geminiResetTime: string | null;
+  claudeResetTime: string | null;
+  nextResetTime: string | null;
+  nextResetHours: number | null;
+}
+
+export const getSummary = (): Promise<SummaryMetrics> => api.get('summary').json<SummaryMetrics>();
+
 export const getRunners = (): Promise<RunnersResponse> =>
   api.get('runners').json<RunnersResponse>();
 

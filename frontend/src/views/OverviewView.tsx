@@ -1,18 +1,12 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import { faXmark } from '@fortawesome/free-solid-svg-icons';
-import type {
-  EarlyResetNotice,
-  QuotaSnapshot,
-  SentryAlertState,
-  SwarmRunnerRecord,
-} from '../types';
+import type { EarlyResetNotice, QuotaSnapshot, SentryAlertState } from '../types';
 import { QuotaGrid } from '../components/QuotaGrid';
+import { OverviewSummary } from '../components/OverviewSummary';
 import { Icon } from '../components/Icon';
 import { VerdictBar } from '../components/VerdictBar';
-import { SwarmRunnersStrip } from '../components/SwarmRunnersStrip';
-import { dismissEarlyReset, getRunners } from '../api';
+import { dismissEarlyReset } from '../api';
 import { pushErrorToast } from '../state/toastStore';
-import { readUiCache, RUNNERS_CACHE_KEY, writeUiCache } from '../state/quotaStore';
 import { formatWindow } from '../utils/time';
 
 interface OverviewViewProps {
@@ -115,39 +109,6 @@ export const OverviewView = ({
   onAlertsChanged,
   coordinatorEnabled = false,
 }: OverviewViewProps) => {
-  const [runners, setRunners] = useState<SwarmRunnerRecord[]>(
-    () => readUiCache<SwarmRunnerRecord[]>(RUNNERS_CACHE_KEY) ?? []
-  );
-  // Optimistic until the first poll answers: a transient failure must not accuse the config.
-  const [credentialsAvailable, setCredentialsAvailable] = useState(true);
-  const [runnersError, setRunnersError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!coordinatorEnabled) return;
-    let cancelled = false;
-    const load = () => {
-      getRunners()
-        .then((next) => {
-          if (cancelled) return;
-          setRunners(next.runners);
-          setCredentialsAvailable(next.credentialsAvailable);
-          writeUiCache(RUNNERS_CACHE_KEY, next.runners);
-          setRunnersError(null);
-        })
-        .catch((err: any) => {
-          if (!cancelled) setRunnersError(err?.message || 'runner poll failed');
-        });
-    };
-    load();
-    const timer = setInterval(() => {
-      if (!document.hidden) load();
-    }, 10_000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [coordinatorEnabled]);
-
   return (
     <div class="flex flex-col gap-4">
       <VerdictBar syncKey={quotaUpdatedAt} />
@@ -161,19 +122,12 @@ export const OverviewView = ({
         lastUpdated={quotaUpdatedAt}
         onRetry={onRetry}
       />
-      <SwarmRunnersStrip
-        runners={runners}
-        credentialsAvailable={credentialsAvailable}
+      <OverviewSummary
+        quota={quota}
+        alerts={alerts}
+        minHeadroomPercent={minHeadroomPercent}
         coordinatorEnabled={coordinatorEnabled}
-        runnersError={runnersError}
       />
-      <a
-        href="/alerts"
-        class="flex items-center justify-between gap-3 rounded-xl border border-pine-highlight bg-pine-surface px-3 py-2 text-xs text-pine-subtle transition-colors hover:border-pine-iris/50 hover:text-pine-text"
-      >
-        <span>Alert history and sentry state</span>
-        <span class="text-pine-iris">View alerts -&gt;</span>
-      </a>
     </div>
   );
 };

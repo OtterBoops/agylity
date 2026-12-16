@@ -83,6 +83,22 @@ export const useTimeFormat = (): [TimeFormat, (fmt: TimeFormat) => void] => {
   return [fmt, update];
 };
 
+export const formatRelativeTime = (
+  date: Date | string | number | null | undefined,
+  nowMs: number = Date.now()
+): string => {
+  if (!date) return '';
+  const time = date instanceof Date ? date.getTime() : new Date(date).getTime();
+  if (!Number.isFinite(time)) return '';
+  const seconds = Math.max(0, Math.round((nowMs - time) / 1000));
+  if (seconds < 60) return 'just now';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+};
+
 export const formatDuration = (ms: number): string => {
   if (ms < 1000) return `${ms}ms`;
   const s = Math.round(ms / 1000);
