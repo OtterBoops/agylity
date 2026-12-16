@@ -647,6 +647,20 @@ export const Sidebar = ({
         <div
           class={`flex flex-col gap-2 p-2 pt-0 xl:p-3 xl:pt-0 ${railActive ? 'items-center' : 'xl:w-60 2xl:w-64'}`}
         >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              toggleCollapse();
+            }}
+            class="hidden h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-xs font-medium text-pine-subtle hover:bg-pine-overlay/60 hover:text-pine-text xl:flex"
+            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={railActive ? 'Expand sidebar' : undefined}
+          >
+            <Icon icon={isCollapsed ? faAnglesRight : faAnglesLeft} class="size-3" />
+            {!railActive && <span>Collapse</span>}
+          </button>
+
           <div
             class={`flex flex-col overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface transition-[width,padding,border-color] duration-200 ease-out hover:border-pine-iris/60 ${
               railActive ? 'w-10 p-1' : 'w-full p-3'
@@ -748,20 +762,6 @@ export const Sidebar = ({
               </div>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              toggleCollapse();
-            }}
-            class="hidden h-8 w-full cursor-pointer items-center justify-center gap-2 rounded-lg text-xs font-medium text-pine-subtle hover:bg-pine-overlay/60 hover:text-pine-text xl:flex"
-            title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={railActive ? 'Expand sidebar' : undefined}
-          >
-            <Icon icon={isCollapsed ? faAnglesRight : faAnglesLeft} class="size-3" />
-            {!railActive && <span>Collapse</span>}
-          </button>
         </div>
       </aside>
 
