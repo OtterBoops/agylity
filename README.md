@@ -45,6 +45,7 @@ Dashboard: `http://localhost:8484`.
 - **[Configuration Reference](./docs/configuration.md)** — Every `.env` variable, milestone window, and SQLite override.
 - **[Deployment Playbooks](./docs/deployment.md)** — Docker Compose, runner registration, and Node 26 systemd templates.
 - **[Testing & Verification](./docs/testing.md)** — Deterministic unit and e2e suites using Node's native test runner.
+- **[Security Policy & Scanning](./SECURITY.md)** - Supported versions, private vulnerability reporting, CI scan visibility, and security invariants.
 
 ## Local Development
 

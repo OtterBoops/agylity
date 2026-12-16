@@ -44,10 +44,8 @@ export const NotificationChannelCard = ({
 
   return (
     <div
-      class={`overflow-hidden rounded-xl border transition-all ${
-        destination.enabled
-          ? 'border-pine-iris/50 bg-pine-surface'
-          : 'border-pine-highlight bg-pine-surface/50 hover:border-pine-iris/50'
+      class={`overflow-hidden rounded-xl border border-pine-highlight transition-all ${
+        destination.enabled ? 'bg-pine-surface' : 'bg-pine-surface/50'
       }`}
     >
       <div class="flex flex-col gap-3 p-4 md:p-5">

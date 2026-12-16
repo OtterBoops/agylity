@@ -9,6 +9,7 @@ coverage/
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/agylity/
+!.agents/skills/prune-comments/
 .DS_Store
 Thumbs.db
 *.key
