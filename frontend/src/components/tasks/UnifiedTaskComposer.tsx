@@ -1,5 +1,11 @@
-import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
-import { useEffect, useState } from 'preact/hooks';
+import {
+  faArrowDown,
+  faArrowUp,
+  faChevronDown,
+  faPlus,
+  faXmark,
+} from '@fortawesome/free-solid-svg-icons';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { PR_POLICY_HINTS } from '../../../../src/shared/policies.ts';
 import { PR_POLICY_OPTIONS, resolveModelEffort } from '../../config/fields';
 import { useModelCatalog } from '../../state/modelCatalogStore';
@@ -93,6 +99,8 @@ const fieldClass =
   'w-full rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text transition-colors outline-none focus:border-pine-iris';
 const labelClass = 'text-xs font-medium text-pine-subtle';
 const hintClass = 'text-xs text-pine-subtle';
+const chipButtonClass =
+  'inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-pine-muted transition-colors hover:bg-pine-highlight/40 hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-30';
 
 const parseBounded = (raw: string, min: number, max: number): number | null => {
   const trimmed = raw.trim();
@@ -178,6 +186,8 @@ export const UnifiedTaskComposer = ({
   const [triggerHours, setTriggerHours] = useState(seedTriggerHours);
   const [minHeadroom, setMinHeadroom] = useState(seedMinHeadroom);
   const [advancedOpen, setAdvancedOpen] = useState(Boolean(initial && seedPriority !== 0));
+  const [addRepoMenuOpen, setAddRepoMenuOpen] = useState(false);
+  const addRepoMenuRef = useRef<HTMLDivElement>(null);
 
   const isLocked = lockedMode !== null;
   const isEditing = Boolean(backlog || routine);
@@ -231,6 +241,7 @@ export const UnifiedTaskComposer = ({
   const minHeadroomValue = parseBounded(minHeadroom, 1, 90);
   const routineBoundsValid = triggerHoursValue !== null && minHeadroomValue !== null;
   const primaryRepoId = repositoryIds[0] ?? '';
+  const unaddedRepositories = routineRepoOptions.filter((repo) => !repositoryIds.includes(repo.id));
   const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
   const ready = repositorySelected && title.trim() !== '' && prompt.trim() !== '';
   const priorityValid = parseBounded(priority, 0, 9999) !== null;
@@ -240,11 +251,51 @@ export const UnifiedTaskComposer = ({
     (mode === 'routine' && !routineBoundsValid) ||
     (mode === 'backlog' && !priorityValid);
 
-  const toggleRepository = (id: string) => {
-    setRepositoryIds((current) =>
-      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]
-    );
+  const removeRepository = (id: string) =>
+    setRepositoryIds((current) => current.filter((entry) => entry !== id));
+
+  const addRepository = (id: string) =>
+    setRepositoryIds((current) => (current.includes(id) ? current : [...current, id]));
+
+  const addAllRepositories = () => {
+    setRepositoryIds((current) => {
+      const next = [...current];
+      for (const repo of routineRepoOptions) {
+        if (!next.includes(repo.id)) next.push(repo.id);
+      }
+      return next;
+    });
+    setAddRepoMenuOpen(false);
   };
+
+  const moveRepository = (index: number, delta: number) => {
+    setRepositoryIds((current) => {
+      const target = index + delta;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!addRepoMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (addRepoMenuRef.current && !addRepoMenuRef.current.contains(event.target as Node)) {
+        setAddRepoMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAddRepoMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addRepoMenuOpen]);
 
   const submitLabel = submitting
     ? 'Saving...'
@@ -431,35 +482,135 @@ export const UnifiedTaskComposer = ({
         {mode === 'routine' && (
           <fieldset class="flex flex-col gap-1.5 md:col-span-2">
             <legend class={labelClass}>Target Repositories</legend>
-            <div class="max-h-48 overflow-y-auto rounded-lg border border-pine-highlight bg-pine-overlay">
-              {routineRepoOptions.length === 0 ? (
-                <p class="px-3 py-2 text-xs text-pine-subtle">No repositories configured.</p>
+            <div class="flex flex-col gap-1 rounded-lg border border-pine-highlight bg-pine-base/40 p-1">
+              {repositoryIds.length === 0 ? (
+                <p class="p-2 text-xs text-pine-subtle">
+                  No target repositories yet. Add at least one repository.
+                </p>
               ) : (
-                routineRepoOptions.map((repo) => {
-                  const checked = repositoryIds.includes(repo.id);
-                  return (
-                    <label
-                      key={repo.id}
-                      class="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-pine-text transition-colors hover:bg-pine-highlight/30"
-                    >
-                      <input
-                        type="checkbox"
-                        class="size-3.5 shrink-0 cursor-pointer accent-pine-iris"
-                        checked={checked}
-                        onChange={() => toggleRepository(repo.id)}
-                      />
-                      <span class="min-w-0 truncate">{repo.name}</span>
-                      {primaryRepoId === repo.id && (
-                        <span class="ml-auto shrink-0 rounded-sm bg-pine-base px-1.5 py-0.5 font-mono text-[10px] font-bold whitespace-nowrap text-pine-iris">
-                          primary
+                <ol class="flex flex-col gap-1">
+                  {repositoryIds.map((id, index) => {
+                    const name = routineRepoOptions.find((repo) => repo.id === id)?.name ?? id;
+                    return (
+                      <li
+                        key={`${id}-${index}`}
+                        class="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-pine-overlay px-2 py-1"
+                      >
+                        {repoStrategy !== 'parallel' && (
+                          <span class="w-6 shrink-0 font-mono text-xs text-pine-subtle">
+                            #{index + 1}
+                          </span>
+                        )}
+                        <span class="min-w-0 flex-1 truncate text-xs font-medium text-pine-text">
+                          {name}
                         </span>
-                      )}
-                    </label>
-                  );
-                })
+                        {repoStrategy !== 'parallel' && index === 0 && (
+                          <span class="shrink-0 rounded-sm bg-pine-base px-1.5 py-0.5 font-mono text-[10px] font-bold whitespace-nowrap text-pine-iris">
+                            primary
+                          </span>
+                        )}
+                        <span class="ml-auto flex shrink-0 items-center">
+                          <button
+                            type="button"
+                            class={chipButtonClass}
+                            onClick={() => moveRepository(index, -1)}
+                            disabled={index === 0}
+                            aria-label={`Move ${name} up`}
+                          >
+                            <Icon icon={faArrowUp} class="size-3" />
+                          </button>
+                          <button
+                            type="button"
+                            class={chipButtonClass}
+                            onClick={() => moveRepository(index, 1)}
+                            disabled={index === repositoryIds.length - 1}
+                            aria-label={`Move ${name} down`}
+                          >
+                            <Icon icon={faArrowDown} class="size-3" />
+                          </button>
+                          <button
+                            type="button"
+                            class={chipButtonClass}
+                            onClick={() => removeRepository(id)}
+                            aria-label={`Remove ${name} from the targets`}
+                          >
+                            <Icon icon={faXmark} class="size-3" />
+                          </button>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
               )}
             </div>
-            <p class={hintClass}>Check order sets the primary target: the first one checked.</p>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <div ref={addRepoMenuRef} class="relative">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={addRepoMenuOpen}
+                  disabled={unaddedRepositories.length === 0}
+                  title={
+                    unaddedRepositories.length === 0
+                      ? 'All configured repositories are already added'
+                      : undefined
+                  }
+                  onClick={() => setAddRepoMenuOpen((open) => !open)}
+                  class="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium whitespace-nowrap text-pine-text transition-colors hover:border-pine-iris focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Icon icon={faPlus} class="size-3" />
+                  <span>Add repository</span>
+                  <Icon icon={faChevronDown} class="size-2.5 text-pine-subtle" />
+                </button>
+
+                {addRepoMenuOpen && unaddedRepositories.length > 0 && (
+                  <div
+                    role="menu"
+                    class="absolute left-0 z-20 mt-1.5 w-56 overflow-hidden rounded-lg border border-pine-highlight bg-pine-surface py-1 shadow-lg"
+                  >
+                    {unaddedRepositories.length > 1 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={addAllRepositories}
+                        class="flex w-full cursor-pointer items-center gap-2 border-b border-pine-highlight/40 px-3 py-2 text-left text-xs font-medium text-pine-iris transition-colors hover:bg-pine-overlay"
+                      >
+                        <Icon icon={faPlus} class="size-3" />
+                        <span>Add all ({unaddedRepositories.length})</span>
+                      </button>
+                    )}
+                    {unaddedRepositories.map((repo) => (
+                      <button
+                        key={repo.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          addRepository(repo.id);
+                          setAddRepoMenuOpen(false);
+                        }}
+                        class="flex w-full cursor-pointer items-center px-3 py-2 text-left text-xs font-medium text-pine-text transition-colors hover:bg-pine-overlay"
+                      >
+                        <span class="min-w-0 truncate">{repo.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {routineRepoOptions.length === 0 ? (
+                <span class={hintClass}>No repositories configured.</span>
+              ) : (
+                unaddedRepositories.length === 0 && (
+                  <span class={hintClass}>All repositories added.</span>
+                )
+              )}
+            </div>
+
+            {repoStrategy !== 'parallel' && (
+              <p class={hintClass}>
+                Order sets the primary target: the first repository runs first.
+              </p>
+            )}
           </fieldset>
         )}
 
