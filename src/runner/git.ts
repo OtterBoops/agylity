@@ -1,4 +1,6 @@
 import type { Logger } from '../logs/logger.js';
+import { GITHUB_WEB_HOSTS, isGithubRemoteUrl } from '../shared/github.js';
+import { isAllowedCloneUrl } from '../shared/urls.js';
 
 // The credential belongs to the coordinator and arrives with each task lease, so a runner that still
 // carries its own copy is stale by construction; ignoring it silently would hide that from the operator.
@@ -41,11 +43,27 @@ export const redactGitSecrets = (
   return redacted;
 };
 
+const githubHttpsHost = (repoUrl: string): string | undefined => {
+  const trimmed = repoUrl.trim();
+  if (!isAllowedCloneUrl(trimmed) || !isGithubRemoteUrl(trimmed)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' || !GITHUB_WEB_HOSTS.has(url.hostname.toLowerCase())) {
+    return undefined;
+  }
+  return url.host;
+};
+
 export const buildGitAuthArgs = (repoUrl?: string, token?: string): string[] => {
   const basicAuth = gitBasicAuthValue(token);
-  // The extraheader is bound to github.com; sending it to another host hands that host the token.
-  if (basicAuth && (!repoUrl || repoUrl.startsWith('https://github.com/'))) {
-    return ['-c', `http.https://github.com/.extraheader=AUTHORIZATION: basic ${basicAuth}`];
+  // Git matches the extraheader key against the real host, so www.github.com needs its own key.
+  const host = repoUrl ? githubHttpsHost(repoUrl) : 'github.com';
+  if (basicAuth && host) {
+    return ['-c', `http.https://${host}/.extraheader=AUTHORIZATION: basic ${basicAuth}`];
   }
   return [];
 };
