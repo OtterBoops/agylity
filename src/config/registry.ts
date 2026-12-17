@@ -679,7 +679,7 @@ export const CONFIG_REGISTRY = [
     envSchema: booleanEnv,
     invalidReason: 'invalid boolean value',
     description:
-      'When true, extracts client IP from proxy headers only when the direct peer socket is **loopback** (`127.0.0.0/8`, `::1/128`). Private ranges are deliberately NOT trusted \u2014 otherwise any host on the LAN or a Docker bridge could forge the client IP.',
+      'When true, extracts client IP from proxy headers only when the direct peer socket is within `TRUSTED_PROXY_RANGES`, which defaults to **loopback** (`127.0.0.0/8`, `::1/128`). Private ranges are not trusted by default because any host on the LAN or a Docker bridge could forge the client IP; list that proxy subnet explicitly when it is not local.',
   },
   {
     group: 'security',
