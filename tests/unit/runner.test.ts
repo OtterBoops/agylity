@@ -54,6 +54,7 @@ import {
   STREAM_MAX_BUFFER,
   runStreamedCommand,
 } from '../../src/runner/exec.js';
+import { HEARTBEAT_TAIL_BYTES } from '../../src/shared/contracts.js';
 
 const TELEMETRY_LINE = '{"num_turns":4,"usage":{"total_tokens":1234,"thinking_tokens":321}}';
 
@@ -1406,6 +1407,19 @@ describe('Runner: status report payload budget', () => {
     assert.equal(typeof fitted.output, 'string');
     assert.ok(String(fitted.output).length > 0);
   });
+
+  it('clips a control-char-heavy heartbeat tail inside the body budget', () => {
+    const fitted = fitStatusPayload({
+      taskId: 'task-1',
+      runnerId: 'runner-1',
+      outputTail: '\u0001'.repeat(HEARTBEAT_TAIL_BYTES),
+    });
+
+    assert.ok(bodyBytesOf(fitted) <= STATUS_BODY_MAX_BYTES, `body is ${bodyBytesOf(fitted)} bytes`);
+    assert.equal(fitted.taskId, 'task-1');
+    assert.equal(fitted.runnerId, 'runner-1');
+    assert.equal(typeof fitted.outputTail, 'string');
+  });
 });
 
 /* -------------------------------------------------------------------------- */
@@ -1504,6 +1518,47 @@ describe('Runner: leased token redaction', () => {
       const body = String(prCall[prCall.indexOf('--body') + 1] ?? '');
       assert.equal(body.includes(token), false, body);
       assert.ok(body.includes('[redacted]'), body);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('keeps the leased token out of a commit subject used as task title, branch name and PR title', async () => {
+    const { dir, cleanup } = makeTempDir('runner_token_title_redaction_');
+    const token = 'ghp_leased_title_8a2f41cd';
+    const { task, db } = enqueueTask(dir, { prompt: 'Untitled run' });
+    const exec = createWorkspaceExecFile({
+      status: () => ' M src/a.ts\n',
+      revList: () => '1\n',
+      onLog: () => `Log ${token} leak\n`,
+      onGh: () => 'https://github.com/OtterBoops/agylity/pull/11\n',
+    });
+    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+    const executor = new TaskExecutor({
+      agyBinPath: 'agy',
+      dirExistsFn: () => true,
+      spawnFn,
+      killProcessTreeFn: async () => {},
+      execFileFn: exec.execFileFn,
+    });
+
+    try {
+      const result = await executor.execute(task, { githubToken: token });
+      assert.equal(result.success, true, result.error ?? 'the run must succeed');
+      assert.equal(String(result.branchName).includes(token), false, String(result.branchName));
+      assert.equal(String(result.branchName).includes('ghp'), false, String(result.branchName));
+      assert.equal(String(result.resolvedTitle).includes(token), false);
+      assert.ok(String(result.resolvedTitle).includes('[redacted]'));
+
+      const prCall = exec.calls.find(
+        (entry) => entry[0] === 'gh' && entry[1] === 'pr' && entry[2] === 'create'
+      );
+      assert.ok(prCall, 'expected a gh pr create invocation');
+      if (!prCall) throw new Error('expected a gh pr create invocation');
+      const titleIndex = prCall.indexOf('--title');
+      const title = String(prCall[titleIndex + 1] ?? '');
+      assert.equal(title.includes(token), false, title);
     } finally {
       db.close();
       cleanup();
@@ -4599,6 +4654,49 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
     assert.equal(outcome.kind, 'reject');
     if (outcome.kind === 'reject') {
       assert.match(outcome.error, /Failed to discard branch agy\/feature-x/);
+      assert.equal(outcome.discarded, false);
+      assert.equal(outcome.error.includes('The branch was discarded'), false);
+    }
+  });
+
+  it('TaskExecutor keeps a surviving branch when a docs_only rejection cannot discard it', async () => {
+    const { dir, cleanup } = makeTempDir('runner_docs_reject_discard_fail_');
+    const { task, db } = enqueueTask(dir, { prPolicy: 'docs_only' });
+
+    try {
+      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: async (file, args) => {
+          if (file !== 'git') return { stdout: '', stderr: '' };
+          if (args[0] === 'status') return { stdout: ' M src/evil.ts\n', stderr: '' };
+          if (args[0] === 'rev-list') return { stdout: '1\n', stderr: '' };
+          if (args[0] === 'log') return { stdout: 'Touch code\n', stderr: '' };
+          if (args[0] === 'diff' && args[1] === '--name-only') {
+            return { stdout: 'src/evil.ts\0', stderr: '' };
+          }
+          if (args[0] === 'checkout' && args[1] === 'main') {
+            throw new Error('error: Your local changes would be overwritten by checkout');
+          }
+          if (args[0] === 'branch' && args[1] === '-D') {
+            throw new Error('error: Cannot delete branch checked out');
+          }
+          return { stdout: '', stderr: '' };
+        },
+      });
+
+      const result = await executor.execute(task);
+      assert.equal(result.success, false);
+      assert.equal(typeof result.branchName, 'string');
+      assert.ok(result.branchName, 'surviving branch name is retained');
+      assert.match(result.error ?? '', /Failed to discard branch/);
+      assert.equal((result.error ?? '').includes('The branch was discarded'), false);
+    } finally {
+      db.close();
+      cleanup();
     }
   });
 

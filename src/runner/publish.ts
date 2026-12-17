@@ -14,7 +14,9 @@ export interface PublishDeps {
 
 /** The PR policy gate's verdict: publish it, settle it quietly, or fail it with a reason. */
 export type PrPolicyOutcome =
-  { kind: 'allow' } | { kind: 'suppress'; detail: string } | { kind: 'reject'; error: string };
+  | { kind: 'allow' }
+  | { kind: 'suppress'; detail: string }
+  | { kind: 'reject'; error: string; discarded: boolean };
 
 export interface PullRequestResult {
   url?: string;
@@ -252,11 +254,11 @@ export const applyPrPolicy = async (
       deps
     );
     if (!discard.ok) {
-      return { kind: 'reject', error: discard.error };
+      return { kind: 'reject', error: discard.error, discarded: false };
     }
     return { kind: 'suppress', detail };
   };
-  const reject = async (error: string): Promise<PrPolicyOutcome> => {
+  const reject = async (reason: string): Promise<PrPolicyOutcome> => {
     const discard = await discardBranch(
       input.repositoryPath,
       input.baseBranch,
@@ -264,9 +266,9 @@ export const applyPrPolicy = async (
       deps
     );
     if (!discard.ok) {
-      return { kind: 'reject', error: `${error}\n${discard.error}` };
+      return { kind: 'reject', error: `${reason}\n${discard.error}`, discarded: false };
     }
-    return { kind: 'reject', error };
+    return { kind: 'reject', error: `${reason} The branch was discarded.`, discarded: true };
   };
 
   if (input.prPolicy === 'none' || input.prPolicy === 'issues_only') {
@@ -304,7 +306,7 @@ export const applyPrPolicy = async (
       `[Policy Guard] Run rejected: PR policy is 'docs_only' and the commit diff could not be inspected (${redactGitSecrets(
         diffErr?.message ?? String(diffErr),
         [input.githubToken]
-      )}). The branch was discarded.`
+      )}).`
     );
   }
 
@@ -317,6 +319,6 @@ export const applyPrPolicy = async (
     nonDocFiles.join(', ')
   );
   return reject(
-    `[Policy Guard] Run rejected: PR policy is 'docs_only', so only documentation changes ship. The branch was discarded; code changes must be submitted as GitHub Issues.\nNon-doc files modified: ${nonDocFiles.join(', ')}`
+    `[Policy Guard] Run rejected: PR policy is 'docs_only', so only documentation changes ship; code changes must be submitted as GitHub Issues.\nNon-doc files modified: ${nonDocFiles.join(', ')}`
   );
 };

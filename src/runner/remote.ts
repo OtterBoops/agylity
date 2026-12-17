@@ -53,7 +53,7 @@ export const fitStatusPayload = (
   if (bytesOf(payload) <= maxBytes) return payload;
 
   const fitted: Record<string, unknown> = { ...payload };
-  for (const key of ['output', 'error', 'message', 'title', 'branchName']) {
+  for (const key of ['output', 'error', 'message', 'title', 'branchName', 'outputTail']) {
     if (bytesOf(fitted) <= maxBytes) break;
     if (typeof fitted[key] !== 'string' || fitted[key] === '') continue;
     fitted[key] = '';
@@ -675,9 +675,14 @@ export class RemoteSwarmRunner {
     outputTail: string
   ): Promise<boolean> {
     try {
+      const body = fitStatusPayload({
+        taskId,
+        runnerId: this.runnerId,
+        outputTail: outputTail || undefined,
+      });
       const res = await ky.post(`${baseUrl}/api/runners/heartbeat`, {
         headers,
-        json: { taskId, runnerId: this.runnerId, outputTail: outputTail || undefined },
+        json: body,
         retry: 0,
         timeout: 15000,
         throwHttpErrors: false,
