@@ -18,6 +18,7 @@ import { notificationKindEnabled } from '../shared/notificationKinds.js';
 import { LogBuffer } from '../logs/buffer.js';
 import { logger, DefaultLogger, type Logger, type LogLevel } from '../logs/logger.js';
 import { Coordinator } from '../coordinator/index.js';
+import { poolGroupOfPoolId } from '../coordinator/models.js';
 import { DynamicModelCatalog } from '../coordinator/catalog.js';
 import { sharedAgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
 
@@ -610,7 +611,7 @@ export class AgylityDaemon {
       if (plan.earlyResets && plan.earlyResets.length > 0) {
         const enabledEarlyResets: EarlyResetPool[] = [];
         for (const pool of plan.earlyResets) {
-          const group = pool.poolId.split(':')[0] as keyof typeof policies;
+          const group = poolGroupOfPoolId(pool.poolId) as keyof typeof policies;
           if (policies[group]?.alertsEnabled === false) {
             this.logger.debug(
               'Skipping early-reset notice for %s: pool alerts disabled by policy',
@@ -621,8 +622,7 @@ export class AgylityDaemon {
               poolId: pool.poolId,
               resetTime: pool.previousResetTime,
               kind: 'early_reset',
-              headroomPercent: Math.round(pool.remainingFraction * 1000) / 10,
-              channels: { [group]: { success: false, suppressed: true } },
+              suppressed: true,
             });
             continue;
           }

@@ -604,7 +604,11 @@ export class SentryStateManager {
     headroomPercent?: number | null;
     channels?: Record<string, DeliveryChannelResult>;
     firedAt?: string;
+    suppressed?: boolean;
   }): boolean {
+    if (input.suppressed) {
+      return this.store.recordSuppressedCycleAlert(input.poolId, input.resetTime, input.kind);
+    }
     return this.store.recordAlertEvent({
       poolId: input.poolId,
       resetTime: input.resetTime,

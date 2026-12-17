@@ -536,6 +536,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         }
       }
 
+      let remainingFraction = 1;
       const daemon = await createDaemon({
         dbPath,
         statePath,
@@ -544,6 +545,105 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
             return [
               {
                 poolId: 'claude',
+                poolGroup: 'claude' as const,
+                displayName: 'Claude Pool',
+                remainingFraction,
+                resetTime,
+                hoursUntilReset: 100,
+                models: ['claude-3-5-sonnet'],
+              },
+            ];
+          },
+        },
+        notifier: new RecordingNotifier(),
+        sentryState,
+        autoCheckOnStart: false,
+        config: {
+          quotaMilestoneHours: [48, 24, 12],
+          quotaAlertThresholdPercent: 25,
+          webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: false, dispatchEnabled: false },
+          },
+        },
+      });
+
+      const resetCalls: number[] = [];
+      const coordinator = daemon.coordinator;
+      const earlyResetHook = coordinator.onEarlyQuotaReset.bind(coordinator);
+      coordinator.onEarlyQuotaReset = (pools) => {
+        resetCalls.push(pools.length);
+        earlyResetHook(pools);
+      };
+
+      try {
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+
+        assert.equal(notices.length, 0, 'disabled pool alerts must silence early-reset notices');
+        assert.equal(daemon.sentryState.getState().earlyResetNotice ?? null, null);
+        assert.equal(daemon.sentryState.hasEarlyResetAlert('claude', resetTime), true);
+        assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
+        assert.deepEqual(resetCalls, [1]);
+
+        // The marker keeps the dedupe across a later flap without ever entering alert history.
+        remainingFraction = 0.43;
+        await daemon.checkQuota();
+        remainingFraction = 1;
+        for (let i = 0; i < 4; i += 1) {
+          await daemon.checkQuota();
+        }
+        assert.equal(notices.length, 0);
+        assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
+        assert.equal(daemon.sentryState.hasEarlyResetAlert('claude', resetTime), true);
+        assert.deepEqual(resetCalls, [1]);
+      } finally {
+        await daemon.shutdown();
+        cleanup();
+      }
+    });
+
+    it('resolves early-reset pool aliases against the canonical pool policy', async () => {
+      const { dir, cleanup } = makeTempDir('daemon_early_reset_alias_');
+      const dbPath = path.join(dir, 'test.db');
+      const statePath = path.join(dir, 'state.json');
+      const poolId = '3p:p1';
+
+      const now = Date.now();
+      const resetTime = new Date(now + 100 * 3600 * 1000).toISOString();
+
+      const sentryState = new SentryStateManager(statePath);
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date(now).toISOString(),
+        lastProbeSource: 'connect_rpc',
+        pools: {
+          [poolId]: {
+            resetTime,
+            remainingFraction: 0.25,
+            firedMilestones: ['48h', '24h', '12h'],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+
+      const notices: InfoNotice[] = [];
+      class RecordingNotifier extends NotifierStub {
+        override async notifyInfo(notice: InfoNotice): Promise<void> {
+          notices.push(notice);
+        }
+      }
+
+      const daemon = await createDaemon({
+        dbPath,
+        statePath,
+        quotaClient: {
+          async fetchQuota(): Promise<QuotaSnapshot[]> {
+            return [
+              {
+                poolId,
                 poolGroup: 'claude' as const,
                 displayName: 'Claude Pool',
                 remainingFraction: 0.98,
@@ -573,9 +673,13 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         await daemon.checkQuota();
         await daemon.checkQuota();
 
-        assert.equal(notices.length, 0, 'disabled pool alerts must silence early-reset notices');
-        assert.equal(daemon.sentryState.getState().earlyResetNotice ?? null, null);
-        assert.equal(daemon.sentryState.hasEarlyResetAlert('claude', resetTime), true);
+        assert.equal(
+          notices.length,
+          0,
+          'legacy pool aliases must honour the policy of their group'
+        );
+        assert.equal(daemon.sentryState.hasEarlyResetAlert(poolId, resetTime), true);
+        assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
       } finally {
         await daemon.shutdown();
         cleanup();

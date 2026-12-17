@@ -1287,6 +1287,36 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(reloaded.listAlertEvents().events.length, 1);
     });
 
+    it('keeps a suppressed early-reset dedupe marker outside alert history', () => {
+      const manager = openState(stateFile);
+      const resetTime = '2026-11-21T22:00:00.000Z';
+
+      const recorded = manager.recordCycleAlert({
+        poolId: 'claude',
+        resetTime,
+        kind: 'early_reset',
+        suppressed: true,
+      });
+      assert.equal(recorded, true);
+      assert.equal(manager.hasEarlyResetAlert('claude', resetTime), true);
+      assert.equal(manager.listAlertEvents().events.length, 0);
+
+      const duplicate = manager.recordCycleAlert({
+        poolId: 'claude',
+        resetTime,
+        kind: 'early_reset',
+        suppressed: true,
+      });
+      assert.equal(duplicate, false);
+
+      const reloaded = openState();
+      assert.equal(reloaded.hasEarlyResetAlert('claude', resetTime), true);
+      assert.equal(reloaded.listAlertEvents().events.length, 0);
+
+      assert.equal(reloaded.clearAlertEvents(), 0);
+      assert.equal(reloaded.hasEarlyResetAlert('claude', resetTime), true);
+    });
+
     it('keeps an early-reset event after its notice is dismissed', () => {
       const manager = openState(stateFile);
       const previousResetTime = '2026-11-16T12:00:00.000Z';
