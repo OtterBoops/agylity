@@ -62,6 +62,7 @@ const ABORT_CONFIRM_WINDOW_MS = 3000;
 const CARD_GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
 
 const TASK_PAGE_SIZE = 100;
+const BULK_PAUSE_CHUNK = 200;
 
 const taskFilterParams = (raw: string): { q?: string; taskNumber?: number } => {
   const term = raw.trim().replace(/^#/, '');
@@ -704,9 +705,24 @@ export const TasksView = ({
     let paused = 0;
     if (originIds.length > 0) {
       try {
-        const res = await bulkUpdateBacklog(originIds, 'pause');
-        paused = res.updated;
-      } catch {}
+        for (let index = 0; index < originIds.length; index += BULK_PAUSE_CHUNK) {
+          const chunk = originIds.slice(index, index + BULK_PAUSE_CHUNK);
+          const res = await bulkUpdateBacklog(chunk, 'pause');
+          if (res.skipped.length > 0 || res.updated !== chunk.length) {
+            throw new Error(
+              `${res.skipped.length} backlog item(s) could not be paused (${res.updated}/${chunk.length} paused)`
+            );
+          }
+          paused += res.updated;
+        }
+      } catch (err: any) {
+        setBulkBusy(false);
+        pushErrorToast(
+          'Could not pause backlog; no runs were aborted',
+          err?.message || String(err)
+        );
+        return;
+      }
     }
     let aborted = 0;
     for (const task of live) {

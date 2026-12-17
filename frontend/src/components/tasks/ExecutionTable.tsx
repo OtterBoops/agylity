@@ -54,7 +54,8 @@ export const ExecutionTable = ({
   };
 
   const handleRowKeyDown = (event: KeyboardEvent, task: SwarmTask, index: number): void => {
-    if ((event.target as HTMLElement | null)?.tagName === 'INPUT') return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('a, button, input, select, textarea, [contenteditable]')) return;
     const action = resolveRowKey(event);
     if (!action) return;
     event.preventDefault();
