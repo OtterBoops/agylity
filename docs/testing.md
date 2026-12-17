@@ -49,6 +49,7 @@ tests/
     ├── notify.test.ts                        # Adapters, embeds, components, Discord interaction plumbing
     ├── openapi.test.ts                       # OpenAPI spec drift against route registry, schemas, auth, parameters
     ├── pure-helpers-fuzz.test.ts             # Seeded fuzzing of pure helpers against adversarial inputs
+    ├── queue-registry-regressions.test.ts    # Queue and runner registry regressions: claim expiry, token binding, TTL clamp
     ├── relationships.test.ts                 # Issue relationship directive rendering and replacement
     ├── repository-schema.test.ts             # Repository id/name derivation from clone URLs
     ├── runner-commit-literal-pathspecs.test.ts # Literal pathspecs (`--literal-pathspecs`) during commit staging
