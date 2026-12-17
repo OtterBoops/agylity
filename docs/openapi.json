@@ -12265,7 +12265,9 @@
                     }
                   },
                   "ttlMs": {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 2592000000
                   }
                 }
               }

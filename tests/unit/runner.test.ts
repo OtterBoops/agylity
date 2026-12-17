@@ -1787,12 +1787,17 @@ describe('Runner: process control edge cases', () => {
 
     try {
       const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'too late\n'));
+      const gitCalls: string[][] = [];
+      const workspace = createWorkspaceExecFile({ status: () => '' });
       const executor = new TaskExecutor({
         agyBinPath: 'agy',
         dirExistsFn: () => true,
         spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: createWorkspaceExecFile({ status: () => '' }).execFileFn,
+        execFileFn: async (file, args) => {
+          gitCalls.push([file, ...args]);
+          return workspace.execFileFn(file, args);
+        },
       });
 
       const controller = new AbortController();
@@ -1802,6 +1807,7 @@ describe('Runner: process control edge cases', () => {
       assert.equal(result.success, false);
       assert.match(String(result.error), /abort/i);
       assert.equal(calls.length, 0);
+      assert.deepEqual(gitCalls, [], 'an aborted run must not touch the checkout before refusing');
     } finally {
       db.close();
       cleanup();
@@ -3207,7 +3213,11 @@ const closeStubServer = async (server: http.Server): Promise<void> => {
 };
 
 // A stand-in coordinator holding the real body cap, so the runner cannot cheat with an oversized report.
-const startCoordinatorStub = async (options: { task: SwarmTask | null; pollStatus?: number }) => {
+const startCoordinatorStub = async (options: {
+  task: SwarmTask | null;
+  pollStatus?: number;
+  refuseExecutingClaim?: boolean;
+}) => {
   const requests: RecordedRequest[] = [];
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -3257,6 +3267,10 @@ const startCoordinatorStub = async (options: { task: SwarmTask | null; pollStatu
         return;
       }
       if (url.endsWith('/status')) {
+        if (options.refuseExecutingClaim && body.status === 'executing') {
+          send(409, { error: 'Task is already terminal' });
+          return;
+        }
         send(200, { success: true });
         return;
       }
@@ -3323,6 +3337,94 @@ describe('Runner: coordinator request contract', () => {
     } finally {
       await closeStubServer(stub.server);
       db.close();
+      cleanup();
+    }
+  });
+
+  it('does not execute a task whose executing claim the coordinator refused', async () => {
+    const { dir, cleanup } = makeTempDir('runner_claim_refused_');
+    const { task, db } = enqueueTask(dir);
+    const stub = await startCoordinatorStub({ task, refuseExecutingClaim: true });
+    let executeCalls = 0;
+
+    try {
+      const runner = new RemoteSwarmRunner({
+        coordinatorUrl: stub.baseUrl,
+        runnerToken: 'agyr_run_test',
+        runnerStatePath: path.join(dir, 'runner.json'),
+        executor: {
+          execute: async () => {
+            executeCalls += 1;
+            return { success: true, output: '', durationMs: 1 };
+          },
+        } as unknown as TaskExecutor,
+        execFileFn: async () => ({ stdout: '', stderr: '' }),
+        logger: quietLogger,
+      });
+
+      const claimed = await runner.pollOnce();
+      assert.equal(claimed?.id, task.id);
+      assert.equal(executeCalls, 0, 'a refused claim must never run the task');
+      assert.equal(
+        stub.requests.some((request) => request.body?.status === 'failed'),
+        false,
+        'a refused claim must not report a failure for a task we no longer own'
+      );
+    } finally {
+      await closeStubServer(stub.server);
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('does not revive a stopped runner loop after a stop/start restart', async () => {
+    const { dir, cleanup } = makeTempDir('runner_restart_loop_');
+    try {
+      const runner = new RemoteSwarmRunner({
+        coordinatorUrl: 'http://127.0.0.1:9',
+        runnerToken: 'agyr_run_test',
+        runnerStatePath: path.join(dir, 'runner.json'),
+        idlePollIntervalMs: 50,
+        agyUpdateIntervalHours: 0,
+        execFileFn: async () => ({ stdout: '', stderr: '' }),
+        logger: quietLogger,
+      });
+
+      let calls = 0;
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      runner.pollOnce = async () => {
+        calls += 1;
+        if (calls === 1) {
+          await firstGate;
+          return null;
+        }
+        if (calls === 2) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          return null;
+        }
+        return null;
+      };
+
+      const firstRun = runner.start();
+      while (calls < 1) await new Promise((resolve) => setTimeout(resolve, 5));
+      runner.stop();
+      const secondRun = runner.start();
+      while (calls < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+      releaseFirst();
+      await new Promise((resolve) => setTimeout(resolve, 160));
+      const callsAfterRelease = calls;
+
+      runner.stop();
+      await Promise.all([firstRun, secondRun]);
+      assert.equal(
+        callsAfterRelease,
+        2,
+        `the stopped loop kept polling after restart (calls=${callsAfterRelease})`
+      );
+    } finally {
       cleanup();
     }
   });

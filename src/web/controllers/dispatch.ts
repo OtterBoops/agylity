@@ -12,7 +12,12 @@ import {
   dispatchRefusalStatus,
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
-import { PR_POLICY_VALUES, type PrPolicy, type RunnersResponse } from '../../shared/contracts.js';
+import {
+  PR_POLICY_VALUES,
+  MAX_REGISTRATION_TOKEN_TTL_MS,
+  type PrPolicy,
+  type RunnersResponse,
+} from '../../shared/contracts.js';
 import { DEFAULT_DISPATCH_MODEL } from '../../shared/models.js';
 import { extractClientIp } from '../../net/ip.js';
 import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../../shared/urls.js';
@@ -729,6 +734,14 @@ export const handleCreateRegistrationToken = async (
   const repositories = toStringArray(payload?.repositories) ?? [];
   const nameHint = toTrimmedStringOrUndefined(payload?.nameHint);
   const ttlMs = toFiniteNumberOrUndefined(payload?.ttlMs);
+  if (ttlMs !== undefined && (ttlMs <= 0 || ttlMs > MAX_REGISTRATION_TOKEN_TTL_MS)) {
+    return sendJson(
+      res,
+      400,
+      { error: `ttlMs must be a positive number up to ${MAX_REGISTRATION_TOKEN_TTL_MS}` },
+      NO_STORE
+    );
+  }
 
   const coordinator = resolveCoordinator(options);
   const result = coordinator.createRegistrationToken({ nameHint, labels, repositories, ttlMs });

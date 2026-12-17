@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { MAX_REGISTRATION_TOKEN_TTL_MS } from '../shared/contracts.js';
 import { readJsonColumn } from '../storage/json.js';
 import { logger } from '../logs/logger.js';
 import type {
@@ -51,7 +52,11 @@ export class RunnerRegistry {
     const registrationToken = `agyr_reg_${randomBytes(24).toString('hex')}`;
     const tokenHash = hashRunnerToken(registrationToken);
     const now = new Date();
-    const ttlMs = Math.max(60_000, input.ttlMs ?? 60 * 60 * 1000);
+    const requestedTtl =
+      typeof input.ttlMs === 'number' && Number.isFinite(input.ttlMs)
+        ? input.ttlMs
+        : 60 * 60 * 1000;
+    const ttlMs = Math.min(MAX_REGISTRATION_TOKEN_TTL_MS, Math.max(60_000, requestedTtl));
     const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
     const createdAt = now.toISOString();
     const labels = Array.from(
@@ -140,11 +145,17 @@ export class RunnerRegistry {
       const defaultLabels = readJsonColumn<string[]>(regRow.labels_json || '[]', []);
       const defaultRepos = readJsonColumn<string[]>(regRow.repositories_json || '[]', []);
 
-      const runnerId = input.runnerId?.trim() || `runner-${randomBytes(4).toString('hex')}`;
-      // The token is issued until first auth, so only its original runner may re-exchange it.
-      if (regRow.consumed_by_runner_id && String(regRow.consumed_by_runner_id) !== runnerId) {
+      const requestedRunnerId = input.runnerId?.trim();
+      const boundRunnerId = regRow.consumed_by_runner_id
+        ? String(regRow.consumed_by_runner_id)
+        : null;
+      // The token is issued until first auth: only its original runner may re-exchange it, and an
+      // anonymous re-exchange after a crash resumes the bound runner instead of minting a second.
+      if (boundRunnerId && requestedRunnerId && boundRunnerId !== requestedRunnerId) {
         throw new RegistrationTokenError('Runner registration token is bound to another runner');
       }
+      const runnerId =
+        requestedRunnerId || boundRunnerId || `runner-${randomBytes(4).toString('hex')}`;
       const existingRunner = this.getRunner(runnerId);
       // Re-registering must not undo a pause an operator set deliberately.
       if (existingRunner && !existingRunner.enabled) {

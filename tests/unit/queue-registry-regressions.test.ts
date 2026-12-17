@@ -1,9 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import ky from 'ky';
 import { AppDatabase } from '../../src/storage/db.js';
+import { ConfigStore } from '../../src/config/store.js';
 import { TaskQueue } from '../../src/coordinator/queue.js';
+import { MAX_REGISTRATION_TOKEN_TTL_MS } from '../../src/shared/contracts.js';
 import { RegistrationTokenError } from '../../src/coordinator/runnerRegistry.js';
+import { startWebServer, closeWebServer } from '../../src/web/server.js';
 import { makeTempDir } from '../e2e/harness/index.js';
 
 const cascade = [{ model: 'gemini-4-hydrogen', effort: 'medium' }] as const;
@@ -96,6 +100,52 @@ describe('Queue and runner registry regressions', () => {
     });
   });
 
+  it('resumes the bound runner when an anonymous crash recovery re-exchanges its token', () => {
+    withQueue('registry_token_anonymous_', (queue) => {
+      const token = queue.runners.createRegistrationToken({});
+      const first = queue.runners.exchangeRegistrationToken({
+        registrationToken: token.registrationToken,
+      });
+      const retry = queue.runners.exchangeRegistrationToken({
+        registrationToken: token.registrationToken,
+      });
+      assert.equal(retry.runner.runnerId, first.runner.runnerId);
+    });
+  });
+
+  it('clamps a huge registration token TTL instead of throwing a RangeError', () => {
+    withQueue('registry_token_ttl_', (queue) => {
+      const before = Date.now();
+      const token = queue.runners.createRegistrationToken({ ttlMs: 9e15 });
+      const expiresMs = Date.parse(token.expiresAt);
+      assert.ok(Number.isFinite(expiresMs));
+      assert.ok(expiresMs > before);
+      assert.ok(expiresMs <= before + MAX_REGISTRATION_TOKEN_TTL_MS + 5000);
+    });
+  });
+
+  it('rejects a huge registration-token TTL through the control plane with 400', async () => {
+    const { dir, cleanup } = makeTempDir('web_registry_ttl_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {});
+    const { server, port } = await startWebServer({
+      configStore: store,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const res = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
+        json: { ttlMs: 9e15 },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(res.status, 400);
+    } finally {
+      await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
   it('stores only positive integer GitHub issue numbers on backlog tasks', () => {
     withQueue('queue_issue_number_', (queue) => {
       const created = queue.createBacklogTask({

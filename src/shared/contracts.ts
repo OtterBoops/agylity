@@ -338,3 +338,6 @@ export const HEARTBEAT_TAIL_BYTES = 16 * 1024;
 
 /** Body ceiling the control plane enforces; the runner clips its status report to fit inside it. */
 export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+
+/** Longest registration token lifetime the control plane accepts (30 days). */
+export const MAX_REGISTRATION_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;

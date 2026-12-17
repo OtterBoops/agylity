@@ -985,6 +985,9 @@ export class TaskExecutor {
 
     // A stored branch name can arrive from a runner report, so it has to be a usable ref before any
     // clone, checkout or push spends a run on it.
+    if (options.signal?.aborted) {
+      return this.failureResult(branchName, startMs, 'Task aborted before start');
+    }
     const unusableBranch = !isUsableBranchRef(branchName);
     if (branchName === 'main' || branchName === 'master' || unusableBranch) {
       return this.failureResult(
