@@ -23,9 +23,17 @@ import type {
 export const getAuthToken = (): string | null => {
   try {
     if (typeof window !== 'undefined') {
-      const tokenParam = new URLSearchParams(window.location.search).get('token');
+      const params = new URLSearchParams(window.location.search);
+      const tokenParam = params.get('token');
       if (tokenParam) {
         localStorage.setItem('agylity_auth_token', tokenParam);
+        params.delete('token');
+        const query = params.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
+        );
         return tokenParam;
       }
     }
@@ -152,11 +160,7 @@ export const getAlerts = (): Promise<SentryAlertState | null> =>
 export const dismissEarlyReset = (): Promise<{ success: boolean; dismissed: boolean }> =>
   api.post('alerts/early-reset/dismiss').json<{ success: boolean; dismissed: boolean }>();
 
-export const getConfig = (): Promise<ConfigData> =>
-  api
-    .get('config')
-    .json<ConfigData>()
-    .catch(() => ({ resolved: {}, overrides: {} }));
+export const getConfig = (): Promise<ConfigData> => api.get('config').json<ConfigData>();
 
 interface ConfigWriteEnvelope {
   set?: Record<string, unknown>;

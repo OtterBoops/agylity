@@ -63,7 +63,12 @@ export const normalizeModelId = (
 ): string => {
   if (!raw) return fallback;
   const pool = models.length > 0 ? models : FALLBACK_CATALOG;
-  return pool.find((m) => raw === m.id || raw.startsWith(m.id))?.id ?? raw;
+  const exact = pool.find((m) => raw === m.id);
+  if (exact) return exact.id;
+  const prefixed = pool
+    .filter((m) => raw.startsWith(m.id))
+    .sort((a, b) => b.id.length - a.id.length)[0];
+  return prefixed?.id ?? raw;
 };
 
 export const autocompleteForType = (type: FieldDef['type']): string =>
