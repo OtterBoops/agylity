@@ -134,12 +134,22 @@ describe('Queue and runner registry regressions', () => {
     });
 
     try {
-      const res = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
-        json: { ttlMs: 9e15 },
+      const jsonCases = [{ ttlMs: 9e15 }, { ttlMs: -5 }, { ttlMs: '9e15' }, { ttlMs: 0 }];
+      for (const payload of jsonCases) {
+        const res = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
+          json: payload,
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 400, JSON.stringify(payload));
+      }
+      const overflow = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
+        body: '{"ttlMs":1e400}',
+        headers: { 'Content-Type': 'application/json' },
         retry: 0,
         throwHttpErrors: false,
       });
-      assert.equal(res.status, 400);
+      assert.equal(overflow.status, 400);
     } finally {
       await closeWebServer(server);
       store.close();

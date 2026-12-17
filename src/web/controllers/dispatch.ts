@@ -265,30 +265,36 @@ export const handlePostDispatch = async (
   const parsed = await readJsonBody(req, res);
   if (!parsed.ok) return;
   const payload: any = parsed.body;
+  const dispatchRefusal = (repo: string, error: string) =>
+    sendJson(res, 400, { success: false, repo, error, code: 'EXECUTION_FAILED' });
 
   if (!payload || typeof payload !== 'object' || !payload.repositoryId) {
-    return sendJson(res, 400, { error: 'repositoryId is required' });
+    return dispatchRefusal(
+      toTrimmedStringOrUndefined(payload?.repositoryName) ?? '',
+      'repositoryId is required'
+    );
   }
 
   const repositoryId = String(payload.repositoryId).trim();
+  const repoLabel = toTrimmedStringOrUndefined(payload.repositoryName) ?? repositoryId;
   if (!repositoryId) {
-    return sendJson(res, 400, { error: 'repositoryId is required' });
+    return dispatchRefusal(repoLabel, 'repositoryId is required');
   }
 
   const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
   if (!prompt) {
-    return sendJson(res, 400, { error: 'prompt is required' });
+    return dispatchRefusal(repoLabel, 'prompt is required');
   }
 
   const scheduleModeParse = ScheduleModeSchema.safeParse(payload.scheduleMode ?? 'immediate');
   if (!scheduleModeParse.success) {
-    return sendJson(res, 400, { error: "scheduleMode must be 'immediate' or 'pre_reset'" });
+    return dispatchRefusal(repoLabel, "scheduleMode must be 'immediate' or 'pre_reset'");
   }
   const scheduleMode: ScheduleMode = scheduleModeParse.data;
 
   const cascadeParse = cascadeFromBody(payload.cascade, options);
   if (!cascadeParse.ok) {
-    return sendJson(res, 400, { error: cascadeParse.error });
+    return dispatchRefusal(repoLabel, cascadeParse.error);
   }
 
   const requiredLabels = toStringArray(payload.requiredLabels);
@@ -302,17 +308,13 @@ export const handlePostDispatch = async (
         .filter((p): p is string => Boolean(p))
     );
     if (!configuredPaths.has(requestedRepoPath)) {
-      return sendJson(res, 400, {
-        error: 'repositoryPath must match a configured repository path',
-      });
+      return dispatchRefusal(repoLabel, 'repositoryPath must match a configured repository path');
     }
   }
 
   const cloneUrl = toTrimmedStringOrUndefined(payload.cloneUrl);
   if (cloneUrl !== undefined && !isAllowedCloneUrl(cloneUrl)) {
-    return sendJson(res, 400, {
-      error: CLONE_URL_VALIDATION_ERROR,
-    });
+    return dispatchRefusal(repoLabel, CLONE_URL_VALIDATION_ERROR);
   }
 
   const coordinator = resolveCoordinator(options);
@@ -733,14 +735,23 @@ export const handleCreateRegistrationToken = async (
   const labels = toStringArray(payload?.labels) ?? [];
   const repositories = toStringArray(payload?.repositories) ?? [];
   const nameHint = toTrimmedStringOrUndefined(payload?.nameHint);
-  const ttlMs = toFiniteNumberOrUndefined(payload?.ttlMs);
-  if (ttlMs !== undefined && (ttlMs <= 0 || ttlMs > MAX_REGISTRATION_TOKEN_TTL_MS)) {
-    return sendJson(
-      res,
-      400,
-      { error: `ttlMs must be a positive number up to ${MAX_REGISTRATION_TOKEN_TTL_MS}` },
-      NO_STORE
-    );
+  const rawTtl = payload?.ttlMs;
+  let ttlMs: number | undefined;
+  if (rawTtl !== undefined && rawTtl !== null) {
+    if (
+      typeof rawTtl !== 'number' ||
+      !Number.isFinite(rawTtl) ||
+      rawTtl <= 0 ||
+      rawTtl > MAX_REGISTRATION_TOKEN_TTL_MS
+    ) {
+      return sendJson(
+        res,
+        400,
+        { error: `ttlMs must be a positive number up to ${MAX_REGISTRATION_TOKEN_TTL_MS}` },
+        NO_STORE
+      );
+    }
+    ttlMs = rawTtl;
   }
 
   const coordinator = resolveCoordinator(options);

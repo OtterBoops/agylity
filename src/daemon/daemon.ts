@@ -608,7 +608,29 @@ export class AgylityDaemon {
       }
 
       if (plan.earlyResets && plan.earlyResets.length > 0) {
-        await this.announceEarlyReset(plan.earlyResets);
+        const enabledEarlyResets: EarlyResetPool[] = [];
+        for (const pool of plan.earlyResets) {
+          const group = pool.poolId.split(':')[0] as keyof typeof policies;
+          if (policies[group]?.alertsEnabled === false) {
+            this.logger.debug(
+              'Skipping early-reset notice for %s: pool alerts disabled by policy',
+              pool.poolId
+            );
+            // Keep the per-cycle dedupe marker without a notice, banner or alert history row.
+            this.sentryState.recordCycleAlert({
+              poolId: pool.poolId,
+              resetTime: pool.previousResetTime,
+              kind: 'early_reset',
+              headroomPercent: Math.round(pool.remainingFraction * 1000) / 10,
+              channels: { [group]: { success: false, suppressed: true } },
+            });
+            continue;
+          }
+          enabledEarlyResets.push(pool);
+        }
+        if (enabledEarlyResets.length > 0) {
+          await this.announceEarlyReset(enabledEarlyResets);
+        }
       }
 
       this.sentryState.updateProbe(probeSource);

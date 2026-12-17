@@ -506,6 +506,82 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
       }
     });
 
+    it('suppresses early-reset notices for a pool whose alerts are disabled by policy', async () => {
+      const { dir, cleanup } = makeTempDir('daemon_early_reset_disabled_');
+      const dbPath = path.join(dir, 'test.db');
+      const statePath = path.join(dir, 'state.json');
+
+      const now = Date.now();
+      const resetTime = new Date(now + 100 * 3600 * 1000).toISOString();
+
+      const sentryState = new SentryStateManager(statePath);
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date(now).toISOString(),
+        lastProbeSource: 'connect_rpc',
+        pools: {
+          claude: {
+            resetTime,
+            remainingFraction: 0.25,
+            firedMilestones: ['48h', '24h', '12h'],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+
+      const notices: InfoNotice[] = [];
+      class RecordingNotifier extends NotifierStub {
+        override async notifyInfo(notice: InfoNotice): Promise<void> {
+          notices.push(notice);
+        }
+      }
+
+      const daemon = await createDaemon({
+        dbPath,
+        statePath,
+        quotaClient: {
+          async fetchQuota(): Promise<QuotaSnapshot[]> {
+            return [
+              {
+                poolId: 'claude',
+                poolGroup: 'claude' as const,
+                displayName: 'Claude Pool',
+                remainingFraction: 0.98,
+                resetTime,
+                hoursUntilReset: 100,
+                models: ['claude-3-5-sonnet'],
+              },
+            ];
+          },
+        },
+        notifier: new RecordingNotifier(),
+        sentryState,
+        autoCheckOnStart: false,
+        config: {
+          quotaMilestoneHours: [48, 24, 12],
+          quotaAlertThresholdPercent: 25,
+          webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: false, dispatchEnabled: false },
+          },
+        },
+      });
+
+      try {
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+
+        assert.equal(notices.length, 0, 'disabled pool alerts must silence early-reset notices');
+        assert.equal(daemon.sentryState.getState().earlyResetNotice ?? null, null);
+        assert.equal(daemon.sentryState.hasEarlyResetAlert('claude', resetTime), true);
+      } finally {
+        await daemon.shutdown();
+        cleanup();
+      }
+    });
+
     it('keeps dispatch on the confirmed quota until the refill repeats', async () => {
       const { dir, cleanup } = makeTempDir('daemon_early_reset_held_');
       const statePath = path.join(dir, 'state.json');
