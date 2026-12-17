@@ -16,6 +16,7 @@ import {
 import { type PrPolicy } from '../shared/contracts.js';
 import { resolveTaskTitle } from '../shared/titles.js';
 import { resolveGithubRepoSlug } from '../shared/github.js';
+import { sanitizeCloneUrlForDisplay } from '../shared/urls.js';
 import { AgyStreamFormatter } from './agyStream.js';
 import { stripUntrustedAttribution } from './attribution.js';
 import { ensureRepository, type RepositoryDeps } from './repository.js';
@@ -63,6 +64,7 @@ import {
 export type { SpawnFn } from './exec.js';
 import { AGYLITY_FOOTER_MARKER, buildPrompt } from './prompt.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 import { buildContinuationBranchName, normalizePrPolicy } from './policy.js';
 
 export interface TaskExecutorOptions {
@@ -388,7 +390,7 @@ export class TaskExecutor {
           await this.onStatusUpdate?.({
             status: 'executing',
             branchName,
-            message: `Cloning repository from ${cloneUrl} into ${task.repositoryPath}`,
+            message: `Cloning repository from ${sanitizeCloneUrlForDisplay(cloneUrl)} into ${task.repositoryPath}`,
           });
         },
       },
@@ -799,7 +801,7 @@ export class TaskExecutor {
         {
           cwd: task.repositoryPath,
           timeout: 20000,
-          env: { ...process.env, GITHUB_TOKEN: githubToken ?? '' },
+          env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: githubToken ?? '' },
         }
       );
       stdout = listing.stdout || '';

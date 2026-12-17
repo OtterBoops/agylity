@@ -4,6 +4,7 @@ import type { PrPolicy } from '../shared/contracts.js';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 import { isDocumentationFile } from './policy.js';
 import { AGYLITY_FOOTER_TAIL_RE, agylityFooter, buildPullRequestBody } from './prompt.js';
 
@@ -207,7 +208,7 @@ export const openPullRequest = async (
       {
         cwd: input.repositoryPath,
         timeout: 30000,
-        env: { ...process.env, GITHUB_TOKEN: input.githubToken ?? '' },
+        env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: input.githubToken ?? '' },
       }
     );
     const match = prOut.match(/https:\/\/github\.com\/[^\s]+/);

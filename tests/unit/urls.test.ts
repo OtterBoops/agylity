@@ -70,11 +70,26 @@ describe('Shared: isAllowedCloneUrl', () => {
       'git@github.com::foo',
       'https://',
       'https://github.com/owner/repo with spaces',
+      'https://token@github.com/OtterBoops/agylity.git',
+      'https://user:secret@github.com/OtterBoops/agylity.git',
+      'ssh://git:secret@github.com/OtterBoops/agylity.git',
       '',
       '   ',
     ]) {
       assert.equal(isAllowedCloneUrl(value), false, value);
     }
+  });
+
+  it('hides embedded credentials in a clone URL shown in an error message', async () => {
+    const { sanitizeCloneUrlForDisplay } = await import('../../src/shared/urls.js');
+    assert.equal(
+      sanitizeCloneUrlForDisplay('https://user:secret@gitlab.example/org/repo.git'),
+      'https://***@gitlab.example/org/repo.git'
+    );
+    assert.equal(
+      sanitizeCloneUrlForDisplay('ssh://git@github.com/OtterBoops/agylity.git'),
+      'ssh://git@github.com/OtterBoops/agylity.git'
+    );
   });
 
   it('refuses non-string values', () => {

@@ -41,23 +41,6 @@ export const redactGitSecrets = (
   return redacted;
 };
 
-// A child of the runner must never inherit the runner's own coordinator credentials.
-const RUNNER_CREDENTIAL_ENV_KEYS = [
-  'GITHUB_TOKEN',
-  'RUNNER_TOKEN',
-  'REGISTRATION_TOKEN',
-  'RUNNER_SHARED_SECRET',
-  'WEB_UI_AUTH_TOKEN',
-];
-
-export const scrubRunnerCredentialEnv = (
-  env: NodeJS.ProcessEnv = process.env
-): NodeJS.ProcessEnv => {
-  const clean: NodeJS.ProcessEnv = { ...env };
-  for (const key of RUNNER_CREDENTIAL_ENV_KEYS) delete clean[key];
-  return clean;
-};
-
 export const buildGitAuthArgs = (repoUrl?: string, token?: string): string[] => {
   const basicAuth = gitBasicAuthValue(token);
   // The extraheader is bound to github.com; sending it to another host hands that host the token.

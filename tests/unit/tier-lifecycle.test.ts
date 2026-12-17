@@ -70,6 +70,31 @@ const dispatchBacklogTask = (coordinator: Coordinator, dir: string) => {
 };
 
 describe('Tier lifecycle: backlog origins are never stranded', () => {
+  it('settles a paused origin whose run died without a status report', () => {
+    const { dir, cleanup } = makeTempDir('tier_paused_died_');
+    const { db, coordinator } = makeCoordinator(dir);
+    try {
+      const { backlog, task } = dispatchBacklogTask(coordinator, dir);
+      coordinator.queue.claimNext({ runnerId: 'r1', runnerName: 'r1' });
+      coordinator.queue.updateBacklogTask(backlog.id, { status: 'paused' });
+      // The reaper fails the swarm task directly; the paused origin still holds its pointer.
+      coordinator.queue.updateTaskStatus(task.id, {
+        status: 'failed',
+        error: 'Runner lease expired',
+      });
+
+      coordinator.reconcileBacklogOrigins();
+
+      const settled = coordinator.queue.getBacklogTask(backlog.id);
+      assert.equal(settled?.status, 'paused');
+      assert.equal(settled?.swarmTaskId, undefined);
+      assert.match(String(settled?.lastError), /Runner lease expired/);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
   it('settles the backlog origin whose runner lease was reaped', () => {
     const { dir, cleanup } = makeTempDir('tier_reap_');
     const { db, coordinator } = makeCoordinator(dir);

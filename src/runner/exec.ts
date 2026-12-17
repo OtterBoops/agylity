@@ -6,7 +6,8 @@ import type { ExecFileAsyncFn } from '../sentry/discovery.js';
 import { HEARTBEAT_TAIL_BYTES } from '../shared/contracts.js';
 import { tailWindow } from '../shared/text.js';
 import { AgyStreamFormatter } from './agyStream.js';
-import { gitSecretCandidates, redactGitSecrets, scrubRunnerCredentialEnv } from './git.js';
+import { gitSecretCandidates, redactGitSecrets } from './git.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 export type SpawnFn = (
   file: string,
   args: readonly string[],
@@ -238,7 +239,7 @@ export const runStreamedCommand = async (
     child = deps.spawn(file, args, {
       cwd: options.cwd,
       env: {
-        ...scrubRunnerCredentialEnv(process.env),
+        ...scrubCredentialEnv(process.env),
         // No child of the runner may inherit a credential; the lease is passed explicitly.
         GITHUB_TOKEN: '',
         ...options.env,

@@ -112,6 +112,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -468,6 +472,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -564,6 +572,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -669,6 +681,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -834,6 +850,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -919,6 +939,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -972,6 +996,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -1053,6 +1081,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -1659,6 +1691,10 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
         webUiEnabled: false,
         quotaMilestoneHours: [48, 24, 12],
         quotaAlertThresholdPercent: 25,
+        poolGroupPolicies: {
+          gemini: { alertsEnabled: true, dispatchEnabled: true },
+          claude: { alertsEnabled: true, dispatchEnabled: false },
+        },
       },
     });
 
@@ -1677,6 +1713,92 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
         record.formatted.includes('leaving milestone unrecorded for retry')
       );
       assert.equal(retryWarnings.length, 0);
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('serialises concurrent start() calls into a single startup', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_double_start_');
+    let initCalls = 0;
+    class CountingNotifier extends NotifierStub {
+      override async initialize(): Promise<void> {
+        initCalls += 1;
+        this.initialized = true;
+      }
+    }
+    const notifier = new CountingNotifier();
+    const daemon = await createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      notifier,
+      autoCheckOnStart: false,
+      logger: quietAgyLogger(),
+      config: { webUiEnabled: false },
+    });
+
+    try {
+      await Promise.all([daemon.start(), daemon.start()]);
+      assert.equal(initCalls, 1, 'a concurrent start must not initialize the notifier twice');
+      assert.equal(daemon.isRunning, true);
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('suppresses milestone alerts for a pool whose alerts are disabled by policy', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_pool_policy_');
+    const notifiedAlerts: QuotaAlert[] = [];
+    class RecordingNotifier extends NotifierStub {
+      override async notifyQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome> {
+        notifiedAlerts.push(alert);
+        return { delivered: true, results: {} };
+      }
+    }
+    const now = Date.now();
+    const daemon = await createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      notifier: new RecordingNotifier(),
+      autoCheckOnStart: false,
+      logger: quietAgyLogger(),
+      quotaClient: {
+        async fetchQuota(): Promise<QuotaSnapshot[]> {
+          return [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude',
+              remainingFraction: 0.6,
+              resetTime: new Date(now + 10 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 10,
+              models: ['Claude'],
+            },
+          ];
+        },
+      },
+      config: {
+        webUiEnabled: false,
+        quotaMilestoneHours: [48, 24, 12],
+        quotaAlertThresholdPercent: 25,
+        poolGroupPolicies: {
+          gemini: { alertsEnabled: true, dispatchEnabled: true },
+          claude: { alertsEnabled: false, dispatchEnabled: false },
+        },
+      },
+    });
+
+    try {
+      const alerts = await daemon.checkQuota();
+      assert.equal(alerts.length, 0, 'a disabled pool must not deliver milestone alerts');
+      assert.equal(notifiedAlerts.length, 0);
+      assert.equal(daemon.sentryState.isMilestoneFired('claude', 12), true);
+
+      const second = await daemon.checkQuota();
+      assert.equal(second.length, 0);
+      assert.equal(notifiedAlerts.length, 0);
     } finally {
       await daemon.shutdown();
       cleanup();

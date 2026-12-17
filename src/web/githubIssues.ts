@@ -1,6 +1,7 @@
 import ky from 'ky';
 import type { WebServerOptions } from './types.js';
 import { defaultExecFileAsync } from '../sentry/discovery.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 import type { IssueRelationRef, IssueRelations } from '../shared/relationships.js';
 
 export const describeError = (err: unknown): string => {
@@ -84,7 +85,7 @@ const fetchGhCliIssues = async (
       '--json',
       'number,title,body,url',
     ],
-    { timeout: 20000, env: { ...process.env, GITHUB_TOKEN: ghToken ?? '' } }
+    { timeout: 20000, env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: ghToken ?? '' } }
   );
   const issues: GithubIssue[] = stdout && stdout.trim() ? JSON.parse(stdout) : [];
   return { issues, truncated: issues.length >= GH_CLI_ISSUE_LIMIT };
@@ -183,7 +184,7 @@ const ghRelation = async (
 ): Promise<unknown> => {
   const { stdout } = await execFileAsync('gh', ['api', path], {
     timeout: 20000,
-    env: { ...process.env, GITHUB_TOKEN: ghToken ?? '' },
+    env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: ghToken ?? '' },
   });
   return stdout && stdout.trim() ? JSON.parse(stdout) : undefined;
 };

@@ -17,7 +17,8 @@ import { logger, type Logger } from '../logs/logger.js';
 import type { RunnerSystemInfo, SwarmRunnerRecord, SwarmTask } from '../coordinator/queue.js';
 import { MAX_REQUEST_BODY_BYTES, type PrPolicy } from '../shared/contracts.js';
 import { TaskExecutor, type TaskExecutionResult } from './executor.js';
-import { warnLegacyGithubToken, scrubRunnerCredentialEnv } from './git.js';
+import { warnLegacyGithubToken } from './git.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 import { AgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
 
 // 8 KB headroom under MAX_REQUEST_BODY_BYTES for the JSON envelope so an output tail never trips 413.
@@ -253,7 +254,7 @@ export class RemoteSwarmRunner {
         timeout: 10000,
         windowsHide: true,
         // The probe reads the agy session, never GitHub; do not let a runner env token ride along.
-        env: { ...scrubRunnerCredentialEnv(process.env), GITHUB_TOKEN: '' },
+        env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: '' },
       });
       this.authOkUntil = now + 5 * 60 * 1000;
       this.authBlockedUntil = 0;

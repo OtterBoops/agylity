@@ -1297,7 +1297,7 @@ export class TaskQueue {
   public listDispatchedBacklogTasks(): BacklogTaskRecord[] {
     const rows = this.rawDb
       .prepare(
-        "SELECT * FROM backlog_tasks WHERE status = 'dispatched' AND swarm_task_id IS NOT NULL"
+        "SELECT * FROM backlog_tasks WHERE status IN ('dispatched', 'paused') AND swarm_task_id IS NOT NULL"
       )
       .all() as Array<Record<string, any>>;
     return rows.map((r) => this.mapRowToBacklogTask(r));

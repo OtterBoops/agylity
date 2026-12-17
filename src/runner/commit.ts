@@ -1,6 +1,7 @@
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
 import { resolveTaskTitle } from '../shared/titles.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 
 export interface CommitDeps {
   execFile: ExecFileAsyncFn;
@@ -145,7 +146,7 @@ export const commitWorkingTree = async (
           cwd,
           timeout: 30000,
           env: {
-            ...process.env,
+            ...scrubCredentialEnv(process.env),
             ...input.gitIdentityEnv,
           },
         });

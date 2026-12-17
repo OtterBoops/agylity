@@ -157,6 +157,8 @@ describe('Runner: agent child environment', () => {
       'REGISTRATION_TOKEN',
       'RUNNER_SHARED_SECRET',
       'WEB_UI_AUTH_TOKEN',
+      'AGYLITY_SECRET_KEY',
+      'GH_TOKEN',
       'HARMLESS_SETTING',
     ]) {
       previous.set(key, process.env[key]);
@@ -165,6 +167,8 @@ describe('Runner: agent child environment', () => {
     process.env.REGISTRATION_TOKEN = 'agyr_reg_secret';
     process.env.RUNNER_SHARED_SECRET = 'shared-secret';
     process.env.WEB_UI_AUTH_TOKEN = 'web-token';
+    process.env.AGYLITY_SECRET_KEY = 'master-key';
+    process.env.GH_TOKEN = 'ghp_legacy_shortcut';
     process.env.HARMLESS_SETTING = 'keep-me';
 
     let capturedEnv: NodeJS.ProcessEnv | undefined;
@@ -197,6 +201,8 @@ describe('Runner: agent child environment', () => {
     assert.equal(capturedEnv.REGISTRATION_TOKEN, undefined);
     assert.equal(capturedEnv.RUNNER_SHARED_SECRET, undefined);
     assert.equal(capturedEnv.WEB_UI_AUTH_TOKEN, undefined);
+    assert.equal(capturedEnv.AGYLITY_SECRET_KEY, undefined);
+    assert.equal(capturedEnv.GH_TOKEN, undefined);
     assert.equal(capturedEnv.GITHUB_TOKEN, '');
     assert.equal(capturedEnv.HARMLESS_SETTING, 'keep-me');
   });
