@@ -82,7 +82,12 @@ export const handleRequest = async (
 ): Promise<void> => {
   try {
     // A constant base: a malformed Host header must not make routing throw.
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+      return sendJson(res, 400, { error: 'Bad Request: malformed request target' });
+    }
     const { pathname } = url;
     // Node drops the body of a HEAD response itself, so only the routing decision needs the GET.
     const method = req.method === 'HEAD' ? 'GET' : (req.method ?? 'GET');

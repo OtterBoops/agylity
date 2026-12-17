@@ -167,19 +167,34 @@ describe('AppDatabase (node:sqlite Native Storage)', () => {
     const legacyPath = join(tmpdir(), `agylity-legacy-${Date.now()}-${Math.random()}.db`);
     const seed = new DatabaseSync(legacyPath);
     seed.exec('CREATE TABLE swarm_tasks (id TEXT PRIMARY KEY, title TEXT)');
-    seed.prepare('INSERT INTO swarm_tasks (id, title) VALUES (?, ?)').run('t1', 'old task');
+    const insert = seed.prepare('INSERT INTO swarm_tasks (id, title) VALUES (?, ?)');
+    insert.run('t1', 'old task');
+    insert.run('t2', 'second old task');
     seed.close();
 
     try {
       const upgraded = new AppDatabase(legacyPath);
       try {
-        const row = upgraded
+        const rows = upgraded
           .getRawDb()
-          .prepare('SELECT title, created_at, updated_at FROM swarm_tasks')
-          .get() as { title: string; created_at: string; updated_at: string };
-        assert.equal(row.title, 'old task');
-        assert.match(row.created_at, /^\d{4}-\d{2}-\d{2}T/);
-        assert.match(row.updated_at, /^\d{4}-\d{2}-\d{2}T/);
+          .prepare(
+            'SELECT id, title, task_number, created_at, updated_at FROM swarm_tasks ORDER BY rowid'
+          )
+          .all() as Array<{
+          title: string;
+          task_number: number;
+          created_at: string;
+          updated_at: string;
+        }>;
+        assert.equal(rows.length, 2);
+        assert.equal(rows[0]!.title, 'old task');
+        assert.match(rows[0]!.created_at, /^\d{4}-\d{2}-\d{2}T/);
+        assert.match(rows[0]!.updated_at, /^\d{4}-\d{2}-\d{2}T/);
+        assert.equal(
+          new Set(rows.map((row) => Number(row.task_number))).size,
+          2,
+          'legacy rows must get distinct task numbers before the unique index is built'
+        );
       } finally {
         upgraded.close();
       }

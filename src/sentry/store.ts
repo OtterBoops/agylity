@@ -473,17 +473,18 @@ export class SentryStore {
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    params.push(limit);
+    params.push(limit + 1);
 
     const rows = this.db
       .prepare(`SELECT * FROM alert_events ${where} ORDER BY fired_at DESC, id DESC LIMIT ?`)
       .all(...params) as Array<Record<string, any>>;
 
-    const events = rows.map((row) => this.mapAlertEvent(row));
+    const hasMore = rows.length > limit;
+    const events = rows.slice(0, limit).map((row) => this.mapAlertEvent(row));
     const last = events[events.length - 1];
     return {
       events,
-      nextBefore: events.length === limit && last ? `${last.firedAt}|${last.id}` : null,
+      nextBefore: hasMore && last ? `${last.firedAt}|${last.id}` : null,
     };
   }
 

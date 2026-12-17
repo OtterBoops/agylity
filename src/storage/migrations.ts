@@ -609,6 +609,35 @@ const migrateLegacyNotificationSettings = (db: DatabaseSync): void => {
   retire();
 };
 
+const backfillTaskNumbers = (db: DatabaseSync, table: string): void => {
+  const rows = db
+    .prepare(`SELECT rowid AS rid, task_number FROM ${table} ORDER BY rowid ASC`)
+    .all() as Array<{ rid: number; task_number?: number | null }>;
+  if (rows.length === 0) return;
+  const used = new Set<number>();
+  let next = 1;
+  for (const row of rows) {
+    const value = Number(row.task_number);
+    if (Number.isInteger(value) && value > 0 && !used.has(value)) {
+      used.add(value);
+      if (value >= next) next = value + 1;
+    }
+  }
+  const update = db.prepare(`UPDATE ${table} SET task_number = ? WHERE rowid = ?`);
+  const assigned = new Set<number>();
+  for (const row of rows) {
+    const value = Number(row.task_number);
+    if (Number.isInteger(value) && value > 0 && !assigned.has(value)) {
+      assigned.add(value);
+      continue;
+    }
+    while (used.has(next) || assigned.has(next)) next += 1;
+    update.run(next, row.rid);
+    assigned.add(next);
+    next += 1;
+  }
+};
+
 // Forward-only. A shipped migration is never edited; a schema change is a new version.
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -617,6 +646,9 @@ const MIGRATIONS: readonly Migration[] = [
     up: (db) => {
       for (const table of SCHEMA_TABLES) {
         ensureTableSchema(db, table.name, table.columns);
+      }
+      for (const table of ['swarm_tasks', 'backlog_tasks', 'routine_tasks']) {
+        backfillTaskNumbers(db, table);
       }
       db.exec(V1_INDEXES);
     },

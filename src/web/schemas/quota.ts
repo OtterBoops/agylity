@@ -118,6 +118,7 @@ export const AlertEventsClearResponseSchema = z.object({
 export const DeliveryChannelResultSchema = z.object({
   success: z.boolean(),
   error: z.string().optional(),
+  suppressed: z.boolean().optional(),
 });
 
 export const AlertEventSchema = z.object({

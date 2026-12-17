@@ -701,7 +701,7 @@ export const handleTaskRetry = async (
 
   const retryRes = await coordinator.retryTask(task);
 
-  return sendJson(res, dispatchRefusalStatus(retryRes.code), retryRes);
+  return sendJson(res, retryRes.success ? 200 : dispatchRefusalStatus(retryRes.code), retryRes);
 };
 
 export const handleGetRunners = (

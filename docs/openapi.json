@@ -1260,6 +1260,9 @@
                                 },
                                 "error": {
                                   "type": "string"
+                                },
+                                "suppressed": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [

@@ -1553,6 +1553,8 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
               prompt: 'Run security audit',
               requestedBy: 'admin',
             },
+            retry: 0,
+            throwHttpErrors: false,
           })
           .json<any>();
 
@@ -1832,6 +1834,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           .post(`http://127.0.0.1:${port}/api/dispatch`, {
             json: { repositoryId: 'agylity', prompt: 'Continue work', allowOverage: true },
             retry: 0,
+            throwHttpErrors: false,
           })
           .json<any>();
 
@@ -5640,7 +5643,7 @@ describe('Web: Antigravity CLI version reporting', () => {
     const state = new SentryStateManager(path.join(dir, 'state.json'));
     const resetTime = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
     // Gemini's former hydrogen/argon pools now report as one merged pool group.
-    state.updatePoolQuota('gemini', 0.874, resetTime);
+    state.updatePoolQuota('gemini', 0.876, resetTime);
     state.updatePoolQuota('claude', 0.25, resetTime);
     let server: http.Server | undefined;
 
@@ -6684,6 +6687,37 @@ describe('Control plane: malformed bodies never crash a route', () => {
   });
 });
 
+describe('Control plane: malformed request target', () => {
+  it('answers 400 instead of 500 for an unparsable request target', async () => {
+    const { dir, cleanup } = makeTempDir('web_bad_target_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {});
+    const { server, port } = await startWebServer({
+      configStore: store,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const response = await new Promise<string>((resolve, reject) => {
+        const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
+          socket.write('GET http://[ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+        });
+        let data = '';
+        socket.on('data', (chunk) => {
+          data += chunk.toString();
+        });
+        socket.on('end', () => resolve(data));
+        socket.on('error', reject);
+      });
+      assert.match(response, /^HTTP\/1\.1 400/);
+    } finally {
+      await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+});
+
 describe('Control plane: /api/models never probes on the request path', () => {
   it('answers with unquotad models instead of spawning a quota probe', async () => {
     const { dir, cleanup } = makeTempDir('web_models_no_probe_');
@@ -7049,7 +7083,7 @@ describe('Control plane: audited regressions', () => {
   it('rejects unconfigured repositoryPath with 400 and maps ORIGIN_NOT_DISPATCHABLE to 409 on POST /api/dispatch', async () => {
     const { dir, cleanup } = makeTempDir('web_dispatch_guards_');
     const configuredPath = path.join(dir, 'configured-repo');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
+    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
     store.setOverride('repositories', [{ id: 'agylity', name: 'agylity', path: configuredPath }]);
     const coordinator = new Coordinator({ configStore: store });
     const started = await startWebServer({

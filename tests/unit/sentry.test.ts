@@ -24,6 +24,7 @@ import {
   type BurnSample,
   type LanguageServerModelConfig,
 } from '../../src/sentry/models.js';
+import { DeliveryChannelResultSchema } from '../../src/web/schemas/quota.js';
 import { SentryStateManager, normalizeMilestoneKey } from '../../src/sentry/state.js';
 import { QuotaEvaluator } from '../../src/sentry/evaluator.js';
 import { AppDatabase } from '../../src/storage/db.js';
@@ -1265,6 +1266,10 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(page.events[0]?.milestoneHours, 24);
       assert.equal(page.events[0]?.headroomPercent, 40);
       assert.deepEqual(page.events[0]?.channels, { console: { success: true } });
+      assert.equal(
+        DeliveryChannelResultSchema.parse({ success: false, suppressed: true }).suppressed,
+        true
+      );
       assert.equal(manager.isMilestoneFired('claude', 24), true);
 
       // A second identical delivery is deduped by the unique key in both tables.
@@ -1345,6 +1350,10 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(firstPage.events[0]?.milestoneHours, 20);
       assert.ok(firstPage.nextBefore);
 
+      const exact = manager.listAlertEvents({ limit: 5 });
+      assert.equal(exact.events.length, 5);
+      assert.equal(exact.nextBefore, null, 'a page that fills the limit exactly has no next page');
+
       const secondPage = manager.listAlertEvents({ limit: 2, before: firstPage.nextBefore });
       assert.equal(secondPage.events.length, 2);
       assert.equal(secondPage.events[0]?.milestoneHours, 22);
@@ -1397,6 +1406,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         ['claude'],
         'one account must not be reported as two Claude pools'
       );
+      assert.equal(snapshots.length, 1, 'duplicate legacy keys must collapse to one snapshot');
     });
 
     it('does not resurrect a milestone a cycle roll retired', () => {

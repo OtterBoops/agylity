@@ -5,6 +5,7 @@ import type { WebServerOptions } from '../types.js';
 import { resolveCoordinator } from './dispatch.js';
 import type { PoolGroup, QuotaSnapshot } from '../../sentry/models.js';
 import { computeBurnProjection, snapshotsFromSentryState } from '../../sentry/models.js';
+import { toPercentFloor } from '../../shared/percent.js';
 import {
   createInitialState,
   type SentryAlertState,
@@ -118,7 +119,7 @@ export const handleGetSummary = (
     : [];
   const percentFor = (poolGroup: PoolGroup): number | null => {
     const match = snapshots.find((s) => s.poolGroup === poolGroup || s.poolId === poolGroup);
-    return match ? Math.round(match.remainingFraction * 100) : null;
+    return match ? toPercentFloor(Math.max(0, Math.min(1, match.remainingFraction))) : null;
   };
   const resetFor = (poolGroup: PoolGroup): string | null => {
     const match = snapshots.find((s) => s.poolGroup === poolGroup || s.poolId === poolGroup);

@@ -647,17 +647,25 @@ export const snapshotsFromSentryState = (
   state: QuotaStateLike,
   nowMs: number = Date.now()
 ): QuotaSnapshot[] => {
-  const snapshots: QuotaSnapshot[] = [];
+  const merged = new Map<string, { poolGroup: PoolGroup; pool: QuotaStatePoolLike }>();
   for (const [poolId, pool] of Object.entries(state.pools ?? {})) {
     const rawId = poolId.toLowerCase().trim();
     const poolGroup = POOL_GROUP_ALIASES[rawId] ?? POOL_GROUP_ALIASES[rawId.split(':')[0] ?? ''];
     if (!poolGroup) continue;
+    const upgradedId = upgradePoolGroupId(poolId);
+    const existing = merged.get(upgradedId);
+    if (!existing || String(pool.resetTime ?? '') > String(existing.pool.resetTime ?? '')) {
+      merged.set(upgradedId, { poolGroup, pool });
+    }
+  }
 
+  const snapshots: QuotaSnapshot[] = [];
+  for (const [upgradedId, { poolGroup, pool }] of merged) {
     const resetTime = normalizeResetTime(pool.resetTime);
     const { weeklyBucket, hoursUntilReset } = weeklyBucketFor(poolGroup, pool, nowMs);
 
     const snapshot = toSnapshot({
-      poolId: upgradePoolGroupId(poolId),
+      poolId: upgradedId,
       poolGroup,
       remainingFraction: pool.remainingFraction,
       resetTime,
