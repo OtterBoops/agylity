@@ -146,6 +146,57 @@ describe('Queue and runner registry regressions', () => {
       cleanup();
     }
   });
+  it('settles a deleted queued backlog task back to pending and refunds its attempt', () => {
+    withQueue('queue_delete_backlog_', (queue) => {
+      const origin = queue.createBacklogTask({
+        title: 'Delete queued',
+        prompt: 'Ship it',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+        maxAttempts: 2,
+      });
+      const task = queue.spawnBacklogTask(
+        {
+          repositoryName: 'agylity',
+          prompt: 'Ship it',
+          tier: 'backlog',
+          originId: origin.id,
+          cascade: [...cascade],
+        },
+        { id: origin.id, attemptCount: 1 }
+      );
+
+      assert.equal(queue.deleteTask(task.id).deleted, true);
+      const settled = queue.getBacklogTask(origin.id);
+      assert.equal(settled?.status, 'pending');
+      assert.equal(settled?.attemptCount, 0);
+      assert.equal(settled?.swarmTaskId, undefined);
+      assert.equal(queue.getTask(task.id), undefined);
+    });
+  });
+
+  it('clears a routine last-task pointer when its queued task is deleted', () => {
+    withQueue('queue_delete_routine_', (queue) => {
+      const routine = queue.createRoutineTask({
+        title: 'Routine',
+        prompt: 'Do routine work',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+      });
+      const task = queue.enqueue({
+        repositoryName: 'agylity',
+        prompt: 'Do routine work',
+        tier: 'routine',
+        originId: routine.id,
+        cascade: [...cascade],
+      });
+      queue.updateRoutineTask(routine.id, { lastTaskId: task.id });
+
+      assert.equal(queue.deleteTask(task.id).deleted, true);
+      assert.equal(queue.getRoutineTask(routine.id)?.lastTaskId, undefined);
+    });
+  });
+
   it('stores only positive integer GitHub issue numbers on backlog tasks', () => {
     withQueue('queue_issue_number_', (queue) => {
       const created = queue.createBacklogTask({

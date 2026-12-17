@@ -810,6 +810,11 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       const body = await res.json<{ code?: string }>();
       assert.equal(body.code, 'ORIGIN_NOT_DISPATCHABLE');
       assert.equal(coordinator.queue.listActiveBacklogTasks().length, 0);
+      assert.equal(
+        coordinator.queue.getBacklogTask(created.id)?.lastError,
+        undefined,
+        'a refused dispatch must not mutate a terminal backlog row'
+      );
     } finally {
       await closeWebServer(server);
       db.close();

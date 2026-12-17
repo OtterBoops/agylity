@@ -662,13 +662,28 @@ export class TaskQueue {
 
   public deleteTask(id: string): { deleted: boolean; reason?: 'not_found' | 'active' } {
     return this.inTransaction(() => {
-      const row = this.rawDb.prepare('SELECT status FROM swarm_tasks WHERE id = ?').get(id) as
-        { status?: string } | undefined;
+      const row = this.rawDb
+        .prepare('SELECT status, origin_id, claimed_at FROM swarm_tasks WHERE id = ?')
+        .get(id) as
+        { status?: string; origin_id?: string | null; claimed_at?: string | null } | undefined;
       if (!row) return { deleted: false, reason: 'not_found' };
       if (row.status === 'claimed' || row.status === 'executing') {
         return { deleted: false, reason: 'active' };
       }
+      // An unclaimed run never spent its backlog attempt; settle its origin before the row is gone.
+      if (row.origin_id && !row.claimed_at) {
+        settleBacklogOrigin(this, {
+          originId: row.origin_id,
+          taskId: id,
+          status: 'aborted',
+          claimed: false,
+          error: 'Task deleted before it was claimed',
+        });
+      }
       this.rawDb.prepare('DELETE FROM swarm_tasks WHERE id = ?').run(id);
+      this.rawDb
+        .prepare('UPDATE routine_tasks SET last_task_id = NULL WHERE last_task_id = ?')
+        .run(id);
       return { deleted: true };
     });
   }
