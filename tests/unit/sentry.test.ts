@@ -24,6 +24,7 @@ import {
   type BurnSample,
   type LanguageServerModelConfig,
 } from '../../src/sentry/models.js';
+import { DeliveryChannelResultSchema } from '../../src/web/schemas/quota.js';
 import { SentryStateManager, normalizeMilestoneKey } from '../../src/sentry/state.js';
 import { QuotaEvaluator } from '../../src/sentry/evaluator.js';
 import { AppDatabase } from '../../src/storage/db.js';
@@ -900,6 +901,16 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.ok(later.heldState);
     });
 
+    it('treats an exact five-point refill as an early reset', () => {
+      const manager = openState(stateFile);
+      const nowMs = Date.parse('2026-11-14T12:00:00Z');
+      const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+
+      manager.updatePoolQuota('claude', 0.2, resetTime, nowMs);
+      const refill = confirmRefill(manager, 'claude', 0.25, resetTime, nowMs + 60_000);
+      assert.ok(refill.earlyReset);
+    });
+
     it('reports a premature reset once per cycle when upstream flaps back and forth', () => {
       const manager = openState(stateFile);
       const nowMs = Date.parse('2026-11-14T12:00:00Z');
@@ -1255,6 +1266,10 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(page.events[0]?.milestoneHours, 24);
       assert.equal(page.events[0]?.headroomPercent, 40);
       assert.deepEqual(page.events[0]?.channels, { console: { success: true } });
+      assert.equal(
+        DeliveryChannelResultSchema.parse({ success: false, suppressed: true }).suppressed,
+        true
+      );
       assert.equal(manager.isMilestoneFired('claude', 24), true);
 
       // A second identical delivery is deduped by the unique key in both tables.
@@ -1270,6 +1285,36 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const reloaded = openState(stateFile);
       assert.equal(reloaded.isMilestoneFired('claude', 24), true);
       assert.equal(reloaded.listAlertEvents().events.length, 1);
+    });
+
+    it('keeps a suppressed early-reset dedupe marker outside alert history', () => {
+      const manager = openState(stateFile);
+      const resetTime = '2026-11-21T22:00:00.000Z';
+
+      const recorded = manager.recordCycleAlert({
+        poolId: 'claude',
+        resetTime,
+        kind: 'early_reset',
+        suppressed: true,
+      });
+      assert.equal(recorded, true);
+      assert.equal(manager.hasEarlyResetAlert('claude', resetTime), true);
+      assert.equal(manager.listAlertEvents().events.length, 0);
+
+      const duplicate = manager.recordCycleAlert({
+        poolId: 'claude',
+        resetTime,
+        kind: 'early_reset',
+        suppressed: true,
+      });
+      assert.equal(duplicate, false);
+
+      const reloaded = openState();
+      assert.equal(reloaded.hasEarlyResetAlert('claude', resetTime), true);
+      assert.equal(reloaded.listAlertEvents().events.length, 0);
+
+      assert.equal(reloaded.clearAlertEvents(), 0);
+      assert.equal(reloaded.hasEarlyResetAlert('claude', resetTime), true);
     });
 
     it('keeps an early-reset event after its notice is dismissed', () => {
@@ -1335,6 +1380,10 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(firstPage.events[0]?.milestoneHours, 20);
       assert.ok(firstPage.nextBefore);
 
+      const exact = manager.listAlertEvents({ limit: 5 });
+      assert.equal(exact.events.length, 5);
+      assert.equal(exact.nextBefore, null, 'a page that fills the limit exactly has no next page');
+
       const secondPage = manager.listAlertEvents({ limit: 2, before: firstPage.nextBefore });
       assert.equal(secondPage.events.length, 2);
       assert.equal(secondPage.events[0]?.milestoneHours, 22);
@@ -1387,6 +1436,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         ['claude'],
         'one account must not be reported as two Claude pools'
       );
+      assert.equal(snapshots.length, 1, 'duplicate legacy keys must collapse to one snapshot');
     });
 
     it('does not resurrect a milestone a cycle roll retired', () => {
@@ -1436,6 +1486,26 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const atFloor = evaluator.evaluatePool(makeSnapshot(0.25), [], now);
       assert.ok(atFloor.alert);
       assert.equal(atFloor.alert.milestoneHours, 24);
+    });
+
+    it('counts an exact percent threshold even when the binary product drifts below it', () => {
+      const evaluator = new QuotaEvaluator({ milestoneHours: [24], alertThresholdPercent: 29 });
+      const now = Date.parse('2026-11-14T12:00:00Z');
+      const result = evaluator.evaluatePool(
+        {
+          poolId: 'claude',
+          poolGroup: 'claude' as const,
+          displayName: 'Claude 5.5 / Opus',
+          remainingFraction: 0.29,
+          resetTime: new Date(now + 23 * 3600 * 1000).toISOString(),
+          hoursUntilReset: 23,
+          models: ['Claude Sonnet 5.5'],
+        },
+        [],
+        now
+      );
+      assert.ok(result.alert);
+      assert.equal(result.alert.milestoneHours, 24);
     });
 
     it('never resolves an empty window list, so milestones cannot be silenced', () => {
@@ -2011,6 +2081,44 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(cached.length, 1);
       assert.equal(cached[0]?.poolGroup, 'gemini');
       assert.equal(cached[0]?.poolId, 'gemini:gemini-pro');
+    });
+
+    it('ignores a disabled weekly bucket when choosing the primary window', () => {
+      const nowMs = Date.parse('2026-11-14T12:00:00Z');
+      const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+      const summary = RetrieveUserQuotaSummaryResponseSchema.parse({
+        response: {
+          groups: [
+            {
+              displayName: 'Gemini Models',
+              buckets: [
+                {
+                  bucketId: 'gemini-weekly',
+                  displayName: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remainingFraction: 0.01,
+                  resetTime,
+                  disabled: true,
+                },
+                {
+                  bucketId: 'gemini-5h',
+                  displayName: 'Five Hour Limit Remaining',
+                  window: '5h',
+                  remainingFraction: 0.8,
+                  resetTime,
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      const [snapshot] = aggregateUserQuotaSummary(summary, nowMs);
+
+      assert.ok(snapshot);
+      assert.equal(snapshot.remainingFraction, 0.8);
+      assert.equal(snapshot.weekly, undefined);
+      assert.equal(snapshot.shortTerm?.bucketId, 'gemini-5h');
     });
 
     it('never publishes a short-term window as weekly and takes the widest deadline', () => {

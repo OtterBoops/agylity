@@ -1553,6 +1553,8 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
               prompt: 'Run security audit',
               requestedBy: 'admin',
             },
+            retry: 0,
+            throwHttpErrors: false,
           })
           .json<any>();
 
@@ -1832,6 +1834,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           .post(`http://127.0.0.1:${port}/api/dispatch`, {
             json: { repositoryId: 'agylity', prompt: 'Continue work', allowOverage: true },
             retry: 0,
+            throwHttpErrors: false,
           })
           .json<any>();
 
@@ -1875,6 +1878,42 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(res.success, true);
         assert.equal(res.channel, 'webhook');
         assert.equal(alertReceived, true);
+      } finally {
+        await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
+    it('POST /api/notify/test rejects malformed JSON without sending a test notification', async () => {
+      const { dir, cleanup } = makeTempDir('web_notify_malformed_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { notificationChannel: 'webhook' });
+      let sent = false;
+      const mockNotifier: any = {
+        channelName: 'mock',
+        initialize: async () => {},
+        testNotification: async () => {
+          sent = true;
+          return { success: true, message: 'sent' };
+        },
+        shutdown: async () => {},
+      };
+      const { server, port } = await startWebServer({
+        configStore: store,
+        notifier: mockNotifier,
+        host: '127.0.0.1',
+        port: 0,
+      });
+
+      try {
+        const res = await ky.post(`http://127.0.0.1:${port}/api/notify/test`, {
+          body: '{ not valid json',
+          headers: { 'Content-Type': 'application/json' },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 400);
+        assert.equal(sent, false, 'a malformed body must never reach the notifier');
       } finally {
         await closeWebServer(server);
         store.close();
@@ -5604,7 +5643,7 @@ describe('Web: Antigravity CLI version reporting', () => {
     const state = new SentryStateManager(path.join(dir, 'state.json'));
     const resetTime = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
     // Gemini's former hydrogen/argon pools now report as one merged pool group.
-    state.updatePoolQuota('gemini', 0.874, resetTime);
+    state.updatePoolQuota('gemini', 0.876, resetTime);
     state.updatePoolQuota('claude', 0.25, resetTime);
     let server: http.Server | undefined;
 
@@ -6648,6 +6687,102 @@ describe('Control plane: malformed bodies never crash a route', () => {
   });
 });
 
+describe('Control plane: GET /api/config masks legacy credential clone URLs', () => {
+  it('does not echo embedded clone URL credentials in resolved or override repositories', async () => {
+    const { dir, cleanup } = makeTempDir('web_config_clone_cred_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {
+      repositories: [
+        {
+          id: 'legacy',
+          name: 'legacy',
+          path: path.join(dir, 'legacy'),
+          cloneUrl: 'https://user:secret@github.com/OtterBoops/agylity.git',
+          defaultBranch: 'main',
+        },
+      ],
+    });
+    const { server, port } = await startWebServer({
+      configStore: store,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const res = await ky.get(`http://127.0.0.1:${port}/api/config`);
+      const text = await res.text();
+      assert.equal(text.includes('user:secret'), false);
+      assert.equal(text.includes('https://***@github.com/OtterBoops/agylity.git'), true);
+    } finally {
+      await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+});
+
+describe('Control plane: malformed request target', () => {
+  it('answers 400 instead of 500 for an unparsable request target', async () => {
+    const { dir, cleanup } = makeTempDir('web_bad_target_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {});
+    const { server, port } = await startWebServer({
+      configStore: store,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const response = await new Promise<string>((resolve, reject) => {
+        const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
+          socket.write('GET http://[ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+        });
+        let data = '';
+        socket.on('data', (chunk) => {
+          data += chunk.toString();
+        });
+        socket.on('end', () => resolve(data));
+        socket.on('error', reject);
+      });
+      assert.match(response, /^HTTP\/1\.1 400/);
+    } finally {
+      await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+});
+
+describe('Control plane: /api/models never probes on the request path', () => {
+  it('answers with unquotad models instead of spawning a quota probe', async () => {
+    const { dir, cleanup } = makeTempDir('web_models_no_probe_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+    let probes = 0;
+    const quotaClient: QuotaClient = {
+      fetchQuota: async () => {
+        probes += 1;
+        return [];
+      },
+    };
+    const { server, port } = await startWebServer({
+      configStore: store,
+      quotaClient,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const res = await ky.get(`http://127.0.0.1:${port}/api/models`);
+      assert.equal(res.status, 200);
+      const body = await res.json<any>();
+      assert.ok(Array.isArray(body.models) && body.models.length > 0);
+      assert.equal(probes, 0, 'the request path must not call fetchQuota');
+    } finally {
+      await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+});
+
 describe('Control plane: cross-site write protection', () => {
   it('refuses a browser write from another origin but serves same-origin and non-browser clients', async () => {
     const { dir, cleanup } = makeTempDir('web_csrf_');
@@ -6981,7 +7116,7 @@ describe('Control plane: audited regressions', () => {
   it('rejects unconfigured repositoryPath with 400 and maps ORIGIN_NOT_DISPATCHABLE to 409 on POST /api/dispatch', async () => {
     const { dir, cleanup } = makeTempDir('web_dispatch_guards_');
     const configuredPath = path.join(dir, 'configured-repo');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
+    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
     store.setOverride('repositories', [{ id: 'agylity', name: 'agylity', path: configuredPath }]);
     const coordinator = new Coordinator({ configStore: store });
     const started = await startWebServer({
@@ -7015,6 +7150,10 @@ describe('Control plane: audited regressions', () => {
           throwHttpErrors: false,
         });
         assert.equal(res.status, 400, badCloneUrl);
+        const body = await res.json<Record<string, unknown>>();
+        assert.equal(body.success, false);
+        assert.equal(body.code, 'EXECUTION_FAILED');
+        assert.equal(typeof body.error, 'string');
       }
 
       // Configured repositoryPath passes validation (allowOverage bypasses telemetry gate).

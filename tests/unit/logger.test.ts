@@ -145,6 +145,17 @@ describe('Universal Logger', () => {
     assert.equal(quotedSingle!.message, "secret='[redacted]'");
   });
 
+  it('redacts an unquoted keyword credential whole, past its first space', () => {
+    const buffer = new LogBuffer(10, () => []);
+    buffer.push('warn', 'password: two words');
+    buffer.push('warn', 'x-codeium-csrf-token: secret value');
+
+    const [password, csrf] = buffer.since(0);
+
+    assert.equal(password!.message, 'password: [redacted]');
+    assert.equal(csrf!.message, 'x-codeium-csrf-token: [redacted]');
+  });
+
   it('redacts a quoted value that itself carries a scheme', () => {
     const buffer = new LogBuffer(10, () => []);
     buffer.push('info', 'csrf_token="Bearer abcdef1234567890XYZ"');

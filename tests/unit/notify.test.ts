@@ -3253,3 +3253,34 @@ describe('Dispatch failure kind gating', () => {
     assert.deepEqual(delivered, ['completed']);
   });
 });
+
+describe('Webhook delivery retry policy', () => {
+  it('retries a POST once when the connection fails before reaching the receiver', async () => {
+    const originalFetch = globalThis.fetch;
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts += 1;
+      const cause = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+      throw new TypeError('fetch failed', { cause });
+    };
+
+    try {
+      const notifier = new WebhookNotifier({
+        notificationWebhookUrl: 'http://127.0.0.1:9/hook',
+      });
+      await assert.rejects(
+        notifier.postWebhook(
+          {
+            event: 'quota_alert',
+            timestamp: new Date().toISOString(),
+            data: {},
+          },
+          false
+        )
+      );
+      assert.equal(attempts, 2, 'a connect failure must be retried exactly once');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

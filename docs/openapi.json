@@ -1260,6 +1260,9 @@
                                 },
                                 "error": {
                                   "type": "string"
+                                },
+                                "suppressed": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -12265,7 +12268,9 @@
                     }
                   },
                   "ttlMs": {
-                    "type": "number"
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 2592000000
                   }
                 }
               }

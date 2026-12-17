@@ -6,7 +6,8 @@ import {
   DEFAULT_NOTIFICATION_TYPES,
 } from '../shared/notificationKinds.js';
 import {
-  AllowedIpRangesSchema,
+  AllowedIpRangesEnvSchema,
+  AllowedIpRangesOverrideSchema,
   DEFAULT_BACKLOG_CONCURRENCY,
   DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
   DEFAULT_MILESTONE_HOURS,
@@ -660,9 +661,9 @@ export const CONFIG_REGISTRY = [
     example: 'comment',
     key: 'allowedIpRanges',
     value: [],
-    overrideSchema: z.array(z.string()),
+    overrideSchema: AllowedIpRangesOverrideSchema,
     env: 'ALLOWED_IP_RANGES',
-    envSchema: AllowedIpRangesSchema,
+    envSchema: AllowedIpRangesEnvSchema,
     description:
       'Comma-separated list of allowed IPv4/IPv6 addresses and CIDR subnets. Blocks unauthorized clients with HTTP 403 when set.',
   },
@@ -678,7 +679,7 @@ export const CONFIG_REGISTRY = [
     envSchema: booleanEnv,
     invalidReason: 'invalid boolean value',
     description:
-      'When true, extracts client IP from proxy headers only when the direct peer socket is **loopback** (`127.0.0.0/8`, `::1/128`). Private ranges are deliberately NOT trusted \u2014 otherwise any host on the LAN or a Docker bridge could forge the client IP.',
+      'When true, extracts client IP from proxy headers only when the direct peer socket is within `TRUSTED_PROXY_RANGES`, which defaults to **loopback** (`127.0.0.0/8`, `::1/128`). Private ranges are not trusted by default because any host on the LAN or a Docker bridge could forge the client IP; list that proxy subnet explicitly when it is not local.',
   },
   {
     group: 'security',
@@ -996,14 +997,19 @@ export const SECRET_CONFIG_KEY_ENV_NAMES: Record<string, string> = Object.fromEn
   )
 );
 
-export const resolveWebUiAuthToken = (
-  config: { webUiAuthToken?: string } | undefined,
-  env: Record<string, string | undefined> = process.env
-): string | undefined => config?.webUiAuthToken || env.WEB_UI_AUTH_TOKEN;
-
 // A copied example env (`your_bot_token_here`) must never read as a configured value.
 const isTemplatePlaceholder = (val: string | undefined): boolean =>
   typeof val === 'string' && /^your_[a-z0-9_]+_here$/i.test(val.trim());
+
+export const resolveWebUiAuthToken = (
+  config: { webUiAuthToken?: string } | undefined,
+  env: Record<string, string | undefined> = process.env
+): string | undefined => {
+  const configured = config?.webUiAuthToken?.trim();
+  if (configured && !isTemplatePlaceholder(configured)) return configured;
+  const fromEnv = env.WEB_UI_AUTH_TOKEN?.trim();
+  return fromEnv && !isTemplatePlaceholder(fromEnv) ? fromEnv : undefined;
+};
 
 export const parseRawEnv = (env: Record<string, string | undefined>): Partial<AppConfig> => {
   const sanitizedEnv: Record<string, string | undefined> = {};

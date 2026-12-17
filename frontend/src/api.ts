@@ -23,9 +23,17 @@ import type {
 export const getAuthToken = (): string | null => {
   try {
     if (typeof window !== 'undefined') {
-      const tokenParam = new URLSearchParams(window.location.search).get('token');
+      const params = new URLSearchParams(window.location.search);
+      const tokenParam = params.get('token');
       if (tokenParam) {
         localStorage.setItem('agylity_auth_token', tokenParam);
+        params.delete('token');
+        const query = params.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
+        );
         return tokenParam;
       }
     }
@@ -102,8 +110,14 @@ export const verifyAuthToken = async (
   }
 };
 
+const apiOrigin =
+  typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+    ? window.location.origin
+    : undefined;
+
 export const api = ky.create({
   prefix: '/api',
+  ...(apiOrigin ? { baseUrl: apiOrigin } : {}),
   retry: {
     limit: 1,
   },
@@ -117,19 +131,23 @@ export const api = ky.create({
       },
     ],
     beforeError: [
-      async ({ error }) => {
+      ({ error }) => {
         if (isHTTPError(error) && error.response) {
           let isCliAuth = false;
-          try {
-            const body: any = await error.response.clone().json();
-            if (body && typeof body.error === 'string') {
-              error.message = body.error;
-            }
+          const body = errorBody(error);
+          if (body) {
+            const message =
+              typeof body.error === 'string'
+                ? body.error
+                : typeof body.message === 'string'
+                  ? body.message
+                  : undefined;
+            if (message) error.message = message;
             // AUTH_REQUIRED means the upstream agy credential is missing, so this 401 is not a bad UI token.
-            if (body?.code === 'AUTH_REQUIRED') {
+            if (body.code === 'AUTH_REQUIRED') {
               isCliAuth = true;
             }
-          } catch {}
+          }
           if (typeof window !== 'undefined' && error.response.status === 401 && !isCliAuth) {
             window.dispatchEvent(new CustomEvent('agylity:unauthorized'));
           }
@@ -152,11 +170,16 @@ export const getAlerts = (): Promise<SentryAlertState | null> =>
 export const dismissEarlyReset = (): Promise<{ success: boolean; dismissed: boolean }> =>
   api.post('alerts/early-reset/dismiss').json<{ success: boolean; dismissed: boolean }>();
 
-export const getConfig = (): Promise<ConfigData> =>
-  api
-    .get('config')
-    .json<ConfigData>()
-    .catch(() => ({ resolved: {}, overrides: {} }));
+export const getConfig = (): Promise<ConfigData> => api.get('config').json<ConfigData>();
+
+// ky parses the error body into HTTPError.data and consumes the response stream before hooks run.
+const errorBody = (error: unknown): Record<string, unknown> | null => {
+  if (!isHTTPError(error)) return null;
+  const data = (error as { data?: unknown }).data;
+  return data && typeof data === 'object' && !Array.isArray(data)
+    ? (data as Record<string, unknown>)
+    : null;
+};
 
 interface ConfigWriteEnvelope {
   set?: Record<string, unknown>;
@@ -171,16 +194,9 @@ export const writeConfigEnvelope = async (
       .post('config', { json: payload })
       .json<ConfigData & { success: boolean; cleared?: string[]; warnings?: string[] }>();
   } catch (err) {
-    if (isHTTPError(err)) {
-      let body: { error?: unknown } | null = null;
-      try {
-        body = await err.response.clone().json<{ error?: unknown } | null>();
-      } catch {
-        body = null;
-      }
-      if (body && typeof body.error === 'string' && body.error) {
-        throw new Error(body.error);
-      }
+    const body = errorBody(err);
+    if (body && typeof body.error === 'string' && body.error) {
+      throw new Error(body.error);
     }
     throw err;
   }
@@ -335,14 +351,9 @@ export const testDestination = async (payload: {
       .post('notify/test', { json: payload })
       .json<{ success: boolean; channel: string; message: string }>();
   } catch (err) {
-    if (isHTTPError(err)) {
-      const body = (await err.response
-        .clone()
-        .json()
-        .catch(() => null)) as { message?: unknown } | null;
-      if (body && typeof body.message === 'string' && body.message) {
-        throw new Error(body.message);
-      }
+    const body = errorBody(err);
+    if (body && typeof body.message === 'string' && body.message) {
+      throw new Error(body.message);
     }
     throw err;
   }
@@ -390,14 +401,9 @@ export const triggerRoutine = async (
       .post(`routines/${encodeURIComponent(id)}/dispatch`)
       .json<{ success: boolean; taskId?: string; error?: string; code?: string }>();
   } catch (err) {
-    if (isHTTPError(err)) {
-      const body = (await err.response
-        .clone()
-        .json()
-        .catch(() => null)) as { error?: unknown } | null;
-      if (body && typeof body.error === 'string' && body.error) {
-        throw new Error(body.error);
-      }
+    const body = errorBody(err);
+    if (body && typeof body.error === 'string' && body.error) {
+      throw new Error(body.error);
     }
     throw err;
   }

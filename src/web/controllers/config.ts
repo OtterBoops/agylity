@@ -17,6 +17,7 @@ import type { NotificationDestination } from '../../shared/contracts.js';
 import { logger } from '../../logs/logger.js';
 import { isPlainJsonObject } from './patchFields.js';
 import { isValidIpRange } from '../../net/ip.js';
+import { sanitizeCloneUrlForDisplay } from '../../shared/urls.js';
 import { planRepositoryReconciliation } from '../../coordinator/repositoryReconcile.js';
 import { TaskQueue } from '../../coordinator/queue.js';
 import type { RepositoryEntry } from '../../config/env.js';
@@ -44,6 +45,13 @@ const sanitizeConfigForClient = (config: Record<string, any>): Record<string, an
     result.destinations = maskNotificationDestinations(
       result.destinations as NotificationDestination[]
     ).destinations;
+  }
+  if (Array.isArray(result.repositories)) {
+    result.repositories = result.repositories.map((repo) =>
+      repo && typeof repo === 'object' && typeof repo.cloneUrl === 'string'
+        ? { ...repo, cloneUrl: sanitizeCloneUrlForDisplay(repo.cloneUrl) }
+        : repo
+    );
   }
   return result;
 };

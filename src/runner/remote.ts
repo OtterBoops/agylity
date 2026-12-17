@@ -18,6 +18,7 @@ import type { RunnerSystemInfo, SwarmRunnerRecord, SwarmTask } from '../coordina
 import { MAX_REQUEST_BODY_BYTES, type PrPolicy } from '../shared/contracts.js';
 import { TaskExecutor, type TaskExecutionResult } from './executor.js';
 import { warnLegacyGithubToken } from './git.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 import { AgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
 
 // 8 KB headroom under MAX_REQUEST_BODY_BYTES for the JSON envelope so an output tail never trips 413.
@@ -53,7 +54,7 @@ export const fitStatusPayload = (
   if (bytesOf(payload) <= maxBytes) return payload;
 
   const fitted: Record<string, unknown> = { ...payload };
-  for (const key of ['output', 'error', 'message', 'title', 'branchName']) {
+  for (const key of ['output', 'error', 'message', 'title', 'branchName', 'outputTail']) {
     if (bytesOf(fitted) <= maxBytes) break;
     if (typeof fitted[key] !== 'string' || fitted[key] === '') continue;
     fitted[key] = '';
@@ -179,6 +180,7 @@ export class RemoteSwarmRunner {
   private runnerToken?: string;
   private currentExecutingTaskId: string | null = null;
   public isRunning = false;
+  private runGeneration = 0;
   private abortController: AbortController | null = null;
   private taskAbortController: AbortController | null = null;
   private authOkUntil = 0;
@@ -252,7 +254,7 @@ export class RemoteSwarmRunner {
         timeout: 10000,
         windowsHide: true,
         // The probe reads the agy session, never GitHub; do not let a runner env token ride along.
-        env: { ...process.env, GITHUB_TOKEN: '' },
+        env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: '' },
       });
       this.authOkUntil = now + 5 * 60 * 1000;
       this.authBlockedUntil = 0;
@@ -419,7 +421,7 @@ export class RemoteSwarmRunner {
     return headers;
   }
 
-  public async pollOnce(): Promise<SwarmTask | null> {
+  public async pollOnce(runSignal?: AbortSignal): Promise<SwarmTask | null> {
     // The binary is mid-replacement, so a task claimed now would run against a half-written install.
     if (this.agyUpdateInFlight) return null;
     // A rejected credential cannot fix itself: polling on would only repeat the same 401.
@@ -427,19 +429,21 @@ export class RemoteSwarmRunner {
 
     this.pollInFlight = true;
     try {
-      return await this.pollOnceInner();
+      return await this.pollOnceInner(runSignal);
     } finally {
       this.pollInFlight = false;
     }
   }
 
-  private async pollOnceInner(): Promise<SwarmTask | null> {
+  private async pollOnceInner(runSignal?: AbortSignal): Promise<SwarmTask | null> {
+    const signal = runSignal ?? this.abortController?.signal;
     const isAuthed = await this.checkAuthPreClaim();
-    if (!isAuthed) {
+    if (!isAuthed || signal?.aborted) {
       return null;
     }
 
     await this.withCredentialTracking(() => this.registerIfNeeded());
+    if (signal?.aborted) return null;
 
     const baseUrl = this.baseUrl();
     const headers = this.buildAuthHeaders();
@@ -458,7 +462,7 @@ export class RemoteSwarmRunner {
           },
           retry: 0,
           timeout: (this.options.pollTimeoutMs ?? 0) + 10000,
-          signal: this.abortController?.signal,
+          signal,
         })
         .json<PollResponse>()
     );
@@ -488,7 +492,11 @@ export class RemoteSwarmRunner {
       runnerId: this.runnerId,
       message: `Runner ${this.runnerName} (${this.runnerId}) executing task on ${task.repositoryName}`,
     });
-    if (!acceptedClaim) taskAbort.abort();
+    if (!acceptedClaim) {
+      this.currentExecutingTaskId = null;
+      if (this.taskAbortController === taskAbort) this.taskAbortController = null;
+      return task;
+    }
 
     let heartbeatInFlight = false;
     const heartbeatTimer = setInterval(() => {
@@ -522,10 +530,6 @@ export class RemoteSwarmRunner {
       if (this.taskAbortController === taskAbort) this.taskAbortController = null;
     }
 
-    if (!acceptedClaim && taskAbort.signal.aborted) {
-      return task;
-    }
-
     await this.reportStatus(
       baseUrl,
       headers,
@@ -555,7 +559,11 @@ export class RemoteSwarmRunner {
     if (this.isRunning) return;
     warnLegacyGithubToken(this.log);
     this.isRunning = true;
-    this.abortController = new AbortController();
+    const generation = ++this.runGeneration;
+    const runAbort = new AbortController();
+    this.abortController = runAbort;
+    const isCurrentRun = (): boolean =>
+      this.isRunning && this.runGeneration === generation && !runAbort.signal.aborted;
 
     try {
       await this.registerIfNeeded();
@@ -566,8 +574,9 @@ export class RemoteSwarmRunner {
         err?.message ?? err
       );
     }
+    if (!isCurrentRun()) return;
 
-    this.scheduleAgyUpdateTimer();
+    this.scheduleAgyUpdateTimer(generation);
 
     const idleIntervalMs = this.options.idlePollIntervalMs ?? 2000;
     this.log.info(
@@ -576,17 +585,17 @@ export class RemoteSwarmRunner {
       this.options.coordinatorUrl
     );
 
-    while (this.isRunning && !this.abortController.signal.aborted) {
+    while (isCurrentRun()) {
       try {
-        const claimed = await this.pollOnce();
-        if (!this.isRunning || this.abortController.signal.aborted) break;
+        const claimed = await this.pollOnce(runAbort.signal);
+        if (!isCurrentRun()) break;
         if (!claimed && idleIntervalMs > 0) {
-          await this.sleep(idleIntervalMs);
+          await this.sleep(idleIntervalMs, runAbort.signal);
         }
       } catch (err: any) {
-        if (!this.isRunning || this.abortController.signal.aborted) break;
+        if (!isCurrentRun()) break;
         this.log.warn('Poll cycle error on runner %s: %s', this.runnerId, err?.message ?? err);
-        await this.sleep(Math.max(idleIntervalMs, 3000));
+        await this.sleep(Math.max(idleIntervalMs, 3000), runAbort.signal);
       }
     }
   }
@@ -612,7 +621,7 @@ export class RemoteSwarmRunner {
     );
   }
 
-  private scheduleAgyUpdateTimer(): void {
+  private scheduleAgyUpdateTimer(generation: number): void {
     if (this.agyUpdateTimer) {
       clearTimeout(this.agyUpdateTimer);
       this.agyUpdateTimer = null;
@@ -624,7 +633,7 @@ export class RemoteSwarmRunner {
     const arm = (): void => {
       this.agyUpdateTimer = setTimeout(() => {
         void this.runScheduledAgyUpdate().finally(() => {
-          if (this.isRunning) arm();
+          if (this.isRunning && this.runGeneration === generation) arm();
         });
       }, intervalMs);
       this.agyUpdateTimer.unref?.();
@@ -649,9 +658,11 @@ export class RemoteSwarmRunner {
     }
   }
 
-  private sleep(ms: number): Promise<void> {
+  private sleep(
+    ms: number,
+    signal: AbortSignal | undefined = this.abortController?.signal
+  ): Promise<void> {
     return new Promise((resolve) => {
-      const signal = this.abortController?.signal;
       if (signal?.aborted) {
         resolve();
         return;
@@ -675,9 +686,14 @@ export class RemoteSwarmRunner {
     outputTail: string
   ): Promise<boolean> {
     try {
+      const body = fitStatusPayload({
+        taskId,
+        runnerId: this.runnerId,
+        outputTail: outputTail || undefined,
+      });
       const res = await ky.post(`${baseUrl}/api/runners/heartbeat`, {
         headers,
-        json: { taskId, runnerId: this.runnerId, outputTail: outputTail || undefined },
+        json: body,
         retry: 0,
         timeout: 15000,
         throwHttpErrors: false,

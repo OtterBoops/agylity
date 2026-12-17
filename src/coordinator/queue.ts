@@ -174,9 +174,9 @@ const coerceAttempts = (value: unknown, fallback: number, minimum: number): numb
 const settleStatusForAttempts = (attemptCount: number, maxAttempts: number): BacklogStatus =>
   attemptCount >= maxAttempts ? 'failed' : 'pending';
 
-const coerceNullableNumber = (value: unknown, fallback: number | null): number | null => {
+const coerceIssueNumber = (value: unknown, fallback: number | null): number | null => {
   if (value === null) return null;
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0) return value;
   return fallback;
 };
 
@@ -284,8 +284,19 @@ export class TaskQueue {
     this.runners = new RunnerRegistry(this.rawDb, (fn) => this.inTransaction(fn));
   }
 
+  private txDepth = 0;
+
   private inTransaction<T>(fn: () => T): T {
+    if (this.txDepth > 0) {
+      this.txDepth += 1;
+      try {
+        return fn();
+      } finally {
+        this.txDepth -= 1;
+      }
+    }
     this.rawDb.exec('BEGIN IMMEDIATE');
+    this.txDepth = 1;
     try {
       const result = fn();
       this.rawDb.exec('COMMIT');
@@ -295,6 +306,8 @@ export class TaskQueue {
         this.rawDb.exec('ROLLBACK');
       } catch {}
       throw err;
+    } finally {
+      this.txDepth = 0;
     }
   }
 
@@ -649,13 +662,28 @@ export class TaskQueue {
 
   public deleteTask(id: string): { deleted: boolean; reason?: 'not_found' | 'active' } {
     return this.inTransaction(() => {
-      const row = this.rawDb.prepare('SELECT status FROM swarm_tasks WHERE id = ?').get(id) as
-        { status?: string } | undefined;
+      const row = this.rawDb
+        .prepare('SELECT status, origin_id, claimed_at FROM swarm_tasks WHERE id = ?')
+        .get(id) as
+        { status?: string; origin_id?: string | null; claimed_at?: string | null } | undefined;
       if (!row) return { deleted: false, reason: 'not_found' };
       if (row.status === 'claimed' || row.status === 'executing') {
         return { deleted: false, reason: 'active' };
       }
+      // An unclaimed run never spent its backlog attempt; settle its origin before the row is gone.
+      if (row.origin_id && !row.claimed_at) {
+        settleBacklogOrigin(this, {
+          originId: row.origin_id,
+          taskId: id,
+          status: 'aborted',
+          claimed: false,
+          error: 'Task deleted before it was claimed',
+        });
+      }
       this.rawDb.prepare('DELETE FROM swarm_tasks WHERE id = ?').run(id);
+      this.rawDb
+        .prepare('UPDATE routine_tasks SET last_task_id = NULL WHERE last_task_id = ?')
+        .run(id);
       return { deleted: true };
     });
   }
@@ -1269,7 +1297,7 @@ export class TaskQueue {
   public listDispatchedBacklogTasks(): BacklogTaskRecord[] {
     const rows = this.rawDb
       .prepare(
-        "SELECT * FROM backlog_tasks WHERE status = 'dispatched' AND swarm_task_id IS NOT NULL"
+        "SELECT * FROM backlog_tasks WHERE status IN ('dispatched', 'paused') AND swarm_task_id IS NOT NULL"
       )
       .all() as Array<Record<string, any>>;
     return rows.map((r) => this.mapRowToBacklogTask(r));
@@ -1294,6 +1322,7 @@ export class TaskQueue {
     const autoCreatePr = bitFlag(input.autoCreatePr !== false);
     const priorityOrder = coerceNumber(input.priorityOrder, 0);
     const maxAttempts = coerceAttempts(input.maxAttempts, 2, 1);
+    const githubIssueNumber = coerceIssueNumber(input.githubIssueNumber ?? null, null);
 
     this.inTransaction(() => {
       const taskNumber = input.taskNumber ?? this.nextTaskNumber('backlog_tasks');
@@ -1317,7 +1346,7 @@ export class TaskQueue {
           autoCreatePr,
           priorityOrder,
           maxAttempts,
-          input.githubIssueNumber ?? null,
+          githubIssueNumber,
           input.githubIssueUrl ?? null,
           now,
           now
@@ -1366,7 +1395,7 @@ export class TaskQueue {
         : requestedStatus;
     const lastError = coerceNullableString(patch.lastError, existing.lastError ?? null);
     const swarmTaskId = coerceNullableString(patch.swarmTaskId, existing.swarmTaskId ?? null);
-    const githubIssueNumber = coerceNullableNumber(
+    const githubIssueNumber = coerceIssueNumber(
       patch.githubIssueNumber,
       existing.githubIssueNumber ?? null
     );

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_REGISTRATION_TOKEN_TTL_MS } from '../../shared/contracts.js';
 import type {
   RunnerRegistrationTokenResult,
   RunnersResponse,
@@ -267,7 +268,7 @@ export const RegistrationTokenRequestSchema = z.object({
   nameHint: z.string().optional(),
   labels: z.array(z.string()).optional(),
   repositories: z.array(z.string()).optional(),
-  ttlMs: z.number().optional(),
+  ttlMs: z.number().positive().max(MAX_REGISTRATION_TOKEN_TTL_MS).optional(),
 });
 
 export const RegistrationTokenResponseSchema = z.object({

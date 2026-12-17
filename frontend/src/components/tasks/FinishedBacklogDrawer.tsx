@@ -52,6 +52,8 @@ export const FinishedBacklogDrawer = ({
   countChange.current = onCountChange;
   const request = useRef(0);
   const focused = useRef<string | null>(null);
+  // The focused-row prepend is client-only, so pagination must track the server page separately.
+  const serverOffset = useRef(0);
 
   useEffect(() => {
     const timer = setTimeout(() => setTerm(query.trim()), SEARCH_DEBOUNCE_MS);
@@ -73,6 +75,7 @@ export const FinishedBacklogDrawer = ({
         if (ticket !== request.current) return;
         countChange.current?.(page.finishedCount);
         setHasMore(page.tasks.length === PAGE);
+        serverOffset.current = offset + page.tasks.length;
         setRows((prev) => (append ? appendRows(prev, page) : page.tasks));
         setError(null);
       } catch (err: any) {
@@ -218,7 +221,7 @@ export const FinishedBacklogDrawer = ({
           {hasMore && (
             <button
               type="button"
-              onClick={() => void loadPage(rows.length, true)}
+              onClick={() => void loadPage(serverOffset.current, true)}
               disabled={loadingMore}
               class="min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text enabled:hover:bg-pine-highlight disabled:opacity-50"
             >

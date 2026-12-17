@@ -13,7 +13,7 @@ export const isHttpUrl = (value: unknown): value is string => {
 };
 
 export const CLONE_URL_VALIDATION_ERROR =
-  'cloneUrl must use https://, ssh://, or SCP-style git@host:path format';
+  'cloneUrl must use https://, ssh://, or SCP-style git@host:path format without embedded credentials';
 
 // SCP-style git remote (e.g. `git@github.com:owner/repo.git`): alphanumeric-leading user and host
 // reject `-oProxyCommand=...` option injection, and `[^:\s]` rejects `host::...` / empty paths.
@@ -32,8 +32,22 @@ export const isAllowedCloneUrl = (value: unknown): value is string => {
     if (url.protocol !== 'https:' && url.protocol !== 'ssh:') return false;
     if (!url.hostname || url.hostname.startsWith('-')) return false;
     if (url.username.startsWith('-')) return false;
+    // Credentials belong to the leased GitHub token, never to a stored clone URL.
+    if (url.password) return false;
+    if (url.protocol === 'https:' && url.username) return false;
     return true;
   } catch {
     return false;
+  }
+};
+
+export const sanitizeCloneUrlForDisplay = (value: string): string => {
+  const trimmed = value.trim();
+  try {
+    const url = new URL(trimmed);
+    if (!url.password && !(url.protocol === 'https:' && url.username)) return trimmed;
+    return `${url.protocol}//***@${url.host}${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return trimmed;
   }
 };

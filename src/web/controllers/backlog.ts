@@ -174,9 +174,11 @@ export const handleBacklogTaskById = async (
       return sendJson(res, 200, dispatchRes);
     }
 
-    coordinator.queue.updateBacklogTask(task.id, {
-      lastError: dispatchRes.error || 'Dispatch refused',
-    });
+    if (!isTerminalBacklogStatus(task.status)) {
+      coordinator.queue.updateBacklogTask(task.id, {
+        lastError: dispatchRes.error || 'Dispatch refused',
+      });
+    }
     return sendJson(res, dispatchRefusalStatus(dispatchRes.code), dispatchRes);
   }
 

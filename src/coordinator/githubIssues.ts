@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import ky from 'ky';
 import { logger, type Logger } from '../logs/logger.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -75,7 +76,7 @@ export const removeIssueLabel = async (
       ['issue', 'edit', String(issueNumber), '--repo', repoSlug, '--remove-label', label],
       {
         timeout: 20000,
-        env: { ...process.env, ...(token ? { GITHUB_TOKEN: token } : {}) },
+        env: { ...scrubCredentialEnv(process.env), ...(token ? { GITHUB_TOKEN: token } : {}) },
       }
     );
     return 'cli';

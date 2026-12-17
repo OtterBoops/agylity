@@ -38,6 +38,7 @@ export interface ListAlertEventsOptions {
 }
 
 const ALERTS_CLEARED_MAX_ID_KEY = 'alerts_cleared_max_id';
+const SUPPRESSED_CYCLE_ALERT_PREFIX = 'suppressed-cycle-alert:';
 
 interface StoredProbe {
   lastProbeAt?: string;
@@ -323,8 +324,34 @@ export class SentryStore {
     });
   }
 
+  private suppressedCycleAlertKey(poolId: string, resetTime: string, kind: AlertEventKind): string {
+    return `${SUPPRESSED_CYCLE_ALERT_PREFIX}${poolId}:${resetTime}:${kind}`;
+  }
+
+  /** A policy-suppressed cycle keeps its dedupe marker outside alert history. */
+  public recordSuppressedCycleAlert(
+    poolId: string,
+    resetTime: string,
+    kind: AlertEventKind
+  ): boolean {
+    return this.inTransaction(() => {
+      const result = this.db
+        .prepare('INSERT OR IGNORE INTO probe_state (k, v) VALUES (?, ?)')
+        .run(this.suppressedCycleAlertKey(poolId, resetTime, kind), new Date().toISOString());
+      return Number(result.changes) > 0;
+    });
+  }
+
+  public hasSuppressedCycleAlert(poolId: string, resetTime: string, kind: AlertEventKind): boolean {
+    const row = this.db
+      .prepare('SELECT 1 AS hit FROM probe_state WHERE k = ?')
+      .get(this.suppressedCycleAlertKey(poolId, resetTime, kind)) as { hit?: number } | undefined;
+    return row !== undefined;
+  }
+
   public hasCycleAlert(poolId: string, resetTime: string, kind: AlertEventKind): boolean {
-    // Mirrors the idx_alert_events_cycle predicate: a cycle event is the row whose milestone is NULL.
+    // A cycle event is the alert_events row whose milestone is NULL; policy-suppressed cycles hold
+    // only the probe_state marker so alert history stays clean.
     const row = this.db
       .prepare(
         `SELECT 1 AS hit FROM alert_events
@@ -332,7 +359,7 @@ export class SentryStore {
          LIMIT 1`
       )
       .get(poolId, resetTime, kind) as { hit?: number } | undefined;
-    return row !== undefined;
+    return row !== undefined || this.hasSuppressedCycleAlert(poolId, resetTime, kind);
   }
 
   private insertAlertEventRow(input: RecordAlertEventInput): boolean {
@@ -367,8 +394,14 @@ export class SentryStore {
       this.db.exec('DELETE FROM pool_state');
       this.db.exec('DELETE FROM pool_milestones');
       this.db.exec('DELETE FROM pool_samples');
-      // Preserve the cleared-history watermark across full state replacements.
-      this.db.prepare('DELETE FROM probe_state WHERE k != ?').run(ALERTS_CLEARED_MAX_ID_KEY);
+      // Preserve the cleared-history watermark and suppressed cycle markers across full replacements.
+      this.db
+        .prepare('DELETE FROM probe_state WHERE k != ? AND substr(k, 1, ?) != ?')
+        .run(
+          ALERTS_CLEARED_MAX_ID_KEY,
+          SUPPRESSED_CYCLE_ALERT_PREFIX.length,
+          SUPPRESSED_CYCLE_ALERT_PREFIX
+        );
       this.db.exec('DELETE FROM early_reset_notice');
       this.writeProbe(probe);
       for (const [poolId, pool] of Object.entries(pools)) {
@@ -473,17 +506,18 @@ export class SentryStore {
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    params.push(limit);
+    params.push(limit + 1);
 
     const rows = this.db
       .prepare(`SELECT * FROM alert_events ${where} ORDER BY fired_at DESC, id DESC LIMIT ?`)
       .all(...params) as Array<Record<string, any>>;
 
-    const events = rows.map((row) => this.mapAlertEvent(row));
+    const hasMore = rows.length > limit;
+    const events = rows.slice(0, limit).map((row) => this.mapAlertEvent(row));
     const last = events[events.length - 1];
     return {
       events,
-      nextBefore: events.length === limit && last ? `${last.firedAt}|${last.id}` : null,
+      nextBefore: hasMore && last ? `${last.firedAt}|${last.id}` : null,
     };
   }
 

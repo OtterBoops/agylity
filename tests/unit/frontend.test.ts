@@ -8,6 +8,16 @@ import assert from 'node:assert/strict';
  */
 const importClient = (specifier: string): Promise<Record<string, any>> => import(specifier);
 
+// A browser-like origin so the dashboard client's ky instance can build absolute requests under Node.
+const globals = globalThis as any;
+if (!globals.window) {
+  globals.window = {
+    location: { origin: 'http://127.0.0.1:59999', pathname: '/', search: '', hash: '' },
+    history: { replaceState: () => {} },
+    dispatchEvent: () => {},
+  };
+}
+
 const status = await importClient('../../frontend/src/utils/status.ts');
 const statusLabels = await importClient('../../frontend/src/components/tasks/statusLabels.ts');
 const executionRow = await importClient('../../frontend/src/components/tasks/executionRow.ts');
@@ -285,5 +295,140 @@ describe('Dashboard client: runner polling', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('Dashboard client: config reads and auth token seeding', () => {
+  it('surfaces a failed config read instead of resolving an empty config', async () => {
+    const api = await importClient('../../frontend/src/api.ts');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response('{"error":"boom"}', { status: 500 });
+
+    try {
+      await assert.rejects(api.getConfig(), 'a failed read must reach refreshConfig');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('consumes ?token= once so a later token update is not overwritten by the stale URL', async () => {
+    const api = await importClient('../../frontend/src/api.ts');
+    const storage = new Map<string, string>();
+    const replaceCalls: string[] = [];
+    const fakeLocation = { pathname: '/tasks', search: '?token=OLD&tab=1', hash: '#h' };
+    const fakeWindow = {
+      location: fakeLocation,
+      history: {
+        replaceState: (_state: unknown, _title: string, url: string) => {
+          replaceCalls.push(url);
+          const parsed = new URL(url, 'http://localhost');
+          fakeLocation.pathname = parsed.pathname;
+          fakeLocation.search = parsed.search;
+          fakeLocation.hash = parsed.hash;
+        },
+      },
+    };
+    const globals = globalThis as any;
+    const previousWindow = globals.window;
+    const previousStorage = globals.localStorage;
+    globals.window = fakeWindow;
+    globals.localStorage = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storage.delete(key);
+      },
+    };
+
+    try {
+      assert.equal(api.getAuthToken(), 'OLD');
+      assert.equal(storage.get('agylity_auth_token'), 'OLD');
+      assert.deepEqual(replaceCalls, ['/tasks?tab=1#h']);
+
+      api.setAuthToken('NEW');
+      assert.equal(api.getAuthToken(), 'NEW');
+      assert.equal(storage.get('agylity_auth_token'), 'NEW');
+    } finally {
+      globals.window = previousWindow;
+      globals.localStorage = previousStorage;
+    }
+  });
+});
+
+describe('Dashboard client: error bodies and auth failure handling', () => {
+  it('surfaces the server refusal reason from an HTTP error body', async () => {
+    const api = await importClient('../../frontend/src/api.ts');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: 'Pool policy disables dispatching',
+          code: 'OVERAGE_PROTECTION_TRIGGERED',
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      );
+
+    try {
+      await assert.rejects(
+        () => api.triggerDispatch({ repositoryId: 'agylity', prompt: 'x', cascade: [] }),
+        (err: any) => err?.message === 'Pool policy disables dispatching'
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('does not lock the dashboard on an upstream AUTH_REQUIRED 401', async () => {
+    const api = await importClient('../../frontend/src/api.ts');
+    const originalFetch = globalThis.fetch;
+    const events: string[] = [];
+    const globals = globalThis as any;
+    const previousWindow = globals.window;
+    globals.window = { dispatchEvent: (event: { type: string }) => events.push(event.type) };
+
+    try {
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Auth required', code: 'AUTH_REQUIRED' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      await assert.rejects(() => api.getQuota());
+      assert.deepEqual(events, []);
+
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Invalid token' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      await assert.rejects(() => api.getQuota());
+      assert.deepEqual(events, ['agylity:unauthorized']);
+    } finally {
+      globalThis.fetch = originalFetch;
+      globals.window = previousWindow;
+    }
+  });
+});
+
+describe('Frontend: model id normalisation', () => {
+  it('prefers an exact or longest catalog id so the Argon orchestrator route survives', async () => {
+    const fields = await importClient('../../frontend/src/config/fields.ts');
+    assert.equal(
+      fields.normalizeModelId('gemini-pro-orchestrator-argon'),
+      'gemini-pro-orchestrator-argon'
+    );
+    assert.equal(
+      fields.normalizeModelId('gemini-4-argon-xhigh', [{ id: 'gemini-4-argon' }]),
+      'gemini-4-argon'
+    );
+    assert.equal(
+      fields.normalizeModelId('gemini-pro-orchestrator-argon', [
+        { id: 'gemini-pro-orchestrator' },
+        { id: 'gemini-pro-orchestrator-argon' },
+      ]),
+      'gemini-pro-orchestrator-argon'
+    );
   });
 });

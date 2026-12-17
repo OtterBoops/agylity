@@ -112,6 +112,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -468,6 +472,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -492,6 +500,186 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         assert.equal(notice.pools[0]?.remainingFraction, 0.98);
         assert.equal(notice.pools[0]?.previousResetTime, resetTime);
         assert.equal(notice.pools[0]?.resetTime, resetTime);
+      } finally {
+        await daemon.shutdown();
+        cleanup();
+      }
+    });
+
+    it('suppresses early-reset notices for a pool whose alerts are disabled by policy', async () => {
+      const { dir, cleanup } = makeTempDir('daemon_early_reset_disabled_');
+      const dbPath = path.join(dir, 'test.db');
+      const statePath = path.join(dir, 'state.json');
+
+      const now = Date.now();
+      const resetTime = new Date(now + 100 * 3600 * 1000).toISOString();
+
+      const sentryState = new SentryStateManager(statePath);
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date(now).toISOString(),
+        lastProbeSource: 'connect_rpc',
+        pools: {
+          claude: {
+            resetTime,
+            remainingFraction: 0.25,
+            firedMilestones: ['48h', '24h', '12h'],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+
+      const notices: InfoNotice[] = [];
+      class RecordingNotifier extends NotifierStub {
+        override async notifyInfo(notice: InfoNotice): Promise<void> {
+          notices.push(notice);
+        }
+      }
+
+      let remainingFraction = 1;
+      const daemon = await createDaemon({
+        dbPath,
+        statePath,
+        quotaClient: {
+          async fetchQuota(): Promise<QuotaSnapshot[]> {
+            return [
+              {
+                poolId: 'claude',
+                poolGroup: 'claude' as const,
+                displayName: 'Claude Pool',
+                remainingFraction,
+                resetTime,
+                hoursUntilReset: 100,
+                models: ['claude-3-5-sonnet'],
+              },
+            ];
+          },
+        },
+        notifier: new RecordingNotifier(),
+        sentryState,
+        autoCheckOnStart: false,
+        config: {
+          quotaMilestoneHours: [48, 24, 12],
+          quotaAlertThresholdPercent: 25,
+          webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: false, dispatchEnabled: false },
+          },
+        },
+      });
+
+      const resetCalls: number[] = [];
+      const coordinator = daemon.coordinator;
+      const earlyResetHook = coordinator.onEarlyQuotaReset.bind(coordinator);
+      coordinator.onEarlyQuotaReset = (pools) => {
+        resetCalls.push(pools.length);
+        earlyResetHook(pools);
+      };
+
+      try {
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+
+        assert.equal(notices.length, 0, 'disabled pool alerts must silence early-reset notices');
+        assert.equal(daemon.sentryState.getState().earlyResetNotice ?? null, null);
+        assert.equal(daemon.sentryState.hasEarlyResetAlert('claude', resetTime), true);
+        assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
+        assert.deepEqual(resetCalls, [1]);
+
+        // The marker keeps the dedupe across a later flap without ever entering alert history.
+        remainingFraction = 0.43;
+        await daemon.checkQuota();
+        remainingFraction = 1;
+        for (let i = 0; i < 4; i += 1) {
+          await daemon.checkQuota();
+        }
+        assert.equal(notices.length, 0);
+        assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
+        assert.equal(daemon.sentryState.hasEarlyResetAlert('claude', resetTime), true);
+        assert.deepEqual(resetCalls, [1]);
+      } finally {
+        await daemon.shutdown();
+        cleanup();
+      }
+    });
+
+    it('resolves early-reset pool aliases against the canonical pool policy', async () => {
+      const { dir, cleanup } = makeTempDir('daemon_early_reset_alias_');
+      const dbPath = path.join(dir, 'test.db');
+      const statePath = path.join(dir, 'state.json');
+      const poolId = '3p:p1';
+
+      const now = Date.now();
+      const resetTime = new Date(now + 100 * 3600 * 1000).toISOString();
+
+      const sentryState = new SentryStateManager(statePath);
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date(now).toISOString(),
+        lastProbeSource: 'connect_rpc',
+        pools: {
+          [poolId]: {
+            resetTime,
+            remainingFraction: 0.25,
+            firedMilestones: ['48h', '24h', '12h'],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+
+      const notices: InfoNotice[] = [];
+      class RecordingNotifier extends NotifierStub {
+        override async notifyInfo(notice: InfoNotice): Promise<void> {
+          notices.push(notice);
+        }
+      }
+
+      const daemon = await createDaemon({
+        dbPath,
+        statePath,
+        quotaClient: {
+          async fetchQuota(): Promise<QuotaSnapshot[]> {
+            return [
+              {
+                poolId,
+                poolGroup: 'claude' as const,
+                displayName: 'Claude Pool',
+                remainingFraction: 0.98,
+                resetTime,
+                hoursUntilReset: 100,
+                models: ['claude-3-5-sonnet'],
+              },
+            ];
+          },
+        },
+        notifier: new RecordingNotifier(),
+        sentryState,
+        autoCheckOnStart: false,
+        config: {
+          quotaMilestoneHours: [48, 24, 12],
+          quotaAlertThresholdPercent: 25,
+          webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: false, dispatchEnabled: false },
+          },
+        },
+      });
+
+      try {
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+        await daemon.checkQuota();
+
+        assert.equal(
+          notices.length,
+          0,
+          'legacy pool aliases must honour the policy of their group'
+        );
+        assert.equal(daemon.sentryState.hasEarlyResetAlert(poolId, resetTime), true);
+        assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
       } finally {
         await daemon.shutdown();
         cleanup();
@@ -564,6 +752,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -669,6 +861,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -834,6 +1030,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -919,6 +1119,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -972,6 +1176,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -1053,6 +1261,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           quotaMilestoneHours: [48, 24, 12],
           quotaAlertThresholdPercent: 25,
           webUiEnabled: false,
+          poolGroupPolicies: {
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+          },
         },
       });
 
@@ -1659,6 +1871,10 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
         webUiEnabled: false,
         quotaMilestoneHours: [48, 24, 12],
         quotaAlertThresholdPercent: 25,
+        poolGroupPolicies: {
+          gemini: { alertsEnabled: true, dispatchEnabled: true },
+          claude: { alertsEnabled: true, dispatchEnabled: false },
+        },
       },
     });
 
@@ -1677,6 +1893,92 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
         record.formatted.includes('leaving milestone unrecorded for retry')
       );
       assert.equal(retryWarnings.length, 0);
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('serialises concurrent start() calls into a single startup', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_double_start_');
+    let initCalls = 0;
+    class CountingNotifier extends NotifierStub {
+      override async initialize(): Promise<void> {
+        initCalls += 1;
+        this.initialized = true;
+      }
+    }
+    const notifier = new CountingNotifier();
+    const daemon = await createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      notifier,
+      autoCheckOnStart: false,
+      logger: quietAgyLogger(),
+      config: { webUiEnabled: false },
+    });
+
+    try {
+      await Promise.all([daemon.start(), daemon.start()]);
+      assert.equal(initCalls, 1, 'a concurrent start must not initialize the notifier twice');
+      assert.equal(daemon.isRunning, true);
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('suppresses milestone alerts for a pool whose alerts are disabled by policy', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_pool_policy_');
+    const notifiedAlerts: QuotaAlert[] = [];
+    class RecordingNotifier extends NotifierStub {
+      override async notifyQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome> {
+        notifiedAlerts.push(alert);
+        return { delivered: true, results: {} };
+      }
+    }
+    const now = Date.now();
+    const daemon = await createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      notifier: new RecordingNotifier(),
+      autoCheckOnStart: false,
+      logger: quietAgyLogger(),
+      quotaClient: {
+        async fetchQuota(): Promise<QuotaSnapshot[]> {
+          return [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude',
+              remainingFraction: 0.6,
+              resetTime: new Date(now + 10 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 10,
+              models: ['Claude'],
+            },
+          ];
+        },
+      },
+      config: {
+        webUiEnabled: false,
+        quotaMilestoneHours: [48, 24, 12],
+        quotaAlertThresholdPercent: 25,
+        poolGroupPolicies: {
+          gemini: { alertsEnabled: true, dispatchEnabled: true },
+          claude: { alertsEnabled: false, dispatchEnabled: false },
+        },
+      },
+    });
+
+    try {
+      const alerts = await daemon.checkQuota();
+      assert.equal(alerts.length, 0, 'a disabled pool must not deliver milestone alerts');
+      assert.equal(notifiedAlerts.length, 0);
+      assert.equal(daemon.sentryState.isMilestoneFired('claude', 12), true);
+
+      const second = await daemon.checkQuota();
+      assert.equal(second.length, 0);
+      assert.equal(notifiedAlerts.length, 0);
     } finally {
       await daemon.shutdown();
       cleanup();
@@ -1870,7 +2172,7 @@ describe('CLI auth expiry notices', () => {
   const buildDaemon = async (
     dir: string,
     notices: InfoNotice[],
-    state: { fail: boolean },
+    state: { fail: boolean; error?: Error },
     config: Record<string, unknown> = {}
   ): Promise<Awaited<ReturnType<typeof createDaemon>>> => {
     class RecordingNotifier extends NotifierStub {
@@ -1885,7 +2187,7 @@ describe('CLI auth expiry notices', () => {
       statePath: path.join(dir, 'state.json'),
       quotaClient: {
         async fetchQuota(): Promise<QuotaSnapshot[]> {
-          if (state.fail) throw authError();
+          if (state.fail) throw state.error ?? authError();
           return healthySnapshot();
         },
       },
@@ -1917,6 +2219,28 @@ describe('CLI auth expiry notices', () => {
       await daemon.checkQuota();
       assert.equal(notices.length, 2, 'a fresh outage re-arms the one-shot notice');
       assert.equal(notices[1]!.kind, 'auth_required');
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('does not re-arm auth_required when a transient network error interrupts the outage', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_auth_notice_transient_');
+    const notices: InfoNotice[] = [];
+    const state: { fail: boolean; error?: Error } = { fail: true };
+    const daemon = await buildDaemon(dir, notices, state);
+
+    try {
+      await daemon.checkQuota();
+      assert.equal(notices.length, 1);
+
+      state.error = new Error('fetch failed: ECONNREFUSED');
+      await daemon.checkQuota();
+      state.error = undefined;
+      await daemon.checkQuota();
+
+      assert.equal(notices.length, 1, 'the outage notice must fire once across the whole outage');
     } finally {
       await daemon.shutdown();
       cleanup();

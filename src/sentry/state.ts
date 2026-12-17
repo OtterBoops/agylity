@@ -87,7 +87,7 @@ const detectEarlyReset = (
   const priorResetMs = resetTimeMs(existing.resetTime);
   if (priorResetMs === null) return null;
   if (nowMs >= priorResetMs - EARLY_RESET_GUARD_MS) return null;
-  if (remainingFraction - existing.remainingFraction < EARLY_RESET_MIN_GAIN) return null;
+  if (remainingFraction - existing.remainingFraction < EARLY_RESET_MIN_GAIN - 1e-9) return null;
 
   return {
     poolId,
@@ -604,7 +604,11 @@ export class SentryStateManager {
     headroomPercent?: number | null;
     channels?: Record<string, DeliveryChannelResult>;
     firedAt?: string;
+    suppressed?: boolean;
   }): boolean {
+    if (input.suppressed) {
+      return this.store.recordSuppressedCycleAlert(input.poolId, input.resetTime, input.kind);
+    }
     return this.store.recordAlertEvent({
       poolId: input.poolId,
       resetTime: input.resetTime,

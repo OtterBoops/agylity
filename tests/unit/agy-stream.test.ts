@@ -151,6 +151,30 @@ describe('Runner: agy stream-json progress', () => {
     assert.equal(formatter.text, 'ok');
   });
 
+  it('discards the rest of an oversized NDJSON line instead of leaking it as text', () => {
+    const formatter = new AgyStreamFormatter();
+    const bigEvent = JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 1,
+        state: 'DONE',
+        step_type: 'agent_response',
+        text_delta: 'secret_payload_'.repeat(20000),
+      },
+    });
+    let emitted = '';
+    for (let index = 0; index < bigEvent.length; index += 65536) {
+      emitted += formatter.feed(bigEvent.slice(index, index + 65536));
+    }
+    emitted += formatter.feed('\n');
+    emitted += formatter.feed(
+      `${JSON.stringify({ event: 'result', result: { response: 'finished' } })}\n`
+    );
+
+    assert.equal(emitted, '');
+    assert.equal(formatter.text, 'finished');
+  });
+
   it('preserves surrogate pairs when textBuffer rolls past the 64 KB cap', () => {
     const formatter = new AgyStreamFormatter();
     formatter.feed(`${JSON.stringify({ event: 'init', conversation_id: 'c1' })}\n`);

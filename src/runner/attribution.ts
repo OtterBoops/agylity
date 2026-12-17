@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 
 // A squash-merge credits every `Co-authored-by:` trailer and every noreply address on the branch,
 // so an agent that improvises an identity inside the container can attribute work to a stranger.
@@ -177,7 +178,7 @@ const replayCommit = async (
       cwd,
       timeout: 30000,
       env: {
-        ...process.env,
+        ...scrubCredentialEnv(process.env),
         GIT_AUTHOR_NAME: commit.authorName,
         GIT_AUTHOR_EMAIL: commit.authorEmail,
         GIT_AUTHOR_DATE: commit.authorDate,

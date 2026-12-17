@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 
 export type ExecFileAsyncFn = (
   file: string,
@@ -36,7 +37,7 @@ export const defaultExecFileAsync: ExecFileAsyncFn = (
       windowsHide: true,
       detached: process.platform !== 'win32',
       env: {
-        ...process.env,
+        ...scrubCredentialEnv(process.env),
         ...callerEnv,
         ...(process.platform === 'win32' ? { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } : {}),
       },

@@ -86,6 +86,21 @@ describe('Backlog origin settlement', () => {
     assert.equal(recorder.patches[0]?.lastError, 'boom');
   });
 
+  it('refunds the attempt of an unclaimed run that expired while the item was paused', () => {
+    const recorder = makeStore(origin({ status: 'paused', attemptCount: 1 }), {
+      spawnSpent: true,
+    });
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      taskId: 'task-1',
+      status: 'aborted',
+      claimed: false,
+      error: 'Expired: no runner claimed the task within its queue window',
+    });
+    assert.equal(recorder.patches.at(-1)?.status, undefined);
+    assert.equal(recorder.patches.at(-1)?.attemptCount, 0);
+  });
+
   it('leaves the origin alone while a sibling run is still live and hands the attempt over', () => {
     const recorder = makeStore(origin(), { active: true });
     settleBacklogOrigin(recorder.store, {

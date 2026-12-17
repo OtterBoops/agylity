@@ -98,7 +98,7 @@ const NavCollapse = ({
       animate
         ? 'transition-[grid-template-rows,opacity] duration-200 motion-reduce:transition-none'
         : ''
-    }${revealed ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+    } ${revealed ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
     inert={!revealed}
     aria-hidden={!revealed}
   >

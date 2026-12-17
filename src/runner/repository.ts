@@ -10,7 +10,11 @@ import {
 import path from 'node:path';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
-import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../shared/urls.js';
+import {
+  CLONE_URL_VALIDATION_ERROR,
+  isAllowedCloneUrl,
+  sanitizeCloneUrlForDisplay,
+} from '../shared/urls.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
 
 export interface RepositoryDeps {
@@ -63,7 +67,7 @@ export const cloneRepository = async (
     } catch (mirrorErr: any) {
       deps.log.debug(
         'Mirror reference clone failed for %s; falling back to plain clone: %s',
-        cloneUrl,
+        sanitizeCloneUrlForDisplay(cloneUrl),
         redactGitSecrets(mirrorErr?.message ?? String(mirrorErr), [githubToken])
       );
       await removeCloneTarget(targetPath, deps);
@@ -92,7 +96,7 @@ export const syncMirror = async (
     } catch (fetchErr: any) {
       deps.log.debug(
         'Mirror fetch failed for %s; using the existing mirror: %s',
-        rawCloneUrl,
+        sanitizeCloneUrlForDisplay(rawCloneUrl),
         redactGitSecrets(fetchErr?.message ?? String(fetchErr), [githubToken])
       );
     }
@@ -223,7 +227,7 @@ export const ensureRepository = async (
     return { error };
   }
   if (!isAllowedCloneUrl(cloneUrl)) {
-    const error = `Refusing to clone repository from disallowed URL (${cloneUrl}): ${CLONE_URL_VALIDATION_ERROR}`;
+    const error = `Refusing to clone repository from disallowed URL (${sanitizeCloneUrlForDisplay(cloneUrl)}): ${CLONE_URL_VALIDATION_ERROR}`;
     deps.log.error(error);
     return { error };
   }
@@ -236,7 +240,7 @@ export const ensureRepository = async (
   } catch (cloneErr: any) {
     // A half-written clone must not survive: the next run would see the directory and skip cloning.
     await removeCloneTarget(input.repositoryPath, deps);
-    const error = `Failed to clone repository from ${cloneUrl}: ${redactGitSecrets(
+    const error = `Failed to clone repository from ${sanitizeCloneUrlForDisplay(cloneUrl)}: ${redactGitSecrets(
       cloneErr?.message || String(cloneErr),
       [input.githubToken]
     )}`;

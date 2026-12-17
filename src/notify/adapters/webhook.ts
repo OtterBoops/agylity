@@ -439,21 +439,23 @@ export class WebhookNotifier implements Notifier {
         body: bodyStr,
         headers,
         timeout: 5000,
-        // Only a failure that cannot have reached the receiver is retried: a lost response would
-        // double-post, so ECONNRESET/ETIMEDOUT and other post-send errors are left alone.
+        // One shot: a connect failure never reached the receiver, and a 408/429/5xx answer is the
+        // receiver asking for the same POST again.
         retry: {
           limit: 1,
           methods: ['post'],
           shouldRetry: ({ error }: { error: unknown }) => {
-            const status = error instanceof HTTPError ? error.response.status : undefined;
-            if (typeof status === 'number')
+            if (error instanceof HTTPError) {
+              const status = error.response.status;
               return status === 408 || status === 429 || status >= 500;
-            const code = String(
-              (error as NodeJS.ErrnoException)?.cause ??
-                (error as NodeJS.ErrnoException)?.code ??
-                ''
-            );
-            return CONNECT_FAILURES.has(code);
+            }
+            let current: unknown = error;
+            for (let depth = 0; depth < 4 && current; depth += 1) {
+              const code = (current as { code?: unknown }).code;
+              if (typeof code === 'string') return CONNECT_FAILURES.has(code);
+              current = (current as { cause?: unknown }).cause;
+            }
+            return false;
           },
         },
       });

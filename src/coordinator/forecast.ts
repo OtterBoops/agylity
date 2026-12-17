@@ -13,6 +13,8 @@ import {
   calculateEffectiveHeadroomPercent,
   evaluateModelPreferenceChain,
   poolHoursUntilReset,
+  resolveAvailableModelId,
+  resolveConcreteModelId,
   resolvePoolGroupForModelOrNull,
   type AgyModelCatalogEntry,
 } from './models.js';
@@ -55,6 +57,9 @@ export interface DispatchForecastInput {
 
 const poolLabel = (poolGroup: PoolGroup | null): string =>
   poolGroup ? POOL_GROUP_SHORT_LABELS[poolGroup] : 'pool';
+
+const resolveForecastDefaultModel = (input: DispatchForecastInput): string =>
+  resolveAvailableModelId(resolveConcreteModelId(input.defaultModel), input.catalog);
 
 const formatDuration = (ms: number, includeSeconds: boolean): string => {
   const totalSeconds = Math.max(0, Math.round(ms / 1000));
@@ -132,7 +137,7 @@ const evaluateManualGate = (input: DispatchForecastInput): ForecastTierGate => {
   if (input.authRequired) {
     return gate('blocked', input.authErrorMessage || 'Quota probe requires re-authentication');
   }
-  const poolGroup = resolvePoolGroupForModelOrNull(input.defaultModel);
+  const poolGroup = resolvePoolGroupForModelOrNull(resolveForecastDefaultModel(input));
   if (!poolGroup) return gate('blocked', `Unknown default model ${input.defaultModel}`);
   const label = poolLabel(poolGroup);
   if (input.poolGroupPolicies[poolGroup]?.dispatchEnabled === false) {
@@ -354,7 +359,7 @@ const buildHeadline = (
       pool: null,
     };
   }
-  const defaultGroup = resolvePoolGroupForModelOrNull(input.defaultModel);
+  const defaultGroup = resolvePoolGroupForModelOrNull(resolveForecastDefaultModel(input));
   const defaultPool = input.quotas.find((pool) => pool.poolGroup === defaultGroup);
   if (defaultPool && input.poolGroupPolicies[defaultPool.poolGroup]?.dispatchEnabled === false) {
     return {

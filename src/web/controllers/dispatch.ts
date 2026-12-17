@@ -12,7 +12,12 @@ import {
   dispatchRefusalStatus,
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
-import { PR_POLICY_VALUES, type PrPolicy, type RunnersResponse } from '../../shared/contracts.js';
+import {
+  PR_POLICY_VALUES,
+  MAX_REGISTRATION_TOKEN_TTL_MS,
+  type PrPolicy,
+  type RunnersResponse,
+} from '../../shared/contracts.js';
 import { DEFAULT_DISPATCH_MODEL } from '../../shared/models.js';
 import { extractClientIp } from '../../net/ip.js';
 import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../../shared/urls.js';
@@ -214,24 +219,17 @@ const requireRunnerAuth = (
   return auth;
 };
 
-export const handleGetModels = async (
+export const handleGetModels = (
   _req: http.IncomingMessage,
   res: http.ServerResponse,
   options: WebServerOptions,
   method: string
-): Promise<void> => {
+): void => {
   if (method !== 'GET') return methodNotAllowed(res);
   const resolved = options.configStore.resolveConfig();
   const coordinator = resolveCoordinator(options);
 
-  let pools = coordinator.getActivePools();
-  if (pools.length === 0 && options.quotaClient) {
-    try {
-      pools = await options.quotaClient.fetchQuota(false);
-    } catch {
-      // A failed probe is not a pool list: the catalog annotation still renders unquotad models.
-    }
-  }
+  const pools = coordinator.getActivePools();
 
   const catalog = options.modelCatalog?.getModels() ?? CANONICAL_AGY_MODELS;
   const models = annotateModelsWithQuota(
@@ -267,30 +265,36 @@ export const handlePostDispatch = async (
   const parsed = await readJsonBody(req, res);
   if (!parsed.ok) return;
   const payload: any = parsed.body;
+  const dispatchRefusal = (repo: string, error: string) =>
+    sendJson(res, 400, { success: false, repo, error, code: 'EXECUTION_FAILED' });
 
   if (!payload || typeof payload !== 'object' || !payload.repositoryId) {
-    return sendJson(res, 400, { error: 'repositoryId is required' });
+    return dispatchRefusal(
+      toTrimmedStringOrUndefined(payload?.repositoryName) ?? '',
+      'repositoryId is required'
+    );
   }
 
   const repositoryId = String(payload.repositoryId).trim();
+  const repoLabel = toTrimmedStringOrUndefined(payload.repositoryName) ?? repositoryId;
   if (!repositoryId) {
-    return sendJson(res, 400, { error: 'repositoryId is required' });
+    return dispatchRefusal(repoLabel, 'repositoryId is required');
   }
 
   const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
   if (!prompt) {
-    return sendJson(res, 400, { error: 'prompt is required' });
+    return dispatchRefusal(repoLabel, 'prompt is required');
   }
 
   const scheduleModeParse = ScheduleModeSchema.safeParse(payload.scheduleMode ?? 'immediate');
   if (!scheduleModeParse.success) {
-    return sendJson(res, 400, { error: "scheduleMode must be 'immediate' or 'pre_reset'" });
+    return dispatchRefusal(repoLabel, "scheduleMode must be 'immediate' or 'pre_reset'");
   }
   const scheduleMode: ScheduleMode = scheduleModeParse.data;
 
   const cascadeParse = cascadeFromBody(payload.cascade, options);
   if (!cascadeParse.ok) {
-    return sendJson(res, 400, { error: cascadeParse.error });
+    return dispatchRefusal(repoLabel, cascadeParse.error);
   }
 
   const requiredLabels = toStringArray(payload.requiredLabels);
@@ -304,17 +308,13 @@ export const handlePostDispatch = async (
         .filter((p): p is string => Boolean(p))
     );
     if (!configuredPaths.has(requestedRepoPath)) {
-      return sendJson(res, 400, {
-        error: 'repositoryPath must match a configured repository path',
-      });
+      return dispatchRefusal(repoLabel, 'repositoryPath must match a configured repository path');
     }
   }
 
   const cloneUrl = toTrimmedStringOrUndefined(payload.cloneUrl);
   if (cloneUrl !== undefined && !isAllowedCloneUrl(cloneUrl)) {
-    return sendJson(res, 400, {
-      error: CLONE_URL_VALIDATION_ERROR,
-    });
+    return dispatchRefusal(repoLabel, CLONE_URL_VALIDATION_ERROR);
   }
 
   const coordinator = resolveCoordinator(options);
@@ -703,7 +703,7 @@ export const handleTaskRetry = async (
 
   const retryRes = await coordinator.retryTask(task);
 
-  return sendJson(res, dispatchRefusalStatus(retryRes.code), retryRes);
+  return sendJson(res, retryRes.success ? 200 : dispatchRefusalStatus(retryRes.code), retryRes);
 };
 
 export const handleGetRunners = (
@@ -735,7 +735,24 @@ export const handleCreateRegistrationToken = async (
   const labels = toStringArray(payload?.labels) ?? [];
   const repositories = toStringArray(payload?.repositories) ?? [];
   const nameHint = toTrimmedStringOrUndefined(payload?.nameHint);
-  const ttlMs = toFiniteNumberOrUndefined(payload?.ttlMs);
+  const rawTtl = payload?.ttlMs;
+  let ttlMs: number | undefined;
+  if (rawTtl !== undefined && rawTtl !== null) {
+    if (
+      typeof rawTtl !== 'number' ||
+      !Number.isFinite(rawTtl) ||
+      rawTtl <= 0 ||
+      rawTtl > MAX_REGISTRATION_TOKEN_TTL_MS
+    ) {
+      return sendJson(
+        res,
+        400,
+        { error: `ttlMs must be a positive number up to ${MAX_REGISTRATION_TOKEN_TTL_MS}` },
+        NO_STORE
+      );
+    }
+    ttlMs = rawTtl;
+  }
 
   const coordinator = resolveCoordinator(options);
   const result = coordinator.createRegistrationToken({ nameHint, labels, repositories, ttlMs });

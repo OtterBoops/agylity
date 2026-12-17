@@ -148,3 +148,80 @@ describe('Runner: streamed output redaction', () => {
     });
   });
 });
+
+describe('Runner: agent child environment', () => {
+  it('strips the runner credentials from the agent child environment', async () => {
+    const previous = new Map<string, string | undefined>();
+    for (const key of [
+      'RUNNER_TOKEN',
+      'REGISTRATION_TOKEN',
+      'RUNNER_SHARED_SECRET',
+      'WEB_UI_AUTH_TOKEN',
+      'AGYLITY_SECRET_KEY',
+      'GH_TOKEN',
+      'DISCORD_TOKEN',
+      'NOTIFICATION_DESTINATIONS_JSON',
+      'NOTIFICATION_WEBHOOK_URL',
+      'WEBHOOK_SECRET',
+      'WEBHOOK_CUSTOM_HEADERS',
+      'ANTIGRAVITY_CSRF_TOKEN',
+      'HARMLESS_SETTING',
+    ]) {
+      previous.set(key, process.env[key]);
+    }
+    process.env.RUNNER_TOKEN = 'agyr_run_secret';
+    process.env.REGISTRATION_TOKEN = 'agyr_reg_secret';
+    process.env.RUNNER_SHARED_SECRET = 'shared-secret';
+    process.env.WEB_UI_AUTH_TOKEN = 'web-token';
+    process.env.AGYLITY_SECRET_KEY = 'master-key';
+    process.env.GH_TOKEN = 'ghp_legacy_shortcut';
+    process.env.DISCORD_TOKEN = 'discord-bot-token';
+    process.env.NOTIFICATION_DESTINATIONS_JSON = '[{"token":"secret"}]';
+    process.env.NOTIFICATION_WEBHOOK_URL = 'https://hooks.example/secret';
+    process.env.WEBHOOK_SECRET = 'webhook-secret';
+    process.env.WEBHOOK_CUSTOM_HEADERS = '{"Authorization":"Bearer secret"}';
+    process.env.ANTIGRAVITY_CSRF_TOKEN = 'csrf-secret';
+    process.env.HARMLESS_SETTING = 'keep-me';
+
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    const spawn: SpawnFn = (_file, _args, opts) => {
+      capturedEnv = opts.env;
+      const child = createFakeChild(101);
+      setImmediate(() => {
+        child.stdout.emit('data', 'plain\n');
+        child.emit('close', 0, null);
+      });
+      return child as unknown as ChildProcess;
+    };
+
+    try {
+      await runStreamedCommand(
+        'agy',
+        ['run'],
+        { cwd: 'checkout', timeoutMs: 0 },
+        { spawn, log: quietLogger, killProcessTree: async () => {} }
+      );
+    } finally {
+      for (const [key, value] of previous) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+
+    assert.ok(capturedEnv);
+    assert.equal(capturedEnv.RUNNER_TOKEN, undefined);
+    assert.equal(capturedEnv.REGISTRATION_TOKEN, undefined);
+    assert.equal(capturedEnv.RUNNER_SHARED_SECRET, undefined);
+    assert.equal(capturedEnv.WEB_UI_AUTH_TOKEN, undefined);
+    assert.equal(capturedEnv.AGYLITY_SECRET_KEY, undefined);
+    assert.equal(capturedEnv.GH_TOKEN, undefined);
+    assert.equal(capturedEnv.DISCORD_TOKEN, undefined);
+    assert.equal(capturedEnv.NOTIFICATION_DESTINATIONS_JSON, undefined);
+    assert.equal(capturedEnv.NOTIFICATION_WEBHOOK_URL, undefined);
+    assert.equal(capturedEnv.WEBHOOK_SECRET, undefined);
+    assert.equal(capturedEnv.WEBHOOK_CUSTOM_HEADERS, undefined);
+    assert.equal(capturedEnv.ANTIGRAVITY_CSRF_TOKEN, undefined);
+    assert.equal(capturedEnv.GITHUB_TOKEN, '');
+    assert.equal(capturedEnv.HARMLESS_SETTING, 'keep-me');
+  });
+});

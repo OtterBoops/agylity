@@ -1,11 +1,5 @@
 import type http from 'node:http';
-import {
-  sendJson,
-  methodNotAllowed,
-  readBody,
-  PayloadTooLargeError,
-  sendPayloadTooLarge,
-} from '../http.js';
+import { sendJson, methodNotAllowed, readJsonBody } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { logger } from '../../logs/logger.js';
 import { NotificationDestinationSchema } from '../../config/env.js';
@@ -68,25 +62,14 @@ export const handleTestNotify = async (
   const log = options.logger ?? logger.child('web');
   if (method !== 'POST') return methodNotAllowed(res);
 
-  let body: string;
-  try {
-    body = await readBody(req, res);
-  } catch (err: any) {
-    if (err instanceof PayloadTooLargeError || err?.statusCode === 413) {
-      sendPayloadTooLarge(req, res, err?.message);
-      return;
-    }
-    throw err;
-  }
+  const parsed = await readJsonBody(req, res, { emptyBody: 'allow' });
+  if (!parsed.ok) return;
 
   try {
     const baseResolved = options.configStore.resolveConfig();
     let payload: Record<string, any> = {};
-    if (body.trim()) {
-      try {
-        const parsed = JSON.parse(body);
-        if (parsed && typeof parsed === 'object') payload = parsed;
-      } catch {}
+    if (parsed.body && typeof parsed.body === 'object') {
+      payload = parsed.body as Record<string, any>;
     }
 
     const { createNotifierForDestination } = await import('../../notify/factory.js');

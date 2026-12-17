@@ -69,9 +69,18 @@ export const settleBacklogOrigin = (
 
   if (outcome.status !== 'failed' && outcome.status !== 'aborted') return;
 
+  const spentAttempt = outcome.status === 'failed' && outcome.claimed;
+  const refundable =
+    !spentAttempt && outcome.taskId ? store.taskSpawnSpentAttempt(outcome.taskId) : false;
+  const attemptCount = refundable ? Math.max(0, origin.attemptCount - 1) : origin.attemptCount;
+
   // A pause is the operator's decision; a run failing under it records the reason and stays paused.
   if (origin.status === 'paused') {
-    store.updateBacklogTask(outcome.originId, { lastError: error, swarmTaskId: null });
+    store.updateBacklogTask(outcome.originId, {
+      lastError: error,
+      swarmTaskId: null,
+      attemptCount,
+    });
     log?.warn(
       'Backlog task #%d (%s) finished %s while paused; the item stays paused',
       origin.taskNumber,
@@ -95,11 +104,6 @@ export const settleBacklogOrigin = (
     );
     return;
   }
-
-  const spentAttempt = outcome.status === 'failed' && outcome.claimed;
-  const refundable =
-    !spentAttempt && outcome.taskId ? store.taskSpawnSpentAttempt(outcome.taskId) : false;
-  const attemptCount = refundable ? Math.max(0, origin.attemptCount - 1) : origin.attemptCount;
 
   if (spentAttempt && origin.attemptCount >= origin.maxAttempts) {
     store.updateBacklogTask(outcome.originId, {

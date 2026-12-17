@@ -18,6 +18,7 @@ import { notificationKindEnabled } from '../shared/notificationKinds.js';
 import { LogBuffer } from '../logs/buffer.js';
 import { logger, DefaultLogger, type Logger, type LogLevel } from '../logs/logger.js';
 import { Coordinator } from '../coordinator/index.js';
+import { poolGroupOfPoolId } from '../coordinator/models.js';
 import { DynamicModelCatalog } from '../coordinator/catalog.js';
 import { sharedAgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
 
@@ -122,6 +123,7 @@ export class AgylityDaemon {
   private configSyncChain: Promise<void> = Promise.resolve();
   private webServerStartPromise: Promise<http.Server | undefined> | null = null;
   private shutdownPromise?: Promise<void>;
+  private startPromise?: Promise<void>;
   private shutdownRequested = false;
   private readonly autoCheckOnStart: boolean;
   private readonly warnedLowQuotaPools = new Map<string, string>();
@@ -376,11 +378,17 @@ export class AgylityDaemon {
     return daemon;
   }
 
-  public async start(): Promise<void> {
+  public start(): Promise<void> {
     if (this.isRunning || this.shutdownPromise) {
-      return;
+      return Promise.resolve();
     }
+    this.startPromise ??= this.performStart().finally(() => {
+      this.startPromise = undefined;
+    });
+    return this.startPromise;
+  }
 
+  private async performStart(): Promise<void> {
     const resolved = this.configStore.resolveConfig();
 
     await this.sentryState.load();
@@ -507,7 +515,24 @@ export class AgylityDaemon {
           ? this.quotaClient.getLastProbeSource()
           : 'connect_rpc';
       const plan = this.evaluateMilestonePlan(snapshots);
-      const alerts = plan.alerts;
+      const policies = this.configStore.resolveConfig().poolGroupPolicies;
+      const alerts = plan.alerts.filter(
+        (alert) => policies[alert.pool.poolGroup]?.alertsEnabled !== false
+      );
+      for (const alert of plan.alerts) {
+        if (policies[alert.pool.poolGroup]?.alertsEnabled !== false) continue;
+        this.logger.debug(
+          'Skipping milestone alert for %s (%sh): pool alerts disabled by policy',
+          alert.pool.poolId,
+          alert.milestoneHours
+        );
+        this.sentryState.recordMilestoneFired(
+          alert.pool.poolId,
+          alert.milestoneHours,
+          alert.triggeredAt
+        );
+        this.recordSupersededMilestones(plan, alert.pool.poolId);
+      }
       // A refill still unconfirmed leaves the pool on its old cycle, so dispatch reads that.
       const confirmed = plan.confirmedSnapshots ?? snapshots;
       if (plan.earlyResets && plan.earlyResets.length > 0) {
@@ -584,7 +609,28 @@ export class AgylityDaemon {
       }
 
       if (plan.earlyResets && plan.earlyResets.length > 0) {
-        await this.announceEarlyReset(plan.earlyResets);
+        const enabledEarlyResets: EarlyResetPool[] = [];
+        for (const pool of plan.earlyResets) {
+          const group = poolGroupOfPoolId(pool.poolId) as keyof typeof policies;
+          if (policies[group]?.alertsEnabled === false) {
+            this.logger.debug(
+              'Skipping early-reset notice for %s: pool alerts disabled by policy',
+              pool.poolId
+            );
+            // Keep the per-cycle dedupe marker without a notice, banner or alert history row.
+            this.sentryState.recordCycleAlert({
+              poolId: pool.poolId,
+              resetTime: pool.previousResetTime,
+              kind: 'early_reset',
+              suppressed: true,
+            });
+            continue;
+          }
+          enabledEarlyResets.push(pool);
+        }
+        if (enabledEarlyResets.length > 0) {
+          await this.announceEarlyReset(enabledEarlyResets);
+        }
       }
 
       this.sentryState.updateProbe(probeSource);
@@ -603,7 +649,6 @@ export class AgylityDaemon {
           authErrorMessage: err?.message,
         });
       } else {
-        this.warnedAuthRequired = false;
         this.logger.warn('Quota probe failed; sentry marked unreachable: %s', err?.message ?? err);
         this.sentryState.updateProbe('unreachable');
       }
@@ -811,6 +856,18 @@ export class AgylityDaemon {
     }
   }
 
+  private recordSupersededMilestones(plan: MilestonePlan, poolId: string): void {
+    const superseded = plan.superseded;
+    if (!superseded) return;
+    const list =
+      superseded instanceof Map
+        ? superseded.get(poolId)
+        : (superseded as Record<string, number[] | undefined>)[poolId];
+    if (list && list.length > 0) {
+      this.sentryState.recordSupersededMilestones(poolId, list);
+    }
+  }
+
   private recordDeliveredMilestones(
     plan: MilestonePlan,
     alert: QuotaAlert,
@@ -825,15 +882,7 @@ export class AgylityDaemon {
       channels: outcome.results,
       firedAt: alert.triggeredAt,
     });
-    const superseded = plan.superseded;
-    if (!superseded) return;
-    const list =
-      superseded instanceof Map
-        ? superseded.get(poolId)
-        : (superseded as Record<string, number[] | undefined>)[poolId];
-    if (list && list.length > 0) {
-      this.sentryState.recordSupersededMilestones(poolId, list);
-    }
+    this.recordSupersededMilestones(plan, poolId);
   }
 
   /** A wait that must never outlive the shutdown budget. */

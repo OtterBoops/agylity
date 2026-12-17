@@ -45,13 +45,22 @@ const durationLabel = (seconds: number | undefined): string =>
 // One `agy` NDJSON line in, one progress line out: the pane must read like a run, not like JSON.
 export class AgyStreamFormatter {
   private partial = '';
+  private discardingLine = false;
   private textBuffer = '';
   private stepText = '';
   private finalResponse = '';
   private sawEvent = false;
 
   feed(chunk: string): string {
-    this.partial += chunk;
+    let input = chunk;
+    if (this.discardingLine) {
+      const newline = /\r?\n/.exec(input);
+      if (!newline) return '';
+      input = input.slice(newline.index + newline[0].length);
+      this.discardingLine = false;
+      if (input === '') return '';
+    }
+    this.partial += input;
     const lines = this.partial.split(/\r?\n/);
     this.partial = lines.pop() ?? '';
     let emitted = '';
@@ -65,6 +74,7 @@ export class AgyStreamFormatter {
     } else if (looksJson && this.partial.length > MAX_JSON_PARTIAL_BYTES) {
       // Cap `{`-prefixed lines with no newline so a malformed stream cannot grow memory unbounded.
       this.partial = '';
+      this.discardingLine = true;
     }
     return emitted;
   }

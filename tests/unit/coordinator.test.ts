@@ -2246,6 +2246,56 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       cleanup();
     });
 
+    it('keeps ineligible cascade hops out of the stored failover chain', async () => {
+      const { dir, cleanup } = makeTempDir('coord_failover_elig_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      const coordinator = new Coordinator({ configStore: store });
+      coordinator.onQuotaUpdated([
+        {
+          poolId: 'gemini',
+          poolGroup: 'gemini',
+          displayName: 'Gemini Flash',
+          remainingFraction: 0.8,
+          resetTime: new Date(Date.now() + 3 * 3600 * 1000).toISOString(),
+          hoursUntilReset: 3,
+          models: ['gemini-4-hydrogen'],
+        },
+      ]);
+
+      try {
+        // claude is dispatch-disabled by default, so it must not ride along as a failover hop.
+        const refused = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          prompt: 'Fail over across pools',
+          cascade: [
+            { model: 'gemini-4-hydrogen', effort: 'high' },
+            { model: 'claude-sonnet-5-5', effort: 'high' },
+          ],
+        });
+        assert.equal(refused.success, true);
+        const refusedTask = coordinator.queue.getTask(refused.taskId!);
+        assert.deepEqual(refusedTask?.cascade, [{ model: 'gemini-4-hydrogen', effort: 'high' }]);
+
+        const eligible = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          prompt: 'Fail over within the gemini pool',
+          cascade: [
+            { model: 'gemini-4-hydrogen', effort: 'high' },
+            { model: 'gemini-4-argon', effort: 'medium' },
+          ],
+        });
+        assert.equal(eligible.success, true);
+        const eligibleTask = coordinator.queue.getTask(eligible.taskId!);
+        assert.deepEqual(eligibleTask?.cascade, [
+          { model: 'gemini-4-hydrogen', effort: 'high' },
+          { model: 'gemini-4-argon', effort: 'medium' },
+        ]);
+      } finally {
+        store.close();
+        cleanup();
+      }
+    });
+
     it('fails closed with TELEMETRY_UNAVAILABLE when no quota pools are available', () => {
       const immediate = evaluateModelDispatchEligibility({
         requestedModel: 'gemini-4-argon',

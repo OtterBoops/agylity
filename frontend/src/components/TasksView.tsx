@@ -62,6 +62,7 @@ const ABORT_CONFIRM_WINDOW_MS = 3000;
 const CARD_GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
 
 const TASK_PAGE_SIZE = 100;
+const BULK_PAUSE_CHUNK = 200;
 
 const taskFilterParams = (raw: string): { q?: string; taskNumber?: number } => {
   const term = raw.trim().replace(/^#/, '');
@@ -148,6 +149,7 @@ export const TasksView = ({
   const [actionLoading, setActionLoading] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [totalTasks, setTotalTasks] = useState(0);
+  const [bucketTotal, setBucketTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
 
   const [routines, setRoutines] = useState<RoutineTaskRecord[]>([]);
@@ -219,13 +221,21 @@ export const TasksView = ({
   const loadExecutions = useCallback(() => {
     const request = ++executionsRequest.current;
     const limit = Math.max(TASK_PAGE_SIZE, loadedTasksLimit.current);
+    const filters = taskFilterParams(searchTermRef.current);
     const status = bucketStatusParam(bucket);
-    getTasks({ ...taskFilterParams(searchTermRef.current), status, limit, offset: 0 })
-      .then((res) => {
+    const page = getTasks({ ...filters, limit, offset: 0 });
+    // The rows stay unfiltered so Active Runs and backlog linking see every status; the server
+    // count query supplies the filtered total for the bucket header.
+    const counted = status
+      ? getTasks({ ...filters, status, limit: 1, offset: 0 })
+      : Promise.resolve(null);
+    Promise.all([page, counted])
+      .then(([res, countRes]) => {
         if (request !== executionsRequest.current) return;
         loadedTasksLimit.current = Math.max(TASK_PAGE_SIZE, res.tasks.length);
         setTasks(res.tasks);
         setTotalTasks(res.total);
+        setBucketTotal(countRes ? countRes.total : res.total);
         setExecutionsError(null);
         setExecutionsInitialLoaded(true);
       })
@@ -245,7 +255,6 @@ export const TasksView = ({
     try {
       const res = await getTasks({
         ...taskFilterParams(searchTermRef.current),
-        status: bucketStatusParam(bucket),
         limit: TASK_PAGE_SIZE,
         offset,
       });
@@ -696,9 +705,24 @@ export const TasksView = ({
     let paused = 0;
     if (originIds.length > 0) {
       try {
-        const res = await bulkUpdateBacklog(originIds, 'pause');
-        paused = res.updated;
-      } catch {}
+        for (let index = 0; index < originIds.length; index += BULK_PAUSE_CHUNK) {
+          const chunk = originIds.slice(index, index + BULK_PAUSE_CHUNK);
+          const res = await bulkUpdateBacklog(chunk, 'pause');
+          if (res.skipped.length > 0 || res.updated !== chunk.length) {
+            throw new Error(
+              `${res.skipped.length} backlog item(s) could not be paused (${res.updated}/${chunk.length} paused)`
+            );
+          }
+          paused += res.updated;
+        }
+      } catch (err: any) {
+        setBulkBusy(false);
+        pushErrorToast(
+          'Could not pause backlog; no runs were aborted',
+          err?.message || String(err)
+        );
+        return;
+      }
     }
     let aborted = 0;
     for (const task of live) {
@@ -1044,11 +1068,11 @@ export const TasksView = ({
           <SectionHeader
             id="executions-heading"
             title="Execution History"
-            count={totalTasks || tasks.length}
+            count={executionsInitialLoaded ? bucketTotal : tasks.length}
           >
             {hasMoreTasks && (
               <span class="font-mono text-xs text-pine-subtle tabular-nums">
-                showing {tasks.length}
+                showing {visibleTasks.length}
               </span>
             )}
           </SectionHeader>

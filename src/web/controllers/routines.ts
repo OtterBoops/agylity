@@ -239,7 +239,11 @@ export const handleRoutineTaskById = async (
 
     const dispatchRes = await coordinator.triggerRoutineRun(rt);
 
-    return sendJson(res, dispatchRefusalStatus(dispatchRes.code), dispatchRes);
+    return sendJson(
+      res,
+      dispatchRes.success ? 200 : dispatchRefusalStatus(dispatchRes.code),
+      dispatchRes
+    );
   }
 
   if (method === 'GET') {

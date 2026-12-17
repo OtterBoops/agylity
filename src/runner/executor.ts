@@ -16,6 +16,7 @@ import {
 import { type PrPolicy } from '../shared/contracts.js';
 import { resolveTaskTitle } from '../shared/titles.js';
 import { resolveGithubRepoSlug } from '../shared/github.js';
+import { sanitizeCloneUrlForDisplay } from '../shared/urls.js';
 import { AgyStreamFormatter } from './agyStream.js';
 import { stripUntrustedAttribution } from './attribution.js';
 import { ensureRepository, type RepositoryDeps } from './repository.js';
@@ -63,6 +64,7 @@ import {
 export type { SpawnFn } from './exec.js';
 import { AGYLITY_FOOTER_MARKER, buildPrompt } from './prompt.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 import { buildContinuationBranchName, normalizePrPolicy } from './policy.js';
 
 export interface TaskExecutorOptions {
@@ -388,7 +390,7 @@ export class TaskExecutor {
           await this.onStatusUpdate?.({
             status: 'executing',
             branchName,
-            message: `Cloning repository from ${cloneUrl} into ${task.repositoryPath}`,
+            message: `Cloning repository from ${sanitizeCloneUrlForDisplay(cloneUrl)} into ${task.repositoryPath}`,
           });
         },
       },
@@ -799,7 +801,7 @@ export class TaskExecutor {
         {
           cwd: task.repositoryPath,
           timeout: 20000,
-          env: { ...process.env, GITHUB_TOKEN: githubToken ?? '' },
+          env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: githubToken ?? '' },
         }
       );
       stdout = listing.stdout || '';
@@ -878,7 +880,9 @@ export class TaskExecutor {
       success: true,
       branchName: null,
       issueUrls,
-      resolvedTitle: context.settleTitle ? resolveTaskTitle(issueTitle, task.prompt) : undefined,
+      resolvedTitle: context.settleTitle
+        ? resolveTaskTitle(redactGitSecrets(issueTitle, [context.githubToken]), task.prompt)
+        : undefined,
       output: [
         context.output,
         '',
@@ -983,6 +987,9 @@ export class TaskExecutor {
 
     // A stored branch name can arrive from a runner report, so it has to be a usable ref before any
     // clone, checkout or push spends a run on it.
+    if (options.signal?.aborted) {
+      return this.failureResult(branchName, startMs, 'Task aborted before start');
+    }
     const unusableBranch = !isUsableBranchRef(branchName);
     if (branchName === 'main' || branchName === 'master' || unusableBranch) {
       return this.failureResult(
@@ -1139,7 +1146,7 @@ export class TaskExecutor {
       if (gate.kind === 'reject') {
         return {
           success: false,
-          branchName: null,
+          branchName: gate.discarded ? null : branchName,
           output: capturedOutput,
           error: gate.error,
           durationMs: Date.now() - startMs,
@@ -1148,8 +1155,11 @@ export class TaskExecutor {
       }
 
       // The work that actually shipped names the task; only a human-typed title outranks it.
-      if (!hasExplicitTitleOverride && commit.deliverableTitle) {
-        resolvedTitle = resolveTaskTitle(commit.deliverableTitle, task.prompt);
+      const deliverableTitle = commit.deliverableTitle
+        ? redactGitSecrets(commit.deliverableTitle, [githubToken])
+        : undefined;
+      if (!hasExplicitTitleOverride && deliverableTitle) {
+        resolvedTitle = resolveTaskTitle(deliverableTitle, task.prompt);
       }
 
       let finalBranchName = branchName;
@@ -1199,7 +1209,7 @@ export class TaskExecutor {
           // references at the tail) instead of clipping them to the 72-char dashboard row budget.
           const prTitleSource = hasExplicitTitleOverride
             ? task.title
-            : (commit.deliverableTitle ?? resolvedTitle ?? task.title);
+            : (deliverableTitle ?? resolvedTitle ?? task.title);
           const prTitle = resolveTaskTitle(prTitleSource, task.prompt, PR_TITLE_MAX_LENGTH);
           const pr = await this.openPullRequest(
             task,
