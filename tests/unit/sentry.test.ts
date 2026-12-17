@@ -900,6 +900,16 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.ok(later.heldState);
     });
 
+    it('treats an exact five-point refill as an early reset', () => {
+      const manager = openState(stateFile);
+      const nowMs = Date.parse('2026-11-14T12:00:00Z');
+      const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+
+      manager.updatePoolQuota('claude', 0.2, resetTime, nowMs);
+      const refill = confirmRefill(manager, 'claude', 0.25, resetTime, nowMs + 60_000);
+      assert.ok(refill.earlyReset);
+    });
+
     it('reports a premature reset once per cycle when upstream flaps back and forth', () => {
       const manager = openState(stateFile);
       const nowMs = Date.parse('2026-11-14T12:00:00Z');
@@ -1436,6 +1446,26 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const atFloor = evaluator.evaluatePool(makeSnapshot(0.25), [], now);
       assert.ok(atFloor.alert);
       assert.equal(atFloor.alert.milestoneHours, 24);
+    });
+
+    it('counts an exact percent threshold even when the binary product drifts below it', () => {
+      const evaluator = new QuotaEvaluator({ milestoneHours: [24], alertThresholdPercent: 29 });
+      const now = Date.parse('2026-11-14T12:00:00Z');
+      const result = evaluator.evaluatePool(
+        {
+          poolId: 'claude',
+          poolGroup: 'claude' as const,
+          displayName: 'Claude 5.5 / Opus',
+          remainingFraction: 0.29,
+          resetTime: new Date(now + 23 * 3600 * 1000).toISOString(),
+          hoursUntilReset: 23,
+          models: ['Claude Sonnet 5.5'],
+        },
+        [],
+        now
+      );
+      assert.ok(result.alert);
+      assert.equal(result.alert.milestoneHours, 24);
     });
 
     it('never resolves an empty window list, so milestones cannot be silenced', () => {

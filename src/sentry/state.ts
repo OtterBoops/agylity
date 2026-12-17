@@ -87,7 +87,7 @@ const detectEarlyReset = (
   const priorResetMs = resetTimeMs(existing.resetTime);
   if (priorResetMs === null) return null;
   if (nowMs >= priorResetMs - EARLY_RESET_GUARD_MS) return null;
-  if (remainingFraction - existing.remainingFraction < EARLY_RESET_MIN_GAIN) return null;
+  if (remainingFraction - existing.remainingFraction < EARLY_RESET_MIN_GAIN - 1e-9) return null;
 
   return {
     poolId,

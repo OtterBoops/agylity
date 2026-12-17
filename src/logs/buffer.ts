@@ -33,7 +33,7 @@ const KEYWORD_PREFIX = `(?:token|secret|password|csrf[_-]?token|x-codeium-csrf-t
 const KEYWORD_PATTERNS: Array<[RegExp, string]> = [
   [new RegExp(`(${KEYWORD_PREFIX})"(?:\\\\.|[^"\\\\])*"?`, 'gi'), `$1"${REDACTED}"`],
   [new RegExp(`(${KEYWORD_PREFIX})'(?:\\\\.|[^'\\\\])*'?`, 'gi'), `$1'${REDACTED}'`],
-  [new RegExp(`(${KEYWORD_PREFIX})[^\\s"',}]+`, 'gi'), `$1${REDACTED}`],
+  [new RegExp(`(${KEYWORD_PREFIX})[^\\s"',}][^\\n"',}]*`, 'gi'), `$1${REDACTED}`],
 ];
 
 const redact = (text: string, secrets: Iterable<string | undefined> = []): string => {

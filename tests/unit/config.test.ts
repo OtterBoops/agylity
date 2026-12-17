@@ -11,6 +11,7 @@ import {
   ENV_TO_CONFIG_KEY,
   SECRET_CONFIG_KEY_ENV_NAMES,
   parseRawEnv,
+  resolveWebUiAuthToken,
   validateConfigOverridePatch,
   BUILTIN_DEFAULTS,
 } from '../../src/config/registry.js';
@@ -41,6 +42,16 @@ describe('Zod Configuration Schema & Preprocessors', () => {
     assert.equal(parsed.WEB_UI_PORT, 8080);
     assert.equal(parsed.MIN_DISPATCH_HEADROOM_PERCENT, 15);
     assert.equal(parsed.WEB_UI_AUTH_TOKEN, 'secret-token-123');
+  });
+
+  it('trims and rejects template placeholders in resolveWebUiAuthToken', () => {
+    assert.equal(resolveWebUiAuthToken({ webUiAuthToken: '  real-token  ' }, {}), 'real-token');
+    assert.equal(
+      resolveWebUiAuthToken({}, { WEB_UI_AUTH_TOKEN: 'your_web_ui_auth_token_here' }),
+      undefined
+    );
+    assert.equal(resolveWebUiAuthToken({}, { WEB_UI_AUTH_TOKEN: '   ' }), undefined);
+    assert.equal(resolveWebUiAuthToken({}, { WEB_UI_AUTH_TOKEN: ' from-env ' }), 'from-env');
   });
 
   it('filters out your_*_here template placeholder credentials in parseRawEnv', () => {

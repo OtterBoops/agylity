@@ -996,14 +996,19 @@ export const SECRET_CONFIG_KEY_ENV_NAMES: Record<string, string> = Object.fromEn
   )
 );
 
-export const resolveWebUiAuthToken = (
-  config: { webUiAuthToken?: string } | undefined,
-  env: Record<string, string | undefined> = process.env
-): string | undefined => config?.webUiAuthToken || env.WEB_UI_AUTH_TOKEN;
-
 // A copied example env (`your_bot_token_here`) must never read as a configured value.
 const isTemplatePlaceholder = (val: string | undefined): boolean =>
   typeof val === 'string' && /^your_[a-z0-9_]+_here$/i.test(val.trim());
+
+export const resolveWebUiAuthToken = (
+  config: { webUiAuthToken?: string } | undefined,
+  env: Record<string, string | undefined> = process.env
+): string | undefined => {
+  const configured = config?.webUiAuthToken?.trim();
+  if (configured && !isTemplatePlaceholder(configured)) return configured;
+  const fromEnv = env.WEB_UI_AUTH_TOKEN?.trim();
+  return fromEnv && !isTemplatePlaceholder(fromEnv) ? fromEnv : undefined;
+};
 
 export const parseRawEnv = (env: Record<string, string | undefined>): Partial<AppConfig> => {
   const sanitizedEnv: Record<string, string | undefined> = {};

@@ -63,7 +63,7 @@ export class QuotaEvaluator {
     const remainingPercentage = Math.round(snapshot.remainingFraction * 1000) / 10;
 
     // Checked against the raw fraction: 24.95% rounds to 25.0 and must not clear a 25% floor.
-    if (snapshot.remainingFraction * 100 < this.alertThresholdPercent) {
+    if (snapshot.remainingFraction < this.alertThresholdPercent / 100) {
       return { alert: null, supersededMilestones: [] };
     }
 
