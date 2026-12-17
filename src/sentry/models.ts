@@ -456,7 +456,6 @@ export const aggregateUserQuotaSummary = (
     if (!resolved) continue;
 
     const rawBuckets = group.buckets || [];
-    const weeklyIndex = rawBuckets.findIndex(isWeeklyBucket);
 
     const bucketsWithHours: QuotaBucket[] = rawBuckets.map((b) => {
       const bReset = normalizeResetTime(b.resetTime);
@@ -473,9 +472,10 @@ export const aggregateUserQuotaSummary = (
       };
     });
 
-    const weeklyBucket = weeklyIndex >= 0 ? bucketsWithHours[weeklyIndex] : undefined;
+    const activeBuckets = bucketsWithHours.filter((b) => b.disabled !== true);
+    const weeklyBucket = activeBuckets.find(isWeeklyBucket);
 
-    const shortTermBucket = bucketsWithHours.find(
+    const shortTermBucket = activeBuckets.find(
       (b) =>
         b.window === '5h' ||
         b.bucketId.includes('5h') ||
@@ -483,13 +483,13 @@ export const aggregateUserQuotaSummary = (
         b.displayName.toLowerCase().includes('five hour')
     );
 
-    const widestBucket = bucketsWithHours.reduce<QuotaBucket | undefined>((widest, bucket) => {
+    const widestBucket = activeBuckets.reduce<QuotaBucket | undefined>((widest, bucket) => {
       const bucketMs = resetTimeMs(bucket.resetTime);
       if (bucketMs === null) return widest;
       const widestMs = widest ? resetTimeMs(widest.resetTime) : null;
       return widestMs === null || bucketMs > widestMs ? bucket : widest;
     }, undefined);
-    const primaryBucket = weeklyBucket ?? widestBucket ?? bucketsWithHours[0];
+    const primaryBucket = weeklyBucket ?? widestBucket ?? activeBuckets[0] ?? bucketsWithHours[0];
 
     const groupModels = resolved.defaultModels;
 

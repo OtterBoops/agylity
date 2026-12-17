@@ -107,11 +107,19 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
     // silently re-seeded from the legacy fields.
     const explicitDestinations =
       overrides.destinations !== undefined ? overrides.destinations : this.envConfig.destinations;
+    const channelsExplicitlyConfigured =
+      overrides.notificationChannels !== undefined ||
+      overrides.notificationChannel !== undefined ||
+      this.envConfig.notificationChannels !== undefined ||
+      this.envConfig.notificationChannel !== undefined;
     if (explicitDestinations !== undefined) {
       resolved.destinations = decryptDestinationSecrets(
         DestinationsSchema.parse(explicitDestinations),
         this.database.getMasterKey()
       );
+    } else if (channelsExplicitlyConfigured && (resolved.notificationChannels ?? []).length === 0) {
+      // An operator who set the channel list to none must not get legacy seeds back.
+      resolved.destinations = [];
     } else {
       resolved.destinations = seedNotificationDestinations(resolved);
     }

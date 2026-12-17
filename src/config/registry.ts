@@ -6,7 +6,8 @@ import {
   DEFAULT_NOTIFICATION_TYPES,
 } from '../shared/notificationKinds.js';
 import {
-  AllowedIpRangesSchema,
+  AllowedIpRangesEnvSchema,
+  AllowedIpRangesOverrideSchema,
   DEFAULT_BACKLOG_CONCURRENCY,
   DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
   DEFAULT_MILESTONE_HOURS,
@@ -660,9 +661,9 @@ export const CONFIG_REGISTRY = [
     example: 'comment',
     key: 'allowedIpRanges',
     value: [],
-    overrideSchema: z.array(z.string()),
+    overrideSchema: AllowedIpRangesOverrideSchema,
     env: 'ALLOWED_IP_RANGES',
-    envSchema: AllowedIpRangesSchema,
+    envSchema: AllowedIpRangesEnvSchema,
     description:
       'Comma-separated list of allowed IPv4/IPv6 addresses and CIDR subnets. Blocks unauthorized clients with HTTP 403 when set.',
   },

@@ -268,6 +268,10 @@ export const IpRangeEntrySchema = z
 
 export const TrustedProxyRangesOverrideSchema = z.array(IpRangeEntrySchema);
 
+export const AllowedIpRangesOverrideSchema = z.array(IpRangeEntrySchema);
+
 export const TrustedProxyRangesEnvSchema = AllowedIpRangesSchema.pipe(
   TrustedProxyRangesOverrideSchema
 );
+
+export const AllowedIpRangesEnvSchema = AllowedIpRangesSchema.pipe(AllowedIpRangesOverrideSchema);

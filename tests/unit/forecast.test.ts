@@ -362,3 +362,10 @@ describe('ComputeDispatchForecast', () => {
     assert.equal(pendingBacklog.state, 'armed');
   });
 });
+
+describe('ComputeDispatchForecast: default model resolution', () => {
+  it('resolves auto through the catalog before evaluating the manual gate', () => {
+    const forecast = computeDispatchForecast(baseInput({ defaultModel: 'auto' }));
+    assert.equal(forecast.gates.manual.status, 'ready');
+  });
+});

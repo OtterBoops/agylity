@@ -826,6 +826,50 @@ describe('PR_POLICIES (single source of policy copy)', () => {
   });
 });
 
+describe('ALLOWED_IP_RANGES validation', () => {
+  it('rejects malformed entries in both ALLOWED_IP_RANGES env and override patches', () => {
+    assert.deepEqual(
+      parseRawEnv({ ALLOWED_IP_RANGES: '192.168.1.10/24, 127.0.0.1' }).allowedIpRanges,
+      ['192.168.1.10/24', '127.0.0.1']
+    );
+    assert.equal(
+      parseRawEnv({ ALLOWED_IP_RANGES: '192.168.1.10/24, 1.2.3.4/' }).allowedIpRanges,
+      undefined
+    );
+    assert.equal(parseRawEnv({ ALLOWED_IP_RANGES: 'not-an-ip' }).allowedIpRanges, undefined);
+    assert.throws(() => RawEnvSchema.parse({ ALLOWED_IP_RANGES: 'not-an-ip' }));
+    assert.throws(() => validateConfigOverridePatch({ allowedIpRanges: ['1.2.3.4/'] }));
+  });
+});
+
+describe('Notification destination seeding from explicit channel lists', () => {
+  it('keeps every destination off when notification channels are explicitly none', () => {
+    const env = parseRawEnv({
+      NOTIFICATION_CHANNELS: 'none',
+      DISCORD_TOKEN: 'tok_legacy',
+      NOTIFICATION_WEBHOOK_URL: 'https://hooks.example/x',
+    });
+    const store = new ConfigStore(':memory:', env);
+    try {
+      const resolved = store.resolveConfig();
+      assert.deepEqual(resolved.notificationChannels, []);
+      assert.deepEqual(resolved.destinations, []);
+    } finally {
+      store.close();
+    }
+
+    const legacy = new ConfigStore(':memory:', parseRawEnv({ DISCORD_TOKEN: 'tok_legacy' }));
+    try {
+      assert.equal(
+        legacy.resolveConfig().destinations.some((entry) => entry.id === 'discord-seed'),
+        true
+      );
+    } finally {
+      legacy.close();
+    }
+  });
+});
+
 describe('TRUSTED_PROXY_RANGES validation', () => {
   it('accepts valid IPv4/IPv6 addresses and CIDR ranges in env and overrides', () => {
     const parsed = parseRawEnv({

@@ -2043,6 +2043,44 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(cached[0]?.poolId, 'gemini:gemini-pro');
     });
 
+    it('ignores a disabled weekly bucket when choosing the primary window', () => {
+      const nowMs = Date.parse('2026-11-14T12:00:00Z');
+      const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+      const summary = RetrieveUserQuotaSummaryResponseSchema.parse({
+        response: {
+          groups: [
+            {
+              displayName: 'Gemini Models',
+              buckets: [
+                {
+                  bucketId: 'gemini-weekly',
+                  displayName: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remainingFraction: 0.01,
+                  resetTime,
+                  disabled: true,
+                },
+                {
+                  bucketId: 'gemini-5h',
+                  displayName: 'Five Hour Limit Remaining',
+                  window: '5h',
+                  remainingFraction: 0.8,
+                  resetTime,
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      const [snapshot] = aggregateUserQuotaSummary(summary, nowMs);
+
+      assert.ok(snapshot);
+      assert.equal(snapshot.remainingFraction, 0.8);
+      assert.equal(snapshot.weekly, undefined);
+      assert.equal(snapshot.shortTerm?.bucketId, 'gemini-5h');
+    });
+
     it('never publishes a short-term window as weekly and takes the widest deadline', () => {
       const nowMs = Date.parse('2026-11-14T12:00:00Z');
       const fiveHourReset = new Date(nowMs + 3 * 3600 * 1000).toISOString();
