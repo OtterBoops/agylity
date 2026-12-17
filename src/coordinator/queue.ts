@@ -174,9 +174,9 @@ const coerceAttempts = (value: unknown, fallback: number, minimum: number): numb
 const settleStatusForAttempts = (attemptCount: number, maxAttempts: number): BacklogStatus =>
   attemptCount >= maxAttempts ? 'failed' : 'pending';
 
-const coerceNullableNumber = (value: unknown, fallback: number | null): number | null => {
+const coerceIssueNumber = (value: unknown, fallback: number | null): number | null => {
   if (value === null) return null;
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0) return value;
   return fallback;
 };
 
@@ -284,8 +284,19 @@ export class TaskQueue {
     this.runners = new RunnerRegistry(this.rawDb, (fn) => this.inTransaction(fn));
   }
 
+  private txDepth = 0;
+
   private inTransaction<T>(fn: () => T): T {
+    if (this.txDepth > 0) {
+      this.txDepth += 1;
+      try {
+        return fn();
+      } finally {
+        this.txDepth -= 1;
+      }
+    }
     this.rawDb.exec('BEGIN IMMEDIATE');
+    this.txDepth = 1;
     try {
       const result = fn();
       this.rawDb.exec('COMMIT');
@@ -295,6 +306,8 @@ export class TaskQueue {
         this.rawDb.exec('ROLLBACK');
       } catch {}
       throw err;
+    } finally {
+      this.txDepth = 0;
     }
   }
 
@@ -1294,6 +1307,7 @@ export class TaskQueue {
     const autoCreatePr = bitFlag(input.autoCreatePr !== false);
     const priorityOrder = coerceNumber(input.priorityOrder, 0);
     const maxAttempts = coerceAttempts(input.maxAttempts, 2, 1);
+    const githubIssueNumber = coerceIssueNumber(input.githubIssueNumber ?? null, null);
 
     this.inTransaction(() => {
       const taskNumber = input.taskNumber ?? this.nextTaskNumber('backlog_tasks');
@@ -1317,7 +1331,7 @@ export class TaskQueue {
           autoCreatePr,
           priorityOrder,
           maxAttempts,
-          input.githubIssueNumber ?? null,
+          githubIssueNumber,
           input.githubIssueUrl ?? null,
           now,
           now
@@ -1366,7 +1380,7 @@ export class TaskQueue {
         : requestedStatus;
     const lastError = coerceNullableString(patch.lastError, existing.lastError ?? null);
     const swarmTaskId = coerceNullableString(patch.swarmTaskId, existing.swarmTaskId ?? null);
-    const githubIssueNumber = coerceNullableNumber(
+    const githubIssueNumber = coerceIssueNumber(
       patch.githubIssueNumber,
       existing.githubIssueNumber ?? null
     );

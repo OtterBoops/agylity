@@ -141,6 +141,10 @@ export class RunnerRegistry {
       const defaultRepos = readJsonColumn<string[]>(regRow.repositories_json || '[]', []);
 
       const runnerId = input.runnerId?.trim() || `runner-${randomBytes(4).toString('hex')}`;
+      // The token is issued until first auth, so only its original runner may re-exchange it.
+      if (regRow.consumed_by_runner_id && String(regRow.consumed_by_runner_id) !== runnerId) {
+        throw new RegistrationTokenError('Runner registration token is bound to another runner');
+      }
       const existingRunner = this.getRunner(runnerId);
       // Re-registering must not undo a pause an operator set deliberately.
       if (existingRunner && !existingRunner.enabled) {
