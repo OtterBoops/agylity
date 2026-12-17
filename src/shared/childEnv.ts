@@ -7,6 +7,12 @@ const CREDENTIAL_ENV_KEYS = [
   'RUNNER_SHARED_SECRET',
   'WEB_UI_AUTH_TOKEN',
   'AGYLITY_SECRET_KEY',
+  'DISCORD_TOKEN',
+  'NOTIFICATION_DESTINATIONS_JSON',
+  'NOTIFICATION_WEBHOOK_URL',
+  'WEBHOOK_SECRET',
+  'WEBHOOK_CUSTOM_HEADERS',
+  'ANTIGRAVITY_CSRF_TOKEN',
 ];
 
 export const scrubCredentialEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => {

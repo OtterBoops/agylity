@@ -8,6 +8,16 @@ import assert from 'node:assert/strict';
  */
 const importClient = (specifier: string): Promise<Record<string, any>> => import(specifier);
 
+// A browser-like origin so the dashboard client's ky instance can build absolute requests under Node.
+const globals = globalThis as any;
+if (!globals.window) {
+  globals.window = {
+    location: { origin: 'http://127.0.0.1:59999', pathname: '/', search: '', hash: '' },
+    history: { replaceState: () => {} },
+    dispatchEvent: () => {},
+  };
+}
+
 const status = await importClient('../../frontend/src/utils/status.ts');
 const statusLabels = await importClient('../../frontend/src/components/tasks/statusLabels.ts');
 const executionRow = await importClient('../../frontend/src/components/tasks/executionRow.ts');
@@ -343,6 +353,61 @@ describe('Dashboard client: config reads and auth token seeding', () => {
     } finally {
       globals.window = previousWindow;
       globals.localStorage = previousStorage;
+    }
+  });
+});
+
+describe('Dashboard client: error bodies and auth failure handling', () => {
+  it('surfaces the server refusal reason from an HTTP error body', async () => {
+    const api = await importClient('../../frontend/src/api.ts');
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: 'Pool policy disables dispatching',
+          code: 'OVERAGE_PROTECTION_TRIGGERED',
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      );
+
+    try {
+      await assert.rejects(
+        () => api.triggerDispatch({ repositoryId: 'agylity', prompt: 'x', cascade: [] }),
+        (err: any) => err?.message === 'Pool policy disables dispatching'
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('does not lock the dashboard on an upstream AUTH_REQUIRED 401', async () => {
+    const api = await importClient('../../frontend/src/api.ts');
+    const originalFetch = globalThis.fetch;
+    const events: string[] = [];
+    const globals = globalThis as any;
+    const previousWindow = globals.window;
+    globals.window = { dispatchEvent: (event: { type: string }) => events.push(event.type) };
+
+    try {
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Auth required', code: 'AUTH_REQUIRED' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      await assert.rejects(() => api.getQuota());
+      assert.deepEqual(events, []);
+
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Invalid token' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      await assert.rejects(() => api.getQuota());
+      assert.deepEqual(events, ['agylity:unauthorized']);
+    } finally {
+      globalThis.fetch = originalFetch;
+      globals.window = previousWindow;
     }
   });
 });

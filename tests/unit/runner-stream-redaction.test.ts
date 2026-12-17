@@ -159,6 +159,12 @@ describe('Runner: agent child environment', () => {
       'WEB_UI_AUTH_TOKEN',
       'AGYLITY_SECRET_KEY',
       'GH_TOKEN',
+      'DISCORD_TOKEN',
+      'NOTIFICATION_DESTINATIONS_JSON',
+      'NOTIFICATION_WEBHOOK_URL',
+      'WEBHOOK_SECRET',
+      'WEBHOOK_CUSTOM_HEADERS',
+      'ANTIGRAVITY_CSRF_TOKEN',
       'HARMLESS_SETTING',
     ]) {
       previous.set(key, process.env[key]);
@@ -169,6 +175,12 @@ describe('Runner: agent child environment', () => {
     process.env.WEB_UI_AUTH_TOKEN = 'web-token';
     process.env.AGYLITY_SECRET_KEY = 'master-key';
     process.env.GH_TOKEN = 'ghp_legacy_shortcut';
+    process.env.DISCORD_TOKEN = 'discord-bot-token';
+    process.env.NOTIFICATION_DESTINATIONS_JSON = '[{"token":"secret"}]';
+    process.env.NOTIFICATION_WEBHOOK_URL = 'https://hooks.example/secret';
+    process.env.WEBHOOK_SECRET = 'webhook-secret';
+    process.env.WEBHOOK_CUSTOM_HEADERS = '{"Authorization":"Bearer secret"}';
+    process.env.ANTIGRAVITY_CSRF_TOKEN = 'csrf-secret';
     process.env.HARMLESS_SETTING = 'keep-me';
 
     let capturedEnv: NodeJS.ProcessEnv | undefined;
@@ -203,6 +215,12 @@ describe('Runner: agent child environment', () => {
     assert.equal(capturedEnv.WEB_UI_AUTH_TOKEN, undefined);
     assert.equal(capturedEnv.AGYLITY_SECRET_KEY, undefined);
     assert.equal(capturedEnv.GH_TOKEN, undefined);
+    assert.equal(capturedEnv.DISCORD_TOKEN, undefined);
+    assert.equal(capturedEnv.NOTIFICATION_DESTINATIONS_JSON, undefined);
+    assert.equal(capturedEnv.NOTIFICATION_WEBHOOK_URL, undefined);
+    assert.equal(capturedEnv.WEBHOOK_SECRET, undefined);
+    assert.equal(capturedEnv.WEBHOOK_CUSTOM_HEADERS, undefined);
+    assert.equal(capturedEnv.ANTIGRAVITY_CSRF_TOKEN, undefined);
     assert.equal(capturedEnv.GITHUB_TOKEN, '');
     assert.equal(capturedEnv.HARMLESS_SETTING, 'keep-me');
   });

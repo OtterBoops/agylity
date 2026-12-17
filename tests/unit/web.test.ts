@@ -6687,6 +6687,39 @@ describe('Control plane: malformed bodies never crash a route', () => {
   });
 });
 
+describe('Control plane: GET /api/config masks legacy credential clone URLs', () => {
+  it('does not echo embedded clone URL credentials in resolved or override repositories', async () => {
+    const { dir, cleanup } = makeTempDir('web_config_clone_cred_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {
+      repositories: [
+        {
+          id: 'legacy',
+          name: 'legacy',
+          path: path.join(dir, 'legacy'),
+          cloneUrl: 'https://user:secret@github.com/OtterBoops/agylity.git',
+          defaultBranch: 'main',
+        },
+      ],
+    });
+    const { server, port } = await startWebServer({
+      configStore: store,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const res = await ky.get(`http://127.0.0.1:${port}/api/config`);
+      const text = await res.text();
+      assert.equal(text.includes('user:secret'), false);
+      assert.equal(text.includes('https://***@github.com/OtterBoops/agylity.git'), true);
+    } finally {
+      await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+});
+
 describe('Control plane: malformed request target', () => {
   it('answers 400 instead of 500 for an unparsable request target', async () => {
     const { dir, cleanup } = makeTempDir('web_bad_target_');
@@ -7117,6 +7150,10 @@ describe('Control plane: audited regressions', () => {
           throwHttpErrors: false,
         });
         assert.equal(res.status, 400, badCloneUrl);
+        const body = await res.json<Record<string, unknown>>();
+        assert.equal(body.success, false);
+        assert.equal(body.code, 'EXECUTION_FAILED');
+        assert.equal(typeof body.error, 'string');
       }
 
       // Configured repositoryPath passes validation (allowOverage bypasses telemetry gate).
