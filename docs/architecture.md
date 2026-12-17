@@ -518,8 +518,9 @@ and push stdout/stderr, so a failing `git` command cannot print the credential i
 the status report the coordinator stores.
 
 `cloneUrl` is validated before any git invocation: only `https://`, `ssh://`, and SCP-style
-`git@host:path` are accepted, checked when a repository is saved, again at dispatch (HTTP 400), and
-again in the runner itself. A workspace directory that already exists must be the root of a git
+`git@host:path` without embedded credentials are accepted, checked when a repository is saved, again
+at dispatch (HTTP 400), and again in the runner itself, and any URL echoed in an error or status line
+masks its userinfo. A workspace directory that already exists must be the root of a git
 work-tree (verified with `git rev-parse --show-toplevel` against the resolved real path) or an empty
 directory, so a run never adopts a parent repository or a stale non-repo directory.
 
