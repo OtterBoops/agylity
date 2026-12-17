@@ -6,6 +6,7 @@ import { computeDispatchForecast } from './forecast.js';
 import {
   computeRoutineEligibility,
   orderRoutineCandidates,
+  routineCycleStamp,
   routineLimits,
   routineMayTriggerAgain,
   routineSpawnTargets,
@@ -779,8 +780,9 @@ export class Coordinator {
           continue;
         }
 
+        const cycleStamp = routineCycleStamp(pool) ?? resetTime;
         // Looping inside a cycle is allowed, but only after the cycle's previous run succeeded.
-        if (!this.routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup, resetTime)) {
+        if (!this.routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup, cycleStamp)) {
           continue;
         }
 
@@ -897,11 +899,12 @@ export class Coordinator {
       if (firstTask === undefined) continue;
 
       const burnedPoolKey = targetPool.poolId || targetPool.poolGroup;
+      const cycleStamp = routineCycleStamp(targetPool) ?? targetPool.resetTime;
       this.queue.updateRoutineTask(rt.id, {
-        lastTriggeredResetTime: targetPool.resetTime,
+        lastTriggeredResetTime: cycleStamp,
         lastTriggeredCycles: {
           ...(rt.lastTriggeredCycles ?? {}),
-          [burnedPoolKey]: targetPool.resetTime,
+          [burnedPoolKey]: cycleStamp,
         },
         lastTaskId: firstTask.id,
         ...(selection.nextCursor !== rt.repoCursor ? { repoCursor: selection.nextCursor } : {}),
@@ -973,12 +976,13 @@ export class Coordinator {
         (candidate) =>
           candidate.poolGroup === first.poolGroup || candidate.poolId === first.poolGroup
       );
-      if (pool?.resetTime) {
+      const cycleStamp = pool ? routineCycleStamp(pool) : undefined;
+      if (cycleStamp) {
         // A manual trigger burns the same per-pool cycle stamp the coordinator honours.
-        patch.lastTriggeredResetTime = pool.resetTime;
+        patch.lastTriggeredResetTime = cycleStamp;
         patch.lastTriggeredCycles = {
           ...(rt.lastTriggeredCycles ?? {}),
-          [pool.poolId || pool.poolGroup]: pool.resetTime,
+          [pool!.poolId || pool!.poolGroup]: cycleStamp,
         };
       }
       if (selection.nextCursor !== rt.repoCursor) patch.repoCursor = selection.nextCursor;

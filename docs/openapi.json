@@ -10487,10 +10487,16 @@
                         "type": "number"
                       },
                       "triggerBeforeResetHours": {
-                        "type": "number"
+                        "type": [
+                          "number",
+                          "null"
+                        ]
                       },
                       "minHeadroomPercent": {
-                        "type": "number"
+                        "type": [
+                          "number",
+                          "null"
+                        ]
                       },
                       "lastTriggeredResetTime": {
                         "type": "string"
@@ -10722,10 +10728,16 @@
                     "type": "number"
                   },
                   "triggerBeforeResetHours": {
-                    "type": "number"
+                    "type": [
+                      "number",
+                      "null"
+                    ]
                   },
                   "minHeadroomPercent": {
-                    "type": "number"
+                    "type": [
+                      "number",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -10820,10 +10832,16 @@
                       "type": "number"
                     },
                     "triggerBeforeResetHours": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "minHeadroomPercent": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "lastTriggeredResetTime": {
                       "type": "string"
@@ -11520,10 +11538,16 @@
                       "type": "number"
                     },
                     "triggerBeforeResetHours": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "minHeadroomPercent": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "lastTriggeredResetTime": {
                       "type": "string"
@@ -11789,10 +11813,16 @@
                     "type": "number"
                   },
                   "triggerBeforeResetHours": {
-                    "type": "number"
+                    "type": [
+                      "number",
+                      "null"
+                    ]
                   },
                   "minHeadroomPercent": {
-                    "type": "number"
+                    "type": [
+                      "number",
+                      "null"
+                    ]
                   }
                 }
               }
@@ -11883,10 +11913,16 @@
                       "type": "number"
                     },
                     "triggerBeforeResetHours": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "minHeadroomPercent": {
-                      "type": "number"
+                      "type": [
+                        "number",
+                        "null"
+                      ]
                     },
                     "lastTriggeredResetTime": {
                       "type": "string"

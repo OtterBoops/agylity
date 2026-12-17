@@ -85,7 +85,7 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
         version: number;
       }>
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
     const columns = new Map(columnsOf(raw, 'routine_tasks').map((column) => [column.name, column]));
     assert.ok(columns.has('repository_ids_json'), 'routine_tasks.repository_ids_json must exist');

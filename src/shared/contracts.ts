@@ -253,8 +253,8 @@ export interface RoutineTaskRecord {
   prPolicy?: PrPolicy;
   enabled: boolean;
   sortOrder: number;
-  triggerBeforeResetHours: number;
-  minHeadroomPercent: number;
+  triggerBeforeResetHours: number | null;
+  minHeadroomPercent: number | null;
   lastTriggeredResetTime?: string;
   lastTriggeredCycles: Record<string, string>;
   lastTaskId?: string;

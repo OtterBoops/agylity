@@ -9,7 +9,7 @@ import {
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { cascadeFromBody, resolveCoordinator } from './dispatch.js';
-import { DEFAULT_QUOTA_BURN_MAX_HOURS, PrPolicyEnum } from '../../config/env.js';
+import { PrPolicyEnum } from '../../config/env.js';
 import { type PrPolicy, type RoutineRepoStrategy } from '../../shared/contracts.js';
 import { PR_POLICY_VALUES, ROUTINE_REPO_STRATEGY_VALUES } from '../../shared/contracts.js';
 import {
@@ -117,13 +117,13 @@ const parseOptionalPrPolicy = (
 
 const validateRoutineLimits = (body: any): string | undefined => {
   if (!body || typeof body !== 'object') return undefined;
-  if (body.triggerBeforeResetHours !== undefined) {
+  if (body.triggerBeforeResetHours !== undefined && body.triggerBeforeResetHours !== null) {
     const hours = body.triggerBeforeResetHours;
     if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0) {
       return 'triggerBeforeResetHours must be a finite number greater than 0';
     }
   }
-  if (body.minHeadroomPercent !== undefined) {
+  if (body.minHeadroomPercent !== undefined && body.minHeadroomPercent !== null) {
     const headroom = body.minHeadroomPercent;
     if (
       typeof headroom !== 'number' ||
@@ -205,8 +205,13 @@ export const handleRoutineTasks = async (
       enabled: payload.enabled !== false,
       sortOrder: toFiniteNumberOrUndefined(payload.sortOrder) ?? 0,
       triggerBeforeResetHours:
-        toFiniteNumberOrUndefined(payload.triggerBeforeResetHours) ?? DEFAULT_QUOTA_BURN_MAX_HOURS,
-      minHeadroomPercent: toFiniteNumberOrUndefined(payload.minHeadroomPercent) ?? 10,
+        payload.triggerBeforeResetHours === null
+          ? null
+          : (toFiniteNumberOrUndefined(payload.triggerBeforeResetHours) ?? null),
+      minHeadroomPercent:
+        payload.minHeadroomPercent === null
+          ? null
+          : (toFiniteNumberOrUndefined(payload.minHeadroomPercent) ?? null),
     });
 
     return sendJson(res, 201, {

@@ -4,7 +4,6 @@ import { logger } from '../logs/logger.js';
 import { CATALOG_BY_ID, resolveReasoningEffortForModel } from '../shared/models.js';
 import type { ReasoningEffort } from '../shared/models.js';
 import type { CascadeHop } from '../shared/contracts.js';
-import { DEFAULT_QUOTA_BURN_MAX_HOURS } from '../shared/defaults.js';
 import { LEGACY_POOL_GROUP_IDS, upgradePoolGroupId } from '../shared/models.js';
 import { ensureSentryStateSchema } from './sentrySchema.js';
 import type { NotificationDestination } from '../shared/contracts.js';
@@ -105,11 +104,8 @@ const ROUTINE_TASK_COLUMNS: readonly ColumnSpec[] = [
   { name: 'pr_policy', ddl: "pr_policy TEXT NOT NULL DEFAULT 'inherit'" },
   { name: 'enabled', ddl: 'enabled INTEGER NOT NULL DEFAULT 1' },
   { name: 'sort_order', ddl: 'sort_order INTEGER NOT NULL DEFAULT 0' },
-  {
-    name: 'trigger_before_reset_hours',
-    ddl: `trigger_before_reset_hours REAL NOT NULL DEFAULT ${DEFAULT_QUOTA_BURN_MAX_HOURS}`,
-  },
-  { name: 'min_headroom_percent', ddl: 'min_headroom_percent REAL NOT NULL DEFAULT 10' },
+  { name: 'trigger_before_reset_hours', ddl: 'trigger_before_reset_hours REAL' },
+  { name: 'min_headroom_percent', ddl: 'min_headroom_percent REAL' },
   { name: 'last_triggered_reset_time', ddl: 'last_triggered_reset_time TEXT' },
   {
     name: 'last_triggered_cycles_json',
@@ -741,6 +737,29 @@ const MIGRATIONS: readonly Migration[] = [
     name: 'v11_routine_multi_repo',
     up: (db) => {
       addRoutineMultiRepoColumns(db);
+    },
+  },
+  {
+    version: 12,
+    name: 'v12_nullable_routine_overrides',
+    up: (db) => {
+      if (!tableExists(db, 'routine_tasks')) return;
+      const cols = db.prepare('PRAGMA table_info(routine_tasks)').all() as Array<{
+        name?: string;
+        notnull?: number;
+      }>;
+      const hasNotNull = cols.some(
+        (c) =>
+          (c.name === 'trigger_before_reset_hours' || c.name === 'min_headroom_percent') &&
+          c.notnull === 1
+      );
+      if (!hasNotNull) return;
+      const colDefs = ROUTINE_TASK_COLUMNS.map((c) => c.ddl).join(', ');
+      const colNames = ROUTINE_TASK_COLUMNS.map((c) => c.name).join(', ');
+      db.exec(`CREATE TABLE routine_tasks_next (${colDefs})`);
+      db.exec(`INSERT INTO routine_tasks_next (${colNames}) SELECT ${colNames} FROM routine_tasks`);
+      db.exec('DROP TABLE routine_tasks');
+      db.exec('ALTER TABLE routine_tasks_next RENAME TO routine_tasks');
     },
   },
 ];

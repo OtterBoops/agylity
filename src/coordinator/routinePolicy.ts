@@ -31,12 +31,17 @@ export const routineLimits = (
   rt: RoutineTaskRecord,
   resolved: ResolvedConfig
 ): { triggerHours: number; minHeadroom: number } => {
+  const defaultMinHeadroom =
+    resolved.quotaBurnMinHeadroomPercent > 0 ? resolved.quotaBurnMinHeadroomPercent : 10;
   return {
     triggerHours:
-      rt.triggerBeforeResetHours && rt.triggerBeforeResetHours > 0
+      rt.triggerBeforeResetHours !== null && rt.triggerBeforeResetHours > 0
         ? rt.triggerBeforeResetHours
         : (resolved.quotaBurnMaxHours ?? DEFAULT_QUOTA_BURN_MAX_HOURS),
-    minHeadroom: Math.max(rt.minHeadroomPercent ?? 10, resolved.minDispatchHeadroomPercent ?? 0),
+    minHeadroom: Math.max(
+      rt.minHeadroomPercent ?? defaultMinHeadroom,
+      resolved.minDispatchHeadroomPercent ?? 0
+    ),
   };
 };
 
@@ -50,6 +55,13 @@ export const cycleRun = (
     deps.queue.getLatestTaskForOrigin(rt.id, poolKey) ??
     (rt.lastTaskId ? deps.queue.getTask(rt.lastTaskId) : undefined)
   );
+};
+
+/** Keys routine cycles on the 5h window when present so multi-window pre-reset burns re-arm. */
+export const routineCycleStamp = (
+  pool: Pick<QuotaSnapshot, 'resetTime' | 'shortTerm'>
+): string | undefined => {
+  return pool.shortTerm?.resetTime || pool.resetTime;
 };
 
 export const routineMayTriggerAgain = (
@@ -205,13 +217,15 @@ export const computeRoutineEligibility = (
       continue;
     }
 
+    const cycleStamp = routineCycleStamp(pool);
     if (
-      !routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup || poolGroup, pool.resetTime, deps)
+      cycleStamp &&
+      !routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup || poolGroup, cycleStamp, deps)
     ) {
       const previous = cycleRun(rt, poolGroup, deps);
 
       const detail =
-        `Cycle for ${poolLabel} is already burned for the reset at ${pool.resetTime}` +
+        `Cycle for ${poolLabel} is already burned for the reset at ${cycleStamp}` +
         (previous ? ` (last run ${previous.status}).` : '.');
       // A cycle whose run failed or aborted ended in a terminal error, which reads differently.
       if (previous && (previous.status === 'failed' || previous.status === 'aborted')) {

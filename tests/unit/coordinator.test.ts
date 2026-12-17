@@ -149,7 +149,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(argonCheck.effectiveHeadroomPercent, 85);
     });
 
-    it('enforces P2 Opportunistic Quota-Burn conditions (inside the 4h default window, >=30%)', () => {
+    it('enforces P2 Opportunistic Quota-Burn conditions (inside the 12h default window, >=30%)', () => {
       const buildPools = (hoursUntilReset: number): QuotaSnapshot[] => [
         {
           poolId: 'gemini',
@@ -162,16 +162,16 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         },
       ];
 
-      // 12h out is still outside the built-in 4h window, so the task stays queued.
+      // 13h out is still outside the built-in 12h window, so the task stays queued.
       const notYetCheck = evaluateModelDispatchEligibility({
         requestedModel: 'gemini-4-argon-high',
         scheduleMode: 'pre_reset',
-        pools: buildPools(12),
+        pools: buildPools(13),
       });
       assert.equal(notYetCheck.allowed, false);
       assert.equal(notYetCheck.code, 'QUOTA_BURN_CONDITIONS_NOT_MET');
 
-      // At 3h the default 4h window has opened, and 65% clears the 30% burn floor.
+      // At 3h the default 12h window has opened, and 65% clears the 30% burn floor.
       const readyCheck = evaluateModelDispatchEligibility({
         requestedModel: 'gemini-4-argon-high',
         scheduleMode: 'pre_reset',
@@ -5572,6 +5572,94 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.deepEqual(updated?.lastTriggeredCycles, { gemini: hydrogenCycle });
         // A surviving cycle from the other pool keeps the reset stamp in place.
         assert.equal(updated?.lastTriggeredResetTime, claudeCycle);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('stamps routine cycles on the 5h window so multi-window pre-reset burns re-arm', async () => {
+      const { dir, cleanup } = makeTempDir('coord_5h_rearm_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const configStore = new ConfigStore(db, {
+          coordinatorEnabled: true,
+          poolGroupPolicies: {
+            claude: { alertsEnabled: true, dispatchEnabled: true },
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+          },
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'OtterBoops/agylity',
+              path: dir,
+              defaultBranch: 'main',
+            },
+          ],
+        });
+        const coordinator = new Coordinator({ configStore });
+
+        const routine = coordinator.queue.createRoutineTask({
+          title: 'Multi-window burn',
+          prompt: 'Burn across 5h windows',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'low' }],
+          triggerBeforeResetHours: 12,
+        });
+
+        const weeklyReset = new Date(Date.now() + 10 * 3600_000).toISOString();
+        const window1Reset = new Date(Date.now() + 4.9 * 3600_000).toISOString();
+        const window2Reset = new Date(Date.now() + 9.9 * 3600_000).toISOString();
+
+        const makeClaudePool = (shortTermReset: string): QuotaSnapshot[] => [
+          {
+            poolId: 'claude',
+            poolGroup: 'claude',
+            displayName: 'Claude and GPT models',
+            remainingFraction: 0.6,
+            resetTime: weeklyReset,
+            hoursUntilReset: 10,
+            models: ['Claude Sonnet 5.5'],
+            shortTerm: {
+              bucketId: '3p-5h',
+              displayName: 'Five Hour Limit Remaining',
+              window: '5h',
+              remainingFraction: 0.9,
+              resetTime: shortTermReset,
+              hoursUntilReset: 4.9,
+            },
+          },
+        ];
+
+        const first = await coordinator.triggerEligibleRoutines(makeClaudePool(window1Reset));
+        assert.equal(first.length, 1);
+        const afterFirst = coordinator.queue.getRoutineTask(routine.id);
+        assert.ok(afterFirst);
+        assert.equal(afterFirst.lastTriggeredCycles.claude, window1Reset);
+
+        coordinator.queue.updateTaskStatus(first[0]!.id, {
+          status: 'no_changes',
+          output: 'done',
+        });
+
+        assert.equal(
+          coordinator.computeRoutineEligibility(afterFirst, makeClaudePool(window1Reset)).state,
+          'cycle_complete'
+        );
+        const sameWindow = await coordinator.triggerEligibleRoutines(makeClaudePool(window1Reset));
+        assert.equal(sameWindow.length, 0);
+
+        assert.equal(
+          coordinator.computeRoutineEligibility(afterFirst, makeClaudePool(window2Reset)).state,
+          'ready'
+        );
+        const secondWindow = await coordinator.triggerEligibleRoutines(
+          makeClaudePool(window2Reset)
+        );
+        assert.equal(secondWindow.length, 1);
+        const afterSecond = coordinator.queue.getRoutineTask(routine.id);
+        assert.equal(afterSecond?.lastTriggeredCycles.claude, window2Reset);
       } finally {
         db.close();
         cleanup();

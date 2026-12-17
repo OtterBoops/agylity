@@ -3,7 +3,6 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { AppDatabase } from '../storage/db.js';
 import { applyMigrations, SWARM_TASK_COLUMNS } from '../storage/migrations.js';
 import type { PoolGroup } from '../sentry/models.js';
-import { DEFAULT_QUOTA_BURN_MAX_HOURS } from '../shared/defaults.js';
 import { isHttpUrl } from '../shared/urls.js';
 import { resolveTaskTitle, summarizeRunOutput } from '../shared/titles.js';
 import { headWindow, tailWindow } from '../shared/text.js';
@@ -1519,8 +1518,8 @@ export class TaskQueue {
     prPolicy?: PrPolicy | null;
     enabled?: boolean;
     sortOrder?: number;
-    triggerBeforeResetHours?: number;
-    minHeadroomPercent?: number;
+    triggerBeforeResetHours?: number | null;
+    minHeadroomPercent?: number | null;
   }): RoutineTaskRecord {
     const id = input.id ?? `routine-${Date.now()}-${randomBytes(3).toString('hex')}`;
     const now = new Date().toISOString();
@@ -1529,8 +1528,14 @@ export class TaskQueue {
     const prPolicy = coercePrPolicy(input.prPolicy) ?? 'inherit';
     const enabled = bitFlag(input.enabled !== false);
     const sortOrder = coerceNumber(input.sortOrder, 0);
-    const triggerHours = coerceNumber(input.triggerBeforeResetHours, DEFAULT_QUOTA_BURN_MAX_HOURS);
-    const minHeadroom = coerceNumber(input.minHeadroomPercent, 10);
+    const triggerHours =
+      input.triggerBeforeResetHours === undefined || input.triggerBeforeResetHours === null
+        ? null
+        : coerceNumber(input.triggerBeforeResetHours, 0) || null;
+    const minHeadroom =
+      input.minHeadroomPercent === undefined || input.minHeadroomPercent === null
+        ? null
+        : coerceNumber(input.minHeadroomPercent, 0);
     const repositoryIds = coerceRepositoryIds(
       input.repositoryIds,
       input.repositoryId === undefined ? [] : [input.repositoryId]
@@ -1592,8 +1597,8 @@ export class TaskQueue {
       prPolicy: PrPolicy | null;
       enabled: boolean;
       sortOrder: number;
-      triggerBeforeResetHours: number;
-      minHeadroomPercent: number;
+      triggerBeforeResetHours: number | null;
+      minHeadroomPercent: number | null;
       lastTriggeredResetTime: string | null;
       lastTriggeredCycles: Record<string, string>;
       lastTaskId: string | null;
@@ -1626,11 +1631,18 @@ export class TaskQueue {
         : (coercePrPolicy(patch.prPolicy) ?? existing.prPolicy ?? 'inherit');
     const enabled = bitFlag(typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled);
     const sortOrder = coerceNumber(patch.sortOrder, existing.sortOrder);
-    const triggerHours = coerceNumber(
-      patch.triggerBeforeResetHours,
-      existing.triggerBeforeResetHours
-    );
-    const minHeadroom = coerceNumber(patch.minHeadroomPercent, existing.minHeadroomPercent);
+    const triggerHours =
+      patch.triggerBeforeResetHours === null
+        ? null
+        : patch.triggerBeforeResetHours === undefined
+          ? existing.triggerBeforeResetHours
+          : coerceNumber(patch.triggerBeforeResetHours, 0) || existing.triggerBeforeResetHours;
+    const minHeadroom =
+      patch.minHeadroomPercent === null
+        ? null
+        : patch.minHeadroomPercent === undefined
+          ? existing.minHeadroomPercent
+          : coerceNumber(patch.minHeadroomPercent, 0);
     const lastReset = coerceNullableString(
       patch.lastTriggeredResetTime,
       existing.lastTriggeredResetTime ?? null
@@ -1793,8 +1805,9 @@ export class TaskQueue {
       prPolicy: r.pr_policy && r.pr_policy !== 'inherit' ? (r.pr_policy as PrPolicy) : undefined,
       enabled: r.enabled !== 0,
       sortOrder: Number(r.sort_order ?? 0),
-      triggerBeforeResetHours: Number(r.trigger_before_reset_hours ?? DEFAULT_QUOTA_BURN_MAX_HOURS),
-      minHeadroomPercent: Number(r.min_headroom_percent ?? 10),
+      triggerBeforeResetHours:
+        r.trigger_before_reset_hours == null ? null : Number(r.trigger_before_reset_hours),
+      minHeadroomPercent: r.min_headroom_percent == null ? null : Number(r.min_headroom_percent),
       lastTriggeredResetTime: r.last_triggered_reset_time
         ? String(r.last_triggered_reset_time)
         : undefined,

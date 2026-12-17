@@ -29,8 +29,8 @@ export const RoutineTaskSchema = z.object({
   prPolicy: PrPolicySchema.optional(),
   enabled: z.boolean(),
   sortOrder: z.number(),
-  triggerBeforeResetHours: z.number(),
-  minHeadroomPercent: z.number(),
+  triggerBeforeResetHours: z.number().nullable(),
+  minHeadroomPercent: z.number().nullable(),
   lastTriggeredResetTime: z.string().optional(),
   lastTriggeredCycles: z.record(z.string(), z.string()),
   lastTaskId: z.string().optional(),
@@ -54,8 +54,8 @@ export const RoutineCreateRequestSchema = z.object({
   prPolicy: PrPolicySchema.nullable().optional(),
   enabled: z.boolean().optional(),
   sortOrder: z.number().optional(),
-  triggerBeforeResetHours: z.number().optional(),
-  minHeadroomPercent: z.number().optional(),
+  triggerBeforeResetHours: z.number().nullable().optional(),
+  minHeadroomPercent: z.number().nullable().optional(),
 });
 
 export const RoutinePatchRequestSchema = z.object({
@@ -69,8 +69,8 @@ export const RoutinePatchRequestSchema = z.object({
   prPolicy: PrPolicySchema.nullable().optional(),
   enabled: z.boolean().optional(),
   sortOrder: z.number().optional(),
-  triggerBeforeResetHours: z.number().optional(),
-  minHeadroomPercent: z.number().optional(),
+  triggerBeforeResetHours: z.number().nullable().optional(),
+  minHeadroomPercent: z.number().nullable().optional(),
 });
 
 export const RoutineDeleteResponseSchema = z.object({
