@@ -90,8 +90,10 @@ const hasStagedChanges = async (cwd: string, deps: CommitDeps): Promise<boolean>
   try {
     await deps.execFile('git', ['diff', '--cached', '--quiet'], { cwd, timeout: 15000 });
     return false;
-  } catch {
-    return true;
+  } catch (diffErr: any) {
+    // `git diff --cached --quiet` exits 1 for staged changes; any other failure is a real error.
+    if (diffErr?.code === 1) return true;
+    throw diffErr;
   }
 };
 

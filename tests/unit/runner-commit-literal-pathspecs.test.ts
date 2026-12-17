@@ -23,8 +23,10 @@ const recordExecFile = (handler?: Handler): { execFile: ExecFileAsyncFn; calls: 
     const [command, second] = call.args;
     if (command === 'status') return { stdout: ' M tracked.txt\n', stderr: '' };
     if (command === 'rev-list') return { stdout: '0\n', stderr: '' };
-    // A throw is how git reports staged changes to `diff --cached --quiet`.
-    if (command === 'diff' && second === '--cached') throw new Error('staged changes present');
+    // `git diff --cached --quiet` exits 1 when staged changes are present.
+    if (command === 'diff' && second === '--cached') {
+      throw Object.assign(new Error('staged changes present'), { code: 1 });
+    }
     return { stdout: '', stderr: '' };
   };
   return { execFile, calls };
@@ -105,5 +107,48 @@ describe('Runner: commit staging uses literal pathspecs', () => {
       ]
     );
     assertEveryPathspecAddIsLiteral(calls);
+  });
+});
+
+describe('Runner: commit staged-change detection', () => {
+  it('surfaces a non-exit-1 diff failure instead of treating it as staged changes', async () => {
+    const failure = Object.assign(new Error('fatal: Unable to create index.lock: File exists'), {
+      code: 128,
+      stderr: 'fatal: Unable to create index.lock: File exists\n',
+    });
+    const { execFile, calls } = recordExecFile((call) => {
+      if (call.args[0] === 'diff' && call.args[1] === '--cached') return Promise.reject(failure);
+      return undefined;
+    });
+
+    const result = await commitWorkingTree(commitInput([]), { execFile, log: quietLogger });
+
+    assert.equal(result.commitsProduced, false);
+    assert.match(result.commitError ?? '', /index\.lock/);
+    assert.equal(
+      calls.some((call) => call.args[0] === 'commit'),
+      false
+    );
+  });
+
+  it('surfaces a timed-out diff check that has no exit code', async () => {
+    const timeout = Object.assign(new Error('Command failed: git diff --cached --quiet'), {
+      code: null,
+      killed: true,
+      signal: 'SIGTERM',
+    });
+    const { execFile, calls } = recordExecFile((call) => {
+      if (call.args[0] === 'diff' && call.args[1] === '--cached') return Promise.reject(timeout);
+      return undefined;
+    });
+
+    const result = await commitWorkingTree(commitInput([]), { execFile, log: quietLogger });
+
+    assert.equal(result.commitsProduced, false);
+    assert.match(result.commitError ?? '', /Command failed: git diff/);
+    assert.equal(
+      calls.some((call) => call.args[0] === 'commit'),
+      false
+    );
   });
 });
