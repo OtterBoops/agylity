@@ -1271,7 +1271,10 @@ export class Coordinator {
     const seenHops = new Set<string>([concreteModel]);
     const failoverHops: CascadeHop[] = [];
     for (const hop of requestedCascade) {
-      const model = this.resolveDispatchModel(hop.model, configuredDefault);
+      // A hop the dispatch gate refuses must never be reachable from the runner's capacity failover.
+      const evaluation = this.evaluateEligibility({ model: hop.model, scheduleMode, allowOverage });
+      if (!evaluation.allowed) continue;
+      const model = evaluation.resolvedModel;
       if (seenHops.has(model)) continue;
       seenHops.add(model);
       failoverHops.push({ model, effort: resolveReasoningEffortForModel(model, hop.effort) });

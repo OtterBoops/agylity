@@ -1870,7 +1870,7 @@ describe('CLI auth expiry notices', () => {
   const buildDaemon = async (
     dir: string,
     notices: InfoNotice[],
-    state: { fail: boolean },
+    state: { fail: boolean; error?: Error },
     config: Record<string, unknown> = {}
   ): Promise<Awaited<ReturnType<typeof createDaemon>>> => {
     class RecordingNotifier extends NotifierStub {
@@ -1885,7 +1885,7 @@ describe('CLI auth expiry notices', () => {
       statePath: path.join(dir, 'state.json'),
       quotaClient: {
         async fetchQuota(): Promise<QuotaSnapshot[]> {
-          if (state.fail) throw authError();
+          if (state.fail) throw state.error ?? authError();
           return healthySnapshot();
         },
       },
@@ -1917,6 +1917,28 @@ describe('CLI auth expiry notices', () => {
       await daemon.checkQuota();
       assert.equal(notices.length, 2, 'a fresh outage re-arms the one-shot notice');
       assert.equal(notices[1]!.kind, 'auth_required');
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('does not re-arm auth_required when a transient network error interrupts the outage', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_auth_notice_transient_');
+    const notices: InfoNotice[] = [];
+    const state: { fail: boolean; error?: Error } = { fail: true };
+    const daemon = await buildDaemon(dir, notices, state);
+
+    try {
+      await daemon.checkQuota();
+      assert.equal(notices.length, 1);
+
+      state.error = new Error('fetch failed: ECONNREFUSED');
+      await daemon.checkQuota();
+      state.error = undefined;
+      await daemon.checkQuota();
+
+      assert.equal(notices.length, 1, 'the outage notice must fire once across the whole outage');
     } finally {
       await daemon.shutdown();
       cleanup();

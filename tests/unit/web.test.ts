@@ -1882,6 +1882,42 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       }
     });
 
+    it('POST /api/notify/test rejects malformed JSON without sending a test notification', async () => {
+      const { dir, cleanup } = makeTempDir('web_notify_malformed_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { notificationChannel: 'webhook' });
+      let sent = false;
+      const mockNotifier: any = {
+        channelName: 'mock',
+        initialize: async () => {},
+        testNotification: async () => {
+          sent = true;
+          return { success: true, message: 'sent' };
+        },
+        shutdown: async () => {},
+      };
+      const { server, port } = await startWebServer({
+        configStore: store,
+        notifier: mockNotifier,
+        host: '127.0.0.1',
+        port: 0,
+      });
+
+      try {
+        const res = await ky.post(`http://127.0.0.1:${port}/api/notify/test`, {
+          body: '{ not valid json',
+          headers: { 'Content-Type': 'application/json' },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 400);
+        assert.equal(sent, false, 'a malformed body must never reach the notifier');
+      } finally {
+        await closeWebServer(server);
+        store.close();
+        cleanup();
+      }
+    });
+
     it('POST /api/notify/test executes ephemeral test with unsaved webhook URL override', async () => {
       const { dir, cleanup } = makeTempDir('web_ephemeral_webhook_');
       const store = new ConfigStore(path.join(dir, 'test.db'), {
@@ -6641,6 +6677,38 @@ describe('Control plane: malformed bodies never crash a route', () => {
       // The runner targets above count as auth failures, so clear the lockout the matrix earned.
       clearAuthFailures('127.0.0.1', 'runner');
       clearAuthFailures('127.0.0.1', 'control');
+      await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+});
+
+describe('Control plane: /api/models never probes on the request path', () => {
+  it('answers with unquotad models instead of spawning a quota probe', async () => {
+    const { dir, cleanup } = makeTempDir('web_models_no_probe_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+    let probes = 0;
+    const quotaClient: QuotaClient = {
+      fetchQuota: async () => {
+        probes += 1;
+        return [];
+      },
+    };
+    const { server, port } = await startWebServer({
+      configStore: store,
+      quotaClient,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const res = await ky.get(`http://127.0.0.1:${port}/api/models`);
+      assert.equal(res.status, 200);
+      const body = await res.json<any>();
+      assert.ok(Array.isArray(body.models) && body.models.length > 0);
+      assert.equal(probes, 0, 'the request path must not call fetchQuota');
+    } finally {
       await closeWebServer(server);
       store.close();
       cleanup();

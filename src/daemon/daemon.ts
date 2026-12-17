@@ -603,7 +603,6 @@ export class AgylityDaemon {
           authErrorMessage: err?.message,
         });
       } else {
-        this.warnedAuthRequired = false;
         this.logger.warn('Quota probe failed; sentry marked unreachable: %s', err?.message ?? err);
         this.sentryState.updateProbe('unreachable');
       }

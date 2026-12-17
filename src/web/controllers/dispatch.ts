@@ -214,24 +214,17 @@ const requireRunnerAuth = (
   return auth;
 };
 
-export const handleGetModels = async (
+export const handleGetModels = (
   _req: http.IncomingMessage,
   res: http.ServerResponse,
   options: WebServerOptions,
   method: string
-): Promise<void> => {
+): void => {
   if (method !== 'GET') return methodNotAllowed(res);
   const resolved = options.configStore.resolveConfig();
   const coordinator = resolveCoordinator(options);
 
-  let pools = coordinator.getActivePools();
-  if (pools.length === 0 && options.quotaClient) {
-    try {
-      pools = await options.quotaClient.fetchQuota(false);
-    } catch {
-      // A failed probe is not a pool list: the catalog annotation still renders unquotad models.
-    }
-  }
+  const pools = coordinator.getActivePools();
 
   const catalog = options.modelCatalog?.getModels() ?? CANONICAL_AGY_MODELS;
   const models = annotateModelsWithQuota(
