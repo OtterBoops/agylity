@@ -2353,6 +2353,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.ok(claude);
       // The stale description names only two models; the merged group carries its full default set.
       assert.deepEqual(gemini.models, [
+        'Gemini Helium',
         'Gemini 4 Hydrogen',
         'Gemini 4 Neon',
         'Gemini 4 Carbon',
@@ -2381,6 +2382,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       // A legacy Gemini key still resolves to the merged group and borrows its default models.
       assert.equal(byPoolGroup.get('gemini')?.poolId, 'gemini');
       assert.deepEqual(byPoolGroup.get('gemini')?.models, [
+        'Gemini Helium',
         'Gemini 4 Hydrogen',
         'Gemini 4 Neon',
         'Gemini 4 Carbon',

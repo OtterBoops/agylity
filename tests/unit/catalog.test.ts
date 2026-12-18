@@ -33,6 +33,10 @@ const LIVE_MODELS = [
   { id: 'gemini-4-argon-medium', label: 'Gemini 4 Argon (Medium)' },
   { id: 'gemini-4-argon-high', label: 'Gemini 4 Argon (High)' },
   { id: 'gemini-4-argon-low', label: 'Gemini 4 Argon (Low)' },
+  { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
+  { id: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)' },
+  { id: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
+  { id: 'gemini-helium-low', label: 'Gemini Helium (Low)' },
   { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
   { id: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)' },
   { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
@@ -108,6 +112,7 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
         'gemini-3.8-flash',
         'gemini-4-argon',
         'gemini-4-hydrogen',
+        'gemini-helium',
         'gpt-oss-120b',
       ]);
     });
@@ -140,15 +145,15 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
       assert.equal(byId.get('gpt-oss-120b')?.defaultEffort, 'medium');
     });
 
-    it('names gemini-4-hydrogen the merged gemini pool default', () => {
+    it('names gemini-helium the merged gemini pool default', () => {
       const geminiDefaults = grouped.models.filter(
         (m) => m.poolGroup === 'gemini' && m.defaultForGroup
       );
       assert.deepEqual(
         geminiDefaults.map((m) => m.id),
-        ['gemini-4-hydrogen']
+        ['gemini-helium']
       );
-      assert.equal(DEFAULT_MODEL_BY_POOL_GROUP['gemini'], 'gemini-4-hydrogen');
+      assert.equal(DEFAULT_MODEL_BY_POOL_GROUP['gemini'], 'gemini-helium');
     });
 
     it('keeps every Gemini codename inside the one gemini pool group', () => {
@@ -161,7 +166,7 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
 
     it('confines xhigh to models that advertise it', () => {
       for (const m of grouped.models) {
-        if (m.id === 'gemini-4-hydrogen') continue;
+        if (m.id === 'gemini-helium' || m.id === 'gemini-4-hydrogen') continue;
         assert.ok(
           !m.supportedEfforts?.includes('xhigh'),
           `${m.id} must not offer xhigh without advertising it`
@@ -305,8 +310,8 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
       const carbon = models.find((m) => m.id === 'gemini-4-carbon');
       assert.equal(carbon?.poolGroup, 'gemini');
       assert.equal(carbon?.defaultForGroup, false);
-      // Hydrogen's bundled default still wins over a dynamically discovered sibling.
-      assert.equal(models.find((m) => m.id === 'gemini-4-hydrogen')?.defaultForGroup, true);
+      // Helium's bundled default still wins over a dynamically discovered sibling.
+      assert.equal(models.find((m) => m.id === 'gemini-helium')?.defaultForGroup, true);
       assert.ok(CANONICAL_AGY_MODELS.some((m) => m.id === 'gemini-4-carbon'));
       assert.deepEqual(provider.getUnattributedModels(), []);
     });
@@ -499,16 +504,16 @@ describe('GET /api/models: dynamic catalog annotation', () => {
     });
   });
 
-  it('advertises gemini-4-hydrogen as the gemini group default', async () => {
+  it('advertises gemini-helium as the gemini group default', async () => {
     await withServer(async ({ baseUrl }) => {
       const body: any = await ky.get(`${baseUrl}/api/models`).json();
-      assert.equal(body.defaultModel, 'gemini-4-hydrogen');
+      assert.equal(body.defaultModel, 'gemini-helium');
       const geminiDefaults = body.models.filter(
         (m: any) => m.poolGroup === 'gemini' && m.defaultForGroup
       );
       assert.deepEqual(
         geminiDefaults.map((m: any) => m.id),
-        ['gemini-4-hydrogen']
+        ['gemini-helium']
       );
     });
   });

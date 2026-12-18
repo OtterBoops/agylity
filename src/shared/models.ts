@@ -18,6 +18,7 @@ export const POOL_GROUP_LABELS: Record<PoolGroup, string> = {
 
 export const POOL_GROUP_DEFAULT_MODELS: Record<PoolGroup, string[]> = {
   gemini: [
+    'Gemini Helium',
     'Gemini 4 Hydrogen',
     'Gemini 4 Neon',
     'Gemini 4 Carbon',
@@ -32,7 +33,7 @@ export const POOL_GROUP_SHORT_LABELS: Record<PoolGroup, string> = {
   claude: 'Claude',
 };
 
-export const DEFAULT_DISPATCH_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_DISPATCH_MODEL = 'gemini-helium';
 
 export const DEFAULT_DISPATCH_EFFORT: ReasoningEffort = 'medium';
 
@@ -81,12 +82,19 @@ export const CANONICAL_AGY_MODELS: readonly AgyModelCatalogEntry[] = [
     supportedEfforts: ['low', 'medium', 'high'],
   },
   {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    poolGroup: 'gemini',
+    defaultEffort: 'high',
+    supportedEfforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultForGroup: true,
+  },
+  {
     id: 'gemini-4-hydrogen',
     label: 'Gemini 4 Hydrogen',
     poolGroup: 'gemini',
     defaultEffort: 'medium',
     supportedEfforts: ['low', 'medium', 'high', 'xhigh'],
-    defaultForGroup: true,
   },
   {
     id: 'gemini-4-neon',
@@ -215,6 +223,8 @@ export const resolveShorthandModelId = (lowercased: string): string | undefined 
   }
   if (
     lowercased === 'gemini' ||
+    lowercased === 'gemini-helium' ||
+    lowercased === 'helium' ||
     lowercased === 'gemini-hydrogen' ||
     lowercased === 'gemini-flash' ||
     lowercased === 'hydrogen' ||

@@ -45,14 +45,14 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(resolveConcreteModelId('auto', 'gemini-4-argon'), 'gemini-4-argon');
       assert.equal(resolveConcreteModelId('claude-opus-5-5', 'gemini-4-argon'), 'claude-opus-5-5');
       assert.equal(resolveConcreteModelId('claude', 'gemini-4-argon'), 'claude-sonnet-5-5');
-      assert.equal(resolveConcreteModelId('gemini', 'gemini-4-argon'), 'gemini-4-hydrogen');
-      // Hydrogen is now the flash pool default; its xhigh suffix still collapses to the base id.
+      assert.equal(resolveConcreteModelId('gemini', 'gemini-4-argon'), 'gemini-helium');
+      // Helium is now the gemini pool default; Hydrogen's xhigh suffix still collapses to the base id.
       assert.equal(
         resolveConcreteModelId('gemini-4-hydrogen-xhigh', 'gemini-4-argon'),
         'gemini-4-hydrogen'
       );
       // The configured default is user input too: `agy --model claude` is not a model id.
-      assert.equal(resolveConcreteModelId(undefined, 'gemini'), 'gemini-4-hydrogen');
+      assert.equal(resolveConcreteModelId(undefined, 'gemini'), 'gemini-helium');
       assert.equal(resolveConcreteModelId(undefined, 'claude'), 'claude-sonnet-5-5');
       // A shorthand with no pool default still resolves through the group alias table.
       assert.equal(resolveConcreteModelId('3p'), 'claude-sonnet-5-5');
@@ -1346,13 +1346,13 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         // 1. GET /api/models returns annotated model catalog
         const modelsRes = await ky.get(`${baseUrl}/api/models`).json<any>();
-        assert.equal(modelsRes.defaultModel, 'gemini-4-hydrogen');
-        // Five Gemini models, three orchestrator routes and three Claude/GPT models.
-        assert.equal(modelsRes.models.length, 11);
-        const hydrogen = modelsRes.models.find((m: any) => m.id === 'gemini-4-hydrogen');
-        assert.ok(hydrogen, 'bundled catalog must offer Gemini 4 Hydrogen offline');
-        assert.equal(hydrogen.poolGroup, 'gemini');
-        assert.ok(hydrogen.supportedEfforts.includes('xhigh'));
+        assert.equal(modelsRes.defaultModel, 'gemini-helium');
+        // Six Gemini models, three orchestrator routes and three Claude/GPT models.
+        assert.equal(modelsRes.models.length, 12);
+        const helium = modelsRes.models.find((m: any) => m.id === 'gemini-helium');
+        assert.ok(helium, 'bundled catalog must offer Gemini Helium offline');
+        assert.equal(helium.poolGroup, 'gemini');
+        assert.ok(helium.supportedEfforts.includes('xhigh'));
 
         // 2. Unauthenticated poll is rejected with 401
         await assert.rejects(

@@ -154,7 +154,7 @@ describe('Zod Configuration Schema & Preprocessors', () => {
     const config = store.resolveConfig();
     assert.deepEqual(config.quotaMilestoneHours, [48, 24, 12]);
     assert.equal(config.quotaBurnMaxHours, 12);
-    assert.equal(config.defaultDispatchModel, 'gemini-4-hydrogen');
+    assert.equal(config.defaultDispatchModel, 'gemini-helium');
     store.close();
   });
 

@@ -26,7 +26,7 @@ const POOLS: PoolDef[] = [
     key: 'gemini',
     name: POOL_GROUP_LABELS.gemini,
     description:
-      'Gemini 4 Hydrogen, Neon, Carbon, Argon, 3.8 Flash and the orchestrator routes share one weekly and 5-hour budget.',
+      'Gemini Helium, 4 Hydrogen, Neon, Carbon, Argon, 3.8 Flash and the orchestrator routes share one weekly and 5-hour budget.',
   },
   {
     key: 'claude',

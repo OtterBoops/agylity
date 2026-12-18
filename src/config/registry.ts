@@ -507,7 +507,7 @@ export const CONFIG_REGISTRY = [
     env: 'DEFAULT_DISPATCH_MODEL',
     envSchema: z.string(),
     description:
-      'Default model used for task dispatches when not explicitly selected. A model the active account tier withholds is resolved to the newest model the same pool group still serves (an AI Plus account holding only `gemini-3.8-flash` dispatches on it rather than on `gemini-4-hydrogen`); a group with no pool at all stays refused.',
+      'Default model used for task dispatches when not explicitly selected. A model the active account tier withholds is resolved to the newest model the same pool group still serves (an AI Plus account holding only `gemini-3.8-flash` dispatches on it rather than on `gemini-helium`); a group with no pool at all stays refused.',
   },
   {
     group: 'coordinator',
