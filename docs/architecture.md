@@ -368,7 +368,11 @@ lets the dashboard link a run back to the item that produced it.
   `preResetExpiry(pool) ?? 2h` (`BACKLOG_QUEUE_TTL_MS`) and skips the burn-kick announce.
   `coordinator.onQuotaUpdated` promotes any `'unopened'` cycle stamp to the pool's newly reported weekly
   `resetTime` before autonomous ticks run, so the routine that opened the window does not double-fire on
-  the next 60s probe.
+  the next 60s probe. Because rolling-window pools (such as Claude and GPT models) do not start their 5h
+  or 7-day reset clocks until first use, keeping an `on_reset` routine armed on that pool (a real weekly
+  kickoff task, or even a minimal `prPolicy: none` prompt) opens the window automatically after every
+  rollover so milestones, forecast countdowns, and `pre_reset` routines stay active without manual
+  intervention.
 - **Creating or switching to `on_reset` seeds the current cycle.** Creating an `on_reset` routine or
   switching `triggerMode` from `pre_reset` to `on_reset` seeds
   `lastTriggeredCycles[poolKey] = pool.resetTime` for targeted pools with an active `resetTime` (so
