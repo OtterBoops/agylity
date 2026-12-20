@@ -338,6 +338,17 @@ const buildHeadline = (
       pool: burning.poolGroup,
     };
   }
+  const readyRoutine = input.routinesEnabled
+    ? input.routines.find((routine) => routine.enabled && routine.eligibility.state === 'ready')
+    : undefined;
+  if (readyRoutine) {
+    return {
+      headline: `Routine ready · ${readyRoutine.eligibility.detail}`,
+      state: 'armed',
+      tone: 'ready',
+      pool: null,
+    };
+  }
   const upcoming = candidates
     .filter((entry) => entry.hoursUntilReset > input.quotaBurnMaxHours)
     .sort((a, b) => a.hoursUntilReset - b.hoursUntilReset)[0];
@@ -350,7 +361,6 @@ const buildHeadline = (
       pool: upcoming.poolGroup,
     };
   }
-
   if (input.quotas.length === 0) {
     return {
       headline: 'Holding · No live quota telemetry',

@@ -15,6 +15,7 @@ import type {
   PrPolicy,
   RoutineRepoStrategy,
   RoutineTaskRecord,
+  RoutineTriggerMode,
   SwarmTask,
 } from '../../types';
 import { Icon } from '../Icon';
@@ -57,7 +58,8 @@ export type ComposerPayload =
       cascade: CascadeHop[];
       prPolicy: PrPolicy | null;
       autoCreatePr: boolean;
-      triggerBeforeResetHours: number;
+      triggerMode: RoutineTriggerMode;
+      triggerBeforeResetHours: number | null;
       minHeadroomPercent: number;
     };
 
@@ -93,6 +95,19 @@ const REPO_STRATEGY_OPTIONS: Array<{ value: RoutineRepoStrategy; label: string; 
   { value: 'first_only', label: 'First only', hint: 'Every run targets the first repository.' },
   { value: 'round_robin', label: 'Round robin', hint: 'Each run advances to the next repository.' },
   { value: 'parallel', label: 'Parallel', hint: 'One run per repository, all at once.' },
+];
+
+const TRIGGER_MODE_OPTIONS: Array<{ value: RoutineTriggerMode; label: string; hint: string }> = [
+  {
+    value: 'pre_reset',
+    label: 'Before reset',
+    hint: 'Fires once the pool enters the trigger window before its weekly reset.',
+  },
+  {
+    value: 'on_reset',
+    label: 'On reset',
+    hint: 'Fires once on a fresh pool (unopened or after the weekly reset).',
+  },
 ];
 
 const fieldClass =
@@ -169,6 +184,7 @@ export const UnifiedTaskComposer = ({
         ? [singleRepoId]
         : [];
   const seedRepoStrategy: RoutineRepoStrategy = routine?.repoStrategy ?? 'first_only';
+  const seedTriggerMode: RoutineTriggerMode = routine?.triggerMode ?? 'pre_reset';
   const seedTitle = backlog?.title ?? routine?.title ?? task?.title ?? '';
   const seedPrompt = backlog?.prompt ?? routine?.prompt ?? task?.prompt ?? '';
   const seedTriggerHours = String(routine?.triggerBeforeResetHours ?? 4);
@@ -178,6 +194,7 @@ export const UnifiedTaskComposer = ({
   const [repositoryId, setRepositoryId] = useState(seedRepo || singleRepoId);
   const [repositoryIds, setRepositoryIds] = useState<string[]>(seedRepositoryIds);
   const [repoStrategy, setRepoStrategy] = useState<RoutineRepoStrategy>(seedRepoStrategy);
+  const [triggerMode, setTriggerMode] = useState<RoutineTriggerMode>(seedTriggerMode);
   const [title, setTitle] = useState(seedTitle);
   const [prompt, setPrompt] = useState(seedPrompt);
   const [cascade, setCascade] = useState<CascadeHop[]>(seedCascade);
@@ -197,6 +214,7 @@ export const UnifiedTaskComposer = ({
     repositoryId,
     repositoryIds,
     repoStrategy,
+    triggerMode,
     title,
     prompt,
     cascade,
@@ -211,6 +229,7 @@ export const UnifiedTaskComposer = ({
       seedRepo || singleRepoId,
       seedRepositoryIds,
       seedRepoStrategy,
+      seedTriggerMode,
       seedTitle,
       seedPrompt,
       seedCascade,
@@ -239,7 +258,8 @@ export const UnifiedTaskComposer = ({
 
   const triggerHoursValue = parseBounded(triggerHours, 1, 24);
   const minHeadroomValue = parseBounded(minHeadroom, 1, 90);
-  const routineBoundsValid = triggerHoursValue !== null && minHeadroomValue !== null;
+  const triggerHoursValid = triggerMode === 'on_reset' || triggerHoursValue !== null;
+  const routineBoundsValid = triggerHoursValid && minHeadroomValue !== null;
   const primaryRepoId = repositoryIds[0] ?? '';
   const unaddedRepositories = routineRepoOptions.filter((repo) => !repositoryIds.includes(repo.id));
   const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
@@ -360,7 +380,11 @@ export const UnifiedTaskComposer = ({
       cascade: chain,
       prPolicy,
       autoCreatePr: prPolicy !== 'none',
-      triggerBeforeResetHours: triggerHoursValue ?? 4,
+      triggerMode,
+      triggerBeforeResetHours:
+        triggerMode === 'on_reset'
+          ? (routine?.triggerBeforeResetHours ?? null)
+          : (triggerHoursValue ?? 4),
       minHeadroomPercent: minHeadroomValue ?? 10,
     });
   };
@@ -647,22 +671,53 @@ export const UnifiedTaskComposer = ({
         {mode === 'routine' && (
           <>
             <div class="flex flex-col gap-1.5">
-              <label for="composer-trigger-hours" class={labelClass}>
-                Trigger Before Reset (hours)
+              <label for="composer-trigger-mode" class={labelClass}>
+                Trigger
               </label>
-              <input
-                id="composer-trigger-hours"
-                name="triggerBeforeResetHours"
-                type="number"
-                min={1}
-                max={24}
-                step={1}
-                class={`font-mono ${fieldClass}`}
-                value={triggerHours}
-                aria-invalid={triggerHoursValue === null}
-                onInput={(event) => setTriggerHours((event.target as HTMLInputElement).value)}
-              />
+              <div class="relative">
+                <select
+                  id="composer-trigger-mode"
+                  name="triggerMode"
+                  class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
+                  value={triggerMode}
+                  onChange={(event) =>
+                    setTriggerMode((event.target as HTMLSelectElement).value as RoutineTriggerMode)
+                  }
+                >
+                  {TRIGGER_MODE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <Icon
+                  icon={faChevronDown}
+                  class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
+                />
+              </div>
+              <p class={hintClass}>
+                {TRIGGER_MODE_OPTIONS.find((option) => option.value === triggerMode)?.hint}
+              </p>
             </div>
+            {triggerMode === 'pre_reset' && (
+              <div class="flex flex-col gap-1.5">
+                <label for="composer-trigger-hours" class={labelClass}>
+                  Trigger Before Reset (hours)
+                </label>
+                <input
+                  id="composer-trigger-hours"
+                  name="triggerBeforeResetHours"
+                  type="number"
+                  min={1}
+                  max={24}
+                  step={1}
+                  class={`font-mono ${fieldClass}`}
+                  value={triggerHours}
+                  aria-invalid={triggerHoursValue === null}
+                  onInput={(event) => setTriggerHours((event.target as HTMLInputElement).value)}
+                />
+              </div>
+            )}
             <div class="flex flex-col gap-1.5">
               <label for="composer-min-headroom" class={labelClass}>
                 Min Headroom Floor (%)
@@ -681,7 +736,9 @@ export const UnifiedTaskComposer = ({
               />
               {!routineBoundsValid && (
                 <p class="text-xs text-pine-love">
-                  Trigger window is 1-24h and the floor is 1-90%.
+                  {triggerMode === 'on_reset'
+                    ? 'Floor is 1-90%.'
+                    : 'Trigger window is 1-24h and the floor is 1-90%.'}
                 </p>
               )}
             </div>

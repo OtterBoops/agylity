@@ -204,7 +204,7 @@ export const QuotaGrid = ({
         });
         const { tone: statusTone, bar: barColor } = STATUS_CLASSES[tone];
 
-        const weeklyCountdown = resetWindowLabel(weeklyResetTime, now, 'Resets');
+        const weeklyCountdown = resetWindowLabel(weeklyResetTime, now, 'Resets', weeklyPct);
         const weeklyDateStr = resetDateLabel(weeklyResetTime, timeFormat);
 
         const projection = pool.burnProjection;
@@ -389,7 +389,9 @@ export const QuotaGrid = ({
                 </div>
                 <div class="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-xs text-pine-subtle">
                   <span>Rolling window</span>
-                  <span>{resetWindowLabel(shortTerm.resetTime, now, 'Refreshes')}</span>
+                  <span>
+                    {resetWindowLabel(shortTerm.resetTime, now, 'Refreshes', shortTermPct)}
+                  </span>
                 </div>
               </div>
             ) : (

@@ -4,6 +4,7 @@ import {
   PrPolicySchema,
   RoutineEligibilityStateSchema,
   RoutineRepoStrategySchema,
+  RoutineTriggerModeSchema,
   SuccessSchema,
 } from './common.js';
 import { CascadeHopRequestSchema, DispatchResultSchema } from './backlog.js';
@@ -30,6 +31,7 @@ export const RoutineTaskSchema = z.object({
   enabled: z.boolean(),
   sortOrder: z.number(),
   triggerBeforeResetHours: z.number().nullable(),
+  triggerMode: RoutineTriggerModeSchema,
   minHeadroomPercent: z.number().nullable(),
   lastTriggeredResetTime: z.string().optional(),
   lastTriggeredCycles: z.record(z.string(), z.string()),
@@ -55,6 +57,7 @@ export const RoutineCreateRequestSchema = z.object({
   enabled: z.boolean().optional(),
   sortOrder: z.number().optional(),
   triggerBeforeResetHours: z.number().nullable().optional(),
+  triggerMode: RoutineTriggerModeSchema.optional(),
   minHeadroomPercent: z.number().nullable().optional(),
 });
 
@@ -70,6 +73,7 @@ export const RoutinePatchRequestSchema = z.object({
   enabled: z.boolean().optional(),
   sortOrder: z.number().optional(),
   triggerBeforeResetHours: z.number().nullable().optional(),
+  triggerMode: RoutineTriggerModeSchema.optional(),
   minHeadroomPercent: z.number().nullable().optional(),
 });
 

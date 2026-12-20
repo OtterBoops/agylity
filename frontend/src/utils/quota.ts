@@ -40,10 +40,15 @@ export const formatCountdown = (remainingMs: number): string => {
 export const resetWindowLabel = (
   rawResetTime: string | null | undefined,
   nowMs: number,
-  verb: ResetVerb = 'Resets'
+  verb: ResetVerb = 'Resets',
+  remainingPercent?: number | null
 ): string => {
   const deadlineMs = resetTimeMs(rawResetTime);
-  if (deadlineMs === null) return 'Starts on first use';
+  if (deadlineMs === null) {
+    return typeof remainingPercent === 'number' && remainingPercent <= 0
+      ? 'Reset time unavailable'
+      : 'Starts on first use';
+  }
   const remainingMs = deadlineMs - nowMs;
   if (remainingMs <= 0) return verb === 'Refreshes' ? 'Refreshing now' : 'Resetting now';
   return `${verb} in ${formatCountdown(remainingMs)}`;

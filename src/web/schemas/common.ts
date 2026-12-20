@@ -6,6 +6,7 @@ import type {
   PrPolicy,
   RoutineEligibilityState,
   RoutineRepoStrategy,
+  RoutineTriggerMode,
   ScheduleMode,
   TaskStatus,
   TaskTier,
@@ -91,6 +92,11 @@ export const ROUTINE_REPO_STRATEGY_VALUES = [
   'parallel',
 ] as const satisfies readonly RoutineRepoStrategy[];
 
+export const ROUTINE_TRIGGER_MODE_VALUES = [
+  'pre_reset',
+  'on_reset',
+] as const satisfies readonly RoutineTriggerMode[];
+
 export const TaskStatusSchema = z.enum(TASK_STATUS_VALUES);
 export const BacklogStatusSchema = z.enum(BACKLOG_STATUS_VALUES);
 export const TaskTierSchema = z.enum(TASK_TIER_VALUES);
@@ -102,6 +108,7 @@ export const ProbeSourceSchema = z.enum(PROBE_SOURCE_VALUES);
 export const LogLevelSchema = z.enum(LOG_LEVEL_VALUES);
 export const RoutineEligibilityStateSchema = z.enum(ROUTINE_ELIGIBILITY_STATE_VALUES);
 export const RoutineRepoStrategySchema = z.enum(ROUTINE_REPO_STRATEGY_VALUES);
+export const RoutineTriggerModeSchema = z.enum(ROUTINE_TRIGGER_MODE_VALUES);
 
 /** Every non-2xx body the control plane emits: `code` and `message` appear only where present. */
 export const ErrorResponseSchema = z.object({

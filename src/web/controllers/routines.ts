@@ -10,8 +10,16 @@ import {
 import type { WebServerOptions } from '../types.js';
 import { cascadeFromBody, resolveCoordinator } from './dispatch.js';
 import { PrPolicyEnum } from '../../config/env.js';
-import { type PrPolicy, type RoutineRepoStrategy } from '../../shared/contracts.js';
-import { PR_POLICY_VALUES, ROUTINE_REPO_STRATEGY_VALUES } from '../../shared/contracts.js';
+import {
+  type PrPolicy,
+  type RoutineRepoStrategy,
+  type RoutineTriggerMode,
+} from '../../shared/contracts.js';
+import {
+  PR_POLICY_VALUES,
+  ROUTINE_REPO_STRATEGY_VALUES,
+  ROUTINE_TRIGGER_MODE_VALUES,
+} from '../../shared/contracts.js';
 import {
   isPlainJsonObject,
   rejectUnknownPatchKeys,
@@ -30,10 +38,12 @@ const ROUTINE_PATCH_FIELDS = [
   'enabled',
   'sortOrder',
   'triggerBeforeResetHours',
+  'triggerMode',
   'minHeadroomPercent',
 ] as const;
 
 const REPO_STRATEGIES: ReadonlySet<string> = new Set(ROUTINE_REPO_STRATEGY_VALUES);
+const TRIGGER_MODES: ReadonlySet<string> = new Set(ROUTINE_TRIGGER_MODE_VALUES);
 
 interface RoutineTargetPatch {
   repositoryIds?: string[];
@@ -137,6 +147,14 @@ const validateRoutineLimits = (body: any): string | undefined => {
   return undefined;
 };
 
+const validateTriggerMode = (body: any): string | undefined => {
+  if (body?.triggerMode === undefined) return undefined;
+  if (typeof body.triggerMode !== 'string' || !TRIGGER_MODES.has(body.triggerMode)) {
+    return "triggerMode must be 'pre_reset' or 'on_reset'";
+  }
+  return undefined;
+};
+
 export const handleRoutineTasks = async (
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -180,6 +198,10 @@ export const handleRoutineTasks = async (
     if (limitError) {
       return sendJson(res, 400, { error: limitError });
     }
+    const triggerModeError = validateTriggerMode(payload);
+    if (triggerModeError) {
+      return sendJson(res, 400, { error: triggerModeError });
+    }
 
     const cascadeParse = cascadeFromBody(payload.cascade, options);
     if (!cascadeParse.ok) {
@@ -190,7 +212,7 @@ export const handleRoutineTasks = async (
       return sendJson(res, 400, { error: policyParsed.error });
     }
 
-    const created = coordinator.queue.createRoutineTask({
+    let created = coordinator.queue.createRoutineTask({
       title,
       prompt,
       ...(targets.value.repositoryIds
@@ -208,11 +230,15 @@ export const handleRoutineTasks = async (
         payload.triggerBeforeResetHours === null
           ? null
           : (toFiniteNumberOrUndefined(payload.triggerBeforeResetHours) ?? null),
+      triggerMode: (payload.triggerMode as RoutineTriggerMode | undefined) ?? 'pre_reset',
       minHeadroomPercent:
         payload.minHeadroomPercent === null
           ? null
           : (toFiniteNumberOrUndefined(payload.minHeadroomPercent) ?? null),
     });
+    if (created.triggerMode === 'on_reset') {
+      created = coordinator.seedOnResetRoutineCycles(created);
+    }
 
     return sendJson(res, 201, {
       ...created,
@@ -277,6 +303,8 @@ export const handleRoutineTaskById = async (
     if (textError) return sendJson(res, 400, { error: textError });
     const limitError = validateRoutineLimits(patch);
     if (limitError) return sendJson(res, 400, { error: limitError });
+    const triggerModeError = validateTriggerMode(patch);
+    if (triggerModeError) return sendJson(res, 400, { error: triggerModeError });
 
     const policyParsed = parseOptionalPrPolicy(patch?.prPolicy);
     if (!policyParsed.ok) {
@@ -297,8 +325,26 @@ export const handleRoutineTaskById = async (
       patch.cascade = cascadeParse.cascade;
     }
 
-    const updated = coordinator.queue.updateRoutineTask(id, { ...patch, ...targets.value });
+    const existing = coordinator.queue.getRoutineTask(id);
+    if (!existing) return sendJson(res, 404, { error: `Routine task ${id} not found` });
+
+    const switchedToOnReset =
+      patch.triggerMode === 'on_reset' && existing.triggerMode !== 'on_reset';
+    const clearedStamps =
+      patch.triggerMode !== undefined &&
+      patch.triggerMode !== existing.triggerMode &&
+      patch.triggerMode === 'pre_reset';
+    let updated = coordinator.queue.updateRoutineTask(id, {
+      ...patch,
+      ...targets.value,
+      ...(clearedStamps ? { lastTriggeredCycles: {}, lastTriggeredResetTime: null } : {}),
+    });
     if (!updated) return sendJson(res, 404, { error: `Routine task ${id} not found` });
+    if (switchedToOnReset) {
+      updated = coordinator.seedOnResetRoutineCycles(updated);
+    } else if (patch.cascade !== undefined && existing.triggerMode === 'on_reset') {
+      updated = coordinator.seedOnResetRoutineCycles(updated, { preserveExisting: true });
+    }
     return sendJson(res, 200, {
       ...updated,
       eligibility: coordinator.computeRoutineEligibility(updated),

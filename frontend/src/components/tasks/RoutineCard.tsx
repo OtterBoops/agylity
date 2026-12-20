@@ -119,7 +119,13 @@ export const RoutineCard = ({
             Model retired
           </span>
         )}
-        <span class="whitespace-nowrap">&le;{routine.triggerBeforeResetHours}h</span>
+        {routine.triggerMode === 'on_reset' ? (
+          <span class="rounded-sm border border-pine-iris/40 bg-pine-iris/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-iris">
+            On reset
+          </span>
+        ) : (
+          <span class="whitespace-nowrap">&le;{routine.triggerBeforeResetHours}h</span>
+        )}
         <span class="whitespace-nowrap">&ge;{routine.minHeadroomPercent}%</span>
       </p>
 

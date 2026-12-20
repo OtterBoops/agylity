@@ -1,6 +1,7 @@
 import type {
   RoutineTaskRecord,
   RoutineEligibilityStatus,
+  RoutineTriggerMode,
   SwarmTask,
 } from '../shared/contracts.js';
 import type { PoolGroup, QuotaSnapshot } from '../sentry/models.js';
@@ -51,16 +52,24 @@ export const cycleRun = (
   poolKey: string,
   deps: RoutinePolicyDeps
 ): SwarmTask | undefined => {
-  return (
-    deps.queue.getLatestTaskForOrigin(rt.id, poolKey) ??
-    (rt.lastTaskId ? deps.queue.getTask(rt.lastTaskId) : undefined)
-  );
+  const latest = deps.queue.getLatestTaskForOrigin(rt.id, poolKey);
+  if (latest) return latest;
+  const previous = rt.lastTaskId ? deps.queue.getTask(rt.lastTaskId) : undefined;
+  if (!previous) return undefined;
+  // last_task_id is one column, so it only stands in for a run on the same pool group.
+  return poolGroupOfPoolId(previous.poolGroup) === poolGroupOfPoolId(poolKey)
+    ? previous
+    : undefined;
 };
+
+export const ROUTINE_UNOPENED_CYCLE = 'unopened';
 
 /** Keys routine cycles on the 5h window when present so multi-window pre-reset burns re-arm. */
 export const routineCycleStamp = (
-  pool: Pick<QuotaSnapshot, 'resetTime' | 'shortTerm'>
+  pool: Pick<QuotaSnapshot, 'resetTime' | 'shortTerm'>,
+  triggerMode: RoutineTriggerMode = 'pre_reset'
 ): string | undefined => {
+  if (triggerMode === 'on_reset') return pool.resetTime || ROUTINE_UNOPENED_CYCLE;
   return pool.shortTerm?.resetTime || pool.resetTime;
 };
 
@@ -71,6 +80,14 @@ export const routineMayTriggerAgain = (
   deps: RoutinePolicyDeps
 ): boolean => {
   const cycles = rt.lastTriggeredCycles ?? {};
+  if (rt.triggerMode === 'on_reset') {
+    const stamped = Object.hasOwn(cycles, poolKey)
+      ? cycles[poolKey]
+      : Object.keys(cycles).length === 0
+        ? rt.lastTriggeredResetTime
+        : undefined;
+    return stamped !== resetTime;
+  }
   const stamped = Object.keys(cycles).length > 0 ? cycles[poolKey] : rt.lastTriggeredResetTime;
   if (!stamped || stamped !== resetTime) {
     return true;
@@ -200,6 +217,8 @@ export const computeRoutineEligibility = (
   let cycleComplete: string | undefined;
   let cycleFailed: string | undefined;
   let waitingWindow: string | undefined;
+  let waitingHours: number | undefined;
+  let noDeadline: string | undefined;
   let lowHeadroom: string | undefined;
 
   for (const { model, poolGroup } of targets) {
@@ -210,10 +229,58 @@ export const computeRoutineEligibility = (
     sawPool = true;
 
     const poolLabel = pool.displayName || pool.poolId;
+
+    if (rt.triggerMode === 'on_reset') {
+      const cycleStamp = routineCycleStamp(pool, 'on_reset') ?? ROUTINE_UNOPENED_CYCLE;
+      if (
+        !routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup || poolGroup, cycleStamp, deps)
+      ) {
+        const previous = cycleRun(rt, poolGroup, deps);
+        if (cycleStamp === ROUTINE_UNOPENED_CYCLE) {
+          const detail = `Waiting for ${poolLabel} reset window to appear after opening run.`;
+          if (previous && (previous.status === 'failed' || previous.status === 'aborted')) {
+            cycleFailed ??= detail;
+          } else {
+            cycleComplete ??= detail;
+          }
+        } else if (!previous) {
+          cycleComplete ??= `Waiting for the next weekly reset on ${poolLabel} (current cycle ends ${cycleStamp}).`;
+        } else {
+          const detail =
+            `Cycle for ${poolLabel} is already burned for the reset at ${cycleStamp} ` +
+            `(last run ${previous.status}).`;
+          if (previous.status === 'failed' || previous.status === 'aborted') {
+            cycleFailed ??= detail;
+          } else {
+            cycleComplete ??= detail;
+          }
+        }
+        continue;
+      }
+
+      const headroom = calculateEffectiveHeadroomPercent(pool);
+      if (headroom === null) {
+        lowHeadroom ??= `No usable headroom telemetry for ${poolLabel}.`;
+        continue;
+      }
+      if (headroom <= 0 || headroom < minHeadroom) {
+        lowHeadroom ??= `${poolLabel} at ${headroom}% headroom, below the ${minHeadroom}% floor.`;
+        continue;
+      }
+
+      return {
+        state: 'ready',
+        label: 'Ready',
+        detail: pool.resetTime
+          ? `Dispatches on ${model} at the next probe (${headroom}% headroom).`
+          : `Dispatches on ${model} at the next probe (${headroom}% headroom; cycle unopened).`,
+      };
+    }
+
     const hoursUntilReset = poolHoursUntilReset(pool, Date.now());
 
     if (!pool.resetTime || hoursUntilReset === null || hoursUntilReset <= 0) {
-      waitingWindow ??= `${poolLabel} has no pending reset deadline; waiting for the next probe cycle.`;
+      noDeadline ??= `${poolLabel} has no pending reset deadline; waiting for the next probe cycle.`;
       continue;
     }
 
@@ -237,7 +304,10 @@ export const computeRoutineEligibility = (
     }
 
     if (hoursUntilReset > triggerHours) {
-      waitingWindow ??= `Reset in ${hoursUntilReset.toFixed(1)}h on ${poolLabel}; this routine opens at <=${triggerHours}h.`;
+      if (waitingHours === undefined || hoursUntilReset < waitingHours) {
+        waitingHours = hoursUntilReset;
+        waitingWindow = `Reset in ${hoursUntilReset.toFixed(1)}h on ${poolLabel}; this routine opens at <=${triggerHours}h.`;
+      }
       continue;
     }
 
@@ -262,8 +332,9 @@ export const computeRoutineEligibility = (
   if (cycleComplete) {
     return { state: 'cycle_complete', label: 'Cycle Complete', detail: cycleComplete };
   }
-  if (waitingWindow) {
-    return { state: 'waiting_window', label: 'Waiting Window', detail: waitingWindow };
+  const waiting = waitingWindow ?? noDeadline;
+  if (waiting) {
+    return { state: 'waiting_window', label: 'Waiting Window', detail: waiting };
   }
   if (lowHeadroom) return { state: 'low_headroom', label: 'Low Headroom', detail: lowHeadroom };
 

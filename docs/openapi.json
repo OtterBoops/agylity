@@ -10492,6 +10492,13 @@
                           "null"
                         ]
                       },
+                      "triggerMode": {
+                        "type": "string",
+                        "enum": [
+                          "pre_reset",
+                          "on_reset"
+                        ]
+                      },
                       "minHeadroomPercent": {
                         "type": [
                           "number",
@@ -10565,6 +10572,7 @@
                       "enabled",
                       "sortOrder",
                       "triggerBeforeResetHours",
+                      "triggerMode",
                       "minHeadroomPercent",
                       "lastTriggeredCycles",
                       "createdAt",
@@ -10733,6 +10741,13 @@
                       "null"
                     ]
                   },
+                  "triggerMode": {
+                    "type": "string",
+                    "enum": [
+                      "pre_reset",
+                      "on_reset"
+                    ]
+                  },
                   "minHeadroomPercent": {
                     "type": [
                       "number",
@@ -10837,6 +10852,13 @@
                         "null"
                       ]
                     },
+                    "triggerMode": {
+                      "type": "string",
+                      "enum": [
+                        "pre_reset",
+                        "on_reset"
+                      ]
+                    },
                     "minHeadroomPercent": {
                       "type": [
                         "number",
@@ -10910,6 +10932,7 @@
                     "enabled",
                     "sortOrder",
                     "triggerBeforeResetHours",
+                    "triggerMode",
                     "minHeadroomPercent",
                     "lastTriggeredCycles",
                     "createdAt",
@@ -11543,6 +11566,13 @@
                         "null"
                       ]
                     },
+                    "triggerMode": {
+                      "type": "string",
+                      "enum": [
+                        "pre_reset",
+                        "on_reset"
+                      ]
+                    },
                     "minHeadroomPercent": {
                       "type": [
                         "number",
@@ -11616,6 +11646,7 @@
                     "enabled",
                     "sortOrder",
                     "triggerBeforeResetHours",
+                    "triggerMode",
                     "minHeadroomPercent",
                     "lastTriggeredCycles",
                     "createdAt",
@@ -11818,6 +11849,13 @@
                       "null"
                     ]
                   },
+                  "triggerMode": {
+                    "type": "string",
+                    "enum": [
+                      "pre_reset",
+                      "on_reset"
+                    ]
+                  },
                   "minHeadroomPercent": {
                     "type": [
                       "number",
@@ -11918,6 +11956,13 @@
                         "null"
                       ]
                     },
+                    "triggerMode": {
+                      "type": "string",
+                      "enum": [
+                        "pre_reset",
+                        "on_reset"
+                      ]
+                    },
                     "minHeadroomPercent": {
                       "type": [
                         "number",
@@ -11991,6 +12036,7 @@
                     "enabled",
                     "sortOrder",
                     "triggerBeforeResetHours",
+                    "triggerMode",
                     "minHeadroomPercent",
                     "lastTriggeredCycles",
                     "createdAt",

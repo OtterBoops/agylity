@@ -51,6 +51,17 @@ const armedRoutine = (): ForecastRoutineState[] => [
   },
 ];
 
+const heldRoutine = (): ForecastRoutineState[] => [
+  {
+    enabled: true,
+    eligibility: {
+      state: 'waiting_window',
+      label: 'Waiting Window',
+      detail: 'Waiting for the next reset',
+    },
+  },
+];
+
 const pendingItem = (repositoryId = 'repo-a'): ForecastPendingBacklogItem => ({
   repositoryId,
   cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
@@ -115,7 +126,7 @@ describe('ComputeDispatchForecast', () => {
   });
 
   it('anchors the upcoming window to the soonest opening pool', () => {
-    const forecast = computeDispatchForecast(baseInput({ routines: armedRoutine() }));
+    const forecast = computeDispatchForecast(baseInput({ routines: heldRoutine() }));
     assert.equal(forecast.headline, 'Swarm ready · Gemini burn in 3h 12m');
     assert.equal(forecast.state, 'armed');
     assert.equal(forecast.pool, 'gemini');
@@ -144,7 +155,7 @@ describe('ComputeDispatchForecast', () => {
     const forecast = computeDispatchForecast(
       baseInput({
         quotas: snapshots(15.2, 30, 0.05, 0.05),
-        routines: armedRoutine(),
+        routines: heldRoutine(),
       })
     );
     assert.equal(forecast.headline, 'Holding · Gemini below 10% dispatch floor');
@@ -196,7 +207,7 @@ describe('ComputeDispatchForecast', () => {
         allowOverage: true,
         quotas: snapshots(15.2, 30, 0.05, 0.05),
         backlog: backlog({ pendingItems: [pendingItem()] }),
-        routines: armedRoutine(),
+        routines: heldRoutine(),
       })
     );
     assert.equal(belowFloor.overageAllowed, true);
@@ -213,7 +224,7 @@ describe('ComputeDispatchForecast', () => {
         allowOverage: true,
         quotas: [],
         backlog: backlog({ pendingItems: [pendingItem()] }),
-        routines: armedRoutine(),
+        routines: heldRoutine(),
       })
     );
     assert.equal(noTelemetry.overageAllowed, true);
@@ -238,7 +249,7 @@ describe('ComputeDispatchForecast', () => {
             models: ['gemini-4-hydrogen'],
           },
         ],
-        routines: armedRoutine(),
+        routines: heldRoutine(),
       })
     );
     assert.equal(missingTelemetry.overageAllowed, true);
@@ -257,7 +268,7 @@ describe('ComputeDispatchForecast', () => {
           claude: { alertsEnabled: true, dispatchEnabled: false },
         }),
         backlog: backlog({ pendingItems: [pendingItem()] }),
-        routines: armedRoutine(),
+        routines: heldRoutine(),
       })
     );
     assert.equal(forecast.overageAllowed, true);
@@ -278,7 +289,7 @@ describe('ComputeDispatchForecast', () => {
         poolGroupPolicies: policies({
           gemini: { alertsEnabled: true, dispatchEnabled: false },
         }),
-        routines: armedRoutine(),
+        routines: heldRoutine(),
       })
     );
     assert.equal(forecast.overageAllowed, true);

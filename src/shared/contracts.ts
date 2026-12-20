@@ -237,6 +237,10 @@ export const ROUTINE_REPO_STRATEGY_VALUES = ['first_only', 'round_robin', 'paral
 
 export type RoutineRepoStrategy = (typeof ROUTINE_REPO_STRATEGY_VALUES)[number];
 
+export const ROUTINE_TRIGGER_MODE_VALUES = ['pre_reset', 'on_reset'] as const;
+
+export type RoutineTriggerMode = (typeof ROUTINE_TRIGGER_MODE_VALUES)[number];
+
 export interface RoutineTaskRecord {
   id: string;
   taskNumber: number;
@@ -254,6 +258,7 @@ export interface RoutineTaskRecord {
   enabled: boolean;
   sortOrder: number;
   triggerBeforeResetHours: number | null;
+  triggerMode: RoutineTriggerMode;
   minHeadroomPercent: number | null;
   lastTriggeredResetTime?: string;
   lastTriggeredCycles: Record<string, string>;

@@ -105,6 +105,7 @@ const ROUTINE_TASK_COLUMNS: readonly ColumnSpec[] = [
   { name: 'enabled', ddl: 'enabled INTEGER NOT NULL DEFAULT 1' },
   { name: 'sort_order', ddl: 'sort_order INTEGER NOT NULL DEFAULT 0' },
   { name: 'trigger_before_reset_hours', ddl: 'trigger_before_reset_hours REAL' },
+  { name: 'trigger_mode', ddl: "trigger_mode TEXT NOT NULL DEFAULT 'pre_reset'" },
   { name: 'min_headroom_percent', ddl: 'min_headroom_percent REAL' },
   { name: 'last_triggered_reset_time', ddl: 'last_triggered_reset_time TEXT' },
   {
@@ -754,12 +755,28 @@ const MIGRATIONS: readonly Migration[] = [
           c.notnull === 1
       );
       if (!hasNotNull) return;
+      if (!tableHasColumn(db, 'routine_tasks', 'trigger_mode')) {
+        db.exec(
+          "ALTER TABLE routine_tasks ADD COLUMN trigger_mode TEXT NOT NULL DEFAULT 'pre_reset'"
+        );
+      }
       const colDefs = ROUTINE_TASK_COLUMNS.map((c) => c.ddl).join(', ');
       const colNames = ROUTINE_TASK_COLUMNS.map((c) => c.name).join(', ');
       db.exec(`CREATE TABLE routine_tasks_next (${colDefs})`);
       db.exec(`INSERT INTO routine_tasks_next (${colNames}) SELECT ${colNames} FROM routine_tasks`);
       db.exec('DROP TABLE routine_tasks');
       db.exec('ALTER TABLE routine_tasks_next RENAME TO routine_tasks');
+    },
+  },
+  {
+    version: 13,
+    name: 'v13_routine_trigger_mode',
+    up: (db) => {
+      if (!tableExists(db, 'routine_tasks')) return;
+      if (tableHasColumn(db, 'routine_tasks', 'trigger_mode')) return;
+      db.exec(
+        "ALTER TABLE routine_tasks ADD COLUMN trigger_mode TEXT NOT NULL DEFAULT 'pre_reset'"
+      );
     },
   },
 ];

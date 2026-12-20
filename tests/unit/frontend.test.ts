@@ -50,7 +50,8 @@ const resetWindowState = quota.resetWindowState as (
 const resetWindowLabel = quota.resetWindowLabel as (
   rawResetTime: string | null | undefined,
   nowMs: number,
-  verb?: 'Resets' | 'Refreshes'
+  verb?: 'Resets' | 'Refreshes',
+  remainingPercent?: number | null
 ) => string;
 const resetDateLabel = quota.resetDateLabel as (
   rawResetTime: string | null | undefined,
@@ -169,6 +170,9 @@ describe('Frontend: quota reset-window helpers', () => {
     // Both verbs describe an idle pool the same way; neither counts anything down.
     assert.equal(resetWindowLabel(EPOCH_ZERO, NOW_MS, 'Resets'), 'Starts on first use');
     assert.equal(resetWindowLabel(EPOCH_ZERO, NOW_MS, 'Refreshes'), 'Starts on first use');
+    assert.equal(resetWindowLabel(EPOCH_ZERO, NOW_MS, 'Resets', 100), 'Starts on first use');
+    // An exhausted pool with no deadline cannot claim it "starts on first use".
+    assert.equal(resetWindowLabel(EPOCH_ZERO, NOW_MS, 'Resets', 0), 'Reset time unavailable');
     assert.equal(resetDateLabel(EPOCH_ZERO), '');
   });
 

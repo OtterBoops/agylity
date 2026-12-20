@@ -25,6 +25,7 @@ import type {
   PrPolicy,
   RoutineRepoStrategy,
   RoutineTaskRecord,
+  RoutineTriggerMode,
   RunnerRegistrationTokenResult,
   RunnerSystemInfo,
   SwarmRunnerRecord,
@@ -186,6 +187,9 @@ const PR_POLICY_SET: ReadonlySet<string> = new Set(PR_POLICY_VALUES);
 // An unrecognised policy string must never be stored, or it would read as "no restriction".
 const coercePrPolicy = (value: unknown): PrPolicy | undefined =>
   typeof value === 'string' && PR_POLICY_SET.has(value) ? (value as PrPolicy) : undefined;
+
+const coerceTriggerMode = (value: unknown, fallback: RoutineTriggerMode): RoutineTriggerMode =>
+  value === 'on_reset' || value === 'pre_reset' ? value : fallback;
 
 const REPO_STRATEGY_SET: ReadonlySet<string> = new Set(ROUTINE_REPO_STRATEGY_VALUES);
 
@@ -1519,6 +1523,7 @@ export class TaskQueue {
     enabled?: boolean;
     sortOrder?: number;
     triggerBeforeResetHours?: number | null;
+    triggerMode?: RoutineTriggerMode;
     minHeadroomPercent?: number | null;
   }): RoutineTaskRecord {
     const id = input.id ?? `routine-${Date.now()}-${randomBytes(3).toString('hex')}`;
@@ -1528,6 +1533,7 @@ export class TaskQueue {
     const prPolicy = coercePrPolicy(input.prPolicy) ?? 'inherit';
     const enabled = bitFlag(input.enabled !== false);
     const sortOrder = coerceNumber(input.sortOrder, 0);
+    const triggerMode = coerceTriggerMode(input.triggerMode, 'pre_reset');
     const triggerHours =
       input.triggerBeforeResetHours === undefined || input.triggerBeforeResetHours === null
         ? null
@@ -1556,8 +1562,8 @@ export class TaskQueue {
           id, task_number, title, prompt, repository_id, repository_ids_json,
           repo_strategy, repo_cursor, models_json,
           auto_create_pr, pr_policy, enabled, sort_order,
-          trigger_before_reset_hours, min_headroom_percent, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          trigger_before_reset_hours, trigger_mode, min_headroom_percent, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           id,
@@ -1574,6 +1580,7 @@ export class TaskQueue {
           enabled,
           sortOrder,
           triggerHours,
+          triggerMode,
           minHeadroom,
           now,
           now
@@ -1598,6 +1605,7 @@ export class TaskQueue {
       enabled: boolean;
       sortOrder: number;
       triggerBeforeResetHours: number | null;
+      triggerMode: RoutineTriggerMode;
       minHeadroomPercent: number | null;
       lastTriggeredResetTime: string | null;
       lastTriggeredCycles: Record<string, string>;
@@ -1631,6 +1639,7 @@ export class TaskQueue {
         : (coercePrPolicy(patch.prPolicy) ?? existing.prPolicy ?? 'inherit');
     const enabled = bitFlag(typeof patch.enabled === 'boolean' ? patch.enabled : existing.enabled);
     const sortOrder = coerceNumber(patch.sortOrder, existing.sortOrder);
+    const triggerMode = coerceTriggerMode(patch.triggerMode, existing.triggerMode);
     const triggerHours =
       patch.triggerBeforeResetHours === null
         ? null
@@ -1667,6 +1676,7 @@ export class TaskQueue {
              enabled = ?,
              sort_order = ?,
              trigger_before_reset_hours = ?,
+             trigger_mode = ?,
              min_headroom_percent = ?,
              last_triggered_reset_time = ?,
              last_triggered_cycles_json = ?,
@@ -1687,6 +1697,7 @@ export class TaskQueue {
         enabled,
         sortOrder,
         triggerHours,
+        triggerMode,
         minHeadroom,
         lastReset,
         lastTriggeredCyclesJson,
@@ -1802,6 +1813,7 @@ export class TaskQueue {
       repositoryIds: parseRepositoryIds(r.repository_ids_json, repositoryId),
       repoStrategy: coerceRepoStrategy(r.repo_strategy, 'first_only'),
       repoCursor: Math.max(0, Math.trunc(Number(r.repo_cursor ?? 0))),
+      triggerMode: coerceTriggerMode(r.trigger_mode, 'pre_reset'),
       prPolicy: r.pr_policy && r.pr_policy !== 'inherit' ? (r.pr_policy as PrPolicy) : undefined,
       enabled: r.enabled !== 0,
       sortOrder: Number(r.sort_order ?? 0),

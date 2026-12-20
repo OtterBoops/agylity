@@ -308,6 +308,7 @@ export const App = () => {
           repositoryId: payload.repositoryId,
           repositoryIds: payload.repositoryIds,
           repoStrategy: payload.repoStrategy,
+          triggerMode: payload.triggerMode,
           cascade: payload.cascade,
           prPolicy: payload.prPolicy,
           autoCreatePr: payload.autoCreatePr,

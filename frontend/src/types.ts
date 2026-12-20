@@ -30,6 +30,7 @@ export type {
   RoutineEligibilityStatus,
   RoutineRepoStrategy,
   RoutineTaskRecord,
+  RoutineTriggerMode,
   RunnerRegistrationTokenResult,
   RunnerSystemInfo,
   RunnersResponse,

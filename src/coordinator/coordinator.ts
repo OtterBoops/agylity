@@ -6,6 +6,7 @@ import { computeDispatchForecast } from './forecast.js';
 import {
   computeRoutineEligibility,
   orderRoutineCandidates,
+  ROUTINE_UNOPENED_CYCLE,
   routineCycleStamp,
   routineLimits,
   routineMayTriggerAgain,
@@ -134,6 +135,7 @@ interface DispatchTaskResponse {
   code?:
     | 'COORDINATOR_DISABLED'
     | 'OVERAGE_PROTECTION_TRIGGERED'
+    | 'QUOTA_BURN_CONDITIONS_NOT_MET'
     | 'QUOTA_BURN_QUEUED'
     | 'TELEMETRY_UNAVAILABLE'
     | 'ORIGIN_NOT_DISPATCHABLE'
@@ -357,6 +359,7 @@ export class Coordinator {
     this.latestSnapshots = snapshots;
     this.lastSnapshotAt = Date.now();
     this.reapStaleClaims();
+    this.promoteUnopenedRoutineCycles(snapshots);
     void this.triggerEligibleAutonomousTasks(snapshots).catch((autonomyErr) =>
       this.log.error('Autonomous evaluator failed: %s', autonomyErr)
     );
@@ -424,6 +427,64 @@ export class Coordinator {
     }
   }
 
+  public seedOnResetRoutineCycles(
+    rt: RoutineTaskRecord,
+    options: { preserveExisting?: boolean } = {}
+  ): RoutineTaskRecord {
+    const resolved = this.configStore.resolveConfig();
+    const activePools = this.getActivePools();
+    const cycles: Record<string, string> = options.preserveExisting
+      ? { ...(rt.lastTriggeredCycles ?? {}) }
+      : {};
+    const poolGroups = new Set<PoolGroup>();
+    for (const hop of rt.cascade) {
+      const model = this.resolveDispatchModel(hop.model, resolved.defaultDispatchModel);
+      const poolGroup = resolvePoolGroupForModelOrNull(model);
+      if (poolGroup) poolGroups.add(poolGroup);
+    }
+    for (const poolGroup of poolGroups) {
+      const pool = findPoolForGroup(activePools, poolGroup);
+      const resetTime = pool?.resetTime;
+      if (!pool || !resetTime || !Number.isFinite(Date.parse(resetTime))) continue;
+      const poolKey = pool.poolId || pool.poolGroup;
+      if (Object.hasOwn(cycles, poolKey)) continue;
+      cycles[poolKey] = resetTime;
+    }
+    return (
+      this.queue.updateRoutineTask(rt.id, {
+        lastTriggeredCycles: cycles,
+        ...(options.preserveExisting ? {} : { lastTriggeredResetTime: null }),
+      }) ?? rt
+    );
+  }
+
+  private promoteUnopenedRoutineCycles(snapshots: QuotaSnapshot[]): void {
+    for (const rt of this.queue.listRoutineTasks()) {
+      if (rt.triggerMode !== 'on_reset') continue;
+      const cycles = rt.lastTriggeredCycles ?? {};
+      const promoted = { ...cycles };
+      let firstPromoted: string | undefined;
+      for (const [poolKey, stamp] of Object.entries(cycles)) {
+        if (stamp !== ROUTINE_UNOPENED_CYCLE) continue;
+        const pool = snapshots.find(
+          (candidate) =>
+            (candidate.poolId || candidate.poolGroup) === poolKey || candidate.poolId === poolKey
+        );
+        const resetTime = pool?.resetTime;
+        if (!resetTime || !Number.isFinite(Date.parse(resetTime))) continue;
+        promoted[poolKey] = resetTime;
+        firstPromoted ??= resetTime;
+      }
+      if (firstPromoted === undefined) continue;
+      this.queue.updateRoutineTask(rt.id, {
+        lastTriggeredCycles: promoted,
+        ...(rt.lastTriggeredResetTime === ROUTINE_UNOPENED_CYCLE
+          ? { lastTriggeredResetTime: firstPromoted }
+          : {}),
+      });
+    }
+  }
+
   // Later hops stay in the cascade so the runner can fail over at each hop's own effort.
   private resolveFallbackCascade(params: {
     cascade: CascadeHop[];
@@ -459,6 +520,10 @@ export class Coordinator {
   private preResetExpiry(pool: QuotaSnapshot | undefined): string | undefined {
     if (!pool?.resetTime) return undefined;
     return Number.isNaN(Date.parse(pool.resetTime)) ? undefined : pool.resetTime;
+  }
+
+  private onResetExpiry(pool: QuotaSnapshot | undefined): string {
+    return this.preResetExpiry(pool) ?? new Date(Date.now() + BACKLOG_QUEUE_TTL_MS).toISOString();
   }
 
   /** An unconfigured id becomes a path segment under `/repos`, so it may never carry a separator or a dot-only form. */
@@ -723,6 +788,7 @@ export class Coordinator {
       return Promise.resolve([]);
     }
 
+    this.promoteUnopenedRoutineCycles(snapshots);
     const routines = this.orderRoutineCandidates(
       this.queue.listRoutineTasks().filter((t) => t.enabled)
     );
@@ -754,6 +820,35 @@ export class Coordinator {
 
         const pool = findPoolForGroup(snapshots, poolGroup);
         if (!pool) continue;
+
+        if (rt.triggerMode === 'on_reset') {
+          const cycleStamp = routineCycleStamp(pool, 'on_reset') ?? ROUTINE_UNOPENED_CYCLE;
+          const poolKey = pool.poolId || pool.poolGroup;
+          if (!this.routineMayTriggerAgain(rt, poolKey, cycleStamp)) continue;
+
+          const headroom = calculateEffectiveHeadroomPercent(pool);
+          if (headroom === null || headroom <= 0 || headroom < minHeadroom) {
+            this.log.debug(
+              'Routine #%d: skipping hop %s on %s (headroom %s below the %d%% floor)',
+              rt.taskNumber,
+              concreteModel,
+              poolGroup,
+              headroom === null ? 'unknown' : `${headroom}%`,
+              minHeadroom
+            );
+            continue;
+          }
+
+          passing.push({
+            hop: {
+              model: concreteModel,
+              effort: resolveReasoningEffortForModel(concreteModel, hop.effort),
+            },
+            poolGroup,
+            pool,
+          });
+          continue;
+        }
 
         const resetTime = pool.resetTime;
         const hoursUntilReset = poolHoursUntilReset(pool, Date.now());
@@ -836,15 +931,27 @@ export class Coordinator {
       }
       dispatchedPools.add(choice.poolGroup);
 
-      this.log.info(
-        'Auto-triggering routine task #%d ("%s") for pool %s with model %s (reset in %sh, headroom=%d%%)',
-        rt.taskNumber,
-        rt.title,
-        targetPool.poolGroup,
-        selectedModel,
-        (targetPool.hoursUntilReset ?? 0).toFixed(1),
-        calculateEffectiveHeadroomPercent(targetPool) ?? 0
-      );
+      const headroomPercent = calculateEffectiveHeadroomPercent(targetPool) ?? 0;
+      if (rt.triggerMode === 'on_reset') {
+        this.log.info(
+          'Auto-triggering routine task #%d ("%s") for pool %s with model %s (on reset, headroom=%d%%)',
+          rt.taskNumber,
+          rt.title,
+          targetPool.poolGroup,
+          selectedModel,
+          headroomPercent
+        );
+      } else {
+        this.log.info(
+          'Auto-triggering routine task #%d ("%s") for pool %s with model %s (reset in %sh, headroom=%d%%)',
+          rt.taskNumber,
+          rt.title,
+          targetPool.poolGroup,
+          selectedModel,
+          (targetPool.hoursUntilReset ?? 0).toFixed(1),
+          headroomPercent
+        );
+      }
 
       const selection = routineSpawnTargets(rt);
       const repositories = selection.repositoryIds.filter(
@@ -889,7 +996,10 @@ export class Coordinator {
             // The routine's own window and headroom floor already gated this spawn, so the queue must
             // not re-litigate it against the global burn window; the deadline still bounds the wait.
             scheduleMode: 'immediate',
-            expiresAt: this.preResetExpiry(targetPool),
+            expiresAt:
+              rt.triggerMode === 'on_reset'
+                ? this.onResetExpiry(targetPool)
+                : this.preResetExpiry(targetPool),
             requestedBy: `routine:${rt.id}`,
           })
         );
@@ -899,7 +1009,7 @@ export class Coordinator {
       if (firstTask === undefined) continue;
 
       const burnedPoolKey = targetPool.poolId || targetPool.poolGroup;
-      const cycleStamp = routineCycleStamp(targetPool) ?? targetPool.resetTime;
+      const cycleStamp = routineCycleStamp(targetPool, rt.triggerMode) ?? targetPool.resetTime;
       this.queue.updateRoutineTask(rt.id, {
         lastTriggeredResetTime: cycleStamp,
         lastTriggeredCycles: {
@@ -910,17 +1020,19 @@ export class Coordinator {
         ...(selection.nextCursor !== rt.repoCursor ? { repoCursor: selection.nextCursor } : {}),
       });
 
-      void this.burnKick
-        .announce({
-          label: `Routine #${rt.taskNumber} "${rt.title}"`,
-          pool: targetPool,
-          models: [selectedModel],
-          headroomPercent: calculateEffectiveHeadroomPercent(targetPool),
-          triggerHours,
-        })
-        .catch((kickErr) =>
-          this.log.warn('Burn-kick announcement failed for %s: %s', targetPool.poolGroup, kickErr)
-        );
+      if (rt.triggerMode !== 'on_reset') {
+        void this.burnKick
+          .announce({
+            label: `Routine #${rt.taskNumber} "${rt.title}"`,
+            pool: targetPool,
+            models: [selectedModel],
+            headroomPercent: calculateEffectiveHeadroomPercent(targetPool),
+            triggerHours,
+          })
+          .catch((kickErr) =>
+            this.log.warn('Burn-kick announcement failed for %s: %s', targetPool.poolGroup, kickErr)
+          );
+      }
 
       spawned.push(...tasks);
     }
@@ -976,7 +1088,7 @@ export class Coordinator {
         (candidate) =>
           candidate.poolGroup === first.poolGroup || candidate.poolId === first.poolGroup
       );
-      const cycleStamp = pool ? routineCycleStamp(pool) : undefined;
+      const cycleStamp = pool ? routineCycleStamp(pool, rt.triggerMode) : undefined;
       if (cycleStamp) {
         // A manual trigger burns the same per-pool cycle stamp the coordinator honours.
         patch.lastTriggeredResetTime = cycleStamp;
@@ -1247,6 +1359,27 @@ export class Coordinator {
       return blockedDispatch('TELEMETRY_UNAVAILABLE');
     }
 
+    if (scheduleMode === 'pre_reset') {
+      const activePools = this.getActivePools();
+      const hasResetDeadline = requestedCascade.some((hop) => {
+        const model = this.resolveDispatchModel(hop.model, resolved.defaultDispatchModel);
+        const poolGroup = resolvePoolGroupForModelOrNull(model);
+        if (!poolGroup) return false;
+        if (!poolDispatchEnabled(resolved, poolGroup) && !allowOverage) return false;
+        const pool = findPoolForGroup(activePools, poolGroup);
+        return Boolean(pool?.resetTime && Number.isFinite(Date.parse(pool.resetTime)));
+      });
+      if (!hasResetDeadline) {
+        return {
+          success: false,
+          repo: repositoryName,
+          error:
+            'Pre-reset dispatch refused: no targeted pool reports a reset deadline yet, so a queued pre_reset task could never be claimed or swept. Use an immediate dispatch or an on_reset routine.',
+          code: 'QUOTA_BURN_CONDITIONS_NOT_MET',
+        };
+      }
+    }
+
     const matchedRepo = this.findConfiguredRepository(resolved, repositoryId);
     const repoId =
       matchedRepo?.id ?? (repositoryId.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'default');
@@ -1292,15 +1425,21 @@ export class Coordinator {
       this.setLastManualDispatchAt(Date.now());
     }
 
+    const originRoutine =
+      tier === 'routine' && originId ? this.queue.getRoutineTask(originId) : undefined;
     const routinePool =
       tier === 'routine'
         ? findPoolForGroup(this.getActivePools(), resolvePoolGroupForModel(concreteModel))
         : undefined;
+    const routineExpiry =
+      originRoutine?.triggerMode === 'on_reset'
+        ? this.onResetExpiry(routinePool)
+        : this.preResetExpiry(routinePool);
     const expiresAt =
       req.expiresAt ??
       (tier === 'backlog'
         ? new Date(Date.now() + BACKLOG_QUEUE_TTL_MS).toISOString()
-        : this.preResetExpiry(routinePool));
+        : routineExpiry);
 
     const enqueueInput: EnqueueTaskInput = {
       repositoryId: repoId,

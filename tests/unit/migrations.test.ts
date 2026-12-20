@@ -85,7 +85,7 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
         version: number;
       }>
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 
     const columns = new Map(columnsOf(raw, 'routine_tasks').map((column) => [column.name, column]));
     assert.ok(columns.has('repository_ids_json'), 'routine_tasks.repository_ids_json must exist');
@@ -93,6 +93,8 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
     assert.equal(columns.get('repo_strategy')?.dflt_value, "'first_only'");
     assert.equal(columns.get('repo_cursor')?.notnull, 1);
     assert.equal(columns.get('repo_cursor')?.dflt_value, '0');
+    assert.ok(columns.has('trigger_mode'), 'routine_tasks.trigger_mode must exist');
+    assert.equal(columns.get('trigger_mode')?.dflt_value, "'pre_reset'");
 
     const rows = raw
       .prepare(
