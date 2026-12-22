@@ -23,6 +23,19 @@ const isAuthorized = (req: http.IncomingMessage, expectedToken: string): boolean
   return crypto.timingSafeEqual(tokenDigest, expectedDigest);
 };
 
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+const isLoopbackHost = (host: string | string[] | undefined): boolean => {
+  if (typeof host !== 'string') return false;
+  const trimmed = host.trim().toLowerCase();
+  if (!trimmed || /[\s/?#@]/.test(trimmed)) return false;
+  try {
+    return LOOPBACK_HOSTNAMES.has(new URL(`http://${trimmed}`).hostname);
+  } catch {
+    return false;
+  }
+};
+
 // Re-exported so a test can reset the module-level lockout table.
 export { clearAuthFailures };
 
@@ -109,7 +122,8 @@ export const handleRequest = async (
 
     const expectedToken = resolveWebUiAuthToken(resolvedConfig);
     const peerIp = normalizeIp(req.socket?.remoteAddress ?? '');
-    const isLocalhost = isLoopbackIp(clientIp) && isLoopbackIp(peerIp);
+    const isLocalhost =
+      isLoopbackIp(clientIp) && isLoopbackIp(peerIp) && isLoopbackHost(req.headers.host);
     const exemptLocalhost = resolvedConfig?.webUiAuthExemptLocalhost ?? true;
     const authRequired = Boolean(expectedToken) && !(isLocalhost && exemptLocalhost);
 

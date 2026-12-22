@@ -63,6 +63,9 @@ export class DiscordNotifier implements Notifier {
   public initialized = false;
   private loginRetryAt = 0;
   private connectPromise: Promise<boolean> | null = null;
+  private lifecycleEpoch = 0;
+  private startupGate: Promise<void> | null = null;
+  private ownerDiscoveryPromise: Promise<string | undefined> | null = null;
   public activeInteractions = new Map<string, any>();
   public maxActiveInteractions = 200;
   public interactionRetentionMs = 30 * 60 * 1000;
@@ -191,6 +194,7 @@ export class DiscordNotifier implements Notifier {
 
   private async performInitialize(): Promise<boolean> {
     if (this.initialized) return this.client !== null;
+    const epoch = ++this.lifecycleEpoch;
 
     if (!this.client) {
       this.client = new Client({
@@ -201,30 +205,46 @@ export class DiscordNotifier implements Notifier {
         },
       });
     }
+    const client = this.client;
 
-    if (!this.interactionListenerBound && typeof this.client.on === 'function') {
+    if (!this.interactionListenerBound && typeof client.on === 'function') {
       this.interactionListenerBound = true;
-      this.client.on('interactionCreate', (interaction: any) => {
+      client.on('interactionCreate', (interaction: any) => {
+        if (this.client !== client) return;
         void this.handleInteraction(interaction).catch((err: any) => {
           logger.child('notify:discord').error('Interaction handler error: %s', err.message);
         });
       });
     }
 
-    if (this.config.discordToken && typeof this.client.login === 'function') {
+    if (this.config.discordToken && typeof client.login === 'function') {
+      const loginTask = (async () => {
+        try {
+          await client.login(this.config.discordToken);
+          if (epoch !== this.lifecycleEpoch) return;
+          logger.child('notify:discord').info('Discord client connected.');
+          await this.autoDiscoverOwnerUserId();
+          if (epoch !== this.lifecycleEpoch) return;
+          await registerSlashCommands(this.config);
+          if (epoch !== this.lifecycleEpoch) return;
+          this.initialized = true;
+          this.loginRetryAt = 0;
+        } catch (err: any) {
+          if (epoch !== this.lifecycleEpoch) return;
+          // A transient gateway failure must not silence the channel for the life of the process.
+          this.loginRetryAt = Date.now() + 30 * 1000;
+          logger.child('notify:discord').error('Client login failed: %s', err.message);
+        }
+      })();
+      this.startupGate = loginTask;
       try {
-        await this.client.login(this.config.discordToken);
-        logger.child('notify:discord').info('Discord client connected.');
-        await this.autoDiscoverOwnerUserId();
-        await registerSlashCommands(this.config);
-        this.initialized = true;
-        this.loginRetryAt = 0;
-      } catch (err: any) {
-        // A transient gateway failure must not silence the channel for the life of the process.
-        this.loginRetryAt = Date.now() + 30 * 1000;
-        logger.child('notify:discord').error('Client login failed: %s', err.message);
+        await loginTask;
+      } finally {
+        if (this.startupGate === loginTask) {
+          this.startupGate = null;
+        }
       }
-    } else {
+    } else if (epoch === this.lifecycleEpoch) {
       this.initialized = true;
     }
 
@@ -274,6 +294,14 @@ export class DiscordNotifier implements Notifier {
 
   // The first awaited call on every handler path must be the Discord ack, inside the 3s deadline.
   async handleInteraction(interaction: any): Promise<void> {
+    const epoch = this.lifecycleEpoch;
+    if (!this.config.discordOwnerUserId?.trim() && !this.pinnedOwnerUserId) {
+      const gate = this.startupGate ?? this.ownerDiscoveryPromise;
+      if (gate) {
+        await gate.catch(() => undefined);
+        if (epoch !== this.lifecycleEpoch) return;
+      }
+    }
     return routeInteraction(this.interactionDeps(), interaction);
   }
 
@@ -287,60 +315,74 @@ export class DiscordNotifier implements Notifier {
     if (!this.client) {
       return undefined;
     }
-
-    try {
-      let guild: any = null;
-      if (this.config.discordGuildId && typeof this.client.guilds?.fetch === 'function') {
-        guild = await this.client.guilds.fetch(this.config.discordGuildId).catch(() => null);
-      }
-      if (!guild && typeof this.client.guilds?.fetch === 'function') {
-        const guilds = await this.client.guilds.fetch().catch(() => null);
-        const first = guilds?.first?.();
-        if (first && typeof first.fetch === 'function') {
-          guild = await first.fetch().catch(() => null);
-        } else if (first) {
-          guild = first;
-        }
-      }
-      if (
-        !guild &&
-        this.client.guilds?.cache &&
-        typeof this.client.guilds.cache.first === 'function'
-      ) {
-        guild = this.client.guilds.cache.first();
-      }
-
-      if (guild?.ownerId) {
-        this.pinnedOwnerUserId = guild.ownerId;
-        logger
-          .child('notify:discord')
-          .info(
-            'Auto-discovered Discord owner ID from guild %s: %s',
-            guild.name || guild.id,
-            guild.ownerId
-          );
-        if (this.options.onOwnerDiscovered) {
-          try {
-            await this.options.onOwnerDiscovered(guild.ownerId);
-          } catch (err: any) {
-            logger
-              .child('notify:discord')
-              .warn(
-                'onOwnerDiscovered callback failed for guild %s: %s',
-                guild.name || guild.id,
-                err.message
-              );
-          }
-        }
-        return guild.ownerId;
-      }
-    } catch (err: any) {
-      logger
-        .child('notify:discord')
-        .warn('Could not auto-discover Discord guild owner: %s', err.message);
+    const client = this.client;
+    if (this.ownerDiscoveryPromise) {
+      return this.ownerDiscoveryPromise;
     }
 
-    return undefined;
+    const epoch = this.lifecycleEpoch;
+    const discovery = (async (): Promise<string | undefined> => {
+      try {
+        let guild: any = null;
+        if (this.config.discordGuildId && typeof client.guilds?.fetch === 'function') {
+          guild = await client.guilds.fetch(this.config.discordGuildId).catch(() => null);
+        }
+        if (!guild && typeof client.guilds?.fetch === 'function') {
+          const guilds = await client.guilds.fetch().catch(() => null);
+          const first = guilds?.first?.();
+          if (first && typeof first.fetch === 'function') {
+            guild = await first.fetch().catch(() => null);
+          } else if (first) {
+            guild = first;
+          }
+        }
+        if (!guild && client.guilds?.cache && typeof client.guilds.cache.first === 'function') {
+          guild = client.guilds.cache.first();
+        }
+
+        if (guild?.ownerId) {
+          if (epoch !== this.lifecycleEpoch) return undefined;
+          this.pinnedOwnerUserId = guild.ownerId;
+          logger
+            .child('notify:discord')
+            .info(
+              'Auto-discovered Discord owner ID from guild %s: %s',
+              guild.name || guild.id,
+              guild.ownerId
+            );
+          if (this.options.onOwnerDiscovered) {
+            try {
+              await this.options.onOwnerDiscovered(guild.ownerId);
+            } catch (err: any) {
+              logger
+                .child('notify:discord')
+                .warn(
+                  'onOwnerDiscovered callback failed for guild %s: %s',
+                  guild.name || guild.id,
+                  err.message
+                );
+            }
+          }
+          if (epoch !== this.lifecycleEpoch) return undefined;
+          return guild.ownerId;
+        }
+      } catch (err: any) {
+        if (epoch !== this.lifecycleEpoch) return undefined;
+        logger
+          .child('notify:discord')
+          .warn('Could not auto-discover Discord guild owner: %s', err.message);
+      }
+      return undefined;
+    })();
+
+    this.ownerDiscoveryPromise = discovery;
+    try {
+      return await discovery;
+    } finally {
+      if (this.ownerDiscoveryPromise === discovery) {
+        this.ownerDiscoveryPromise = null;
+      }
+    }
   }
 
   public async resolveOwnerUserId(): Promise<string | undefined> {
@@ -579,6 +621,9 @@ export class DiscordNotifier implements Notifier {
   }
 
   async shutdown(): Promise<void> {
+    this.lifecycleEpoch += 1;
+    this.startupGate = null;
+    this.ownerDiscoveryPromise = null;
     this.initialized = false;
     this.connectPromise = null;
     this.interactionListenerBound = false;

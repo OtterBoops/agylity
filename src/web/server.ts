@@ -1,6 +1,7 @@
 import http from 'node:http';
 import type net from 'node:net';
 import { handleRequest, type WebServerOptions } from './routes.js';
+import { setBoundWebHost } from './controllers/config.js';
 import { logger } from '../logs/logger.js';
 import { resolveWebUiAuthToken, BUILTIN_DEFAULTS } from '../config/registry.js';
 
@@ -99,6 +100,7 @@ export const startWebServer = async (
         const addr = server.address();
         const actualPort = typeof addr === 'object' && addr !== null ? addr.port : port;
         const actualHost = typeof addr === 'object' && addr !== null ? addr.address : host;
+        setBoundWebHost(options, actualHost);
         log.info('Web server listening on http://%s:%d', actualHost, actualPort);
         resolve({ server, port: actualPort, host: actualHost });
       }

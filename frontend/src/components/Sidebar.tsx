@@ -201,15 +201,33 @@ export const Sidebar = ({
 
   useEffect(() => {
     let mounted = true;
-    void checkHealth().then((health) => {
-      if (!mounted) return;
-      setBuild({
-        channel: resolveBuildChannel(health.buildChannel),
-        commit: normalizeBuildCommit(health.buildCommit),
-      });
-    });
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    const loadBuild = () => {
+      const retry = () => {
+        if (!mounted) return;
+        const delay = Math.min(30_000, 1000 * 2 ** attempt);
+        attempt += 1;
+        retryTimer = setTimeout(loadBuild, delay);
+      };
+      void checkHealth()
+        .then((health) => {
+          if (!mounted) return;
+          if (health.status === 'error') {
+            retry();
+            return;
+          }
+          setBuild({
+            channel: resolveBuildChannel(health.buildChannel),
+            commit: normalizeBuildCommit(health.buildCommit),
+          });
+        })
+        .catch(retry);
+    };
+    loadBuild();
     return () => {
       mounted = false;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, []);
 
@@ -244,15 +262,20 @@ export const Sidebar = ({
     };
   }, [build]);
 
+  const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
   const monitorItems: NavItem[] = [
-    { href: '/overview', label: 'Overview', icon: faChartPie },
+    {
+      href: '/overview',
+      label: 'Overview',
+      icon: faChartPie,
+      active: currentPath === '/' || currentPath === '/overview',
+    },
     { href: '/tasks', label: 'Tasks', icon: faCheckToSlot, revealed: coordinatorEnabled },
     { href: '/alerts', label: 'Alerts', icon: faBell },
     { href: '/logs', label: 'Logs', icon: faList },
   ];
 
-  const onSettings =
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/settings');
+  const onSettings = currentPath.startsWith('/settings');
   const settingsSection = resolveSettingsSection();
 
   const sectionActive = (id: SettingsSectionId) => onSettings && settingsSection === id;
@@ -759,11 +782,8 @@ export const Sidebar = ({
 
         <button
           type="button"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            toggleCollapse();
-          }}
-          class="absolute top-1/2 right-0 hidden h-14 w-3.5 translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-pine-highlight bg-pine-surface text-pine-muted shadow-sm transition-colors hover:border-pine-iris hover:bg-pine-overlay hover:text-pine-iris focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden xl:flex"
+          onClick={toggleCollapse}
+          class="absolute top-1/2 right-0 z-20 hidden h-14 w-3.5 translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-pine-highlight bg-pine-surface text-pine-muted shadow-sm transition-colors hover:border-pine-iris hover:bg-pine-overlay hover:text-pine-iris focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden xl:flex"
           title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-expanded={!isCollapsed}

@@ -108,6 +108,16 @@ const handleAutocomplete = async (
   deps: DiscordInteractionDeps,
   interaction: any
 ): Promise<void> => {
+  const ownerCheck = deps.verifyOwnerBinding(interaction);
+  if (!ownerCheck.allowed) {
+    try {
+      await interaction.respond([]);
+    } catch (err: any) {
+      logSwallowedInteractionFailure('respond (autocomplete)', interaction, err);
+    }
+    return;
+  }
+
   const focused = interaction.options?.getFocused?.(true);
   const query = String(focused?.value ?? '').toLowerCase();
   const optionName = focused?.name;

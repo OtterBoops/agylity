@@ -342,7 +342,7 @@ export const handleRoutineTaskById = async (
     if (!updated) return sendJson(res, 404, { error: `Routine task ${id} not found` });
     if (switchedToOnReset) {
       updated = coordinator.seedOnResetRoutineCycles(updated);
-    } else if (patch.cascade !== undefined && existing.triggerMode === 'on_reset') {
+    } else if (patch.cascade !== undefined && updated.triggerMode === 'on_reset') {
       updated = coordinator.seedOnResetRoutineCycles(updated, { preserveExisting: true });
     }
     return sendJson(res, 200, {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
 import { scrubCredentialEnv } from '../shared/childEnv.js';
+import { hardenGitArgs } from './commit.js';
 
 // A squash-merge credits every `Co-authored-by:` trailer and every noreply address on the branch,
 // so an agent that improvises an identity inside the container can attribute work to a stranger.
@@ -78,14 +79,14 @@ export interface AttributionDeps {
 /** Replays only offending commits through `commit-tree` so diffs stay identical and clean branches keep their SHAs. */
 export const stripUntrustedAttribution = async (
   cwd: string,
-  baseBranch: string,
+  baseRef: string,
   ownedIdentity: { name: string; email: string },
   deps: AttributionDeps
 ): Promise<void> => {
-  const commits = await readBranchCommits(cwd, baseBranch, deps);
+  const commits = await readBranchCommits(cwd, baseRef, deps);
   if (commits.length === 0) return;
 
-  const { stdout: headOut } = await deps.execFile('git', ['rev-parse', 'HEAD'], {
+  const { stdout: headOut } = await deps.execFile('git', hardenGitArgs(['rev-parse', 'HEAD']), {
     cwd,
     timeout: 10000,
   });
@@ -137,25 +138,25 @@ export const stripUntrustedAttribution = async (
     flagged,
     commits.length
   );
-  await deps.execFile('git', ['reset', '--hard', head], { cwd, timeout: 15000 });
+  await deps.execFile('git', hardenGitArgs(['reset', '--hard', head]), { cwd, timeout: 15000 });
 };
 
-/** The commits this branch adds to `baseBranch`, oldest first in topological order so parents replay before children. */
+/** The commits this branch adds to `baseRef`, oldest first in topological order so parents replay before children. */
 const readBranchCommits = async (
   cwd: string,
-  baseBranch: string,
+  baseRef: string,
   deps: AttributionDeps
 ): Promise<BranchCommit[]> => {
   const { stdout } = await deps.execFile(
     'git',
-    [
+    hardenGitArgs([
       'log',
       '-z',
       '--topo-order',
       '--reverse',
       `--format=${ATTRIBUTION_LOG_FORMAT}`,
-      `${baseBranch}..HEAD`,
-    ],
+      `${baseRef}..HEAD`,
+    ]),
     { cwd, timeout: 20000 }
   );
   return parseBranchCommitLog(stdout ?? '');
@@ -174,7 +175,7 @@ const replayCommit = async (
     const args = ['commit-tree', commit.tree];
     for (const parent of commit.parents) args.push('-p', parent);
     args.push('-F', messagePath);
-    const { stdout } = await deps.execFile('git', args, {
+    const { stdout } = await deps.execFile('git', hardenGitArgs(args), {
       cwd,
       timeout: 30000,
       env: {

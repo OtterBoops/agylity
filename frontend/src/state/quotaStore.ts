@@ -1,6 +1,14 @@
 import { createStore } from './store';
 import { getQuota, getAlerts } from '../api';
-import type { QuotaSnapshot, SentryAlertState } from '../types';
+import type {
+  DispatchForecast,
+  ForecastTierGate,
+  ForecastTierStatus,
+  PoolGroup,
+  QuotaSnapshot,
+  SentryAlertState,
+} from '../types';
+import { POOL_GROUPS } from '../../../src/shared/models.ts';
 
 const QUOTA_CACHE_KEY = 'agylity.quotaCache.v1';
 const VERDICT_CACHE_KEY = 'agylity.verdictCache.v1';
@@ -39,6 +47,74 @@ export const clearOverviewUiCache = (): void => {
 };
 
 export { FORECAST_CACHE_KEY, RUNNERS_CACHE_KEY };
+
+const FORECAST_STATES: readonly DispatchForecast['state'][] = [
+  'running',
+  'burning',
+  'armed',
+  'quenched',
+  'holding',
+];
+
+const FORECAST_TONES: readonly ForecastTierStatus[] = ['ready', 'holding', 'blocked', 'off'];
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const normalizeForecastTone = (value: unknown): ForecastTierStatus =>
+  typeof value === 'string' && (FORECAST_TONES as readonly string[]).includes(value)
+    ? (value as ForecastTierStatus)
+    : 'off';
+
+const normalizeForecastGate = (value: unknown): ForecastTierGate => {
+  if (!isPlainRecord(value)) {
+    return { status: 'off', reason: 'Forecast gate data unavailable.' };
+  }
+  return {
+    status: normalizeForecastTone(value.status),
+    reason:
+      typeof value.reason === 'string' && value.reason.trim().length > 0
+        ? value.reason
+        : 'Forecast gate detail unavailable.',
+  };
+};
+
+export const normalizeDispatchForecast = (raw: unknown): DispatchForecast | null => {
+  if (!isPlainRecord(raw)) return null;
+  const gates = isPlainRecord(raw.gates) ? raw.gates : {};
+  const warnings = Array.isArray(raw.warnings)
+    ? raw.warnings.filter((warning): warning is string => typeof warning === 'string')
+    : [];
+  const headline =
+    typeof raw.headline === 'string' && raw.headline.trim().length > 0
+      ? raw.headline
+      : 'Swarm forecast unavailable';
+  const state =
+    typeof raw.state === 'string' && (FORECAST_STATES as readonly string[]).includes(raw.state)
+      ? (raw.state as DispatchForecast['state'])
+      : 'holding';
+  const pool =
+    typeof raw.pool === 'string' && (POOL_GROUPS as readonly string[]).includes(raw.pool)
+      ? (raw.pool as PoolGroup)
+      : null;
+  return {
+    evaluatedAt: typeof raw.evaluatedAt === 'string' ? raw.evaluatedAt : '',
+    headline,
+    state,
+    tone: normalizeForecastTone(raw.tone),
+    pool,
+    gates: {
+      manual: normalizeForecastGate(gates.manual),
+      backlog: normalizeForecastGate(gates.backlog),
+      routines: normalizeForecastGate(gates.routines),
+    },
+    overageAllowed: raw.overageAllowed === true,
+    warnings,
+  };
+};
+
+export const readForecastCache = (): DispatchForecast | null =>
+  normalizeDispatchForecast(readUiCache<unknown>(FORECAST_CACHE_KEY));
 
 interface CachedQuotaPayload {
   quota: QuotaSnapshot[];

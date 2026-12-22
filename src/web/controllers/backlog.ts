@@ -249,6 +249,20 @@ const hasInFlightRun = (
   return Boolean(liveRun && !isTerminalTaskStatus(liveRun.status));
 };
 
+const activeIssueRowExists = (
+  coordinator: ReturnType<typeof resolveCoordinator>,
+  repositoryId: string,
+  issueNumber: number
+): boolean =>
+  coordinator.queue
+    .listBacklogTasks()
+    .some(
+      (row) =>
+        row.repositoryId === repositoryId &&
+        row.githubIssueNumber === issueNumber &&
+        !isTerminalBacklogStatus(row.status)
+    );
+
 const BACKLOG_PATCH_FIELDS = [
   'title',
   'prompt',
@@ -330,7 +344,11 @@ export const handleBulkBacklogTasks = async (
 
   for (const id of uniqueIds) {
     const row = coordinator.queue.getBacklogTask(id);
-    if (!row || !eligibleFrom.includes(row.status)) {
+    if (
+      !row ||
+      !eligibleFrom.includes(row.status) ||
+      (action === 'resume' && hasInFlightRun(coordinator, row))
+    ) {
       skipped.push(id);
       continue;
     }
@@ -365,15 +383,22 @@ interface SyncGithubBacklogDeps {
   execFileAsync?: typeof defaultExecFileAsync;
 }
 
-export const handleSyncGithubBacklog = async (
-  _req: http.IncomingMessage,
-  res: http.ServerResponse,
-  options: WebServerOptions,
-  method: string,
-  deps?: SyncGithubBacklogDeps
-): Promise<void> => {
-  if (method !== 'POST') return methodNotAllowed(res);
+interface GithubBacklogSyncResult {
+  success: boolean;
+  importedCount: number;
+  canceledCount: number;
+  refreshedCount: number;
+  label: string;
+  failedRepos: string[];
+  failures: GithubIssueSyncFailure[];
+}
 
+const githubBacklogSyncInFlight = new WeakMap<WebServerOptions, Promise<GithubBacklogSyncResult>>();
+
+const runGithubBacklogSync = async (
+  options: WebServerOptions,
+  deps?: SyncGithubBacklogDeps
+): Promise<GithubBacklogSyncResult> => {
   const config = options.configStore.resolveConfig();
   const coordinator = resolveCoordinator(options);
   const targetLabel = config.githubBacklogLabel || 'backlog';
@@ -396,12 +421,6 @@ export const handleSyncGithubBacklog = async (
     'GitHub backlog sync starting for %d repository(ies) with label "%s"',
     config.repositories.length,
     targetLabel
-  );
-  // Finished or canceled rows are history: only active rows block re-importing an issue.
-  const existingKeys = new Set(
-    existingBacklog
-      .filter((t) => t.githubIssueNumber !== undefined && !isTerminalBacklogStatus(t.status))
-      .map((t) => `${t.repositoryId}#${t.githubIssueNumber}`)
   );
 
   for (const repo of config.repositories) {
@@ -453,12 +472,13 @@ export const handleSyncGithubBacklog = async (
 
     try {
       for (const issue of issues) {
-        const key = `${repo.id}#${issue.number}`;
-        if (existingKeys.has(key)) continue;
+        if (activeIssueRowExists(coordinator, repo.id, issue.number)) continue;
 
         const cascade = configuredCascade(options);
         const body = (issue.body || issue.title).trim();
         const relations = await readRelations(issue.number);
+
+        if (activeIssueRowExists(coordinator, repo.id, issue.number)) continue;
 
         coordinator.queue.createBacklogTask({
           title: `[GH #${issue.number}] ${issue.title.trim()}`,
@@ -470,30 +490,36 @@ export const handleSyncGithubBacklog = async (
           githubIssueUrl: issue.html_url || issue.url,
           maxAttempts: 2,
         });
-
-        existingKeys.add(key);
         importedCount++;
       }
 
       // A pending row still carries the directive its import rendered, so a blocker that closed
       // since would keep telling the agent to wait for work that already landed.
-      for (const row of existingBacklog) {
-        if (row.repositoryId !== repo.id || row.githubIssueNumber === undefined) continue;
-        if (row.status !== 'pending') continue;
-        const relations = await readRelations(row.githubIssueNumber);
+      for (const snapshotRow of existingBacklog) {
+        if (snapshotRow.repositoryId !== repo.id || snapshotRow.githubIssueNumber === undefined)
+          continue;
+        if (snapshotRow.status !== 'pending') continue;
+        const relations = await readRelations(snapshotRow.githubIssueNumber);
         if (!relations) continue;
+        const row = coordinator.queue.getBacklogTask(snapshotRow.id);
+        if (!row || row.repositoryId !== repo.id || row.githubIssueNumber === undefined) continue;
+        if (row.status !== 'pending' || hasInFlightRun(coordinator, row)) continue;
         const prompt = withRelationshipDirective(row.prompt, relations, row.githubIssueNumber);
         if (prompt === row.prompt) continue;
-        coordinator.queue.updateBacklogTask(row.id, { prompt });
-        refreshedCount++;
+        if (coordinator.queue.updateBacklogTask(row.id, { prompt })) refreshedCount++;
       }
 
       if (!listing.truncated) {
         const openNumbers = new Set(issues.map((issue) => issue.number));
-        for (const row of existingBacklog) {
-          if (row.repositoryId !== repo.id || row.githubIssueNumber === undefined) continue;
+        for (const snapshotRow of existingBacklog) {
+          if (snapshotRow.repositoryId !== repo.id || snapshotRow.githubIssueNumber === undefined)
+            continue;
+          if (openNumbers.has(snapshotRow.githubIssueNumber)) continue;
+          const row = coordinator.queue.getBacklogTask(snapshotRow.id);
+          if (!row || row.repositoryId !== repo.id || row.githubIssueNumber === undefined) continue;
           if (openNumbers.has(row.githubIssueNumber)) continue;
           if (CLOSURE_PRESERVED_STATUSES.has(row.status)) continue;
+          if (hasInFlightRun(coordinator, row)) continue;
           coordinator.queue.updateBacklogTask(row.id, {
             status: 'canceled',
             lastError: null,
@@ -526,12 +552,49 @@ export const handleSyncGithubBacklog = async (
     );
   }
 
-  return sendJson(res, 200, {
+  return {
     success: failedRepos.length === 0,
     importedCount,
     canceledCount,
+    refreshedCount,
     label: targetLabel,
     failedRepos,
     failures,
+  };
+};
+
+const sendSyncResult = (res: http.ServerResponse, result: GithubBacklogSyncResult): void => {
+  sendJson(res, 200, {
+    success: result.success,
+    importedCount: result.importedCount,
+    canceledCount: result.canceledCount,
+    label: result.label,
+    failedRepos: result.failedRepos,
+    failures: result.failures,
   });
+};
+
+export const handleSyncGithubBacklog = async (
+  _req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: WebServerOptions,
+  method: string,
+  deps?: SyncGithubBacklogDeps
+): Promise<void> => {
+  if (method !== 'POST') return methodNotAllowed(res);
+
+  const existing = githubBacklogSyncInFlight.get(options);
+  if (existing) {
+    return sendSyncResult(res, await existing);
+  }
+
+  const run = runGithubBacklogSync(options, deps);
+  githubBacklogSyncInFlight.set(options, run);
+  try {
+    return sendSyncResult(res, await run);
+  } finally {
+    if (githubBacklogSyncInFlight.get(options) === run) {
+      githubBacklogSyncInFlight.delete(options);
+    }
+  }
 };

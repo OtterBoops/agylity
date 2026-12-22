@@ -13,10 +13,31 @@ interface ExecCall {
 
 type Handler = (call: ExecCall) => Promise<{ stdout: string; stderr: string }> | undefined;
 
+const stripRunnerGitConfig = (args: readonly string[]): string[] => {
+  const result: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '-c' && index + 1 < args.length) {
+      const value = args[index + 1] ?? '';
+      if (
+        value === 'commit.gpgsign=false' ||
+        value === 'core.fsmonitor=false' ||
+        value.startsWith('core.hooksPath=')
+      ) {
+        index += 1;
+        continue;
+      }
+    }
+    if (arg !== undefined) result.push(arg);
+  }
+  return result;
+};
+
 const recordExecFile = (handler?: Handler): { execFile: ExecFileAsyncFn; calls: ExecCall[] } => {
   const calls: ExecCall[] = [];
   const execFile: ExecFileAsyncFn = async (file, args) => {
-    const call: ExecCall = { file, args: [...args] };
+    const normalized = file === 'git' ? stripRunnerGitConfig(args) : [...args];
+    const call: ExecCall = { file, args: normalized };
     calls.push(call);
     const handled = await handler?.(call);
     if (handled) return handled;

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
 import { resolveTaskTitle } from '../shared/titles.js';
@@ -8,9 +11,33 @@ export interface CommitDeps {
   log: Logger;
 }
 
+let emptyHooksDir: string | null = null;
+const runnerHooksDir = (): string => {
+  if (!emptyHooksDir) {
+    emptyHooksDir = mkdtempSync(path.join(os.tmpdir(), 'agylity-no-hooks-'));
+    process.once('exit', () => {
+      try {
+        rmSync(emptyHooksDir ?? '', { recursive: true, force: true });
+      } catch {}
+    });
+  }
+  return emptyHooksDir;
+};
+
+/** Repo-local hooks, signing and fsmonitor are code this run must never execute. */
+export const hardenGitArgs = (args: readonly string[]): string[] => [
+  '-c',
+  `core.hooksPath=${runnerHooksDir()}`,
+  '-c',
+  'commit.gpgsign=false',
+  '-c',
+  'core.fsmonitor=false',
+  ...args,
+];
+
 /** Raw porcelain status, tail-trimmed only: the leading column is meaningful to the next model. */
 export const gitStatusPorcelain = async (cwd: string, deps: CommitDeps): Promise<string> => {
-  const { stdout } = await deps.execFile('git', ['status', '--porcelain'], {
+  const { stdout } = await deps.execFile('git', hardenGitArgs(['status', '--porcelain']), {
     cwd,
     timeout: 15000,
   });
@@ -19,10 +46,14 @@ export const gitStatusPorcelain = async (cwd: string, deps: CommitDeps): Promise
 
 /** Untracked files as git spells them: `-uall` expands new directories and `-z` preserves spaces/quotes. */
 export const listUntracked = async (cwd: string, deps: CommitDeps): Promise<string[]> => {
-  const { stdout } = await deps.execFile('git', ['status', '--porcelain', '-z', '-uall'], {
-    cwd,
-    timeout: 15000,
-  });
+  const { stdout } = await deps.execFile(
+    'git',
+    hardenGitArgs(['status', '--porcelain', '-z', '-uall']),
+    {
+      cwd,
+      timeout: 15000,
+    }
+  );
   const entries = stdout.split('\u0000');
   const untracked: string[] = [];
   for (let i = 0; i < entries.length; i += 1) {
@@ -47,10 +78,14 @@ export const countCommitsAhead = async (
   baseBranch: string,
   deps: CommitDeps
 ): Promise<number> => {
-  const { stdout } = await deps.execFile('git', ['rev-list', '--count', `${baseBranch}..HEAD`], {
-    cwd,
-    timeout: 10000,
-  });
+  const { stdout } = await deps.execFile(
+    'git',
+    hardenGitArgs(['rev-list', '--count', `${baseBranch}..HEAD`]),
+    {
+      cwd,
+      timeout: 10000,
+    }
+  );
   return parseInt(stdout.trim(), 10) || 0;
 };
 
@@ -63,17 +98,21 @@ const stageUntrackedPaths = async (
     const batch = untrackedPaths.slice(index, index + 50);
     try {
       // `--` ends option parsing only; without `--literal-pathspecs` git still reads `:foo` as magic.
-      await deps.execFile('git', ['--literal-pathspecs', 'add', '--', ...batch], {
+      await deps.execFile('git', hardenGitArgs(['--literal-pathspecs', 'add', '--', ...batch]), {
         cwd,
         timeout: 15000,
       });
     } catch {
       for (const filePath of batch) {
         try {
-          await deps.execFile('git', ['--literal-pathspecs', 'add', '--', filePath], {
-            cwd,
-            timeout: 15000,
-          });
+          await deps.execFile(
+            'git',
+            hardenGitArgs(['--literal-pathspecs', 'add', '--', filePath]),
+            {
+              cwd,
+              timeout: 15000,
+            }
+          );
         } catch (addErr: any) {
           deps.log.warn(
             'Skipped an untracked path that could not be staged (%s): %s',
@@ -88,7 +127,10 @@ const stageUntrackedPaths = async (
 
 const hasStagedChanges = async (cwd: string, deps: CommitDeps): Promise<boolean> => {
   try {
-    await deps.execFile('git', ['diff', '--cached', '--quiet'], { cwd, timeout: 15000 });
+    await deps.execFile('git', hardenGitArgs(['diff', '--cached', '--quiet']), {
+      cwd,
+      timeout: 15000,
+    });
     return false;
   } catch (diffErr: any) {
     // `git diff --cached --quiet` exits 1 for staged changes; any other failure is a real error.
@@ -107,7 +149,7 @@ const authoredCommitSubject = async (
 
     const { stdout: subject } = await deps.execFile(
       'git',
-      ['log', '-1', '--format=%s', `${baseBranch}..HEAD`],
+      hardenGitArgs(['log', '-1', '--format=%s', `${baseBranch}..HEAD`]),
       { cwd, timeout: 10000 }
     );
     return subject.trim() || undefined;
@@ -141,17 +183,26 @@ export const commitWorkingTree = async (
   try {
     const statusOut = await gitStatusPorcelain(cwd, deps);
     if (statusOut !== '') {
-      await deps.execFile('git', ['add', '-u'], { cwd, timeout: 15000 });
+      await deps.execFile('git', hardenGitArgs(['add', '-u']), { cwd, timeout: 15000 });
       await stageUntrackedPaths(cwd, input.untrackedPaths, deps);
       if (await hasStagedChanges(cwd, deps)) {
-        await deps.execFile('git', ['commit', '-m', resolveTaskTitle(input.title, input.prompt)], {
-          cwd,
-          timeout: 30000,
-          env: {
-            ...scrubCredentialEnv(process.env),
-            ...input.gitIdentityEnv,
-          },
-        });
+        await deps.execFile(
+          'git',
+          hardenGitArgs([
+            'commit',
+            '--no-verify',
+            '-m',
+            resolveTaskTitle(input.title, input.prompt),
+          ]),
+          {
+            cwd,
+            timeout: 30000,
+            env: {
+              ...scrubCredentialEnv(process.env),
+              ...input.gitIdentityEnv,
+            },
+          }
+        );
         committed = true;
         deps.log.info('Committed the working tree on %s', input.branchName);
       }

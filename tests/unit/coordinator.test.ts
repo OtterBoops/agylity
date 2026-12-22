@@ -38,6 +38,12 @@ import { startWebServer, closeWebServer } from '../../src/web/server.js';
 import { makeTempDir, createMemorySink } from '../e2e/harness/index.js';
 import { DEFAULT_NOTIFICATION_TYPES } from '../../src/shared/notificationKinds.js';
 
+const bareGitArgs = (args: readonly string[]): string[] => {
+  let index = 0;
+  while (args[index] === '-c' && index + 1 < args.length) index += 2;
+  return args.slice(index);
+};
+
 describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runner Swarm', () => {
   describe('1. Explicit Model Selection & Pool-Targeted Quota Math', () => {
     it('resolves explicit model IDs and pool group shorthands without magic auto-routing', () => {
@@ -1045,23 +1051,43 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
 
         const invocations: Array<{ file: string; args: readonly string[]; cwd?: string }> = [];
+        let currentBranch = 'main';
         const executor = new TaskExecutor({
           agyBinPath: 'agy',
           dirExistsFn: () => true,
           execFileFn: async (file, args, opts) => {
-            invocations.push({ file, args, cwd: opts?.cwd as string | undefined });
-            if (file === 'git' && args[0] === 'status') {
+            const gitArgs = file === 'git' ? bareGitArgs(args) : [...args];
+            invocations.push({ file, args: gitArgs, cwd: opts?.cwd as string | undefined });
+            if (file === 'git' && gitArgs[0] === 'status') {
               return { stdout: ' M src/index.ts\n', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+              return { stdout: 'base-sha\n', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+              return { stdout: `${currentBranch}\n`, stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+              currentBranch = gitArgs[2] ?? currentBranch;
+              return { stdout: '', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'checkout') {
+              currentBranch = gitArgs[1] ?? currentBranch;
+              return { stdout: '', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'branch' && gitArgs[1] === '-m') {
+              currentBranch = gitArgs[3] ?? currentBranch;
+              return { stdout: '', stderr: '' };
             }
             if (
               file === 'git' &&
-              args[0] === 'diff' &&
-              args[1] === '--cached' &&
-              args[2] === '--quiet'
+              gitArgs[0] === 'diff' &&
+              gitArgs[1] === '--cached' &&
+              gitArgs[2] === '--quiet'
             ) {
               throw Object.assign(new Error('staged changes'), { code: 1 });
             }
-            if (file === 'gh' && args[0] === 'pr') {
+            if (file === 'gh' && gitArgs[0] === 'pr') {
               return { stdout: 'https://github.com/OtterBoops/agylity/pull/3\n', stderr: '' };
             }
             return { stdout: 'Task completed cleanly', stderr: '' };
@@ -1090,13 +1116,15 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(invocations[3]?.file, 'git');
         assert.deepEqual(invocations[3]?.args, ['pull', '--ff-only']);
 
-        // 1b. Then checks out isolated continuation branch
+        // 1b. Then resolves the base commit and checks out the isolated continuation branch from it
         assert.equal(invocations[4]?.file, 'git');
-        assert.deepEqual(invocations[4]?.args, ['checkout', '-B', branchName]);
+        assert.deepEqual(invocations[4]?.args, ['rev-parse', '--verify', 'main^{commit}']);
+        assert.equal(invocations[5]?.file, 'git');
+        assert.deepEqual(invocations[5]?.args, ['checkout', '-B', branchName, 'main']);
 
         // 2. Next command must be official agy CLI with explicit --model and --effort
-        assert.equal(invocations[5]?.file, 'agy');
-        assert.deepEqual(invocations[5]?.args, [
+        assert.equal(invocations[6]?.file, 'agy');
+        assert.deepEqual(invocations[6]?.args, [
           '-p',
           'Implement swarm poller unit tests\n\n[Policy: Implement the requested changes on this branch, run the checks the repository defines (its formatter, linter, dead-code check, typecheck and test suite, as AGENTS.md or the project manifest describes), fix any failures, and commit your changes with a concise, descriptive commit message (referencing #<issue> if fixing an issue). Write the commit subject as a plain, natural imperative sentence such as "Add swarm poller unit tests", never prefixed with a conventional-commit type (fix:, feat:, docs(scope):, chore:, refactor:, or any type(scope): form). Do NOT add Co-authored-by trailers, override git author/committer identity, push, or open a pull request yourself.]\n\n[Instruction: If you create or edit any GitHub PR or Issue description directly, keep it minimal: simply append a footer: "---\n*Dispatched via Agylity (immediate) with `gemini-4-argon` (high reasoning) — please review carefully.*". Never mention runner hostnames, internal server paths, or worker IDs.]',
           '--dangerously-skip-permissions',
@@ -1318,13 +1346,29 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           pushBranch: true,
         });
 
+        let currentBranch = 'main';
         const executor = new TaskExecutor({
           agyBinPath: 'agy',
           dirExistsFn: () => true,
           execFileFn: async (file, args) => {
+            const gitArgs = file === 'git' ? bareGitArgs(args) : [...args];
             // Clean tree and zero commits ahead of base: the agent answered without editing anything.
-            if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
-            if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            if (file === 'git' && gitArgs[0] === 'status') return { stdout: '', stderr: '' };
+            if (file === 'git' && gitArgs[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+              return { stdout: 'base-sha\n', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+              return { stdout: `${currentBranch}\n`, stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+              currentBranch = gitArgs[2] ?? currentBranch;
+              return { stdout: '', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'checkout') {
+              currentBranch = gitArgs[1] ?? currentBranch;
+              return { stdout: '', stderr: '' };
+            }
             return {
               stdout: 'Executive Summary: the bot provides continuation dispatches',
               stderr: '',
@@ -1425,22 +1469,42 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         // 4. RemoteSwarmRunner polls, claims, executes via mock executor, and reports completion
         const executedTasks: string[] = [];
+        let currentBranch = 'main';
         const mockExecutor = new TaskExecutor({
           dirExistsFn: () => true,
           execFileFn: async (file, args) => {
+            const gitArgs = file === 'git' ? bareGitArgs(args) : [...args];
             if (file === 'agy') executedTasks.push(file);
-            if (file === 'git' && args[0] === 'status') {
+            if (file === 'git' && gitArgs[0] === 'status') {
               return { stdout: ' M src/index.ts\n', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+              return { stdout: 'base-sha\n', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+              return { stdout: `${currentBranch}\n`, stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+              currentBranch = gitArgs[2] ?? currentBranch;
+              return { stdout: '', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'checkout') {
+              currentBranch = gitArgs[1] ?? currentBranch;
+              return { stdout: '', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'branch' && gitArgs[1] === '-m') {
+              currentBranch = gitArgs[3] ?? currentBranch;
+              return { stdout: '', stderr: '' };
             }
             if (
               file === 'git' &&
-              args[0] === 'diff' &&
-              args[1] === '--cached' &&
-              args[2] === '--quiet'
+              gitArgs[0] === 'diff' &&
+              gitArgs[1] === '--cached' &&
+              gitArgs[2] === '--quiet'
             ) {
               throw Object.assign(new Error('staged changes'), { code: 1 });
             }
-            if (file === 'gh' && args[0] === 'pr') {
+            if (file === 'gh' && gitArgs[0] === 'pr') {
               return { stdout: 'https://github.com/OtterBoops/agylity/pull/4\n', stderr: '' };
             }
             return { stdout: '', stderr: '' };
@@ -5176,32 +5240,52 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const capturedPrompts: string[] = [];
         let capturedCommitEnv: Record<string, string | undefined> | undefined;
+        let currentBranch = 'main';
         const executor = new TaskExecutor({
           agyBinPath: 'agy',
           dirExistsFn: () => true,
           prPolicy: 'all',
           execFileFn: async (file, args, opts) => {
+            const gitArgs = file === 'git' ? bareGitArgs(args) : [...args];
             if (file === 'agy') {
               const pIdx = args.indexOf('-p');
               if (pIdx >= 0) capturedPrompts.push(String(args[pIdx + 1]));
               return { stdout: 'done', stderr: '' };
             }
-            if (file === 'git' && args[0] === 'status') {
+            if (file === 'git' && gitArgs[0] === 'status') {
               return { stdout: ' M src/auth.ts\n', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+              return { stdout: 'base-sha\n', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+              return { stdout: `${currentBranch}\n`, stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+              currentBranch = gitArgs[2] ?? currentBranch;
+              return { stdout: '', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'checkout') {
+              currentBranch = gitArgs[1] ?? currentBranch;
+              return { stdout: '', stderr: '' };
+            }
+            if (file === 'git' && gitArgs[0] === 'branch' && gitArgs[1] === '-m') {
+              currentBranch = gitArgs[3] ?? currentBranch;
+              return { stdout: '', stderr: '' };
             }
             if (
               file === 'git' &&
-              args[0] === 'diff' &&
-              args[1] === '--cached' &&
-              args[2] === '--quiet'
+              gitArgs[0] === 'diff' &&
+              gitArgs[1] === '--cached' &&
+              gitArgs[2] === '--quiet'
             ) {
               throw Object.assign(new Error('staged changes'), { code: 1 });
             }
-            if (file === 'git' && args[0] === 'commit') {
+            if (file === 'git' && gitArgs[0] === 'commit') {
               capturedCommitEnv = opts?.env as Record<string, string | undefined>;
               return { stdout: '[main 1234567] commit', stderr: '' };
             }
-            if (file === 'gh' && args[0] === 'pr') {
+            if (file === 'gh' && gitArgs[0] === 'pr') {
               return { stdout: 'https://github.com/OtterBoops/agylity/pull/42\n', stderr: '' };
             }
             return { stdout: 'done', stderr: '' };
@@ -5258,20 +5342,40 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
 
         const gitInvocations: string[][] = [];
+        let currentBranch = 'main';
         const executor = new TaskExecutor({
           agyBinPath: 'agy',
           dirExistsFn: () => true,
           prPolicy: 'docs_only',
           execFileFn: async (file, args) => {
             if (file === 'git') {
-              gitInvocations.push(args as string[]);
-              if (args[0] === 'status') {
+              const gitArgs = bareGitArgs(args);
+              gitInvocations.push(gitArgs);
+              if (gitArgs[0] === 'status') {
                 return { stdout: ' M src/auth.ts\n', stderr: '' };
               }
-              if (args[0] === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {
+              if (gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+                return { stdout: 'base-sha\n', stderr: '' };
+              }
+              if (gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+                return { stdout: `${currentBranch}\n`, stderr: '' };
+              }
+              if (gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+                currentBranch = gitArgs[2] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (gitArgs[0] === 'checkout') {
+                currentBranch = gitArgs[1] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (gitArgs[0] === 'branch' && gitArgs[1] === '-m') {
+                currentBranch = gitArgs[3] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (gitArgs[0] === 'diff' && gitArgs[1] === '--cached' && gitArgs[2] === '--quiet') {
                 throw Object.assign(new Error('staged changes'), { code: 1 });
               }
-              if (args[0] === 'diff' && args.includes('--name-only')) {
+              if (gitArgs[0] === 'diff' && gitArgs.includes('--name-only')) {
                 return { stdout: 'src/auth.ts\n', stderr: '' };
               }
             }
@@ -5309,24 +5413,44 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
 
         const gitInvocations: string[][] = [];
+        let currentBranch = 'main';
         const executor = new TaskExecutor({
           agyBinPath: 'agy',
           dirExistsFn: () => true,
           prPolicy: 'docs_only',
           execFileFn: async (file, args) => {
+            const gitArgs = file === 'git' ? bareGitArgs(args) : [...args];
             if (file === 'git') {
-              gitInvocations.push(args as string[]);
-              if (args[0] === 'status') {
+              gitInvocations.push(gitArgs);
+              if (gitArgs[0] === 'status') {
                 return { stdout: ' M docs/guide.md\n', stderr: '' };
               }
-              if (args[0] === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {
+              if (gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+                return { stdout: 'base-sha\n', stderr: '' };
+              }
+              if (gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+                return { stdout: `${currentBranch}\n`, stderr: '' };
+              }
+              if (gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+                currentBranch = gitArgs[2] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (gitArgs[0] === 'checkout') {
+                currentBranch = gitArgs[1] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (gitArgs[0] === 'branch' && gitArgs[1] === '-m') {
+                currentBranch = gitArgs[3] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (gitArgs[0] === 'diff' && gitArgs[1] === '--cached' && gitArgs[2] === '--quiet') {
                 throw Object.assign(new Error('staged changes'), { code: 1 });
               }
-              if (args[0] === 'diff' && args.includes('--name-only')) {
+              if (gitArgs[0] === 'diff' && gitArgs.includes('--name-only')) {
                 return { stdout: 'docs/guide.md\n', stderr: '' };
               }
             }
-            if (file === 'gh' && args[0] === 'pr') {
+            if (file === 'gh' && gitArgs[0] === 'pr') {
               return { stdout: 'https://github.com/OtterBoops/agylity/pull/42\n', stderr: '' };
             }
             return { stdout: 'done', stderr: '' };
@@ -5370,21 +5494,45 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
           const gitInvocations: string[][] = [];
           let capturedPrompt = '';
+          let currentBranch = 'main';
           const executor = new TaskExecutor({
             agyBinPath: 'agy',
             dirExistsFn: () => true,
             prPolicy: row.policy,
             execFileFn: async (file, args) => {
+              const gitArgs = file === 'git' ? bareGitArgs(args) : [...args];
               if (file === 'agy') {
                 const pIdx = (args as string[]).indexOf('-p');
                 if (pIdx >= 0) capturedPrompt = String(args[pIdx + 1] ?? '');
               }
               if (file === 'git') {
-                gitInvocations.push(args as string[]);
-                if (args[0] === 'status') {
+                gitInvocations.push(gitArgs);
+                if (gitArgs[0] === 'status') {
                   return { stdout: row.dirty, stderr: '' };
                 }
-                if (args[0] === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {
+                if (gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+                  return { stdout: 'base-sha\n', stderr: '' };
+                }
+                if (gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+                  return { stdout: `${currentBranch}\n`, stderr: '' };
+                }
+                if (gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+                  currentBranch = gitArgs[2] ?? currentBranch;
+                  return { stdout: '', stderr: '' };
+                }
+                if (gitArgs[0] === 'checkout') {
+                  currentBranch = gitArgs[1] ?? currentBranch;
+                  return { stdout: '', stderr: '' };
+                }
+                if (gitArgs[0] === 'branch' && gitArgs[1] === '-m') {
+                  currentBranch = gitArgs[3] ?? currentBranch;
+                  return { stdout: '', stderr: '' };
+                }
+                if (
+                  gitArgs[0] === 'diff' &&
+                  gitArgs[1] === '--cached' &&
+                  gitArgs[2] === '--quiet'
+                ) {
                   throw Object.assign(new Error('staged changes'), { code: 1 });
                 }
               }

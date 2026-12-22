@@ -17,6 +17,11 @@ import {
 } from '../shared/urls.js';
 import { buildGitAuthArgs, redactGitSecrets } from './git.js';
 
+const gitErrorText = (err: unknown): string => {
+  const detail = err as { stderr?: string; message?: string } | undefined;
+  return detail?.stderr?.trim() || detail?.message || String(err);
+};
+
 export interface RepositoryDeps {
   execFile: ExecFileAsyncFn;
   log: Logger;
@@ -68,7 +73,7 @@ export const cloneRepository = async (
       deps.log.debug(
         'Mirror reference clone failed for %s; falling back to plain clone: %s',
         sanitizeCloneUrlForDisplay(cloneUrl),
-        redactGitSecrets(mirrorErr?.message ?? String(mirrorErr), [githubToken])
+        redactGitSecrets(gitErrorText(mirrorErr), [githubToken])
       );
       await removeCloneTarget(targetPath, deps);
     }
@@ -97,7 +102,7 @@ export const syncMirror = async (
       deps.log.debug(
         'Mirror fetch failed for %s; using the existing mirror: %s',
         sanitizeCloneUrlForDisplay(rawCloneUrl),
-        redactGitSecrets(fetchErr?.message ?? String(fetchErr), [githubToken])
+        redactGitSecrets(gitErrorText(fetchErr), [githubToken])
       );
     }
     return;
@@ -241,7 +246,7 @@ export const ensureRepository = async (
     // A half-written clone must not survive: the next run would see the directory and skip cloning.
     await removeCloneTarget(input.repositoryPath, deps);
     const error = `Failed to clone repository from ${sanitizeCloneUrlForDisplay(cloneUrl)}: ${redactGitSecrets(
-      cloneErr?.message || String(cloneErr),
+      gitErrorText(cloneErr),
       [input.githubToken]
     )}`;
     deps.log.error(error);

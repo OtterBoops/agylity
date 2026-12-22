@@ -62,7 +62,16 @@ const ABORT_CONFIRM_WINDOW_MS = 3000;
 const CARD_GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
 
 const TASK_PAGE_SIZE = 100;
+const MAX_VISIBLE_TASKS = 500;
 const BULK_PAUSE_CHUNK = 200;
+const HIGHLIGHT_MS = 2500;
+const DESKTOP_TASKS_QUERY = '(min-width: 1024px)';
+
+/** Mobile cards, active-run cards and desktop rows use different id prefixes; a deep link may land on any. */
+const taskCardElement = (taskId: string): HTMLElement | null =>
+  document.getElementById(`task-row-${taskId}`) ??
+  document.getElementById(`task-row-card-${taskId}`) ??
+  document.getElementById(`active-run-${taskId}`);
 
 const taskFilterParams = (raw: string): { q?: string; taskNumber?: number } => {
   const term = raw.trim().replace(/^#/, '');
@@ -155,6 +164,11 @@ export const TasksView = ({
   const [routines, setRoutines] = useState<RoutineTaskRecord[]>([]);
   const [routinesInitialLoaded, setRoutinesInitialLoaded] = useState(false);
   const [routineActionId, setRoutineActionId] = useState<string | null>(null);
+  const [desktopLayout, setDesktopLayout] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(DESKTOP_TASKS_QUERY).matches
+      : true
+  );
 
   const [backlogTasks, setBacklogTasks] = useState<BacklogTaskRecord[]>([]);
   const [backlogInitialLoaded, setBacklogInitialLoaded] = useState(false);
@@ -182,11 +196,16 @@ export const TasksView = ({
   const loadedTasksLimit = useRef(TASK_PAGE_SIZE);
   const executionsRequest = useRef(0);
   const searchTermRef = useRef('');
+  const selectedTaskRef = useRef<SwarmTask | null>(null);
+  const lastSearchRoute = useRef<string | undefined>(routeUrl);
   // Tracks in-flight routine toggle requests so 4s polls never flicker the switch back.
   const pendingRoutineToggles = useRef<Map<string, boolean>>(new Map());
 
   const searchTerm = query.trim();
   searchTermRef.current = searchTerm;
+  selectedTaskRef.current = selectedTask;
+  const lastPruneSearch = useRef(searchTerm);
+  const visibleTasks = tasks.filter((task) => statusMatchesBucket(task.status, bucket));
 
   const config = useStore(configStore).config;
   const repos: RepositoryConfig[] = config.resolved?.repositories || [];
@@ -209,18 +228,57 @@ export const TasksView = ({
     });
   }, []);
 
+  const focusTaskCard = useCallback((taskId: string): boolean => {
+    const card = taskCardElement(taskId);
+    if (!card) return false;
+    card.scrollIntoView({ block: 'center' });
+    setHighlightedId(taskId);
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => {
+      highlightTimer.current = null;
+      setHighlightedId(null);
+    }, HIGHLIGHT_MS);
+    return true;
+  }, []);
+
   useEffect(
     () => () => {
       if (abortConfirmTimer.current) clearTimeout(abortConfirmTimer.current);
       if (deleteConfirmTimer.current) clearTimeout(deleteConfirmTimer.current);
-      if (highlightTimer.current) clearTimeout(highlightTimer.current);
+      if (highlightTimer.current) {
+        clearTimeout(highlightTimer.current);
+        highlightTimer.current = null;
+      }
     },
     []
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(DESKTOP_TASKS_QUERY);
+    const sync = () => setDesktopLayout(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    const searchChanged = lastPruneSearch.current !== searchTerm;
+    lastPruneSearch.current = searchTerm;
+    const visibleIds = new Set(visibleTasks.map((task) => task.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (!searchChanged && visibleIds.has(id)) next.add(id);
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [visibleTasks, bucket, searchTerm]);
+
   const loadExecutions = useCallback(() => {
     const request = ++executionsRequest.current;
-    const limit = Math.max(TASK_PAGE_SIZE, loadedTasksLimit.current);
+    const limit = Math.min(MAX_VISIBLE_TASKS, Math.max(TASK_PAGE_SIZE, loadedTasksLimit.current));
     const filters = taskFilterParams(searchTermRef.current);
     const status = bucketStatusParam(bucket);
     const page = getTasks({ ...filters, limit, offset: 0 });
@@ -232,7 +290,10 @@ export const TasksView = ({
     Promise.all([page, counted])
       .then(([res, countRes]) => {
         if (request !== executionsRequest.current) return;
-        loadedTasksLimit.current = Math.max(TASK_PAGE_SIZE, res.tasks.length);
+        loadedTasksLimit.current = Math.min(
+          MAX_VISIBLE_TASKS,
+          Math.max(TASK_PAGE_SIZE, res.tasks.length)
+        );
         setTasks(res.tasks);
         setTotalTasks(res.total);
         setBucketTotal(countRes ? countRes.total : res.total);
@@ -249,17 +310,22 @@ export const TasksView = ({
 
   const handleLoadMore = async () => {
     if (loadingMore) return;
+    const remaining = MAX_VISIBLE_TASKS - tasks.length;
+    if (remaining <= 0) return;
     setLoadingMore(true);
     const request = executionsRequest.current;
     const offset = tasks.length;
     try {
       const res = await getTasks({
         ...taskFilterParams(searchTermRef.current),
-        limit: TASK_PAGE_SIZE,
+        limit: Math.min(TASK_PAGE_SIZE, remaining),
         offset,
       });
       if (request !== executionsRequest.current) return;
-      loadedTasksLimit.current = offset + res.tasks.length;
+      loadedTasksLimit.current = Math.min(
+        MAX_VISIBLE_TASKS,
+        Math.max(TASK_PAGE_SIZE, offset + res.tasks.length)
+      );
       setTasks((prev) => {
         const seen = new Set(prev.map((task) => task.id));
         return [...prev, ...res.tasks.filter((task) => !seen.has(task.id))];
@@ -374,12 +440,11 @@ export const TasksView = ({
       onClearPendingInspection?.();
       return;
     }
-    if (!routinesInitialLoaded || !backlogInitialLoaded) return;
+    if (!executionsInitialLoaded || !routinesInitialLoaded || !backlogInitialLoaded) return;
     const routine = routines.find((item) => item.id === targetId);
     const backlogItem = backlogTasks.find((item) => item.id === targetId);
     const run = backlogItem ? linkedRunFor(backlogItem) : undefined;
     const scrollTargetId = run?.id ?? targetId;
-    const card = document.getElementById(`task-row-${scrollTargetId}`);
     onClearPendingInspection?.();
     if (run) {
       setSelectedTask(run);
@@ -388,12 +453,7 @@ export const TasksView = ({
     } else if (backlogItem) {
       onOpenComposer?.({ backlog: backlogItem });
     }
-    if (card) {
-      card.scrollIntoView({ block: 'center' });
-      setHighlightedId(scrollTargetId);
-      const timer = setTimeout(() => setHighlightedId(null), 2500);
-      return () => clearTimeout(timer);
-    }
+    if (focusTaskCard(scrollTargetId)) return;
     if (!run && !routine && !backlogItem) {
       void getBacklogTask(targetId)
         .then((row) => {
@@ -408,17 +468,23 @@ export const TasksView = ({
     pendingInspection,
     onClearPendingInspection,
     onOpenComposer,
+    executionsInitialLoaded,
     routinesInitialLoaded,
     backlogInitialLoaded,
     routines,
     backlogTasks,
     tasks,
+    focusTaskCard,
   ]);
 
-  // ?id= is applied once per targeted id. Left in the URL it is re-matched on every poll,
-  // which re-opens the inspector or re-scrolls cards the user moved away from.
+  // ?id= is applied once per navigation. Waiting for every initial list to settle keeps the
+  // outcome independent of which fetch resolves first when the task list loads after mount.
   const handledSearchId = useRef<string | null>(null);
   useEffect(() => {
+    if (lastSearchRoute.current !== routeUrl) {
+      lastSearchRoute.current = routeUrl;
+      handledSearchId.current = null;
+    }
     let searchId: string | null = null;
     try {
       searchId = new URLSearchParams(window.location.search).get('id');
@@ -430,10 +496,9 @@ export const TasksView = ({
       return;
     }
     if (handledSearchId.current === searchId) return;
+    if (!executionsInitialLoaded || !routinesInitialLoaded || !backlogInitialLoaded) return;
 
-    const task = executionsInitialLoaded
-      ? tasks.find((t) => t.id === searchId || t.originId === searchId)
-      : undefined;
+    const task = tasks.find((t) => t.id === searchId || t.originId === searchId);
     if (task) {
       handledSearchId.current = searchId;
       setSelectedTask(task);
@@ -441,100 +506,121 @@ export const TasksView = ({
       return;
     }
 
-    if (!executionsInitialLoaded) {
-      let cancelled = false;
-      const targetId = searchId;
-      void getTask(targetId)
-        .then(({ task: fresh }) => {
-          if (cancelled || handledSearchId.current === targetId) return;
-          handledSearchId.current = targetId;
-          setSelectedTask(fresh);
-          clearSearchId(targetId);
-        })
-        .catch(() => {});
-      return () => {
-        cancelled = true;
-      };
-    }
-    if (!routinesInitialLoaded || !backlogInitialLoaded) return;
-
     // A dispatched row hands its card to ACTIVE RUNS, so that run card is what the link names.
-    const linkedRun = backlogTasks.find((item) => item.id === searchId);
-    const run = linkedRun ? linkedRunFor(linkedRun) : undefined;
+    const linkedBacklog = backlogTasks.find((item) => item.id === searchId);
+    const run = linkedBacklog ? linkedRunFor(linkedBacklog) : undefined;
     if (run) {
       handledSearchId.current = searchId;
       clearSearchId(searchId);
-      document.getElementById(`task-row-${run.id}`)?.scrollIntoView({ block: 'center' });
-      setHighlightedId(run.id);
-      const timer = setTimeout(() => setHighlightedId(null), 2500);
-      return () => clearTimeout(timer);
+      focusTaskCard(run.id);
+      return;
+    }
+
+    if (focusTaskCard(searchId)) {
+      handledSearchId.current = searchId;
+      clearSearchId(searchId);
+      return;
     }
 
     handledSearchId.current = searchId;
     const targetId = searchId;
-    const card = document.getElementById(`task-row-${targetId}`);
-    if (card) {
-      clearSearchId(targetId);
-      card.scrollIntoView({ block: 'center' });
-      setHighlightedId(targetId);
-      const timer = setTimeout(() => setHighlightedId(null), 2500);
-      return () => clearTimeout(timer);
-    }
-
-    // A finished row is not on screen by default: the finished drawer is the only place it renders.
-    void getBacklogTask(targetId)
-      .then((row) => {
-        if (row.status === 'completed' || row.status === 'canceled') {
-          setFinishedFocusId(targetId);
-          setFinishedDrawerOpen(true);
-          return;
-        }
+    let cancelled = false;
+    // A row past the loaded page is still inspectable through /api/tasks/:id.
+    void getTask(targetId)
+      .then(({ task: fresh }) => {
+        if (cancelled) return;
+        setSelectedTask(fresh);
         clearSearchId(targetId);
-        showNotification('error', 'The requested task or schedule was deleted or not found.');
       })
       .catch((err: any) => {
-        clearSearchId(targetId);
-        showNotification(
-          'error',
-          err?.response?.status === 404
-            ? 'The requested task or schedule was deleted or not found.'
-            : `Could not load the requested task: ${err?.message || String(err)}`
-        );
+        if (cancelled) return;
+        // A finished row is not on screen by default: the finished drawer is the only place it renders.
+        void getBacklogTask(targetId)
+          .then((row) => {
+            if (cancelled) return;
+            if (row.status === 'completed' || row.status === 'canceled') {
+              setFinishedFocusId(targetId);
+              setFinishedDrawerOpen(true);
+              clearSearchId(targetId);
+              return;
+            }
+            clearSearchId(targetId);
+            showNotification('error', 'The requested task or schedule was deleted or not found.');
+          })
+          .catch(() => {
+            if (cancelled) return;
+            clearSearchId(targetId);
+            showNotification(
+              'error',
+              err?.response?.status === 404
+                ? 'The requested task or schedule was deleted or not found.'
+                : `Could not load the requested task: ${err?.message || String(err)}`
+            );
+          });
       });
+    return () => {
+      cancelled = true;
+    };
   }, [
     routeUrl,
     tasks,
     backlogTasks,
-    routines,
     executionsInitialLoaded,
     routinesInitialLoaded,
     backlogInitialLoaded,
+    focusTaskCard,
     showNotification,
   ]);
 
   const closeInspector = () => {
+    handledSearchId.current = null;
     setSelectedTask(null);
     clearSearchId();
   };
 
-  const focusCard = (originId: string) => {
+  const focusOrigin = (originId: string) => {
     const origin = backlogTasks.find((item) => item.id === originId);
     const run = origin ? linkedRunFor(origin) : undefined;
-    const target = run?.id ?? originId;
-    const card = document.getElementById(`task-row-${target}`);
-    if (!card) return;
-    card.scrollIntoView({ block: 'center' });
-    setHighlightedId(target);
-    if (highlightTimer.current) clearTimeout(highlightTimer.current);
-    highlightTimer.current = setTimeout(() => setHighlightedId(null), 2500);
+    focusTaskCard(run?.id ?? originId);
   };
 
   // The poll replaces every task object; without re-pinning, an open inspector freezes at open.
+  // A selected row past the loaded page is refreshed directly, and cleared once the run is gone.
   useEffect(() => {
-    if (!selectedTask) return;
-    const fresh = tasks.find((t) => t.id === selectedTask.id);
-    if (fresh && fresh.updatedAt !== selectedTask.updatedAt) setSelectedTask(fresh);
-  }, [tasks, selectedTask]);
+    const current = selectedTaskRef.current;
+    if (!current || !executionsInitialLoaded) return;
+    const fresh = tasks.find((task) => task.id === current.id);
+    if (fresh) {
+      setSelectedTask((prev) => {
+        if (!prev || prev.id !== fresh.id) return prev;
+        const nextOutput = fresh.output ?? prev.output;
+        if (prev.updatedAt === fresh.updatedAt && prev.output === nextOutput) return prev;
+        return { ...prev, ...fresh, output: nextOutput };
+      });
+      return;
+    }
+    let cancelled = false;
+    void getTask(current.id)
+      .then(({ task: next }) => {
+        if (cancelled) return;
+        setSelectedTask((prev) => {
+          if (!prev || prev.id !== next.id) return prev;
+          const nextOutput = next.output ?? prev.output;
+          if (prev.updatedAt === next.updatedAt && prev.output === nextOutput) return prev;
+          return { ...prev, ...next, output: nextOutput };
+        });
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        if (err?.response?.status === 404) {
+          setSelectedTask((prev) => (prev?.id === current.id ? null : prev));
+          clearSearchId(current.id);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tasks, executionsInitialLoaded]);
 
   useEffect(() => {
     const update = () => {
@@ -585,20 +671,19 @@ export const TasksView = ({
   };
 
   const handleDeleteSelected = async () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0 || bulkBusy) return;
+    const targets = visibleTasks.filter((task) => selectedIds.has(task.id));
+    if (targets.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     setBulkNote(null);
     let deleted = 0;
     let skipped = 0;
-    for (const id of ids) {
-      const task = tasks.find((entry) => entry.id === id);
-      if (task && ACTIVE_TASK_STATUSES.has(task.status)) {
+    for (const task of targets) {
+      if (ACTIVE_TASK_STATUSES.has(task.status)) {
         skipped++;
         continue;
       }
       try {
-        await deleteTask(id);
+        await deleteTask(task.id);
         deleted++;
       } catch {
         skipped++;
@@ -633,7 +718,9 @@ export const TasksView = ({
   };
 
   const requestAbort = (taskId: string) => {
-    const task = tasks.find((candidate) => candidate.id === taskId);
+    const task =
+      tasks.find((candidate) => candidate.id === taskId) ??
+      (selectedTask?.id === taskId ? selectedTask : undefined);
     if (!task || !ACTIVE_TASK_STATUSES.has(task.status)) return;
     if (abortConfirmTimer.current) clearTimeout(abortConfirmTimer.current);
     if (pendingAbortId === taskId) {
@@ -660,7 +747,7 @@ export const TasksView = ({
   };
 
   const handleRetryFailed = async () => {
-    const targets = tasks.filter(
+    const targets = visibleTasks.filter(
       (task) => selectedIds.has(task.id) && (task.status === 'failed' || task.status === 'aborted')
     );
     if (targets.length === 0) return;
@@ -691,47 +778,56 @@ export const TasksView = ({
     onRefresh?.();
   };
 
-  // Stop must pause the backlog origins before aborting live runs, or the evaluator re-queues
-  // every aborted item on its next probe.
+  // Stop pauses only backlog-tier origins, then aborts each live run independently. A backlog run
+  // is left active when its origin could not be paused, or the evaluator re-queues it on the next probe.
   const handleStopAndPause = async () => {
-    const live = tasks.filter(
+    const live = visibleTasks.filter(
       (task) => selectedIds.has(task.id) && ACTIVE_TASK_STATUSES.has(task.status)
     );
     if (live.length === 0) return;
     setBulkBusy(true);
-    const originIds = Array.from(
-      new Set(live.map((task) => task.originId).filter((id): id is string => Boolean(id)))
-    );
-    let paused = 0;
-    if (originIds.length > 0) {
+    const backlogRuns = live.filter((task) => task.tier === 'backlog' && task.originId);
+    const originIds = Array.from(new Set(backlogRuns.map((task) => task.originId as string)));
+    const pausedOrigins = new Set<string>();
+    const failedOrigins = new Set<string>();
+    let pauseError: string | null = null;
+    for (let index = 0; index < originIds.length; index += BULK_PAUSE_CHUNK) {
+      const chunk = originIds.slice(index, index + BULK_PAUSE_CHUNK);
       try {
-        for (let index = 0; index < originIds.length; index += BULK_PAUSE_CHUNK) {
-          const chunk = originIds.slice(index, index + BULK_PAUSE_CHUNK);
-          const res = await bulkUpdateBacklog(chunk, 'pause');
-          if (res.skipped.length > 0 || res.updated !== chunk.length) {
-            throw new Error(
-              `${res.skipped.length} backlog item(s) could not be paused (${res.updated}/${chunk.length} paused)`
-            );
-          }
-          paused += res.updated;
+        const res = await bulkUpdateBacklog(chunk, 'pause');
+        for (const item of res.items) pausedOrigins.add(item.id);
+        for (const id of res.skipped) failedOrigins.add(id);
+        for (const id of chunk) {
+          if (!pausedOrigins.has(id) && !failedOrigins.has(id)) failedOrigins.add(id);
+        }
+        if (res.skipped.length > 0 || res.updated !== chunk.length) {
+          pauseError ??= `${res.skipped.length} backlog item(s) could not be paused (${res.updated}/${chunk.length} paused)`;
         }
       } catch (err: any) {
-        setBulkBusy(false);
-        pushErrorToast(
-          'Could not pause backlog; no runs were aborted',
-          err?.message || String(err)
-        );
-        return;
+        for (const id of chunk) failedOrigins.add(id);
+        pauseError ??= err?.message || String(err);
       }
     }
+    const abortable = live.filter(
+      (task) => task.tier !== 'backlog' || !task.originId || pausedOrigins.has(task.originId)
+    );
     let aborted = 0;
-    for (const task of live) {
+    for (const task of abortable) {
       try {
         await cancelTask(task.id);
         aborted += 1;
       } catch {}
     }
+    const paused = pausedOrigins.size;
     setBulkNote(`${aborted} aborted · ${paused} backlog paused`);
+    if (pauseError) {
+      pushErrorToast(
+        failedOrigins.size > 0
+          ? 'Some backlog origins could not be paused; their runs were left active'
+          : 'Could not pause backlog origins',
+        pauseError
+      );
+    }
     setBulkBusy(false);
     setSelectedIds(new Set());
     loadExecutions();
@@ -745,7 +841,7 @@ export const TasksView = ({
       await retryTask(taskId);
       loadExecutions();
       onRefresh?.();
-      setSelectedTask(null);
+      closeInspector();
       showNotification('success', `Task re-queued`);
     } catch (err: any) {
       showNotification('error', `Retry failed: ${err?.message || String(err)}`);
@@ -820,6 +916,7 @@ export const TasksView = ({
   };
 
   const handleToggleRoutineItem = async (routine: RoutineTaskRecord) => {
+    if (pendingRoutineToggles.current.has(routine.id)) return;
     const nextEnabled = !routine.enabled;
     pendingRoutineToggles.current.set(routine.id, nextEnabled);
     setRoutines((prev) =>
@@ -876,7 +973,7 @@ export const TasksView = ({
   };
 
   const renderOriginLink = (t: SwarmTask) => (
-    <TaskOriginLabel task={t} lists={originLists} onOpen={focusCard} />
+    <TaskOriginLabel task={t} lists={originLists} onOpen={focusOrigin} />
   );
 
   const repoLabel = (repositoryId: string): string =>
@@ -887,9 +984,9 @@ export const TasksView = ({
     tasks.find((t) => t.originId === routine.id && t.tier === 'routine');
 
   const bucketLabel = STATUS_BUCKETS.find((entry) => entry.id === bucket)?.label ?? 'All';
-  const visibleTasks = tasks.filter((task) => statusMatchesBucket(task.status, bucket));
   const activeFilterLabel = searchTerm ? `${bucketLabel} \u00b7 "${searchTerm}"` : bucketLabel;
-  const hasMoreTasks = tasks.length < totalTasks;
+  const cappedTasks = tasks.length >= MAX_VISIBLE_TASKS && tasks.length < totalTasks;
+  const hasMoreTasks = tasks.length < totalTasks && !cappedTasks;
   const clearFilters = () => {
     setBucket('all');
     setQuery('');
@@ -966,9 +1063,10 @@ export const TasksView = ({
                   run={run}
                   highlighted={highlightedId === run.id}
                   busy={actionLoading.has(run.id)}
+                  abortArmed={pendingAbortId === run.id}
                   noRunnerOnline={!runnerCoversRepo(runners, run.repositoryId)}
                   onOpen={setSelectedTask}
-                  onAbort={handleCancelTask}
+                  onAbort={requestAbort}
                 />
               ))}
             </div>
@@ -1070,9 +1168,11 @@ export const TasksView = ({
             title="Execution History"
             count={executionsInitialLoaded ? bucketTotal : tasks.length}
           >
-            {hasMoreTasks && (
+            {(hasMoreTasks || cappedTasks) && (
               <span class="font-mono text-xs text-pine-subtle tabular-nums">
-                showing {visibleTasks.length}
+                {cappedTasks
+                  ? `showing ${tasks.length} of ${totalTasks}`
+                  : `showing ${visibleTasks.length}`}
               </span>
             )}
           </SectionHeader>
@@ -1128,7 +1228,7 @@ export const TasksView = ({
                 );
                 return (
                   <BulkActionBar
-                    selectedCount={selectedIds.size}
+                    selectedCount={selectedTasks.length}
                     busy={bulkBusy}
                     note={bulkNote}
                     onStopAndPause={hasActiveSelected ? handleStopAndPause : undefined}
@@ -1149,62 +1249,65 @@ export const TasksView = ({
               )}
             </div>
 
-            <div class="hidden lg:block">
-              <ExecutionTable
-                tasks={visibleTasks}
-                loadError={executionsError}
-                activeTaskId={activeTaskId}
-                onActiveTaskId={setActiveTaskId}
-                onOpen={setSelectedTask}
-                onAbort={requestAbort}
-                activeFilterLabel={activeFilterLabel}
-                onClearFilters={clearFilters}
-                pendingAbortId={pendingAbortId}
-                selectable
-                selectedIds={selectedIds}
-                onToggleSelected={toggleSelected}
-                onToggleAll={toggleAllVisible}
-                allSelected={
-                  visibleTasks.length > 0 && visibleTasks.every((task) => selectedIds.has(task.id))
-                }
-              />
-            </div>
-
-            <div class="flex flex-col gap-2 lg:hidden">
-              {visibleTasks.map((task) => (
-                <MobileTaskCard
-                  key={task.id}
-                  task={task}
-                  busy={actionLoading.has(task.id)}
-                  abortArmed={pendingAbortId === task.id}
+            {desktopLayout ? (
+              <div class="hidden lg:block">
+                <ExecutionTable
+                  tasks={visibleTasks}
+                  loadError={executionsError}
+                  activeTaskId={activeTaskId}
+                  onActiveTaskId={setActiveTaskId}
                   onOpen={setSelectedTask}
                   onAbort={requestAbort}
-                  onRetry={handleRetryTask}
+                  activeFilterLabel={activeFilterLabel}
+                  onClearFilters={clearFilters}
+                  pendingAbortId={pendingAbortId}
                   selectable
                   selectedIds={selectedIds}
                   onToggleSelected={toggleSelected}
+                  onToggleAll={toggleAllVisible}
+                  allSelected={
+                    visibleTasks.length > 0 &&
+                    visibleTasks.every((task) => selectedIds.has(task.id))
+                  }
                 />
-              ))}
+              </div>
+            ) : (
+              <div class="flex flex-col gap-2 lg:hidden">
+                {visibleTasks.map((task) => (
+                  <MobileTaskCard
+                    key={task.id}
+                    task={task}
+                    busy={actionLoading.has(task.id)}
+                    abortArmed={pendingAbortId === task.id}
+                    onOpen={setSelectedTask}
+                    onAbort={requestAbort}
+                    onRetry={handleRetryTask}
+                    selectable
+                    selectedIds={selectedIds}
+                    onToggleSelected={toggleSelected}
+                  />
+                ))}
 
-              {visibleTasks.length === 0 && (
-                <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6 text-center text-xs text-pine-subtle">
-                  <p>
-                    {executionsError
-                      ? `Could not load executions: ${executionsError}`
-                      : `No executions match ${activeFilterLabel}.`}
-                  </p>
-                  {!executionsError && (
-                    <button
-                      type="button"
-                      onClick={clearFilters}
-                      class="mt-2 min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 text-xs font-semibold text-pine-text hover:bg-pine-highlight"
-                    >
-                      Clear filters
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
+                {visibleTasks.length === 0 && (
+                  <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6 text-center text-xs text-pine-subtle">
+                    <p>
+                      {executionsError
+                        ? `Could not load executions: ${executionsError}`
+                        : `No executions match ${activeFilterLabel}.`}
+                    </p>
+                    {!executionsError && (
+                      <button
+                        type="button"
+                        onClick={clearFilters}
+                        class="mt-2 min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 text-xs font-semibold text-pine-text hover:bg-pine-highlight"
+                      >
+                        Clear filters
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {hasMoreTasks && (
               <button
@@ -1232,7 +1335,8 @@ export const TasksView = ({
         >
           <ExecutionInspectorContent
             task={selectedTask}
-            onAbort={handleCancelTask}
+            onAbort={requestAbort}
+            abortArmed={pendingAbortId === selectedTask.id}
             onRetry={handleRetryTask}
             onDelete={requestDeleteTask}
             deleteArmed={pendingDeleteTaskId === selectedTask.id}

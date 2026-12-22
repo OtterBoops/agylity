@@ -36,6 +36,7 @@ import {
   commitWorkingTree,
   countCommitsAhead,
   gitStatusPorcelain,
+  hardenGitArgs,
   listUntracked,
   type CommitDeps,
 } from './commit.js';
@@ -155,6 +156,11 @@ const defaultResolveGithubIdentity = async (
 
 const BRANCH_REF_FORBIDDEN = /[\s~^:?*\[\\\u0000-\u001f\u007f]/;
 
+const errorText = (err: unknown): string => {
+  const detail = err as { stderr?: string; message?: string } | undefined;
+  return detail?.stderr?.trim() || detail?.message || String(err);
+};
+
 // Git's ref rules that matter before one is handed to clone/checkout/push: no leading '-', no control
 // characters, no '..', no '@{', and nothing that leaves a dangling path segment.
 const isUsableBranchRef = (value: string): boolean =>
@@ -187,7 +193,7 @@ export class TaskExecutor {
   private readonly resolveGithubIdentityFn: (
     token: string
   ) => Promise<{ name: string; email: string } | undefined>;
-  private readonly githubIdentityCache = new Map<string, { name: string; email: string } | null>();
+  private readonly githubIdentityCache = new Map<string, { name: string; email: string }>();
   private readonly onStatusUpdate?: (
     patch: TaskStatusPatch & { message?: string }
   ) => Promise<void> | void;
@@ -295,7 +301,7 @@ export class TaskExecutor {
     const dirty = statusShort !== '' || aheadOfBase > 0;
     if (dirty) {
       try {
-        const { stdout } = await this.execFileFn('git', ['diff', '--stat'], {
+        const { stdout } = await this.execFileFn('git', hardenGitArgs(['diff', '--stat']), {
           cwd,
           timeout: 15000,
         });
@@ -411,48 +417,75 @@ export class TaskExecutor {
     branchName: string,
     baseBranch: string,
     githubToken: string | undefined
-  ): Promise<void> {
+  ): Promise<string> {
     const cwd = task.repositoryPath;
+    const dirtyOut = await this.gitStatusPorcelain(cwd);
+    if (dirtyOut !== '') {
+      const { stdout: stashOut } = await this.execFileFn(
+        'git',
+        hardenGitArgs(['stash', 'push', '--include-untracked', '-m', `agylity ${task.id}`]),
+        { cwd, timeout: 30000 }
+      );
+      this.log.warn(
+        'Stashed uncommitted changes in %s before task %s as "%s"; the stash is never popped automatically',
+        cwd,
+        task.id,
+        (stashOut ?? '').trim() || `agylity ${task.id}`
+      );
+    }
+    await this.execFileFn('git', hardenGitArgs(['checkout', baseBranch]), {
+      cwd,
+      timeout: 30000,
+    });
     try {
-      const dirtyOut = await this.gitStatusPorcelain(cwd);
-      if (dirtyOut !== '') {
-        const { stdout: stashOut } = await this.execFileFn(
-          'git',
-          ['stash', 'push', '--include-untracked', '-m', `agylity ${task.id}`],
-          { cwd, timeout: 30000 }
-        );
-        this.log.warn(
-          'Stashed uncommitted changes in %s before task %s as "%s"; the stash is never popped automatically',
-          cwd,
-          task.id,
-          (stashOut ?? '').trim() || `agylity ${task.id}`
-        );
-      }
-      await this.execFileFn('git', ['checkout', baseBranch], { cwd, timeout: 30000 });
-      try {
-        const gitPullArgs = [...buildGitAuthArgs(task.cloneUrl, githubToken), 'pull', '--ff-only'];
-        await this.execFileFn('git', gitPullArgs, { cwd, timeout: 30000 });
-      } catch (pullErr: unknown) {
-        this.log.warn(
-          'Fast-forward pull on %s failed before task %s (branching from local %s): %s',
-          baseBranch,
-          task.id,
-          baseBranch,
-          redactGitSecrets(pullErr instanceof Error ? pullErr.message : String(pullErr), [
-            githubToken,
-          ])
-        );
-      }
-    } catch (baseCheckoutErr: unknown) {
-      this.log.debug(
-        'Base branch checkout (%s) skipped before creating %s: %s',
+      const gitPullArgs = hardenGitArgs([
+        ...buildGitAuthArgs(task.cloneUrl, githubToken),
+        'pull',
+        '--ff-only',
+      ]);
+      await this.execFileFn('git', gitPullArgs, { cwd, timeout: 30000 });
+    } catch (pullErr: unknown) {
+      this.log.warn(
+        'Fast-forward pull on %s failed before task %s (branching from local %s): %s',
         baseBranch,
-        branchName,
-        baseCheckoutErr instanceof Error ? baseCheckoutErr.message : String(baseCheckoutErr)
+        task.id,
+        baseBranch,
+        redactGitSecrets(errorText(pullErr), [githubToken])
       );
     }
 
-    await this.execFileFn('git', ['checkout', '-B', branchName], { cwd, timeout: 30000 });
+    const { stdout: baseShaOut } = await this.execFileFn(
+      'git',
+      hardenGitArgs(['rev-parse', '--verify', `${baseBranch}^{commit}`]),
+      { cwd, timeout: 15000 }
+    );
+    const baseSha = baseShaOut.trim();
+    if (!baseSha) {
+      throw new Error(`Could not resolve base branch '${baseBranch}' to a commit`);
+    }
+    await this.execFileFn('git', hardenGitArgs(['checkout', '-B', branchName, baseBranch]), {
+      cwd,
+      timeout: 30000,
+    });
+    return baseSha;
+  }
+
+  private async currentBranchName(cwd: string): Promise<string> {
+    const { stdout } = await this.execFileFn(
+      'git',
+      hardenGitArgs(['rev-parse', '--abbrev-ref', 'HEAD']),
+      { cwd, timeout: 15000 }
+    );
+    return stdout.trim();
+  }
+
+  private async assertOnBranch(cwd: string, branchName: string): Promise<void> {
+    const current = await this.currentBranchName(cwd);
+    if (current !== branchName) {
+      throw new Error(
+        `Branch isolation invariant violation: HEAD is on '${current || 'unknown'}' instead of '${branchName}'`
+      );
+    }
   }
 
   private async resolveGitIdentityEnv(
@@ -471,11 +504,11 @@ export class TaskExecutor {
     // Query the token's GitHub account only when name or email is still missing after lease/env.
     if (githubToken && (!envAuthorName || !envAuthorEmail)) {
       const cacheKey = createHash('sha256').update(githubToken).digest('hex');
-      if (this.githubIdentityCache.has(cacheKey)) {
-        resolved = this.githubIdentityCache.get(cacheKey) ?? undefined;
-      } else {
+      resolved = this.githubIdentityCache.get(cacheKey);
+      if (!resolved) {
         resolved = await this.resolveGithubIdentityFn(githubToken);
-        this.githubIdentityCache.set(cacheKey, resolved ?? null);
+        // A failed lookup is transient; caching it would permanently fall back for this token.
+        if (resolved) this.githubIdentityCache.set(cacheKey, resolved);
       }
     }
 
@@ -506,7 +539,7 @@ export class TaskExecutor {
     context: {
       cwd: string;
       branchName: string;
-      baseBranch: string;
+      baseRef: string;
       prompt: string;
       policySuffix: string;
       attributionSuffix: string;
@@ -524,7 +557,7 @@ export class TaskExecutor {
     /** The hop whose attempt produced `output`, which a failover can move off the primary. */
     executedHop: CascadeHop;
   }> {
-    const { cwd, branchName, baseBranch, prompt, policySuffix, attributionSuffix } = context;
+    const { cwd, branchName, baseRef, prompt, policySuffix, attributionSuffix } = context;
     const attemptTelemetry: TaskExecutionTelemetry[] = [];
     const attemptedModels = new Set<string>([context.primaryHop.model]);
     let attemptHop = context.primaryHop;
@@ -607,7 +640,7 @@ export class TaskExecutor {
         }
 
         attemptedModels.add(nextHop.model);
-        const partial = await this.inspectPartialWork(cwd, baseBranch);
+        const partial = await this.inspectPartialWork(cwd, baseRef);
         this.log.warn(
           'Model %s (effort=%s) hit capacity exhaustion; falling back to %s (effort=%s, %s) for task %s',
           attemptHop.model,
@@ -737,6 +770,7 @@ export class TaskExecutor {
     context: {
       branchName: string;
       baseBranch: string;
+      baseSha: string;
       prPolicy: PrPolicy;
       githubToken?: string | undefined;
     }
@@ -746,6 +780,7 @@ export class TaskExecutor {
         repositoryPath: task.repositoryPath,
         branchName: context.branchName,
         baseBranch: context.baseBranch,
+        baseSha: context.baseSha,
         prPolicy: context.prPolicy,
         githubToken: context.githubToken,
         taskId: task.id,
@@ -931,7 +966,17 @@ export class TaskExecutor {
         context.branchName,
         context.prPolicy
       );
-      await discardWorkingTree(cwd, this.publishDeps());
+      const cleanup = await discardWorkingTree(cwd, this.publishDeps());
+      if (!cleanup.ok) {
+        return {
+          success: false,
+          branchName: context.branchName,
+          output: context.output,
+          error: cleanup.error,
+          durationMs: Date.now() - context.startMs,
+          ...this.telemetryFields(context.telemetry),
+        };
+      }
     }
     this.log.info(
       'Autonomous PR policy is "%s": discarding branch %s for task %s without committing',
@@ -1025,7 +1070,7 @@ export class TaskExecutor {
         message: `Checking out isolated branch ${branchName} (from ${baseBranch}) and launching agy (${task.model})`,
       });
 
-      await this.prepareBranch(task, branchName, baseBranch, githubToken);
+      const baseSha = await this.prepareBranch(task, branchName, baseBranch, githubToken);
 
       const primaryHop: CascadeHop = {
         model: task.model,
@@ -1050,7 +1095,7 @@ export class TaskExecutor {
       const agent = await this.runAgentWithCascade(task, {
         cwd,
         branchName,
-        baseBranch,
+        baseRef: baseSha,
         prompt,
         policySuffix,
         attributionSuffix,
@@ -1082,13 +1127,14 @@ export class TaskExecutor {
         });
       }
 
+      await this.assertOnBranch(cwd, branchName);
       // Read the agent's own untracked files before committing, so a discarded download cannot slip in.
       const agentUntracked = await this.listUntracked(cwd);
 
       const commit = await this.commitWorkingTree(
         task,
         branchName,
-        baseBranch,
+        baseSha,
         gitIdentityEnv,
         agentUntracked
       );
@@ -1137,6 +1183,7 @@ export class TaskExecutor {
       const gate = await this.gatePrPolicy(task, {
         branchName,
         baseBranch,
+        baseSha,
         prPolicy: effectivePrPolicy,
         githubToken,
       });
@@ -1167,27 +1214,40 @@ export class TaskExecutor {
         const nextBranchName = buildContinuationBranchName(task.id, resolvedTitle);
         if (nextBranchName !== branchName) {
           try {
-            await this.execFileFn('git', ['branch', '-m', branchName, nextBranchName], {
-              cwd,
-              timeout: 15000,
-            });
+            await this.execFileFn(
+              'git',
+              hardenGitArgs(['branch', '-m', branchName, nextBranchName]),
+              {
+                cwd,
+                timeout: 15000,
+              }
+            );
             finalBranchName = nextBranchName;
           } catch (renameErr: any) {
-            this.log.warn(
-              'Could not rename %s to %s in %s; keeping the original branch: %s',
-              branchName,
-              nextBranchName,
-              cwd,
-              renameErr?.message ?? renameErr
-            );
+            let actualBranch = '';
+            try {
+              actualBranch = await this.currentBranchName(cwd);
+            } catch {}
+            if (actualBranch === nextBranchName) {
+              finalBranchName = nextBranchName;
+            } else {
+              this.log.warn(
+                'Could not rename %s to %s in %s; keeping the original branch: %s',
+                branchName,
+                nextBranchName,
+                cwd,
+                errorText(renameErr)
+              );
+            }
           }
         }
       }
 
       let prUrl: string | undefined;
       if (task.pushBranch) {
+        await this.assertOnBranch(cwd, finalBranchName);
         // Nothing unowned reaches the remote: the guard runs before the leased token can push.
-        await stripUntrustedAttribution(cwd, baseBranch, ownedIdentity, {
+        await stripUntrustedAttribution(cwd, baseSha, ownedIdentity, {
           execFile: this.execFileFn,
           log: this.log,
         });

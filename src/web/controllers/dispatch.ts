@@ -44,6 +44,8 @@ import {
 
 const coordinatorCache = new WeakMap<WebServerOptions, Coordinator>();
 
+const retryInFlight = new Set<string>();
+
 const knownModelIds = (options: WebServerOptions): readonly string[] => [
   ...CANONICAL_AGY_MODELS.map((m) => m.id),
   ...(options.modelCatalog?.getModels() ?? []).map((m) => m.id),
@@ -301,13 +303,13 @@ export const handlePostDispatch = async (
 
   const requestedRepoPath = toTrimmedStringOrUndefined(payload.repositoryPath);
   if (requestedRepoPath !== undefined) {
-    const configuredPaths = new Set(
-      options.configStore
-        .resolveConfig()
-        .repositories.map((repo) => repo.path?.trim())
-        .filter((p): p is string => Boolean(p))
+    const resolved = options.configStore.resolveConfig();
+    const repoKey = repositoryId.toLowerCase();
+    const configuredRepo = resolved.repositories.find(
+      (repo) => repo.id.toLowerCase() === repoKey || repo.name.toLowerCase() === repoKey
     );
-    if (!configuredPaths.has(requestedRepoPath)) {
+    const configuredPath = configuredRepo?.path?.trim();
+    if (!configuredPath || configuredPath !== requestedRepoPath) {
       return dispatchRefusal(repoLabel, 'repositoryPath must match a configured repository path');
     }
   }
@@ -700,8 +702,20 @@ export const handleTaskRetry = async (
       status: task.status,
     });
   }
+  if (retryInFlight.has(taskId)) {
+    return sendJson(res, 409, {
+      error: `Task ${taskId} retry is already in progress`,
+      status: task.status,
+    });
+  }
 
-  const retryRes = await coordinator.retryTask(task);
+  retryInFlight.add(taskId);
+  let retryRes;
+  try {
+    retryRes = await coordinator.retryTask(task);
+  } finally {
+    retryInFlight.delete(taskId);
+  }
 
   return sendJson(res, retryRes.success ? 200 : dispatchRefusalStatus(retryRes.code), retryRes);
 };

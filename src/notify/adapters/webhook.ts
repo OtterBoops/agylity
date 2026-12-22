@@ -439,6 +439,8 @@ export class WebhookNotifier implements Notifier {
         body: bodyStr,
         headers,
         timeout: 5000,
+        // A redirect would let a configured URL bounce the signed POST to an internal address.
+        redirect: 'manual',
         // One shot: a connect failure never reached the receiver, and a 408/429/5xx answer is the
         // receiver asking for the same POST again.
         retry: {

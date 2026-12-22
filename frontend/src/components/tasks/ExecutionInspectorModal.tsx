@@ -61,6 +61,7 @@ const TERMINAL_STATUSES: ReadonlySet<string> = new Set([
 interface ExecutionInspectorProps {
   task: SwarmTask;
   onAbort?: (taskId: string) => void;
+  abortArmed?: boolean;
   onRetry?: (taskId: string) => void;
   onDelete?: (taskId: string) => void;
   deleteArmed?: boolean;
@@ -74,6 +75,7 @@ interface ExecutionInspectorProps {
 export const ExecutionInspectorContent = ({
   task,
   onAbort,
+  abortArmed = false,
   onRetry,
   onDelete,
   deleteArmed = false,
@@ -218,7 +220,7 @@ export const ExecutionInspectorContent = ({
               disabled={actionLoading}
               class="h-9 cursor-pointer rounded-lg border border-pine-love/40 px-3 text-xs font-semibold whitespace-nowrap text-pine-love transition-colors hover:bg-pine-love/15 focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden disabled:opacity-50"
             >
-              Abort
+              {abortArmed ? 'Confirm abort' : 'Abort'}
             </button>
           )}
           {canRetry && onRetry && (

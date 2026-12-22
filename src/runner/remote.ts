@@ -17,7 +17,7 @@ import { logger, type Logger } from '../logs/logger.js';
 import type { RunnerSystemInfo, SwarmRunnerRecord, SwarmTask } from '../coordinator/queue.js';
 import { MAX_REQUEST_BODY_BYTES, type PrPolicy } from '../shared/contracts.js';
 import { TaskExecutor, type TaskExecutionResult } from './executor.js';
-import { warnLegacyGithubToken } from './git.js';
+import { redactGitSecrets, warnLegacyGithubToken } from './git.js';
 import { scrubCredentialEnv } from '../shared/childEnv.js';
 import { AgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
 
@@ -142,6 +142,9 @@ export const collectRunnerSystemInfo = (agyVersion?: string | null): RunnerSyste
 const HEARTBEAT_INTERVAL_MS = 10000;
 const STATUS_REPORT_ATTEMPTS = 2;
 const CREDENTIAL_REJECT_BACKOFF_MS = 60_000;
+const AGY_UPDATE_RETRY_MAX_MS = 30_000;
+
+type ScheduledAgyUpdateOutcome = 'updated' | 'skipped' | 'failed';
 
 export interface RemoteSwarmRunnerOptions {
   coordinatorUrl: string;
@@ -353,7 +356,7 @@ export class RemoteSwarmRunner {
     }
   }
 
-  public async registerIfNeeded(): Promise<SwarmRunnerRecord | null> {
+  public async registerIfNeeded(generation?: number): Promise<SwarmRunnerRecord | null> {
     if (this.runnerToken) {
       return null;
     }
@@ -382,6 +385,10 @@ export class RemoteSwarmRunner {
         timeout: 15000,
       })
       .json<{ runner: SwarmRunnerRecord; runnerToken: string }>();
+
+    if (generation !== undefined && (!this.isRunning || this.runGeneration !== generation)) {
+      return null;
+    }
 
     this.runnerId = res.runner.runnerId;
     this.runnerName = res.runner.name;
@@ -421,29 +428,41 @@ export class RemoteSwarmRunner {
     return headers;
   }
 
-  public async pollOnce(runSignal?: AbortSignal): Promise<SwarmTask | null> {
+  public async pollOnce(runSignal?: AbortSignal, generation?: number): Promise<SwarmTask | null> {
     // The binary is mid-replacement, so a task claimed now would run against a half-written install.
     if (this.agyUpdateInFlight) return null;
     // A rejected credential cannot fix itself: polling on would only repeat the same 401.
     if (Date.now() < this.credentialRejectedUntil) return null;
+    if (
+      generation !== undefined &&
+      (!this.isRunning || this.runGeneration !== generation || runSignal?.aborted)
+    ) {
+      return null;
+    }
 
     this.pollInFlight = true;
     try {
-      return await this.pollOnceInner(runSignal);
+      return await this.pollOnceInner(runSignal, generation);
     } finally {
       this.pollInFlight = false;
     }
   }
 
-  private async pollOnceInner(runSignal?: AbortSignal): Promise<SwarmTask | null> {
+  private async pollOnceInner(
+    runSignal?: AbortSignal,
+    generation?: number
+  ): Promise<SwarmTask | null> {
     const signal = runSignal ?? this.abortController?.signal;
+    const isStale = (): boolean =>
+      generation !== undefined &&
+      (!this.isRunning || this.runGeneration !== generation || signal?.aborted === true);
     const isAuthed = await this.checkAuthPreClaim();
-    if (!isAuthed || signal?.aborted) {
+    if (!isAuthed || signal?.aborted || isStale()) {
       return null;
     }
 
-    await this.withCredentialTracking(() => this.registerIfNeeded());
-    if (signal?.aborted) return null;
+    await this.withCredentialTracking(() => this.registerIfNeeded(generation));
+    if (signal?.aborted || isStale()) return null;
 
     const baseUrl = this.baseUrl();
     const headers = this.buildAuthHeaders();
@@ -470,6 +489,7 @@ export class RemoteSwarmRunner {
     this.credentialRejectedUntil = 0;
     this.warnedCredentialRejected = false;
     this.noteCoordinatorCredentials(res.credentialsAvailable, res.leaseBlocked);
+    if (isStale()) return null;
     const task = res.task;
     if (!task) return null;
     this.log.debug(
@@ -493,13 +513,19 @@ export class RemoteSwarmRunner {
       message: `Runner ${this.runnerName} (${this.runnerId}) executing task on ${task.repositoryName}`,
     });
     if (!acceptedClaim) {
-      this.currentExecutingTaskId = null;
+      if (this.currentExecutingTaskId === task.id) this.currentExecutingTaskId = null;
+      if (this.taskAbortController === taskAbort) this.taskAbortController = null;
+      return task;
+    }
+    if (isStale()) {
+      if (this.currentExecutingTaskId === task.id) this.currentExecutingTaskId = null;
       if (this.taskAbortController === taskAbort) this.taskAbortController = null;
       return task;
     }
 
     let heartbeatInFlight = false;
     const heartbeatTimer = setInterval(() => {
+      if (isStale()) return;
       // A slow beat must not stack up behind itself and multiply failure reports.
       if (heartbeatInFlight) return;
       heartbeatInFlight = true;
@@ -513,6 +539,7 @@ export class RemoteSwarmRunner {
     }, HEARTBEAT_INTERVAL_MS);
     heartbeatTimer.unref?.();
 
+    const executionStartMs = Date.now();
     let result: TaskExecutionResult;
     try {
       result = await this.executor.execute(task, {
@@ -524,9 +551,21 @@ export class RemoteSwarmRunner {
         githubToken: res.githubToken,
         gitIdentity: res.gitIdentity,
       });
+    } catch (execErr: unknown) {
+      const detail = execErr as { stderr?: string; message?: string } | undefined;
+      const message = redactGitSecrets(
+        detail?.stderr?.trim() || detail?.message || String(execErr),
+        [res.githubToken]
+      );
+      result = {
+        success: false,
+        output: '',
+        error: `Task execution failed: ${message}`,
+        durationMs: Date.now() - executionStartMs,
+      };
     } finally {
       clearInterval(heartbeatTimer);
-      this.currentExecutingTaskId = null;
+      if (this.currentExecutingTaskId === task.id) this.currentExecutingTaskId = null;
       if (this.taskAbortController === taskAbort) this.taskAbortController = null;
     }
 
@@ -566,7 +605,7 @@ export class RemoteSwarmRunner {
       this.isRunning && this.runGeneration === generation && !runAbort.signal.aborted;
 
     try {
-      await this.registerIfNeeded();
+      await this.registerIfNeeded(generation);
     } catch (err: any) {
       this.log.warn(
         'Initial runner registration failed for %s; retrying in the poll loop: %s',
@@ -587,7 +626,7 @@ export class RemoteSwarmRunner {
 
     while (isCurrentRun()) {
       try {
-        const claimed = await this.pollOnce(runAbort.signal);
+        const claimed = await this.pollOnce(runAbort.signal, generation);
         if (!isCurrentRun()) break;
         if (!claimed && idleIntervalMs > 0) {
           await this.sleep(idleIntervalMs, runAbort.signal);
@@ -630,32 +669,44 @@ export class RemoteSwarmRunner {
 
     // setTimeout overflows above 2^31-1 ms and fires immediately, so the delay is clamped.
     const intervalMs = Math.min(this.agyUpdateIntervalHours * 3600 * 1000, 2_147_483_647);
-    const arm = (): void => {
-      this.agyUpdateTimer = setTimeout(() => {
-        void this.runScheduledAgyUpdate().finally(() => {
-          if (this.isRunning && this.runGeneration === generation) arm();
+    const retryMs = Math.max(1, Math.min(intervalMs, AGY_UPDATE_RETRY_MAX_MS));
+    const isCurrentGeneration = (): boolean => this.isRunning && this.runGeneration === generation;
+    const arm = (delayMs: number): void => {
+      if (!isCurrentGeneration()) return;
+      const timer = setTimeout(() => {
+        this.agyUpdateTimer = null;
+        if (!isCurrentGeneration()) return;
+        void this.performScheduledAgyUpdate().then((outcome) => {
+          if (!isCurrentGeneration()) return;
+          // A busy poll or task only defers the refresh; retry shortly instead of waiting a full interval.
+          arm(outcome === 'skipped' ? retryMs : intervalMs);
         });
-      }, intervalMs);
-      this.agyUpdateTimer.unref?.();
+      }, delayMs);
+      this.agyUpdateTimer = timer;
+      timer.unref?.();
     };
-    arm();
+    arm(intervalMs);
   }
 
-  /** Idle-only: an active poll or executing task owns the binary, so the refresh waits for idle. */
-  public async runScheduledAgyUpdate(): Promise<boolean> {
+  private async performScheduledAgyUpdate(): Promise<ScheduledAgyUpdateOutcome> {
     if (this.pollInFlight || this.currentExecutingTaskId !== null || this.agyUpdateInFlight) {
-      return false;
+      return 'skipped';
     }
     this.agyUpdateInFlight = true;
     try {
       await this.agyUpdater.update();
-      return true;
+      return 'updated';
     } catch (err: any) {
       this.log.warn('Scheduled agy update failed: %s', err?.message ?? err);
-      return false;
+      return 'failed';
     } finally {
       this.agyUpdateInFlight = false;
     }
+  }
+
+  /** Idle-only: an active poll or executing task owns the binary, so the refresh waits for idle. */
+  public async runScheduledAgyUpdate(): Promise<boolean> {
+    return (await this.performScheduledAgyUpdate()) === 'updated';
   }
 
   private sleep(
@@ -799,6 +850,7 @@ export class RemoteSwarmRunner {
 
   public stop(): void {
     this.isRunning = false;
+    this.runGeneration += 1;
     if (this.agyUpdateTimer) {
       clearTimeout(this.agyUpdateTimer);
       this.agyUpdateTimer = null;

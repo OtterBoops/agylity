@@ -58,6 +58,60 @@ import { HEARTBEAT_TAIL_BYTES } from '../../src/shared/contracts.js';
 
 const TELEMETRY_LINE = '{"num_turns":4,"usage":{"total_tokens":1234,"thinking_tokens":321}}';
 
+const stripRunnerGitConfig = (args: readonly string[]): string[] => {
+  const result: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '-c' && index + 1 < args.length) {
+      const value = args[index + 1] ?? '';
+      if (
+        value === 'commit.gpgsign=false' ||
+        value === 'core.fsmonitor=false' ||
+        value.startsWith('core.hooksPath=')
+      ) {
+        index += 1;
+        continue;
+      }
+    }
+    if (arg !== undefined) result.push(arg);
+  }
+  return result;
+};
+
+type ExecResult = { stdout: string; stderr: string };
+type ExecOptions = Parameters<typeof defaultExecFileAsync>[2];
+
+const createBranchTrackingExec = (
+  handler: (
+    file: string,
+    args: readonly string[],
+    opts?: ExecOptions
+  ) => Promise<ExecResult> | ExecResult
+): typeof defaultExecFileAsync => {
+  let currentBranch = '';
+  return async (file, args, opts) => {
+    if (file !== 'git') return handler(file, args, opts);
+    const gitArgs = stripRunnerGitConfig(args);
+    const cmd = gitArgs[0];
+    if (cmd === 'rev-parse') {
+      if (gitArgs.includes('--abbrev-ref')) {
+        return { stdout: `${currentBranch}\n`, stderr: '' };
+      }
+      if (gitArgs.includes('--verify')) {
+        return { stdout: `${'a'.repeat(40)}\n`, stderr: '' };
+      }
+    }
+    const result = await handler(file, gitArgs, opts);
+    if (cmd === 'checkout' && gitArgs[1]) {
+      if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
+      else if (!gitArgs[1].startsWith('-')) currentBranch = gitArgs[1];
+    } else if (cmd === 'branch' && gitArgs[1] === '-m' && gitArgs[2] && gitArgs[3]) {
+      if (currentBranch === gitArgs[2]) currentBranch = gitArgs[3];
+    }
+    return result;
+  };
+};
+
 describe('Unit Tests: Runner telemetry preservation (Workstream 2)', () => {
   describe('1. Zero-diff TaskExecutor result', () => {
     it('reports telemetry on the noChanges path instead of dropping the cost of the run', async () => {
@@ -76,13 +130,13 @@ describe('Unit Tests: Runner telemetry preservation (Workstream 2)', () => {
         const executor = new TaskExecutor({
           agyBinPath: 'agy',
           dirExistsFn: () => true,
-          execFileFn: async (file, args) => {
+          execFileFn: createBranchTrackingExec(async (file, args) => {
             // A clean tree with no commits ahead of base is the zero-diff branch.
             if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
             if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
             if (file === 'agy') return { stdout: `${TELEMETRY_LINE}\n`, stderr: '' };
             return { stdout: '', stderr: '' };
-          },
+          }),
         });
 
         const result = await executor.execute(task);
@@ -118,7 +172,7 @@ describe('Unit Tests: Runner telemetry preservation (Workstream 2)', () => {
           dirExistsFn: () => true,
           spawnFn,
           killProcessTreeFn: async () => {},
-          execFileFn: async (file, args) => {
+          execFileFn: createBranchTrackingExec(async (file, args) => {
             if (file !== 'git') return { stdout: '', stderr: '' };
             gitCalls.push([...args]);
             if (args[0] === 'status') return { stdout: ' M src/app.ts', stderr: '' };
@@ -132,7 +186,7 @@ describe('Unit Tests: Runner telemetry preservation (Workstream 2)', () => {
             }
             if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
             return { stdout: '', stderr: '' };
-          },
+          }),
         });
 
         const result = await executor.execute(task);
@@ -253,13 +307,30 @@ interface GitFakeState {
 }
 
 const createGitExecFile = (state: GitFakeState, calls: string[][] = []) => {
+  let currentBranch = '';
   return async (file: string, args: readonly string[]) => {
     if (file !== 'git') return { stdout: '', stderr: '' };
-    calls.push([...args]);
-    const cmd = args[0];
+    const gitArgs = stripRunnerGitConfig(args);
+    calls.push([...gitArgs]);
+    const cmd = gitArgs[0];
+    if (cmd === 'checkout' && gitArgs[1]) {
+      if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
+      else if (!gitArgs[1].startsWith('-')) currentBranch = gitArgs[1];
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === 'branch' && gitArgs[1] === '-m' && gitArgs[2] && gitArgs[3]) {
+      if (currentBranch === gitArgs[2]) currentBranch = gitArgs[3];
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === 'rev-parse') {
+      if (gitArgs.includes('--abbrev-ref')) return { stdout: `${currentBranch}\n`, stderr: '' };
+      if (gitArgs.includes('--verify')) return { stdout: `${'a'.repeat(40)}\n`, stderr: '' };
+      return { stdout: '', stderr: '' };
+    }
     if (cmd === 'status') return { stdout: state.status(), stderr: '' };
     if (cmd === 'rev-list') return { stdout: state.revList?.() ?? '0\n', stderr: '' };
-    if (cmd === 'diff' && args[1] === '--stat') return { stdout: state.diffStat ?? '', stderr: '' };
+    if (cmd === 'diff' && gitArgs[1] === '--stat')
+      return { stdout: state.diffStat ?? '', stderr: '' };
     return { stdout: '', stderr: '' };
   };
 };
@@ -417,7 +488,7 @@ describe('Runner: process-group subprocess control', () => {
     }
   });
 
-  it('does not kill the tree of a child that already exited cleanly', async () => {
+  it('reaps the process group even when the child exited cleanly', async () => {
     const { dir, cleanup } = makeTempDir('runner_clean_exit_');
     const { task, db } = enqueueTask(dir);
 
@@ -440,7 +511,7 @@ describe('Runner: process-group subprocess control', () => {
       const result = await executor.execute(task);
 
       assert.equal(result.success, true);
-      assert.deepEqual(killedPids, [], 'a finished child owns no live tree to kill');
+      assert.equal(killedPids.length, 1, 'a clean exit still reaps descendants left in the group');
     } finally {
       db.close();
       cleanup();
@@ -880,7 +951,7 @@ describe('Runner: local bare mirror and reference clone', () => {
         mirrorCacheDir: mirrorRoot,
         spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: async (file, args) => {
+        execFileFn: createBranchTrackingExec(async (file, args) => {
           if (file === 'git' && args.includes('clone')) {
             cloneCalls.push([...args]);
             const dest = String(args.at(-1));
@@ -892,7 +963,7 @@ describe('Runner: local bare mirror and reference clone', () => {
           if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
           if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       const first = await executor.execute(task);
@@ -931,7 +1002,7 @@ describe('Runner: local bare mirror and reference clone', () => {
         mirrorCacheDir: path.join(dir, 'mirrors'),
         spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: async (file, args) => {
+        execFileFn: createBranchTrackingExec(async (file, args) => {
           if (file === 'git' && args.includes('--bare')) {
             cloneCalls.push([...args]);
             throw new Error('fatal: mirror is unreachable');
@@ -942,7 +1013,7 @@ describe('Runner: local bare mirror and reference clone', () => {
           if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
           if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       const result = await executor.execute(task);
@@ -981,12 +1052,12 @@ describe('Runner: local bare mirror and reference clone', () => {
         mirrorCacheDir: mirrorRoot,
         spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: async (file, args) => {
+        execFileFn: createBranchTrackingExec(async (file, args) => {
           if (file === 'git' && args.includes('fetch')) fetchCalls.push([...args]);
           if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
           if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       const result = await executor.execute(task, { githubToken: leasedToken });
@@ -1066,12 +1137,12 @@ describe('Runner: local bare mirror and reference clone', () => {
         useMirrorCache: false,
         spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: async (file, args) => {
+        execFileFn: createBranchTrackingExec(async (file, args) => {
           if (file === 'git' && args.includes('clone')) cloneCalls.push([...args]);
           if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
           if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       const result = await executor.execute(task);
@@ -1708,12 +1779,34 @@ interface WorkspaceFakeOptions {
 
 const createWorkspaceExecFile = (options: WorkspaceFakeOptions = {}) => {
   const calls: string[][] = [];
+  let currentBranch = '';
   const execFileFn = async (file: string, args: readonly string[]) => {
-    calls.push([file, ...args]);
-    if (file === 'gh') return { stdout: options.onGh?.(args) ?? '', stderr: '' };
-    if (file !== 'git') return { stdout: '', stderr: '' };
+    if (file === 'gh') {
+      calls.push([file, ...args]);
+      return { stdout: options.onGh?.(args) ?? '', stderr: '' };
+    }
+    if (file !== 'git') {
+      calls.push([file, ...args]);
+      return { stdout: '', stderr: '' };
+    }
+    const gitArgs = stripRunnerGitConfig(args);
+    calls.push([file, ...gitArgs]);
 
-    const cmd = args[0];
+    const cmd = gitArgs[0];
+    if (cmd === 'checkout') {
+      if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
+      else if (gitArgs[1] && !gitArgs[1].startsWith('-')) currentBranch = gitArgs[1];
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === 'branch' && gitArgs[1] === '-m' && gitArgs[2] && gitArgs[3]) {
+      if (currentBranch === gitArgs[2]) currentBranch = gitArgs[3];
+      return { stdout: '', stderr: '' };
+    }
+    if (cmd === 'rev-parse') {
+      if (gitArgs.includes('--abbrev-ref')) return { stdout: `${currentBranch}\n`, stderr: '' };
+      if (gitArgs.includes('--verify')) return { stdout: `${'a'.repeat(40)}\n`, stderr: '' };
+      return { stdout: '', stderr: '' };
+    }
     if (cmd === 'clone') {
       options.onClone?.();
       return { stdout: '', stderr: '' };
@@ -1725,15 +1818,15 @@ const createWorkspaceExecFile = (options: WorkspaceFakeOptions = {}) => {
     if (cmd === 'status') return { stdout: options.status?.() ?? '', stderr: '' };
     if (cmd === 'rev-list') return { stdout: options.revList?.() ?? '0\n', stderr: '' };
     if (cmd === 'log') return { stdout: options.onLog?.() ?? '', stderr: '' };
-    if (cmd === 'diff' && args[1] === '--stat')
+    if (cmd === 'diff' && gitArgs[1] === '--stat')
       return { stdout: options.diffStat ?? '', stderr: '' };
-    if (cmd === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {
+    if (cmd === 'diff' && gitArgs[1] === '--cached' && gitArgs[2] === '--quiet') {
       if ((options.status?.() ?? '').trim() !== '') {
         throw Object.assign(new Error('staged changes'), { code: 1 });
       }
       return { stdout: '', stderr: '' };
     }
-    if (cmd === 'diff' && args[1] === '--name-only') {
+    if (cmd === 'diff' && gitArgs[1] === '--name-only') {
       return { stdout: options.diffNameOnly?.() ?? '', stderr: '' };
     }
     return { stdout: '', stderr: '' };
@@ -2493,6 +2586,7 @@ describe('Runner: push, pull request and policy guards', () => {
 
     const diffCall = exec.calls.find((call) => call[1] === 'diff' && call[2] === '--name-only');
     assert.equal(diffCall?.includes('-z'), true);
+    assert.equal(diffCall?.includes('--no-renames'), true);
     assert.equal(result.noChanges, undefined);
     assert.equal(exec.pushed(), true);
   });
@@ -3701,7 +3795,7 @@ describe('Runner: automatic GitHub commit identity & no-co-authoring directive',
           resolveCalls += 1;
           return { name: 'OtterBoops', email: '12345+OtterBoops@users.noreply.github.com' };
         },
-        execFileFn: async (file, args, opts) => {
+        execFileFn: createBranchTrackingExec(async (file, args, opts) => {
           if (file === 'agy') {
             capturedAgyEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
             const pIdx = args.indexOf('-p');
@@ -3711,7 +3805,7 @@ describe('Runner: automatic GitHub commit identity & no-co-authoring directive',
           if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
           if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       const task1 = queue.enqueue({
@@ -4098,7 +4192,8 @@ describe('Runner: audited bug regressions', () => {
         // The file disappears after listUntracked captured it and before the batch `git add --`.
         execFileFn: async (file, args, opts) => {
           const out = await defaultExecFileAsync(file, args, opts);
-          if (file === 'git' && args[0] === 'status' && args.includes('-z')) {
+          const gitArgs = stripRunnerGitConfig(args);
+          if (file === 'git' && gitArgs[0] === 'status' && gitArgs.includes('-z')) {
             rmSync(path.join(work, 'temp.tmp'), { force: true });
           }
           return out;
@@ -4189,7 +4284,7 @@ describe('Runner: audited bug regressions', () => {
         dirExistsFn: () => true,
         spawnFn: recordSpawn((call) => finishChild(call.child, 0, 'Done.\n')).spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: async (file, args) => {
+        execFileFn: createBranchTrackingExec(async (file, args) => {
           if (file !== 'git') return { stdout: '', stderr: '' };
           if (args[0] === 'status' && args.includes('-z')) {
             assert.equal(args.includes('-uall'), true, 'listUntracked must pass -uall');
@@ -4205,7 +4300,7 @@ describe('Runner: audited bug regressions', () => {
             throw Object.assign(new Error('staged'), { code: 1 });
           }
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       const result = await executor.execute(task);
@@ -4349,7 +4444,7 @@ describe('Runner: audited bug regressions', () => {
           resolveCalls += 1;
           return { name: 'TokenUser', email: 'token@users.noreply.github.com' };
         },
-        execFileFn: async (file, args, opts) => {
+        execFileFn: createBranchTrackingExec(async (file, args, opts) => {
           if (file === 'agy') {
             capturedEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
             return { stdout: 'Done.', stderr: '' };
@@ -4357,7 +4452,7 @@ describe('Runner: audited bug regressions', () => {
           if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
           if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       await executor.execute(task, {
@@ -4650,10 +4745,12 @@ describe('Runner: diagnostic logging on publish discard', () => {
       throw new Error('fatal: detected dubious ownership in repository');
     };
     try {
-      await discardWorkingTree('agylity/task-repo', {
+      const outcome = await discardWorkingTree('agylity/task-repo', {
         execFile: execFile,
         log,
       });
+      assert.equal(outcome.ok, false, 'a failed cleanup must be surfaced, not swallowed');
+      assert.match(outcome.error, /dubious ownership/);
       const warns = sink.records.filter((record) => record.level === 'warn');
       assert.equal(warns.length, 2, 'one warn per failed git command');
       assert.ok(
@@ -4661,8 +4758,8 @@ describe('Runner: diagnostic logging on publish discard', () => {
         'reset --hard failure is warned'
       );
       assert.ok(
-        warns.some((record) => record.formatted.includes('clean -fd')),
-        'clean -fd failure is warned'
+        warns.some((record) => record.formatted.includes('clean -ffd')),
+        'clean -ffd failure is warned'
       );
       for (const record of warns) {
         assert.ok(
@@ -4683,7 +4780,8 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
       _file: string,
       args: readonly string[]
     ): Promise<{ stdout: string; stderr: string }> => {
-      if (args[0] === 'branch' && args[1] === '-D') {
+      const gitArgs = stripRunnerGitConfig(args);
+      if (gitArgs[0] === 'branch' && gitArgs[1] === '-D') {
         throw new Error('error: branch ref is locked');
       }
       return { stdout: '', stderr: '' };
@@ -4703,10 +4801,11 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
       _file: string,
       args: readonly string[]
     ): Promise<{ stdout: string; stderr: string }> => {
-      if (args[0] === 'checkout') {
+      const gitArgs = stripRunnerGitConfig(args);
+      if (gitArgs[0] === 'checkout') {
         throw new Error('error: pathspec main did not match');
       }
-      if (args[0] === 'rev-parse') {
+      if (gitArgs[0] === 'rev-parse') {
         return { stdout: 'agy/feature-x\n', stderr: '' };
       }
       return { stdout: '', stderr: '' };
@@ -4738,7 +4837,8 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
       _file: string,
       args: readonly string[]
     ): Promise<{ stdout: string; stderr: string }> => {
-      if (args[0] === 'checkout' || (args[0] === 'branch' && args[1] === '-D')) {
+      const gitArgs = stripRunnerGitConfig(args);
+      if (gitArgs[0] === 'checkout' || (gitArgs[0] === 'branch' && gitArgs[1] === '-D')) {
         throw new Error('cannot delete checked-out branch');
       }
       return { stdout: '', stderr: '' };
@@ -4766,13 +4866,14 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
     const { task, db } = enqueueTask(dir, { prPolicy: 'docs_only' });
 
     try {
+      let discardCheckout = false;
       const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
       const executor = new TaskExecutor({
         agyBinPath: 'agy',
         dirExistsFn: () => true,
         spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: async (file, args) => {
+        execFileFn: createBranchTrackingExec(async (file, args) => {
           if (file !== 'git') return { stdout: '', stderr: '' };
           if (args[0] === 'status') return { stdout: ' M src/evil.ts\n', stderr: '' };
           if (args[0] === 'rev-list') return { stdout: '1\n', stderr: '' };
@@ -4780,14 +4881,15 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
           if (args[0] === 'diff' && args[1] === '--name-only') {
             return { stdout: 'src/evil.ts\0', stderr: '' };
           }
-          if (args[0] === 'checkout' && args[1] === 'main') {
+          if (args[0] === 'checkout' && args[1] === 'main' && discardCheckout) {
             throw new Error('error: Your local changes would be overwritten by checkout');
           }
+          if (args[0] === 'checkout' && args[1] === 'main') discardCheckout = true;
           if (args[0] === 'branch' && args[1] === '-D') {
             throw new Error('error: Cannot delete branch checked out');
           }
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       const result = await executor.execute(task);
@@ -4807,23 +4909,25 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
     const { task, db } = enqueueTask(dir);
 
     try {
+      let discardCheckout = false;
       const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'nothing to change\n'));
       const executor = new TaskExecutor({
         agyBinPath: 'agy',
         dirExistsFn: () => true,
         spawnFn,
         killProcessTreeFn: async () => {},
-        execFileFn: async (file, args) => {
+        execFileFn: createBranchTrackingExec(async (file, args) => {
           if (file !== 'git') return { stdout: '', stderr: '' };
-          if (args[0] === 'checkout' && args[1] === 'main') {
+          if (args[0] === 'checkout' && args[1] === 'main' && discardCheckout) {
             throw new Error('error: Your local changes would be overwritten by checkout');
           }
+          if (args[0] === 'checkout' && args[1] === 'main') discardCheckout = true;
           if (args[0] === 'branch' && args[1] === '-D') {
             throw new Error('error: Cannot delete branch checked out');
           }
           if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
           return { stdout: '', stderr: '' };
-        },
+        }),
       });
 
       const result = await executor.execute(task);

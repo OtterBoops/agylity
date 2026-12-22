@@ -108,11 +108,12 @@ export class CompositeNotifier implements Notifier {
     label: string,
     deliver: (notifier: Notifier) => Promise<DeliveryOutcome | void>
   ): Promise<DeliveryOutcome> {
-    const results = await Promise.allSettled(this.notifiers.map(deliver));
+    const notifiers = [...this.notifiers];
+    const results = await Promise.allSettled(notifiers.map(deliver));
     const channelResults: Record<string, DeliveryChannelResult> = {};
-    let delivered = this.notifiers.length === 0;
+    let delivered = notifiers.length === 0;
     results.forEach((res, i) => {
-      const channelName = this.notifiers[i]?.channelName ?? `channel-${i}`;
+      const channelName = notifiers[i]?.channelName ?? `channel-${i}`;
       if (res.status === 'fulfilled') {
         const outcome = res.value as DeliveryOutcome | undefined;
         const ok = !outcome || outcome.delivered !== false;
@@ -139,7 +140,7 @@ export class CompositeNotifier implements Notifier {
         '%s delivery: delivered=%s, ok=[%s], failed=[%s]',
         label,
         delivered,
-        okChannels.join(', ') || (this.notifiers.length === 0 ? 'no destinations' : 'none'),
+        okChannels.join(', ') || (notifiers.length === 0 ? 'no destinations' : 'none'),
         failedChannels.join('; ') || 'none'
       );
     return { delivered, results: channelResults };

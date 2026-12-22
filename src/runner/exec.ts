@@ -346,12 +346,11 @@ export const runStreamedCommand = async (
       flushOutput();
       const stdout = stdoutBuffer.toString();
       const stderr = stderrBuffer.toString();
-      // A child that exited on its own owns no live tree, so only a forced stop needs the kill.
-      if (!error) {
-        resolve({ stdout, stderr });
-        return;
-      }
-      void ensureKilled().then(() => reject(error));
+      // The child is a group leader even on a clean exit, so descendants left in its group are reaped.
+      void ensureKilled().then(() => {
+        if (error) reject(error);
+        else resolve({ stdout, stderr });
+      });
     };
 
     const appendChunk = (

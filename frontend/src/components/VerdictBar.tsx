@@ -2,7 +2,12 @@ import { useEffect, useState } from 'preact/hooks';
 import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
 import type { DispatchForecast, ForecastTierStatus } from '../types';
 import { getDispatchForecast } from '../api';
-import { readUiCache, FORECAST_CACHE_KEY, writeUiCache } from '../state/quotaStore';
+import {
+  FORECAST_CACHE_KEY,
+  normalizeDispatchForecast,
+  readForecastCache,
+  writeUiCache,
+} from '../state/quotaStore';
 import { Icon } from './Icon';
 
 const FORECAST_POLL_MS = 15_000;
@@ -36,9 +41,7 @@ const chipClass = (open: boolean, tone = 'text-pine-subtle') =>
   `${CHIP_BASE} ${open ? 'bg-pine-overlay text-pine-text' : `${tone} hover:bg-pine-overlay/60 hover:text-pine-text`}`;
 
 export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
-  const [forecast, setForecast] = useState<DispatchForecast | null>(() =>
-    readUiCache<DispatchForecast>(FORECAST_CACHE_KEY)
-  );
+  const [forecast, setForecast] = useState<DispatchForecast | null>(() => readForecastCache());
   const [failed, setFailed] = useState(false);
   const [openDetail, setOpenDetail] = useState<DetailKey | null>(null);
 
@@ -48,8 +51,13 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
       getDispatchForecast()
         .then((next) => {
           if (cancelled) return;
-          setForecast(next);
-          writeUiCache(FORECAST_CACHE_KEY, next);
+          const safe = normalizeDispatchForecast(next);
+          if (!safe) {
+            setFailed(true);
+            return;
+          }
+          setForecast(safe);
+          writeUiCache(FORECAST_CACHE_KEY, safe);
           setFailed(false);
         })
         .catch(() => {
@@ -82,12 +90,23 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
 
   const toggleDetail = (key: DetailKey) => setOpenDetail((prev) => (prev === key ? null : key));
 
+  const detailAvailable = (key: DetailKey | null): key is DetailKey => {
+    if (!key || !forecast) return false;
+    if (key === 'warnings') return warnings.length > 0;
+    if (key === 'overage') return forecast.overageAllowed;
+    return TIERS.some((tier) => tier.key === key);
+  };
+  const openDetailKey = detailAvailable(openDetail) ? openDetail : null;
+  useEffect(() => {
+    if (openDetail !== null && !detailAvailable(openDetail)) setOpenDetail(null);
+  }, [openDetail, forecast, warnings.length]);
+
   const detailId = 'verdict-detail';
-  const activeTier = TIERS.find((tier) => tier.key === openDetail);
+  const activeTier = TIERS.find((tier) => tier.key === openDetailKey);
   const detail =
-    openDetail === 'warnings' && warnings.length > 0
+    openDetailKey === 'warnings' && warnings.length > 0
       ? { kind: 'warnings' as const }
-      : openDetail === 'overage' && forecast?.overageAllowed
+      : openDetailKey === 'overage' && forecast?.overageAllowed
         ? {
             kind: 'text' as const,
             label: 'Overage',
@@ -113,9 +132,7 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
       <div class="flex flex-col gap-2 md:min-h-9 md:flex-row md:items-center md:gap-3">
         <div class="flex min-w-0 flex-1 items-center gap-2">
           <span class={`size-[6px] shrink-0 rounded-full ${TONE_DOT[tone]}`} aria-hidden="true" />
-          <span class="min-w-0 flex-1 truncate text-pine-text" title={headline}>
-            {headline}
-          </span>
+          <span class="min-w-0 flex-1 wrap-break-word text-pine-text">{headline}</span>
           {forecast && !stale && authRequired && (
             <a href="/logs" class="shrink-0 text-pine-love hover:underline">
               Auth required
@@ -132,7 +149,7 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
           {forecast &&
             TIERS.map(({ key, label }) => {
               const gate = forecast.gates[key];
-              const open = openDetail === key;
+              const open = openDetailKey === key;
               return (
                 <button
                   key={key}
@@ -155,24 +172,24 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
             <button
               type="button"
               onClick={() => toggleDetail('overage')}
-              aria-expanded={openDetail === 'overage'}
-              aria-controls={openDetail === 'overage' ? detailId : undefined}
-              class={chipClass(openDetail === 'overage', 'text-pine-gold')}
+              aria-expanded={openDetailKey === 'overage'}
+              aria-controls={openDetailKey === 'overage' ? detailId : undefined}
+              class={chipClass(openDetailKey === 'overage', 'text-pine-gold')}
             >
               Overage ON
-              {chipChevron(openDetail === 'overage')}
+              {chipChevron(openDetailKey === 'overage')}
             </button>
           )}
           {warnings.length > 0 && (
             <button
               type="button"
               onClick={() => toggleDetail('warnings')}
-              aria-expanded={openDetail === 'warnings'}
-              aria-controls={openDetail === 'warnings' ? detailId : undefined}
-              class={chipClass(openDetail === 'warnings')}
+              aria-expanded={openDetailKey === 'warnings'}
+              aria-controls={openDetailKey === 'warnings' ? detailId : undefined}
+              class={chipClass(openDetailKey === 'warnings')}
             >
               {warnings.length} {warnings.length === 1 ? 'warning' : 'warnings'}
-              {chipChevron(openDetail === 'warnings')}
+              {chipChevron(openDetailKey === 'warnings')}
             </button>
           )}
         </div>

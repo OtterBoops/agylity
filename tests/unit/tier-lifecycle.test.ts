@@ -31,6 +31,12 @@ const poolAt = (
 const pool = (poolGroup: 'gemini' | 'gemini' | 'claude', fraction: number): QuotaSnapshot =>
   poolAt(poolGroup, fraction, 5);
 
+const bareGitArgs = (args: readonly string[]): string[] => {
+  let index = 0;
+  while (args[index] === '-c' && index + 1 < args.length) index += 2;
+  return args.slice(index);
+};
+
 const makeCoordinator = (dir: string, overrides: Partial<AppConfig> = {}) => {
   const db = new AppDatabase(path.join(dir, 'test.db'));
   const configStore = new ConfigStore(db, {
@@ -548,14 +554,30 @@ describe('Runner: a mounted working copy is never destroyed', () => {
       });
 
       const calls: string[][] = [];
+      let currentBranch = 'main';
       const executor = new TaskExecutor({
         agyBinPath: 'agy',
         dirExistsFn: () => true,
         prPolicy: 'all',
         execFileFn: async (file, args) => {
-          calls.push([file, ...args]);
-          if (file === 'git' && args[0] === 'status') {
+          const gitArgs = file === 'git' ? bareGitArgs(args) : args;
+          calls.push([file, ...gitArgs]);
+          if (file === 'git' && gitArgs[0] === 'status') {
             return { stdout: ' M src/index.ts\n?? scratch.txt\n', stderr: '' };
+          }
+          if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+            return { stdout: 'base-sha\n', stderr: '' };
+          }
+          if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+            return { stdout: `${currentBranch}\n`, stderr: '' };
+          }
+          if (file === 'git' && gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+            currentBranch = gitArgs[2] ?? currentBranch;
+            return { stdout: '', stderr: '' };
+          }
+          if (file === 'git' && gitArgs[0] === 'checkout') {
+            currentBranch = gitArgs[1] ?? currentBranch;
+            return { stdout: '', stderr: '' };
           }
           return { stdout: '', stderr: '' };
         },

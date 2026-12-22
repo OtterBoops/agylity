@@ -143,10 +143,11 @@ Zero-dependency IPv4/IPv6 and CIDR subnet parser (`src/net/ip.ts`):
 `WEB_UI_AUTH_TOKEN` is mandatory for a non-loopback `WEB_UI_HOST`: the server refuses to start without it, and only warns for a loopback bind. When configured:
 
 - **Route Lockdown**: every `/api/*` route requires Bearer authorization, except public `GET /api/health` and the runner-credential operations (the `runnerAuth` tier in the generated contract, §3.8).
-- **Loopback Exemption**: `WEB_UI_AUTH_EXEMPT_LOCALHOST` (default `true`) skips the token requirement only when _both_ the resolved client IP and the direct peer socket address are loopback — one forwarded header alone is never enough.
+- **Loopback Exemption**: `WEB_UI_AUTH_EXEMPT_LOCALHOST` (default `true`) skips the token requirement only when the resolved client IP and the direct peer socket address are loopback **and** the request's `Host` header names a loopback hostname (`localhost`, `127.0.0.1`, `[::1]`) — one forwarded header or a rebinding hostname is never enough.
 - **Timing-Safe Verification**: both sides are hashed with SHA-256 before `crypto.timingSafeEqual`, so the comparison runs over fixed-width digests and a wrong token cannot be distinguished by its length. Runner shared secrets are stored as SHA-256 hex (`hashRunnerToken`) and compared the same way.
 - **Anti-Brute-Force Sliding Window**: In-memory rate limiter tracks failed authentication attempts per IP _per auth domain_ — control-plane Bearer and runner credentials keep separate counters, so brute-forcing one never locks out the other. 10 failures within 60s temporarily blocks that domain for the IP with HTTP 429 (`Retry-After: 60`). The map is pruned of expired records and capped at 10,000 entries.
 - **Body Ceiling**: request bodies are capped at 64 KB (`MAX_BODY_BYTES`, `src/web/http.ts`); an oversized body is answered with 413 and the socket drained. Runner status reports are pre-clipped to 56 KB by `fitStatusPayload` before they are sent, so a legitimate report can never trip the ceiling.
+- **No Non-Loopback Token Downgrade**: while the listener is bound to a non-loopback address, the web API refuses to clear `webUiAuthToken` or set it to an empty/placeholder value, so an authenticated session cannot silently turn the control plane unauthenticated.
 
 ### 3.8. Control-Plane HTTP Surface
 
@@ -306,6 +307,7 @@ Coordinator (Homelab / Cloud)
 Every `swarm_tasks` row carries `tier`, `origin_id`, `origin_number` and `origin_title`, which is what
 lets the dashboard link a run back to the item that produced it.
 
+- **Runner git hardening and immutable base**: before `agy` starts, `prepareBranch` checks out the base branch (a failed checkout fails the run; only a failed `git pull --ff-only` is swallowed), resolves it to a commit SHA, and cuts the isolated branch from the explicit base start point. That SHA is used for the `commit` count, attribution rewrite and `docs_only` diff guards so a force-moved base branch cannot change the comparison mid-run. Runner-side git calls neutralize repository-local configuration (`-c core.hooksPath=<empty temp dir>`, `commit.gpgsign=false`, `core.fsmonitor=false`; commits also pass `--no-verify`), and `HEAD` must equal the task branch before commit and push.
 - **PR policy is tier-blind**: `prPolicy` (`all`, `docs_only`, `issues_only`, `none`) is applied
   identically to all three tiers — an `immediate` dispatch is policed exactly like a `backlog` or
   `routine` run, so a human dispatch under `none`/`issues_only` also has its branch suppressed and
@@ -317,12 +319,13 @@ lets the dashboard link a run back to the item that produced it.
   PR, and `none` is read-only analysis with no PR expected.
 - **`none`/`issues_only` never reach a commit**: the executor short-circuits before
   `commitWorkingTree`, drops whatever the agent left in the working tree (`git reset --hard` then
-  `git clean -fd`, with a warning naming how many paths it discarded), and removes the branch. The
+  `git clean -ffd`, with a warning naming how many paths it discarded and a failed run if cleanup
+  fails), and removes the branch. The
   `issues_only` path always runs `collectIssueDeliverables` afterwards, so an issue the agent filed is
   still reported as the deliverable when it also dirtied files it was told not to touch; with no issue
   and no diff the run reports a success carrying `no_changes` and a `[Policy Guard]` note.
 - **`docs_only` fails closed and says why**: any non-doc path in
-  `git diff --name-only -z <base>..HEAD` discards the branch and settles `success: false` with an
+  `git diff --name-only --no-renames -z <baseSha>..HEAD` discards the branch and settles `success: false` with an
   `error` listing every offending path — an uninspectable diff rejects the same way — so the dashboard
   shows a rejection instead of a silent `no_changes`.
 - **A routine pull request is a draft**: `gh pr create` carries `--draft` for `tier: 'routine'` only,

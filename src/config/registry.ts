@@ -638,7 +638,7 @@ export const CONFIG_REGISTRY = [
     env: 'WEB_UI_AUTH_TOKEN',
     envSchema: z.string(),
     description:
-      'Bearer token locking down the control plane. Required when `WEB_UI_HOST` is not a loopback address (the server refuses to start without it); enforces constant-time verification, brute-force rate limits, and full lock screen.',
+      'Bearer token locking down the control plane. Required when `WEB_UI_HOST` is not a loopback address (the server refuses to start without it); enforces constant-time verification, brute-force rate limits, and full lock screen. Refused from being cleared or set to a placeholder through the web API while the listener is bound to a non-loopback address.',
   },
   {
     group: 'security',
@@ -652,7 +652,7 @@ export const CONFIG_REGISTRY = [
     envSchema: booleanEnv,
     invalidReason: 'invalid boolean value',
     description:
-      'When true, a request bypasses Bearer token authentication only when **both** the resolved client IP and the direct peer socket are loopback (`127.0.0.0/8`, `::1`). A proxied or forwarded request whose socket is not loopback still requires the token.',
+      'When true, a request bypasses Bearer token authentication only when **both** the resolved client IP and the direct peer socket are loopback (`127.0.0.0/8`, `::1`) **and** the `Host` header names a loopback hostname (`localhost`, `127.0.0.1`, `[::1]`). A proxied, forwarded, or non-loopback-Host request still requires the token.',
   },
   {
     group: 'security',

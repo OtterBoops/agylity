@@ -6,6 +6,7 @@ import {
   BUILTIN_DEFAULTS,
   ENV_TO_CONFIG_KEY,
   FORBIDDEN_CONFIG_KEYS,
+  resolveWebUiAuthToken,
   validateConfigOverridePatch,
 } from '../../config/registry.js';
 import {
@@ -21,6 +22,45 @@ import { sanitizeCloneUrlForDisplay } from '../../shared/urls.js';
 import { planRepositoryReconciliation } from '../../coordinator/repositoryReconcile.js';
 import { TaskQueue } from '../../coordinator/queue.js';
 import type { RepositoryEntry } from '../../config/env.js';
+
+const BOUND_HOST = Symbol('agylity.web.boundHost');
+type BoundHostOptions = WebServerOptions & { [BOUND_HOST]?: string };
+
+/** The actual listen address belongs to the server, not the config; bind it to the options it serves. */
+export const setBoundWebHost = (options: WebServerOptions, host: string): void => {
+  (options as BoundHostOptions)[BOUND_HOST] = host;
+};
+
+const boundWebHost = (options: WebServerOptions): string =>
+  (options as BoundHostOptions)[BOUND_HOST] ??
+  options.host ??
+  options.configStore.resolveConfig().webUiHost ??
+  '0.0.0.0';
+
+const isLoopbackBindHost = (host: string): boolean => {
+  const normalized = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '::ffff:127.0.0.1'
+  );
+};
+
+const isBoundToNonLoopback = (options: WebServerOptions): boolean =>
+  !isLoopbackBindHost(boundWebHost(options));
+
+const removesAuthToken = (key: string, value: unknown): boolean => {
+  if (key !== 'webUiAuthToken') return false;
+  if (isSecretMask(value)) return false;
+  if (value === null || value === undefined) return true;
+  return (
+    typeof value === 'string' && resolveWebUiAuthToken({ webUiAuthToken: value }, {}) === undefined
+  );
+};
 
 const isSecretSet = (value: unknown): boolean => {
   if (typeof value === 'string') return value.trim() !== '';
@@ -222,6 +262,25 @@ export const handleConfigEndpoint = async (
       if (duplicate) return sendJson(res, 400, { error: duplicate });
     }
 
+    if (isBoundToNonLoopback(options)) {
+      const hasSetEntry = Object.hasOwn(patchToValidate, 'webUiAuthToken');
+      const setValue = hasSetEntry
+        ? Object.hasOwn(validatedPatch, 'webUiAuthToken')
+          ? validatedPatch.webUiAuthToken
+          : patchToValidate.webUiAuthToken
+        : undefined;
+      const clearRequested = keysToClear.includes('webUiAuthToken');
+      const dropsToken = hasSetEntry
+        ? removesAuthToken('webUiAuthToken', setValue) || (clearRequested && isSecretMask(setValue))
+        : clearRequested;
+      if (dropsToken) {
+        return sendJson(res, 400, {
+          error:
+            'webUiAuthToken cannot be cleared or set to a placeholder while the web server is bound to a non-loopback address',
+        });
+      }
+    }
+
     const cleared: string[] = [];
     const clearedSet = new Set<string>();
 
@@ -301,6 +360,12 @@ export const handleDeleteConfigOverride = (
   // An unknown or prototype key must never reach the settings store.
   if (!isWritableConfigKey(decodedKey)) {
     return sendJson(res, 400, { error: `Unknown configuration key: ${decodedKey}` });
+  }
+  if (decodedKey === 'webUiAuthToken' && isBoundToNonLoopback(options)) {
+    return sendJson(res, 400, {
+      error:
+        'webUiAuthToken cannot be cleared while the web server is bound to a non-loopback address',
+    });
   }
   const previousRepositories = options.configStore.resolveConfig().repositories;
   options.configStore.deleteOverride(decodedKey);
