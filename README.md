@@ -36,7 +36,7 @@ docker compose up -d
 Dashboard: `http://localhost:8484`.
 
 > [!NOTE]
-> `GITHUB_TOKEN` belongs on the coordinator, which holds it encrypted at rest and leases it to a runner in memory for each task that runner claims — a runner needs no token of its own. Name it under `environment:` for the `agylity` service in the compose file, because `env_file` alone does not put a variable into a container's environment. Set `ALLOW_TOKENLESS_RUNNER=true` only for non-GitHub remotes.
+> `GITHUB_TOKEN` belongs on the coordinator, which holds it encrypted at rest and leases it to a runner in memory for each task that runner claims — a runner needs no token of its own. Name it under `environment:` for the `agylity` service in the compose file, as the shipped `docker-compose.yaml` does: it passes only the variables it lists there into the container. Set `ALLOW_TOKENLESS_RUNNER=true` only for non-GitHub remotes.
 
 ## Documentation
 
@@ -70,7 +70,7 @@ npm run build && npm start
 
 ## Releasing
 
-1. Bump `version` in `package.json` (`npm version X.Y.Z --no-git-tag-version`), regenerate `docs/openapi.json` (`npm run docs:api`), commit, and push `main`.
+1. Bump `version` in `package.json` (`npm version X.Y.Z --no-git-tag-version`), regenerate `docs/openapi.json` (`npm run docs:api`) — and `docs/configuration.md` plus `.env.example` (`npm run docs:config`) if the config registry changed — then commit and push `main`.
 2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 ## Credits & License

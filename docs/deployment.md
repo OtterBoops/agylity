@@ -65,8 +65,9 @@ For homelabs managed via GitOps, Portainer, or Dockge:
          - /opt/agylity/.env
        environment:
          # The coordinator holds the GitHub credential: clone/push, pull requests, issue filing,
-         # backlog sync, and the in-memory per-task lease to runners. Name it here as well —
-         # `env_file` alone does not put it in the container environment.
+         # backlog sync, and the in-memory per-task lease to runners. Declared here as well so the
+         # binding is visible and ${GITHUB_TOKEN} resolves from the stack's interpolation scope;
+         # env_file also passes it in from /opt/agylity/.env.
          - GITHUB_TOKEN=${GITHUB_TOKEN}
 
      agylity-runner:
@@ -107,12 +108,12 @@ For homelabs managed via GitOps, Portainer, or Dockge:
 
 ### 2.1. Volumes and What Lives in Them
 
-| Volume                | Container mount      | Service             | Contents                                                                                     |
-| :-------------------- | :------------------- | :------------------ | :------------------------------------------------------------------------------------------- |
-| `agylity-data`        | `/app/data`          | coordinator         | SQLite database `agylity.db` and alert state `state.json`.                                   |
-| `agylity-gemini`      | `/home/node/.gemini` | coordinator, runner | Antigravity CLI credentials. Shared, so a single `agy` login covers both containers.         |
-| `agylity-runner-data` | `/data`              | runner              | `runner.json` (`RUNNER_STATE_PATH=/data/runner.json`): runner id, token and enrolment state. |
-| `agylity-npm-cache`   | `/home/node/.npm`    | runner              | Warm npm tarball cache (`NPM_CONFIG_CACHE=/home/node/.npm`) for agent-run `npm ci`.          |
+| Volume                | Container mount      | Service             | Contents                                                                                                                                                      |
+| :-------------------- | :------------------- | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agylity-data`        | `/app/data`          | coordinator         | SQLite database `agylity.db`: settings, task queue, sentry pools/milestones and the alert ledger. A legacy `state.json` is imported once and never rewritten. |
+| `agylity-gemini`      | `/home/node/.gemini` | coordinator, runner | Antigravity CLI credentials. Shared, so a single `agy` login covers both containers.                                                                          |
+| `agylity-runner-data` | `/data`              | runner              | `runner.json` (`RUNNER_STATE_PATH=/data/runner.json`): runner id, token and enrolment state.                                                                  |
+| `agylity-npm-cache`   | `/home/node/.npm`    | runner              | Warm npm tarball cache (`NPM_CONFIG_CACHE=/home/node/.npm`) for agent-run `npm ci`.                                                                           |
 
 The runner volume is **`/data`, not `/app/data`**. `RUNNER_STATE_PATH` points at `/data/runner.json`, so a runner volume mounted at `/app/data` loses its registration state on every restart and comes back as an unregistered runner.
 
@@ -125,7 +126,7 @@ Both images are built from the same multi-stage `Dockerfile`, use `node:26-slim`
 | Property           | Coordinator (`ghcr.io/otterboops/agylity`)            | Runner (`ghcr.io/otterboops/agylity-runner`)                         |
 | :----------------- | :---------------------------------------------------- | :------------------------------------------------------------------- |
 | Build target       | `coordinator`                                         | `runner`                                                             |
-| Command            | `node --no-warnings dist/index.js`                    | `node dist/runner-cli.js`                                            |
+| Command            | `node --no-warnings dist/index.js`                    | `node --no-warnings dist/runner-cli.js`                              |
 | Entrypoint         | `docker/entrypoint.sh` (refreshes `agy`, then exec)   | `docker/entrypoint.sh` (refreshes `agy`, then exec)                  |
 | Baked binaries     | `agy`, `curl`, `procps`, CA certificates              | `agy`, `git`, `gh`, `openssh-client`, `curl`, `procps`               |
 | Network posture    | `EXPOSE 8484`; outbound Connect-RPC to Antigravity    | No listening port — polls the coordinator outbound                   |
@@ -219,4 +220,4 @@ node dist/runner-cli.js --url http://127.0.0.1:8484 --token agyr_reg_... --name 
 node dist/runner-cli.js --url http://127.0.0.1:8484 --state data/runner.json
 ```
 
-Flags also read from the environment as `COORDINATOR_URL`, `REGISTRATION_TOKEN` / `RUNNER_TOKEN`, `RUNNER_NAME`, `RUNNER_LABELS`, `RUNNER_REPOSITORIES`, `RUNNER_STATE_PATH`, `AGY_BIN_PATH` and `PR_POLICY`. The state file defaults to `data/runner.json`, so give it a durable path — losing it means re-enrolling. The host must have the `agy` CLI installed and authenticated, plus `git` and `gh` for branch pushes and pull requests. The GitHub token is not part of that setup: the runner receives it with each task it leases and needs nothing in its own environment for it.
+Flags also read from the environment as `COORDINATOR_URL`, `REGISTRATION_TOKEN` / `RUNNER_TOKEN`, `RUNNER_SHARED_SECRET` (optional shared fallback credential), `RUNNER_ID`, `RUNNER_NAME`, `RUNNER_LABELS`, `RUNNER_REPOSITORIES`, `RUNNER_STATE_PATH`, `AGY_BIN_PATH` / `REMOTE_AGY_BIN_PATH` and `PR_POLICY`, along with the tuning variables `RUNNER_POLL_TIMEOUT_MS`, `RUNNER_IDLE_INTERVAL_MS` and `AGY_UPDATE_INTERVAL_HOURS`. The state file defaults to `data/runner.json`, so give it a durable path — losing it means re-enrolling. The host must have the `agy` CLI installed and authenticated, plus `git` and `gh` for branch pushes and pull requests. The GitHub token is not part of that setup: the runner receives it with each task it leases and needs nothing in its own environment for it.
