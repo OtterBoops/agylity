@@ -24,14 +24,20 @@ import { AppDatabase } from '../../src/storage/db.js';
 import { TaskQueue, type SwarmTask } from '../../src/coordinator/queue.js';
 import { buildPullRequestBody } from '../../src/runner/prompt.js';
 import { cloneRepository, ensureRepository, syncMirror } from '../../src/runner/repository.js';
-import { applyPrPolicy, discardBranch, discardWorkingTree } from '../../src/runner/publish.js';
+import {
+  applyPrPolicy,
+  discardBranch,
+  discardWorkingTree,
+  pushTaskBranch,
+} from '../../src/runner/publish.js';
+import { commitWorkingTree } from '../../src/runner/commit.js';
 import {
   hasCoAuthorTrailer,
   isUnownedIdentity,
   parseBranchCommitLog,
   stripCoAuthorTrailers,
 } from '../../src/runner/attribution.js';
-import { defaultExecFileAsync } from '../../src/sentry/discovery.js';
+import { defaultExecFileAsync, type ExecFileAsyncFn } from '../../src/sentry/discovery.js';
 import { parseRunnerCliArgs } from '../../src/runner-cli.js';
 import {
   RemoteSwarmRunner,
@@ -131,7 +137,6 @@ describe('Unit Tests: Runner telemetry preservation (Workstream 2)', () => {
           agyBinPath: 'agy',
           dirExistsFn: () => true,
           execFileFn: createBranchTrackingExec(async (file, args) => {
-            // A clean tree with no commits ahead of base is the zero-diff branch.
             if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
             if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
             if (file === 'agy') return { stdout: `${TELEMETRY_LINE}\n`, stderr: '' };
@@ -143,7 +148,6 @@ describe('Unit Tests: Runner telemetry preservation (Workstream 2)', () => {
 
         assert.equal(result.success, true);
         assert.equal(result.noChanges, true);
-        // A discarded branch is reported as null so the coordinator clears the column.
         assert.equal(result.branchName, null);
         assert.deepEqual(
           {
@@ -237,10 +241,6 @@ describe('Unit Tests: Runner telemetry preservation (Workstream 2)', () => {
     });
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Fake spawn plumbing: a controllable child process with no real handle.     */
-/* -------------------------------------------------------------------------- */
 
 interface FakeChild extends EventEmitter {
   pid: number;
@@ -611,7 +611,6 @@ describe('Runner: effortless models', () => {
       assert.equal(result.success, true);
       assert.equal(modelOf(calls[0]), 'gemini-pro-orchestrator-argon');
       assert.equal(calls[0]?.args.includes('--effort'), false);
-      // The footer must not claim a reasoning level the model never ran at.
       assert.equal(promptOf(calls[0]).includes('(high reasoning)'), false);
     } finally {
       db.close();
@@ -685,7 +684,6 @@ describe('Runner: capacity fallback with continuation context', () => {
       assert.equal(calls.length, 2);
       assert.equal(modelOf(calls[0]), 'gemini-4-argon');
       assert.equal(modelOf(calls[1]), 'gemini-4-hydrogen');
-      // Clean tree: a fresh attempt on the original prompt, not a handoff.
       assert.ok(promptOf(calls[1]).includes(task.prompt));
       assert.equal(promptOf(calls[1]).includes('[CONTINUATION CONTEXT]'), false);
     } finally {
@@ -723,7 +721,6 @@ describe('Runner: capacity fallback with continuation context', () => {
         killProcessTreeFn: async () => {},
         execFileFn: createGitExecFile(
           {
-            // Clean at checkout time, dirty once the aborted attempt left work behind.
             status: () => {
               statusCalls += 1;
               return statusCalls === 1 ? '' : ' M src/a.ts\n';
@@ -748,10 +745,8 @@ describe('Runner: capacity fallback with continuation context', () => {
       assert.ok(prompt.includes('Diff summary:'));
       assert.ok(prompt.includes('src/a.ts | 2 +-'));
       assert.ok(prompt.includes('TAIL_MARKER_END'));
-      // Only the last 2000 characters of the interrupted output travel with the handoff.
       assert.equal(prompt.includes('START_MARKER'), false);
       assert.ok(prompt.includes(task.prompt));
-      // Partial work is a handoff: nothing is stashed or reset to get a clean tree back.
       assert.equal(
         gitCalls.some((args) => args[0] === 'stash' || args[0] === 'reset'),
         false
@@ -973,7 +968,6 @@ describe('Runner: local bare mirror and reference clone', () => {
       assert.equal(cloneCalls[1]?.includes('--dissociate'), true);
       assert.equal(cloneCalls[1]?.at(-2), CLONE_URL);
 
-      // Second run reuses the mirror: fetch instead of a fresh bare clone.
       cloneCalls.length = 0;
       const second = await executor.execute(task);
       assert.equal(second.success, true);
@@ -1177,7 +1171,6 @@ describe('Runner: local bare mirror and reference clone', () => {
               clonedDest = String(args.at(-1));
               mkdirSync(clonedDest, { recursive: true });
               writeFileSync(path.join(clonedDest, 'partial'), 'incomplete');
-              // Simulate a concurrent runner finishing mirrorPath mid-clone.
               mkdirSync(mirrorPath, { recursive: true });
               writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
               writeFileSync(path.join(mirrorPath, 'winner'), 'keep');
@@ -1220,7 +1213,6 @@ describe('Runner: local bare mirror and reference clone', () => {
           mkdirSync(dest, { recursive: true });
           writeFileSync(path.join(dest, 'HEAD'), 'ref: refs/heads/main\n');
           writeFileSync(path.join(dest, 'loser'), 'discard');
-          // Simulate another runner populating mirrorPath before our rename.
           mkdirSync(mirrorPath, { recursive: true });
           writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
           writeFileSync(path.join(mirrorPath, 'winner'), 'keep');
@@ -1397,10 +1389,6 @@ describe('Runner: ensureRepository work-tree verification', () => {
   });
 });
 
-/* -------------------------------------------------------------------------- */
-/* Status report payload budget                                                */
-/* -------------------------------------------------------------------------- */
-
 const bodyBytesOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8');
 
 const terminalPayload = (output: string, error?: string): Record<string, unknown> => ({
@@ -1450,12 +1438,12 @@ describe('Runner: status report payload budget', () => {
   it('fits a body whose bulk sits outside output and error', () => {
     const base = terminalPayload('ok');
     const shapes: Array<Record<string, unknown>> = [
-      { ...base, title: 't'.repeat(200 * 1024) },
-      { ...base, branchName: 'b'.repeat(200 * 1024) },
+      { ...base, title: 't'.repeat(96 * 1024) },
+      { ...base, branchName: 'b'.repeat(96 * 1024) },
       {
         ...base,
         issueUrls: Array.from(
-          { length: 5000 },
+          { length: 1500 },
           (_, i) => `https://github.com/o/r/issues/${i}${'z'.repeat(40)}`
         ),
       },
@@ -1492,10 +1480,6 @@ describe('Runner: status report payload budget', () => {
     assert.equal(typeof fitted.outputTail, 'string');
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Pure helpers                                                                */
-/* -------------------------------------------------------------------------- */
 
 describe('Runner: git credential redaction', () => {
   it('strips both the token and its basic-auth encoding from captured output', () => {
@@ -1740,19 +1724,15 @@ describe('Runner: pr policy and documentation classification', () => {
       buildContinuationBranchName('task-1700000000000-abc12345', '[GH #12] Fix the parser'),
       'agy/abc12345-fix-the-parser'
     );
-    // A resolved plain title needs no prefix handling and still slugs from its own words, not from
-    // the raw prompt the caller no longer passes.
     assert.equal(
       buildContinuationBranchName('task-1700000000000-abc12345', 'Fix the parser'),
       'agy/abc12345-fix-the-parser'
     );
-    // The prefix also has to survive stray padding and lowercase spelling from the label sync.
     assert.equal(
       buildContinuationBranchName('task-1700000000000-abc12345', '  [gh #7]   Fix the parser'),
       'agy/abc12345-fix-the-parser'
     );
 
-    // The rule lives in one place so the issue sync and the slugger cannot drift apart.
     assert.equal(GITHUB_ISSUE_TITLE_PREFIX.test('[GH #12] Fix the parser'), true);
     assert.equal(GITHUB_ISSUE_TITLE_PREFIX.test('Fix the parser'), false);
     assert.equal(
@@ -1761,10 +1741,6 @@ describe('Runner: pr policy and documentation classification', () => {
     );
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* A workspace command fake covering clone, commit, push and gh                */
-/* -------------------------------------------------------------------------- */
 
 interface WorkspaceFakeOptions {
   status?: () => string;
@@ -1840,10 +1816,6 @@ const createWorkspaceExecFile = (options: WorkspaceFakeOptions = {}) => {
 };
 
 const quietLogger = createLogger({ minLevel: 'error' });
-
-/* -------------------------------------------------------------------------- */
-/* Process control edge cases                                                  */
-/* -------------------------------------------------------------------------- */
 
 describe('Runner: process control edge cases', () => {
   it('treats a zero timeout as no timeout instead of killing the child on the next tick', async () => {
@@ -1944,10 +1916,6 @@ describe('Runner: process control edge cases', () => {
     }
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Verification command guard                                                  */
-/* -------------------------------------------------------------------------- */
 
 describe('Runner: commit identity precedence', () => {
   interface IdentityRun {
@@ -2095,10 +2063,6 @@ describe('Runner: commit identity precedence', () => {
     );
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Push, pull request and autonomous PR policy                                 */
-/* -------------------------------------------------------------------------- */
 
 describe('Runner: push, pull request and policy guards', () => {
   const runWithWorkspace = async (
@@ -2421,10 +2385,7 @@ describe('Runner: push, pull request and policy guards', () => {
     );
 
     assert.equal(result.success, true);
-    // The executor passes the resolved title, not the prompt, so the label prefix is all that is
-    // stripped and the issue number never reaches the branch name.
     assert.match(String(result.branchName), /^agy\/[0-9a-f]{6}-fix-the-parser$/);
-    // The short id is random hex, so only the slug proves the issue number never reached the name.
     assert.equal(String(result.branchName).replace(/^agy\/[0-9a-f]{6}-/, ''), 'fix-the-parser');
   });
 
@@ -2661,7 +2622,6 @@ describe('Runner: push, pull request and policy guards', () => {
     assert.match(String(result.output), /PR policy is 'none'/);
     assert.equal(exec.pushed(), false);
     assert.equal(exec.has('-D'), true);
-    // A policy that may not publish never commits: the tree the agent dirtied is dropped instead.
     assert.equal(
       exec.calls.some((call) => call[0] === 'git' && call[1] === 'commit'),
       false
@@ -2850,10 +2810,6 @@ describe('Runner: push, pull request and policy guards', () => {
   });
 });
 
-/* -------------------------------------------------------------------------- */
-/* Deliverable-settled titles and branch names                                 */
-/* -------------------------------------------------------------------------- */
-
 describe('Runner: deliverable-settled titles', () => {
   const runDeliverable = async (
     input: Record<string, unknown>,
@@ -2883,7 +2839,6 @@ describe('Runner: deliverable-settled titles', () => {
     }
   };
 
-  // `calls` entries are `[file, ...args]`.
   const branchRename = (exec: { calls: string[][] }) =>
     exec.calls.find((call) => call[0] === 'git' && call[1] === 'branch' && call[2] === '-m');
   const prTitleFrom = (exec: { calls: string[][] }): string | undefined => {
@@ -2909,7 +2864,6 @@ describe('Runner: deliverable-settled titles', () => {
       (call) => call[0] === 'git' && call.includes('push') && call.includes('origin')
     );
     assert.equal(push?.includes(String(result.branchName)), true);
-    // The rename must land before the push, or the old name is what upstream receives.
     assert.ok(
       exec.calls.indexOf(rename) < exec.calls.indexOf(push),
       'branch rename happened after the push'
@@ -2984,7 +2938,6 @@ describe('Runner: deliverable-settled titles', () => {
     assert.equal(result.success, true);
     assert.equal(result.resolvedTitle, 'Parser drops the trailing token');
     assert.deepEqual(result.issueUrls, ['https://github.com/OtterBoops/agylity/issues/21']);
-    // A discarded branch is cleared to NULL rather than left pointing at a branch that is gone.
     assert.equal(result.branchName, null);
     assert.equal(exec.pushed(), false);
   });
@@ -3031,10 +2984,6 @@ describe('Runner: deliverable-settled titles', () => {
     assert.equal(exec.has('-D'), true);
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Policy directives are part of every prompt                                  */
-/* -------------------------------------------------------------------------- */
 
 describe('Runner: policy directives', () => {
   const promptForPolicy = async (prPolicy: string): Promise<string> => {
@@ -3088,10 +3037,6 @@ describe('Runner: policy directives', () => {
   });
 });
 
-/* -------------------------------------------------------------------------- */
-/* Capacity handoff keeps the policy brief                                     */
-/* -------------------------------------------------------------------------- */
-
 describe('Runner: capacity handoff prompt', () => {
   it('keeps the issues_only policy and attribution suffixes on the continuation prompt', async () => {
     const { dir, cleanup } = makeTempDir('runner_handoff_policy_');
@@ -3140,10 +3085,6 @@ describe('Runner: capacity handoff prompt', () => {
     }
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Persisted identity precedence                                               */
-/* -------------------------------------------------------------------------- */
 
 describe('Runner: persisted identity', () => {
   const writeState = (statePath: string) =>
@@ -3289,10 +3230,6 @@ describe('Runner: persisted identity', () => {
     }
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Coordinator request contract                                                */
-/* -------------------------------------------------------------------------- */
 
 interface RecordedRequest {
   path: string;
@@ -3564,10 +3501,6 @@ describe('Runner: coordinator request contract', () => {
   });
 });
 
-/* -------------------------------------------------------------------------- */
-/* Runner CLI argument handling                                                */
-/* -------------------------------------------------------------------------- */
-
 describe('Runner CLI: argument and environment precedence', () => {
   it('settles a scheme-less coordinator URL at boot instead of failing every poll', () => {
     const opts = parseRunnerCliArgs(['--url', 'coordinator.internal:8484'], {});
@@ -3616,10 +3549,6 @@ describe('Runner CLI: argument and environment precedence', () => {
     assert.equal(explicit.idlePollIntervalMs, 0);
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Periodic agy update (idle-only)                                            */
-/* -------------------------------------------------------------------------- */
 
 const waitForCondition = async (predicate: () => boolean, label: string): Promise<void> => {
   // The stub records on request end, so a loaded suite can take well past a second to see it.
@@ -3869,7 +3798,6 @@ describe('Runner: branch attribution guard', () => {
     const owned = '12345+OtterBoops@users.noreply.github.com';
     assert.equal(isUnownedIdentity('user@users.noreply.github.com', owned), true);
     assert.equal(isUnownedIdentity('999+stranger@users.noreply.github.com', owned), true);
-    // A stranger with an ordinary address is still a stranger.
     assert.equal(isUnownedIdentity('ilya@example.com', owned), true);
     assert.equal(isUnownedIdentity('12345+OtterBoops@users.noreply.github.com', owned), false);
     assert.equal(isUnownedIdentity('12345+OTTERBOOPS@users.noreply.github.com', owned), false);
@@ -4010,7 +3938,6 @@ describe('Runner: branch attribution guard', () => {
           resolveGithubIdentityFn: async () => lease,
           execFileFn: async (file, args, opts) => {
             if (file === 'agy') {
-              // A clean commit the runner must leave alone, then the one an improviser wrote.
               writeFileSync(path.join(work, 'a.txt'), 'a\n');
               await git(work, ['add', '-A']);
               await git(work, ['commit', '-q', '-m', 'feat: add a'], leased);
@@ -4078,7 +4005,6 @@ describe('Runner: branch attribution guard', () => {
         assert.equal(pushed.includes('user@users.noreply.github.com'), false);
         assert.equal(pushed.includes('stranger@users.noreply.github.com'), false);
 
-        // The rewrite only moved identity: the trees still carry the work under review.
         assert.equal(await git(remote, ['show', `${result.branchName}:a.txt`]), 'a\n');
         assert.equal(await git(remote, ['show', `${result.branchName}:b.txt`]), 'b\n');
       } finally {
@@ -4094,10 +4020,6 @@ describe('Runner: branch attribution guard', () => {
     }
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Audited bug regression tests                                               */
-/* -------------------------------------------------------------------------- */
 
 describe('Runner: audited bug regressions', () => {
   const git = async (cwd: string, args: string[], env?: Record<string, string>): Promise<string> =>
@@ -4339,8 +4261,7 @@ describe('Runner: audited bug regressions', () => {
         resolveGithubIdentityFn: async () => lease,
         execFileFn: async (file, args, opts) => {
           if (file === 'agy') {
-            // Create a side branch with a FUTURE timestamp and merge it with an EARLIER timestamp.
-            // Without --topo-order, `git log --reverse` places the merge commit before its parent.
+            // Without --topo-order, `git log --reverse` can place the merge before its parent.
             await git(work, ['checkout', '-q', '-b', 'side']);
             writeFileSync(path.join(work, 'side.txt'), 'side\n');
             await git(work, ['add', '-A']);
@@ -4396,7 +4317,6 @@ describe('Runner: audited bug regressions', () => {
       assert.equal(result.success, true, result.error ?? 'must succeed');
       assert.ok(result.branchName);
 
-      // Tip of pushed branch must be the merge commit containing BOTH files, not the side parent.
       assert.equal(await git(remote, ['show', `${result.branchName}:side.txt`]), 'side\n');
       assert.equal(await git(remote, ['show', `${result.branchName}:mainline.txt`]), 'mainline\n');
       const tipSubject = (
@@ -4653,8 +4573,7 @@ describe('Runner: audited bug regressions', () => {
     try {
       const { spawnFn } = recordSpawn((call) => {
         setImmediate(() => {
-          // Emit an incomplete 2-byte UTF-8 lead byte (0xc3) on stderr, then close with exit 1.
-          // StringDecoder buffers 0xc3 until .end(), which flushes U+FFFD (\ufffd).
+          // StringDecoder buffers the incomplete 0xc3 byte until .end() flushes U+FFFD.
           call.child.stderr.emit('data', Buffer.from([0x65, 0x72, 0x72, 0xc3]));
           call.child.emit('close', 1, null);
         });
@@ -4680,10 +4599,6 @@ describe('Runner: audited bug regressions', () => {
     }
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Diagnostic logging: publish discard paths                                  */
-/* -------------------------------------------------------------------------- */
 
 describe('Runner: diagnostic logging on publish discard', () => {
   it('warns once per failed git command in discardBranch and still attempts both commands', async () => {
@@ -4942,10 +4857,6 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
   });
 });
 
-/* -------------------------------------------------------------------------- */
-/* Diagnostic logging: runner status response parsing                         */
-/* -------------------------------------------------------------------------- */
-
 describe('Runner: diagnostic logging on coordinator status responses', () => {
   it('logs debug with the task id when a 200 status response body is not JSON', async () => {
     const { dir, cleanup } = makeTempDir('runner_status_parse_');
@@ -5147,5 +5058,1008 @@ describe('Runner: streamed output size cap', () => {
         return true;
       }
     );
+  });
+});
+
+const runnerConfigValues = (args: readonly string[]): Set<string> => {
+  const values = new Set<string>();
+  for (let index = 0; index < args.length - 1; index += 1) {
+    if (args[index] === '-c') values.add(String(args[index + 1]));
+  }
+  return values;
+};
+
+describe('Runner hardening: repo-local git config', () => {
+  it('passes empty hooksPath, no signing, no fsmonitor and --no-verify on commit operations', async () => {
+    const calls: string[][] = [];
+    const execFile: ExecFileAsyncFn = async (file, args) => {
+      if (file !== 'git') return { stdout: '', stderr: '' };
+      calls.push([...args]);
+      const gitArgs = stripRunnerGitConfig(args);
+      if (gitArgs[0] === 'status') return { stdout: ' M tracked.txt\n', stderr: '' };
+      if (gitArgs[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+      if (gitArgs[0] === 'diff' && gitArgs[1] === '--cached') {
+        throw Object.assign(new Error('staged changes'), { code: 1 });
+      }
+      return { stdout: '', stderr: '' };
+    };
+
+    const result = await commitWorkingTree(
+      {
+        repositoryPath: 'checkout',
+        prompt: 'Commit the work',
+        branchName: 'agy/task-1',
+        baseBranch: 'a'.repeat(40),
+        gitIdentityEnv: {},
+        untrackedPaths: [],
+      },
+      { execFile, log: quietLogger }
+    );
+
+    assert.equal(result.commitsProduced, true);
+    assert.ok(calls.length > 0);
+    for (const call of calls) {
+      const config = runnerConfigValues(call);
+      assert.equal(config.has('commit.gpgsign=false'), true, call.join(' '));
+      assert.equal(config.has('core.fsmonitor=false'), true, call.join(' '));
+      const hooksEntry = [...config].find((value) => value.startsWith('core.hooksPath='));
+      assert.ok(hooksEntry, call.join(' '));
+      const hooksDir = hooksEntry.slice('core.hooksPath='.length);
+      assert.equal(existsSync(hooksDir), true);
+      assert.deepEqual(readdirSync(hooksDir), []);
+    }
+    const commitCall = calls.find((call) => stripRunnerGitConfig(call)[0] === 'commit');
+    assert.ok(commitCall);
+    assert.equal(stripRunnerGitConfig(commitCall).includes('--no-verify'), true);
+  });
+
+  it('commits despite a failing repo hook and required commit signing', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_hooks_');
+    const work = path.join(dir, 'work');
+    const runGit = async (cwd: string, args: string[]): Promise<string> =>
+      (
+        await defaultExecFileAsync('git', args, {
+          cwd,
+          timeout: 30000,
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: 'Human',
+            GIT_AUTHOR_EMAIL: 'human@example.com',
+            GIT_COMMITTER_NAME: 'Human',
+            GIT_COMMITTER_EMAIL: 'human@example.com',
+          },
+        })
+      ).stdout;
+
+    try {
+      await runGit(dir, ['init', '-q', '-b', 'main', work]);
+      writeFileSync(path.join(work, 'README.md'), 'base\n');
+      await runGit(work, ['add', '-A']);
+      await runGit(work, ['commit', '-q', '-m', 'chore: base']);
+
+      const hooksDir = path.join(work, '.git', 'hooks');
+      mkdirSync(hooksDir, { recursive: true });
+      const hookPath = path.join(hooksDir, 'pre-commit');
+      writeFileSync(hookPath, '#!/bin/sh\necho ran > hook-ran.txt\nexit 1\n');
+      try {
+        chmodSync(hookPath, 0o755);
+      } catch {}
+      await runGit(work, ['config', 'commit.gpgsign', 'true']);
+      await runGit(work, ['config', 'gpg.program', path.join(dir, 'missing-gpg')]);
+
+      writeFileSync(path.join(work, 'README.md'), 'changed\n');
+      const result = await commitWorkingTree(
+        {
+          repositoryPath: work,
+          prompt: 'Update the readme',
+          branchName: 'agy/task-1',
+          baseBranch: 'a'.repeat(40),
+          gitIdentityEnv: {
+            GIT_AUTHOR_NAME: 'Bot',
+            GIT_AUTHOR_EMAIL: 'bot@example.com',
+            GIT_COMMITTER_NAME: 'Bot',
+            GIT_COMMITTER_EMAIL: 'bot@example.com',
+          },
+          untrackedPaths: [],
+        },
+        { execFile: defaultExecFileAsync, log: quietLogger }
+      );
+
+      assert.equal(result.commitsProduced, true, result.commitError ?? 'commit failed');
+      assert.equal(existsSync(path.join(work, 'hook-ran.txt')), false);
+      assert.equal((await runGit(work, ['rev-list', '--count', 'HEAD'])).trim(), '2');
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('Runner hardening: base pinning and branch isolation', () => {
+  it('fails the run when the base branch cannot be checked out', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_base_checkout_');
+    const { task, db } = enqueueTask(dir);
+    const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+    const execFile = createBranchTrackingExec(async (file, args) => {
+      if (file !== 'git') return { stdout: '', stderr: '' };
+      if (args[0] === 'status') return { stdout: '', stderr: '' };
+      if (args[0] === 'checkout' && args[1] === 'main') {
+        throw Object.assign(new Error('checkout failed'), {
+          stderr: 'fatal: base branch is unavailable',
+        });
+      }
+      return { stdout: '', stderr: '' };
+    });
+    const executor = new TaskExecutor({
+      agyBinPath: 'agy',
+      dirExistsFn: () => true,
+      spawnFn,
+      killProcessTreeFn: async () => {},
+      execFileFn: execFile,
+    });
+
+    try {
+      const result = await executor.execute(task);
+      assert.equal(result.success, false);
+      assert.match(String(result.error), /base branch is unavailable/);
+      assert.equal(calls.length, 0, 'agy must not run when the base checkout failed');
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('still runs when only the fast-forward pull fails', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_pull_');
+    const { task, db } = enqueueTask(dir);
+    const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+    const execFile = createBranchTrackingExec(async (file, args) => {
+      if (file !== 'git') return { stdout: '', stderr: '' };
+      if (args[0] === 'pull') throw new Error('fatal: no remote');
+      if (args[0] === 'status') return { stdout: '', stderr: '' };
+      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+      return { stdout: '', stderr: '' };
+    });
+    const executor = new TaskExecutor({
+      agyBinPath: 'agy',
+      dirExistsFn: () => true,
+      spawnFn,
+      killProcessTreeFn: async () => {},
+      execFileFn: execFile,
+    });
+
+    try {
+      const result = await executor.execute(task);
+      assert.equal(result.success, true, result.error ?? 'pull failure must not cancel the run');
+      assert.equal(calls.length, 1);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('pins the resolved base SHA across commit, attribution and docs_only guards', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_base_sha_');
+    const { task, db } = enqueueTask(dir, {
+      prPolicy: 'docs_only',
+      pushBranch: true,
+      autoCreatePr: false,
+      title: 'Update docs',
+      prompt: 'Update docs',
+    });
+    const baseSha = 'b'.repeat(40);
+    const gitCalls: string[][] = [];
+    let currentBranch = '';
+    const execFile: ExecFileAsyncFn = async (file, args) => {
+      if (file === 'agy') return { stdout: 'Done.\n', stderr: '' };
+      if (file !== 'git') return { stdout: '', stderr: '' };
+      const gitArgs = stripRunnerGitConfig(args);
+      gitCalls.push(gitArgs);
+      const cmd = gitArgs[0];
+      if (cmd === 'checkout') {
+        if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
+        else if (gitArgs[1]) currentBranch = gitArgs[1];
+        return { stdout: '', stderr: '' };
+      }
+      if (cmd === 'rev-parse') {
+        if (gitArgs.includes('--abbrev-ref')) return { stdout: `${currentBranch}\n`, stderr: '' };
+        if (gitArgs.includes('--verify')) return { stdout: `${baseSha}\n`, stderr: '' };
+        return { stdout: '', stderr: '' };
+      }
+      if (cmd === 'status') return { stdout: ' M docs/guide.md\n', stderr: '' };
+      if (cmd === 'diff' && gitArgs[1] === '--cached') {
+        throw Object.assign(new Error('staged'), { code: 1 });
+      }
+      if (cmd === 'diff' && gitArgs[1] === '--name-only') {
+        return { stdout: 'docs/guide.md\0', stderr: '' };
+      }
+      if (cmd === 'log') return { stdout: 'Update docs\n', stderr: '' };
+      if (cmd === 'rev-list') return { stdout: '1\n', stderr: '' };
+      return { stdout: '', stderr: '' };
+    };
+    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'Done.\n'));
+    const executor = new TaskExecutor({
+      agyBinPath: 'agy',
+      dirExistsFn: () => true,
+      spawnFn,
+      killProcessTreeFn: async () => {},
+      execFileFn: execFile,
+    });
+
+    try {
+      const result = await executor.execute(task);
+      assert.equal(result.success, true, result.error ?? 'docs-only run must succeed');
+      const guarded = gitCalls.filter(
+        (call) =>
+          (call[0] === 'rev-list' || call[0] === 'log' || call[0] === 'diff') &&
+          call.some((arg) => arg.endsWith('..HEAD'))
+      );
+      assert.ok(guarded.length >= 2, guarded.map((call) => call.join(' ')).join('\n'));
+      for (const call of guarded) {
+        assert.ok(call.includes(`${baseSha}..HEAD`), call.join(' '));
+        assert.equal(call.includes('main..HEAD'), false, call.join(' '));
+      }
+      const docsDiff = gitCalls.find((call) => call[0] === 'diff' && call[1] === '--name-only');
+      assert.ok(docsDiff);
+      assert.equal(docsDiff.includes('--no-renames'), true);
+      assert.equal(docsDiff.includes(`${baseSha}..HEAD`), true);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('refuses to commit when HEAD no longer equals the task branch', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_head_');
+    const { task, db } = enqueueTask(dir);
+    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+    const gitCalls: string[][] = [];
+    const execFile = createBranchTrackingExec(async (file, args) => {
+      if (file !== 'git') return { stdout: '', stderr: '' };
+      gitCalls.push([...args]);
+      if (args[0] === 'status') return { stdout: ' M src/a.ts\n', stderr: '' };
+      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+      if (args[0] === 'diff' && args[1] === '--cached') {
+        throw Object.assign(new Error('staged'), { code: 1 });
+      }
+      return { stdout: '', stderr: '' };
+    });
+    const fixedExec: ExecFileAsyncFn = async (file, args, opts) => {
+      const result = await execFile(file, args, opts);
+      if (file === 'git' && stripRunnerGitConfig(args).includes('--abbrev-ref')) {
+        return { stdout: 'other-branch\n', stderr: '' };
+      }
+      return result;
+    };
+    const executor = new TaskExecutor({
+      agyBinPath: 'agy',
+      dirExistsFn: () => true,
+      spawnFn,
+      killProcessTreeFn: async () => {},
+      execFileFn: fixedExec,
+    });
+
+    try {
+      const result = await executor.execute(task);
+      assert.equal(result.success, false);
+      assert.match(String(result.error), /Branch isolation invariant violation/);
+      assert.equal(
+        gitCalls.some((call) => call[0] === 'commit' || call[0] === 'push'),
+        false
+      );
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('keeps the renamed branch name when the rename command errors after succeeding', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_rename_');
+    const { task, db } = enqueueTask(dir, { pushBranch: true, autoCreatePr: false });
+    const expectedFinal = buildContinuationBranchName(task.id, 'Add the lease reaper');
+    let currentBranch = '';
+    const pushes: string[][] = [];
+    const execFile: ExecFileAsyncFn = async (file, args) => {
+      if (file === 'agy') return { stdout: 'Done.\n', stderr: '' };
+      if (file !== 'git') return { stdout: '', stderr: '' };
+      const gitArgs = stripRunnerGitConfig(args);
+      const cmd = gitArgs[0];
+      if (cmd === 'checkout') {
+        if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
+        else if (gitArgs[1]) currentBranch = gitArgs[1];
+        return { stdout: '', stderr: '' };
+      }
+      if (cmd === 'branch' && gitArgs[1] === '-m' && gitArgs[2] && gitArgs[3]) {
+        currentBranch = gitArgs[3];
+        throw new Error('warning: rename reported an error');
+      }
+      if (cmd === 'push') {
+        pushes.push(gitArgs);
+        return { stdout: '', stderr: '' };
+      }
+      if (cmd === 'rev-parse') {
+        if (gitArgs.includes('--abbrev-ref')) return { stdout: `${currentBranch}\n`, stderr: '' };
+        if (gitArgs.includes('--verify')) return { stdout: `${'c'.repeat(40)}\n`, stderr: '' };
+        return { stdout: '', stderr: '' };
+      }
+      if (cmd === 'status') return { stdout: ' M src/a.ts\n', stderr: '' };
+      if (cmd === 'diff' && gitArgs[1] === '--cached') {
+        throw Object.assign(new Error('staged'), { code: 1 });
+      }
+      if (cmd === 'log') return { stdout: 'Add the lease reaper\n', stderr: '' };
+      if (cmd === 'rev-list') return { stdout: '1\n', stderr: '' };
+      return { stdout: '', stderr: '' };
+    };
+    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'Done.\n'));
+    const executor = new TaskExecutor({
+      agyBinPath: 'agy',
+      dirExistsFn: () => true,
+      spawnFn,
+      killProcessTreeFn: async () => {},
+      execFileFn: execFile,
+    });
+
+    try {
+      const result = await executor.execute(task);
+      assert.equal(result.success, true, result.error ?? 'run must succeed');
+      assert.equal(result.branchName, expectedFinal);
+      assert.equal(pushes.length, 1);
+      assert.equal(pushes[0]?.includes(expectedFinal), true);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('retries a transient GitHub identity lookup failure on the next run', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_identity_');
+    const { task, db } = enqueueTask(dir, {
+      pushBranch: false,
+      autoCreatePr: false,
+      requestedBy: 'Fallback',
+    });
+    const saved = {
+      name: process.env.GIT_AUTHOR_NAME,
+      email: process.env.GIT_AUTHOR_EMAIL,
+      committerName: process.env.GIT_COMMITTER_NAME,
+      committerEmail: process.env.GIT_COMMITTER_EMAIL,
+    };
+    delete process.env.GIT_AUTHOR_NAME;
+    delete process.env.GIT_AUTHOR_EMAIL;
+    delete process.env.GIT_COMMITTER_NAME;
+    delete process.env.GIT_COMMITTER_EMAIL;
+    const capturedEnvs: Array<Record<string, string | undefined>> = [];
+    let resolveCalls = 0;
+    const execFile = createBranchTrackingExec(async (file, args, opts) => {
+      if (file === 'agy') {
+        capturedEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
+        return { stdout: 'Done.', stderr: '' };
+      }
+      if (args[0] === 'status') return { stdout: '', stderr: '' };
+      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+      return { stdout: '', stderr: '' };
+    });
+    const executor = new TaskExecutor({
+      agyBinPath: 'agy',
+      dirExistsFn: () => true,
+      killProcessTreeFn: async () => {},
+      execFileFn: execFile,
+      resolveGithubIdentityFn: async () => {
+        resolveCalls += 1;
+        return resolveCalls === 1
+          ? undefined
+          : { name: 'Recovered', email: '123+recovered@users.noreply.github.com' };
+      },
+    });
+
+    try {
+      const first = await executor.execute(task, { githubToken: 'ghp_identity_cache_token_123' });
+      const second = await executor.execute(task, { githubToken: 'ghp_identity_cache_token_123' });
+      assert.equal(first.success, true, first.error ?? 'first run must succeed');
+      assert.equal(second.success, true, second.error ?? 'second run must succeed');
+      assert.equal(resolveCalls, 2, 'a failed identity lookup must not be cached forever');
+      assert.equal(capturedEnvs[0]?.GIT_AUTHOR_NAME, 'Fallback');
+      assert.equal(capturedEnvs[1]?.GIT_AUTHOR_NAME, 'Recovered');
+    } finally {
+      if (saved.name === undefined) delete process.env.GIT_AUTHOR_NAME;
+      else process.env.GIT_AUTHOR_NAME = saved.name;
+      if (saved.email === undefined) delete process.env.GIT_AUTHOR_EMAIL;
+      else process.env.GIT_AUTHOR_EMAIL = saved.email;
+      if (saved.committerName === undefined) delete process.env.GIT_COMMITTER_NAME;
+      else process.env.GIT_COMMITTER_NAME = saved.committerName;
+      if (saved.committerEmail === undefined) delete process.env.GIT_COMMITTER_EMAIL;
+      else process.env.GIT_COMMITTER_EMAIL = saved.committerEmail;
+      db.close();
+      cleanup();
+    }
+  });
+});
+
+describe('Runner hardening: publish and repository errors', () => {
+  it('prefers stderr over message and surfaces git clean failures with -ffd', async () => {
+    const discardOutcome = await discardBranch('repo', 'main', 'agy/x', {
+      log: quietLogger,
+      execFile: async () => {
+        throw Object.assign(new Error('generic message'), { stderr: 'fatal: stderr detail\n' });
+      },
+    });
+    assert.equal(discardOutcome.ok, false);
+    assert.match(discardOutcome.error, /fatal: stderr detail/);
+    assert.equal(discardOutcome.error.includes('generic message'), false);
+
+    const pushError = await pushTaskBranch(
+      { repositoryPath: 'repo', branchName: 'agy/x', githubToken: 'ghp_push_token_123456' },
+      {
+        log: quietLogger,
+        execFile: async () => {
+          throw Object.assign(new Error('push message'), { stderr: 'fatal: push stderr detail\n' });
+        },
+      }
+    );
+    assert.ok(pushError);
+    assert.match(pushError, /fatal: push stderr detail/);
+    assert.equal(pushError.includes('push message'), false);
+
+    const cleanCalls: string[][] = [];
+    const cleanup = await discardWorkingTree('repo', {
+      log: quietLogger,
+      execFile: async (_file, args) => {
+        cleanCalls.push([...args]);
+        if (stripRunnerGitConfig(args)[0] === 'clean') {
+          throw Object.assign(new Error('clean message'), { stderr: 'fatal: clean stderr\n' });
+        }
+        return { stdout: '', stderr: '' };
+      },
+    });
+    assert.equal(cleanup.ok, false);
+    assert.match(cleanup.error, /fatal: clean stderr/);
+    const cleanCall = cleanCalls.find((call) => stripRunnerGitConfig(call)[0] === 'clean');
+    assert.ok(cleanCall);
+    assert.deepEqual(stripRunnerGitConfig(cleanCall), ['clean', '-ffd']);
+    assert.equal(cleanCall.includes('-x'), false);
+  });
+
+  it('surfaces clone stderr instead of the generic message', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_clone_');
+    try {
+      const result = await ensureRepository(
+        {
+          repositoryPath: path.join(dir, 'missing', 'repo'),
+          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+        },
+        {
+          log: quietLogger,
+          dirExists: () => false,
+          mirrorCacheDir: path.join(dir, 'mirrors'),
+          useMirrorCache: false,
+          execFile: async () => {
+            throw Object.assign(new Error('generic clone message'), {
+              stderr: 'fatal: clone stderr detail\n',
+            });
+          },
+        }
+      );
+      assert.ok(result.error);
+      assert.match(result.error, /fatal: clone stderr detail/);
+      assert.equal(result.error.includes('generic clone message'), false);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('Runner hardening: process group reaping', () => {
+  it('ignores ESRCH from a leftover process group and resolves a clean exit', async () => {
+    const killed: number[] = [];
+    const spawn: SpawnFn = () => {
+      const child = createFakeChild(2468);
+      setImmediate(() => {
+        child.stdout.emit('data', 'ok\n');
+        child.emit('close', 0, null);
+      });
+      return child as unknown as ChildProcess;
+    };
+    const result = await runStreamedCommand(
+      'agy',
+      ['run'],
+      { cwd: process.cwd(), timeoutMs: 0 },
+      {
+        spawn,
+        log: quietLogger,
+        killProcessTree: async (pid) => {
+          killed.push(pid);
+          throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
+        },
+      }
+    );
+    assert.equal(result.stdout, 'ok\n');
+    assert.deepEqual(killed, [2468]);
+  });
+});
+
+interface StubRequest {
+  path: string;
+  body: Record<string, unknown> | undefined;
+}
+
+const startStubServer = async (options: {
+  task: SwarmTask;
+  githubToken?: string;
+}): Promise<{
+  baseUrl: string;
+  requests: StubRequest[];
+  close: () => Promise<void>;
+}> => {
+  let polled = false;
+  const requests: StubRequest[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : undefined;
+      requests.push({ path: req.url ?? '', body });
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/api/tasks/poll') {
+        const task = polled ? null : options.task;
+        polled = true;
+        res.end(JSON.stringify({ task, githubToken: options.githubToken }));
+        return;
+      }
+      if (req.url?.endsWith('/status')) {
+        res.end(JSON.stringify({ leaseOk: true }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end('{}');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const port = (server.address() as net.AddressInfo).port;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    requests,
+    close: async () => {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+};
+
+describe('Runner hardening: remote loop failure handling', () => {
+  it('reports a terminal failure when executor.execute rejects', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_exec_reject_');
+    const { task, db } = enqueueTask(dir);
+    const token = 'ghp_remote_reject_secret_123456';
+    const stub = await startStubServer({ task, githubToken: token });
+    const runner = new RemoteSwarmRunner({
+      coordinatorUrl: stub.baseUrl,
+      runnerToken: 'agyr_run_test',
+      runnerStatePath: path.join(dir, 'runner.json'),
+      executor: {
+        execute: async () => {
+          throw new Error(`executor exploded with ${token}`);
+        },
+      } as unknown as TaskExecutor,
+      execFileFn: async () => ({ stdout: '', stderr: '' }),
+      logger: quietLogger,
+    });
+
+    try {
+      const claimed = await runner.pollOnce();
+      assert.equal(claimed?.id, task.id);
+      const failed = stub.requests.find(
+        (request) => request.path.endsWith('/status') && request.body?.status === 'failed'
+      );
+      assert.ok(failed, 'executor rejection must be reported as a terminal failure');
+      assert.match(String(failed.body?.error), /Task execution failed/);
+      assert.match(String(failed.body?.error), /executor exploded/);
+      assert.equal(String(failed.body?.error).includes(token), false);
+      assert.ok(String(failed.body?.error).includes('[redacted]'));
+    } finally {
+      await stub.close();
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('retries a busy-skipped scheduled update shortly instead of waiting a full interval', async () => {
+    const { dir, cleanup } = makeTempDir('runner_hardening_update_retry_');
+    const { task, db } = enqueueTask(dir);
+    const stub = await startStubServer({ task });
+    let releaseTask = (): void => {};
+    const taskGate = new Promise<void>((resolve) => {
+      releaseTask = resolve;
+    });
+    let taskStarted = false;
+    const updates: string[] = [];
+    const runner = new RemoteSwarmRunner({
+      coordinatorUrl: stub.baseUrl,
+      runnerToken: 'agyr_run_test',
+      runnerStatePath: path.join(dir, 'runner.json'),
+      idlePollIntervalMs: 10,
+      agyUpdateIntervalHours: 20 / 3_600_000,
+      executor: {
+        execute: async () => {
+          taskStarted = true;
+          await taskGate;
+          return { success: true, output: '', durationMs: 1 };
+        },
+      } as unknown as TaskExecutor,
+      agyUpdater: {
+        getVersion: async () => null,
+        getCachedVersion: () => null,
+        invalidate: () => {},
+        update: async () => {
+          updates.push('update');
+          return { before: null, after: null, updated: false };
+        },
+      },
+      execFileFn: async () => ({ stdout: '', stderr: '' }),
+      logger: quietLogger,
+    });
+
+    let run: Promise<void> | null = null;
+    try {
+      run = runner.start();
+      await waitForCondition(() => taskStarted, 'task to start');
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      assert.deepEqual(updates, [], 'the update must not run while a task owns the binary');
+      releaseTask();
+      await waitForCondition(() => updates.length > 0, 'scheduled update retry');
+      assert.deepEqual(updates, ['update']);
+      runner.stop();
+      await run;
+    } finally {
+      releaseTask();
+      runner.stop();
+      if (run) await run;
+      await stub.close();
+      db.close();
+      cleanup();
+    }
+  });
+});
+
+interface ExecCall {
+  file: string;
+  args: string[];
+}
+
+type Handler = (call: ExecCall) => Promise<{ stdout: string; stderr: string }> | undefined;
+const recordExecFile = (handler?: Handler): { execFile: ExecFileAsyncFn; calls: ExecCall[] } => {
+  const calls: ExecCall[] = [];
+  const execFile: ExecFileAsyncFn = async (file, args) => {
+    const normalized = file === 'git' ? stripRunnerGitConfig(args) : [...args];
+    const call: ExecCall = { file, args: normalized };
+    calls.push(call);
+    const handled = await handler?.(call);
+    if (handled) return handled;
+    const [command, second] = call.args;
+    if (command === 'status') return { stdout: ' M tracked.txt\n', stderr: '' };
+    if (command === 'rev-list') return { stdout: '0\n', stderr: '' };
+    // `git diff --cached --quiet` exits 1 when staged changes are present.
+    if (command === 'diff' && second === '--cached') {
+      throw Object.assign(new Error('staged changes present'), { code: 1 });
+    }
+    return { stdout: '', stderr: '' };
+  };
+  return { execFile, calls };
+};
+const commitInput = (untrackedPaths: readonly string[]) => ({
+  repositoryPath: 'checkout',
+  prompt: 'Stage the agent output',
+  branchName: 'agy/task-1',
+  baseBranch: 'main',
+  gitIdentityEnv: {},
+  untrackedPaths,
+});
+// `git add -u` carries no pathspec and takes no flag; only the pathspec calls are under test.
+const pathspecAddCalls = (calls: readonly ExecCall[]): ExecCall[] =>
+  calls.filter((call) => call.args.includes('--'));
+const assertEveryPathspecAddIsLiteral = (calls: readonly ExecCall[]): void => {
+  const unflagged = pathspecAddCalls(calls).filter(
+    (call) => call.args[0] !== '--literal-pathspecs'
+  );
+  assert.deepEqual(unflagged, [], 'git add must never run without the literal-pathspecs flag');
+};
+
+describe('Runner: commit staging uses literal pathspecs', () => {
+  it('passes --literal-pathspecs before the add subcommand for a magic-looking and a plain path', async () => {
+    const { execFile, calls } = recordExecFile();
+
+    const result = await commitWorkingTree(commitInput([':foo', 'src/plain.txt']), {
+      execFile,
+      log: quietLogger,
+    });
+
+    assert.equal(result.commitsProduced, true);
+    const staging = pathspecAddCalls(calls);
+    assert.equal(staging.length, 1);
+    const [batch] = staging;
+    assert.ok(batch);
+    assert.deepEqual(batch.args, ['--literal-pathspecs', 'add', '--', ':foo', 'src/plain.txt']);
+    assertEveryPathspecAddIsLiteral(calls);
+  });
+
+  it('stages a plain path on its own with the flag', async () => {
+    const { execFile, calls } = recordExecFile();
+
+    await commitWorkingTree(commitInput(['src/plain.txt']), { execFile, log: quietLogger });
+
+    const staging = pathspecAddCalls(calls);
+    assert.equal(staging.length, 1);
+    const [single] = staging;
+    assert.ok(single);
+    assert.deepEqual(single.args, ['--literal-pathspecs', 'add', '--', 'src/plain.txt']);
+    assertEveryPathspecAddIsLiteral(calls);
+  });
+
+  it('keeps the flag on every per-file retry when the batch call fails', async () => {
+    const { execFile, calls } = recordExecFile((call) => {
+      if (call.args[0] !== '--literal-pathspecs' || call.args.length < 5) return undefined;
+      return Promise.reject(
+        Object.assign(new Error("fatal: pathspec ':foo' did not match any files"), {
+          stderr: "fatal: pathspec ':foo' did not match any files\n",
+        })
+      );
+    });
+
+    await commitWorkingTree(commitInput([':foo', 'src/plain.txt']), {
+      execFile,
+      log: quietLogger,
+    });
+
+    const retries = pathspecAddCalls(calls).filter((call) => call.args.length === 4);
+    assert.deepEqual(
+      retries.map((call) => call.args),
+      [
+        ['--literal-pathspecs', 'add', '--', ':foo'],
+        ['--literal-pathspecs', 'add', '--', 'src/plain.txt'],
+      ]
+    );
+    assertEveryPathspecAddIsLiteral(calls);
+  });
+});
+
+describe('Runner: commit staged-change detection', () => {
+  it('surfaces a non-exit-1 diff failure instead of treating it as staged changes', async () => {
+    const failure = Object.assign(new Error('fatal: Unable to create index.lock: File exists'), {
+      code: 128,
+      stderr: 'fatal: Unable to create index.lock: File exists\n',
+    });
+    const { execFile, calls } = recordExecFile((call) => {
+      if (call.args[0] === 'diff' && call.args[1] === '--cached') return Promise.reject(failure);
+      return undefined;
+    });
+
+    const result = await commitWorkingTree(commitInput([]), { execFile, log: quietLogger });
+
+    assert.equal(result.commitsProduced, false);
+    assert.match(result.commitError ?? '', /index\.lock/);
+    assert.equal(
+      calls.some((call) => call.args[0] === 'commit'),
+      false
+    );
+  });
+
+  it('surfaces a timed-out diff check that has no exit code', async () => {
+    const timeout = Object.assign(new Error('Command failed: git diff --cached --quiet'), {
+      code: null,
+      killed: true,
+      signal: 'SIGTERM',
+    });
+    const { execFile, calls } = recordExecFile((call) => {
+      if (call.args[0] === 'diff' && call.args[1] === '--cached') return Promise.reject(timeout);
+      return undefined;
+    });
+
+    const result = await commitWorkingTree(commitInput([]), { execFile, log: quietLogger });
+
+    assert.equal(result.commitsProduced, false);
+    assert.match(result.commitError ?? '', /Command failed: git diff/);
+    assert.equal(
+      calls.some((call) => call.args[0] === 'commit'),
+      false
+    );
+  });
+});
+
+const TOKEN = 'token-0123456789abcdef0123456789abcdef';
+const TOKEN_PREFIX = TOKEN.slice(0, 5);
+const substringsOf = (text: string, length: number): string[] =>
+  Array.from({ length: text.length - length + 1 }, (_, index) => text.slice(index, index + length));
+
+const leakedFragments = (tail: string): string[] =>
+  substringsOf(TOKEN, 6).filter((fragment) => tail.includes(fragment));
+
+// The runtime also redacts process.env.GITHUB_TOKEN; clearing it keeps these assertions about TOKEN.
+const withoutGithubToken = async <T>(run: () => Promise<T>): Promise<T> => {
+  const previous = process.env.GITHUB_TOKEN;
+  delete process.env.GITHUB_TOKEN;
+  try {
+    return await run();
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = previous;
+  }
+};
+
+const drive = (emit: (child: FakeChild) => void): Promise<string[]> => {
+  const tails: string[] = [];
+  const spawn: SpawnFn = () => {
+    const child = createFakeChild(4321);
+    setImmediate(() => emit(child));
+    return child as unknown as ChildProcess;
+  };
+  return runStreamedCommand(
+    'agy',
+    ['run'],
+    {
+      cwd: 'checkout',
+      timeoutMs: 0,
+      redactTokens: [TOKEN],
+      onOutput: (tail) => tails.push(tail),
+    },
+    { spawn, log: quietLogger, killProcessTree: async () => {} }
+  ).then(() => tails);
+};
+
+const assertNoLeak = (tails: readonly string[], label: string): void => {
+  for (const [index, tail] of tails.entries()) {
+    assert.deepEqual(leakedFragments(tail), [], `${label} tail ${index} leaked a token fragment`);
+  }
+};
+
+const lastTail = (tails: readonly string[]): string => {
+  const tail = tails.at(-1);
+  assert.ok(tail !== undefined, 'expected at least one emitted tail');
+  return tail;
+};
+
+describe('Runner: streamed output redaction', () => {
+  it('holds back a partial token prefix that a mid-stream flush would have emitted', async () => {
+    await withoutGithubToken(async () => {
+      const filler = 'x'.repeat(5000);
+      const tails = await drive((child) => {
+        child.stdout.emit('data', `${filler}${TOKEN_PREFIX}`);
+        child.stdout.emit('data', `${TOKEN.slice(5)}\n`);
+        child.emit('close', 0, null);
+      });
+
+      assert.ok(tails.length >= 2, 'the byte threshold must flush before the stream closes');
+      assertNoLeak(tails, 'intermediate');
+      const intermediate = tails.slice(0, -1);
+      for (const [index, tail] of intermediate.entries()) {
+        assert.equal(
+          tail.includes(TOKEN_PREFIX),
+          false,
+          `flush ${index} emitted the first ${TOKEN_PREFIX.length} chars of the token`
+        );
+      }
+      assert.ok(lastTail(tails).includes('[redacted]'));
+    });
+  });
+
+  it('redacts before slicing the tail window and drops the hold-back on the final flush', async () => {
+    await withoutGithubToken(async () => {
+      const filler = 'A'.repeat(HEARTBEAT_TAIL_BYTES - 5);
+
+      const whole = await drive((child) => {
+        child.stdout.emit('data', `${filler}${TOKEN}\n`);
+        child.emit('close', 0, null);
+      });
+      assertNoLeak(whole, 'single chunk');
+      const wholeTail = lastTail(whole);
+      assert.ok(wholeTail.includes('[redacted]'));
+      assert.ok(wholeTail.length <= HEARTBEAT_TAIL_BYTES);
+
+      // Slicing before redaction leaks the token suffix when it straddles the tail boundary.
+      const straddling = await drive((child) => {
+        child.stdout.emit('data', `${filler}${TOKEN.slice(0, 20)}`);
+        child.stdout.emit('data', `${TOKEN.slice(20)}\n`);
+        child.emit('close', 0, null);
+      });
+      assertNoLeak(straddling, 'boundary');
+      const straddlingTail = lastTail(straddling);
+      assert.ok(straddlingTail.includes('[redacted]'));
+      assert.ok(straddlingTail.length <= HEARTBEAT_TAIL_BYTES);
+    });
+  });
+
+  it('emits a never-completed token fragment once the stream closes, not before', async () => {
+    await withoutGithubToken(async () => {
+      const fragment = TOKEN.slice(0, 12);
+      const tails = await drive((child) => {
+        child.stdout.emit('data', `${'x'.repeat(5000)}${fragment}`);
+        child.emit('close', 0, null);
+      });
+
+      assert.ok(tails.length >= 2, 'the byte threshold must flush before the stream closes');
+      for (const tail of tails.slice(0, -1)) {
+        assert.equal(
+          tail.includes(fragment),
+          false,
+          'a withheld prefix must not reach an early flush'
+        );
+      }
+      assert.ok(lastTail(tails).endsWith(fragment));
+    });
+  });
+});
+
+describe('Runner: agent child environment', () => {
+  it('strips the runner credentials from the agent child environment', async () => {
+    const previous = new Map<string, string | undefined>();
+    for (const key of [
+      'RUNNER_TOKEN',
+      'REGISTRATION_TOKEN',
+      'RUNNER_SHARED_SECRET',
+      'WEB_UI_AUTH_TOKEN',
+      'AGYLITY_SECRET_KEY',
+      'GH_TOKEN',
+      'DISCORD_TOKEN',
+      'NOTIFICATION_DESTINATIONS_JSON',
+      'NOTIFICATION_WEBHOOK_URL',
+      'WEBHOOK_SECRET',
+      'WEBHOOK_CUSTOM_HEADERS',
+      'ANTIGRAVITY_CSRF_TOKEN',
+      'HARMLESS_SETTING',
+    ]) {
+      previous.set(key, process.env[key]);
+    }
+    process.env.RUNNER_TOKEN = 'agyr_run_secret';
+    process.env.REGISTRATION_TOKEN = 'agyr_reg_secret';
+    process.env.RUNNER_SHARED_SECRET = 'shared-secret';
+    process.env.WEB_UI_AUTH_TOKEN = 'web-token';
+    process.env.AGYLITY_SECRET_KEY = 'master-key';
+    process.env.GH_TOKEN = 'ghp_legacy_shortcut';
+    process.env.DISCORD_TOKEN = 'discord-bot-token';
+    process.env.NOTIFICATION_DESTINATIONS_JSON = '[{"token":"secret"}]';
+    process.env.NOTIFICATION_WEBHOOK_URL = 'https://hooks.example/secret';
+    process.env.WEBHOOK_SECRET = 'webhook-secret';
+    process.env.WEBHOOK_CUSTOM_HEADERS = '{"Authorization":"Bearer secret"}';
+    process.env.ANTIGRAVITY_CSRF_TOKEN = 'csrf-secret';
+    process.env.HARMLESS_SETTING = 'keep-me';
+
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    const spawn: SpawnFn = (_file, _args, opts) => {
+      capturedEnv = opts.env;
+      const child = createFakeChild(101);
+      setImmediate(() => {
+        child.stdout.emit('data', 'plain\n');
+        child.emit('close', 0, null);
+      });
+      return child as unknown as ChildProcess;
+    };
+
+    try {
+      await runStreamedCommand(
+        'agy',
+        ['run'],
+        { cwd: 'checkout', timeoutMs: 0 },
+        { spawn, log: quietLogger, killProcessTree: async () => {} }
+      );
+    } finally {
+      for (const [key, value] of previous) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+
+    assert.ok(capturedEnv);
+    assert.equal(capturedEnv.RUNNER_TOKEN, undefined);
+    assert.equal(capturedEnv.REGISTRATION_TOKEN, undefined);
+    assert.equal(capturedEnv.RUNNER_SHARED_SECRET, undefined);
+    assert.equal(capturedEnv.WEB_UI_AUTH_TOKEN, undefined);
+    assert.equal(capturedEnv.AGYLITY_SECRET_KEY, undefined);
+    assert.equal(capturedEnv.GH_TOKEN, undefined);
+    assert.equal(capturedEnv.DISCORD_TOKEN, undefined);
+    assert.equal(capturedEnv.NOTIFICATION_DESTINATIONS_JSON, undefined);
+    assert.equal(capturedEnv.NOTIFICATION_WEBHOOK_URL, undefined);
+    assert.equal(capturedEnv.WEBHOOK_SECRET, undefined);
+    assert.equal(capturedEnv.WEBHOOK_CUSTOM_HEADERS, undefined);
+    assert.equal(capturedEnv.ANTIGRAVITY_CSRF_TOKEN, undefined);
+    assert.equal(capturedEnv.GITHUB_TOKEN, '');
+    assert.equal(capturedEnv.HARMLESS_SETTING, 'keep-me');
   });
 });

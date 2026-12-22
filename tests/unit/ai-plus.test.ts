@@ -29,10 +29,7 @@ const canonicalEntry = (id: string): AgyModelCatalogEntry => {
 
 const catalogOf = (...ids: string[]): AgyModelCatalogEntry[] => ids.map(canonicalEntry);
 
-/**
- * AI Plus serves one Gemini model and one Claude model. Every Gemini codename now bills the single
- * merged gemini pool, so Hydrogen is withheld here rather than moved to a pool of its own.
- */
+// Every Gemini codename bills the single merged gemini pool; Hydrogen is withheld here rather than moved to a pool of its own.
 const AI_PLUS_CATALOG = catalogOf('gemini-3.8-flash', 'claude-sonnet-5-5');
 
 const resetTime = new Date(Date.now() + 20 * 3600 * 1000).toISOString();
@@ -91,7 +88,6 @@ describe('AI Plus edge cases', () => {
     });
 
     it('resolves an Argon codename inside the merged gemini pool rather than off it', () => {
-      // Argon and Hydrogen now bill one pool, so the tier's one Gemini model serves both.
       assert.equal(resolveDefaultDispatchModel('argon', AI_PLUS_CATALOG), 'gemini-3.8-flash');
       assert.equal(resolveAvailableModelId('gemini-4-argon', AI_PLUS_CATALOG), 'gemini-3.8-flash');
     });
@@ -109,9 +105,7 @@ describe('AI Plus edge cases', () => {
 
     it('leaves a model alone when its own pool group has no live pool', () => {
       const geminiOnly = catalogOf('gemini-3.8-flash');
-      // The claude group has no candidate at all here, so the id survives and eligibility locks.
       assert.equal(resolveAvailableModelId('claude-opus-5-5', geminiOnly), 'claude-opus-5-5');
-      // A route is never swapped for a model, or dispatch would silently leave the route.
       assert.equal(
         resolveAvailableModelId('gemini-pro-orchestrator-argon', AI_PLUS_CATALOG),
         'gemini-pro-orchestrator-argon'
@@ -249,7 +243,6 @@ describe('AI Plus edge cases', () => {
         manager.recordMilestoneFired('claude', 24);
         assert.equal(snapshotsFromSentryState(manager.getState()).length, 2);
 
-        // A single short probe is not proof of retirement: the ledger must survive it.
         assert.deepEqual(manager.reconcilePools(['gemini']), []);
         assert.deepEqual(manager.reconcilePools(['gemini']), []);
         assert.ok(manager.getState().pools['claude']);

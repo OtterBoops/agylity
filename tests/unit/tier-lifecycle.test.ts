@@ -13,6 +13,11 @@ import {
 } from '../../src/coordinator/index.js';
 import { startWebServer, closeWebServer } from '../../src/web/server.js';
 import { makeTempDir } from '../e2e/harness/index.js';
+import {
+  settleBacklogOrigin,
+  type BacklogOriginStore,
+} from '../../src/coordinator/backlogOrigin.js';
+import type { BacklogStatus, BacklogTaskRecord } from '../../src/shared/contracts.js';
 
 const poolAt = (
   poolGroup: 'gemini' | 'gemini' | 'claude',
@@ -83,7 +88,6 @@ describe('Tier lifecycle: backlog origins are never stranded', () => {
       const { backlog, task } = dispatchBacklogTask(coordinator, dir);
       coordinator.queue.claimNext({ runnerId: 'r1', runnerName: 'r1' });
       coordinator.queue.updateBacklogTask(backlog.id, { status: 'paused' });
-      // The reaper fails the swarm task directly; the paused origin still holds its pointer.
       coordinator.queue.updateTaskStatus(task.id, {
         status: 'failed',
         error: 'Runner lease expired',
@@ -120,7 +124,6 @@ describe('Tier lifecycle: backlog origins are never stranded', () => {
       coordinator.reapStaleClaims();
 
       assert.equal(coordinator.queue.getTask(task.id)?.status, 'failed');
-      // attemptCount 1 < maxAttempts 2, so it must be retryable rather than stuck on 'dispatched'
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.status, 'pending');
       assert.equal(coordinator.queue.getNextEligibleBacklogTask()?.id, backlog.id);
     } finally {
@@ -138,7 +141,6 @@ describe('Tier lifecycle: backlog origins are never stranded', () => {
       assert.equal(cancelled?.applied, true);
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.status, 'pending');
 
-      // A second cancel is refused, and a refusal must be observable to the caller.
       const again = await coordinator.cancelTask(task.id);
       assert.equal(again?.applied, false);
     } finally {
@@ -184,12 +186,10 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
         cascade: 'gemini-4-hydrogen' as any,
         attemptCount: 'nope' as any,
       });
-      // A single id is one hop, and a garbage value falls back to the hop a string still names.
       assert.deepEqual(updated?.cascade, [{ model: 'gemini-4-hydrogen', effort: 'medium' }]);
       assert.equal(updated?.attemptCount, 0);
       assert.equal(updated?.githubIssueNumber, undefined);
 
-      // An unknown effort is clamped to the model's default, never persisted verbatim.
       const clamped = coordinator.queue.updateBacklogTask(created.id, {
         cascade: [{ model: 'gemini-4-hydrogen', effort: 'ultra' as any }],
       });
@@ -241,7 +241,6 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
       const farOut = new Date(Date.now() + 48 * 3600_000).toISOString();
       const inWindow = new Date(Date.now() + 5 * 3600_000).toISOString();
 
-      // 1. Only the flash pool is inside the window.
       flash.resetTime = inWindow;
       claude.resetTime = farOut;
       claude.hoursUntilReset = 48;
@@ -250,14 +249,12 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
       assert.equal(first.length, 1);
       assert.match(first[0]?.model ?? '', /hydrogen/);
 
-      // 2. That run fails, which burns the flash cycle.
       coordinator.queue.updateTaskStatus(first[0]!.id, {
         status: 'failed',
         durationMs: 10,
         error: 'boom',
       });
 
-      // 3. The other pool still gets its turn in its own cycle.
       flash.resetTime = farOut;
       flash.hoursUntilReset = 48;
       claude.resetTime = inWindow;
@@ -270,8 +267,6 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
       assert.equal(stamped?.lastTriggeredCycles['gemini'], inWindow);
       assert.equal(stamped?.lastTriggeredCycles.claude, inWindow);
 
-      // 4. Flash is back inside its window on the same cycle: it must stay burned, even though
-      // the routine's most recent run belongs to the claude pool.
       coordinator.queue.updateTaskStatus(second[0]!.id, { status: 'completed', durationMs: 10 });
       flash.resetTime = inWindow;
       flash.hoursUntilReset = 5;
@@ -303,8 +298,7 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
         minHeadroomPercent: 10,
       });
 
-      // 20h to reset at 20%: outside the global 4h window and below its 30% floor, so the old
-      // claim-time gate would have parked the task forever. The routine's own 24h/10% pair wins.
+      // 20h to reset at 20%: outside the global 4h window and below its 30% floor, so the old claim-time gate would have parked the task forever. The routine's own 24h/10% pair wins.
       const spawned = await coordinator.triggerEligibleAutonomousTasks([poolAt('gemini', 0.2, 20)]);
       assert.equal(spawned.length, 1);
       assert.equal(spawned[0]?.tier, 'routine');
@@ -340,9 +334,7 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
 
       const queued = coordinator.queue.getTask(res.taskId!);
       assert.equal(queued?.model, 'gemini-4-hydrogen');
-      // The hop's effort, not the model's default ('medium') and not a global scalar.
       assert.equal(queued?.effort, 'low');
-      // The rest of the chain stays available to the runner as ordered failover.
       assert.deepEqual(
         queued?.cascade.map((hop) => hop.model),
         ['gemini-4-hydrogen', 'claude-sonnet-5-5']
@@ -357,7 +349,6 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
     const { dir, cleanup } = makeTempDir('tier_cascade_blocked_');
     const { db, coordinator } = makeCoordinator(dir);
     try {
-      // claude is below the floor, flash is healthy: hop 0 can never run.
       coordinator.onQuotaUpdated([pool('claude', 0.05), pool('gemini', 0.8)]);
       const res = await coordinator.dispatch({
         repositoryId: 'agylity',
@@ -373,14 +364,12 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
 
       const queued = coordinator.queue.getTask(res.taskId!);
       assert.equal(queued?.model, 'gemini-4-hydrogen');
-      // xhigh belongs to the winning hop; the blocked hop's 'low' must not travel with it.
       assert.equal(queued?.effort, 'xhigh');
       assert.ok(
         queued?.cascade.some((hop) => hop.model === 'gemini-4-hydrogen' && hop.effort === 'xhigh'),
         'the chosen hop must keep its own effort inside the stored chain'
       );
       assert.notEqual(queued?.effort, 'low');
-      // The winning hop is stored first in the chain handed to the runner.
       assert.deepEqual(queued?.cascade[0], { model: 'gemini-4-hydrogen', effort: 'xhigh' });
     } finally {
       db.close();
@@ -401,7 +390,6 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
     });
     const coordinator = new Coordinator({ configStore });
     try {
-      // Both pools are healthy, so only the dispatch switch can reject hop 0.
       coordinator.onQuotaUpdated([pool('claude', 0.9), pool('gemini', 0.9)]);
       const res = await coordinator.dispatch({
         repositoryId: 'agylity',
@@ -428,7 +416,6 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
     try {
       const stamp = Date.now() - 60_000;
       coordinator.setLastManualDispatchAt(stamp);
-      // A restarted coordinator reads the quench window back out of the database.
       const restarted = new Coordinator({ configStore });
       assert.equal(restarted.getLastManualDispatchAt(), stamp);
     } finally {
@@ -442,7 +429,6 @@ describe('Tier lifecycle: HTTP contracts', () => {
   it('answers 400 for a blocked backlog dispatch and 409 for a refused cancel', async () => {
     const { dir, cleanup } = makeTempDir('tier_http_');
     const { db, configStore, coordinator } = makeCoordinator(dir);
-    // No telemetry: every dispatch must be refused as OVERAGE-adjacent rather than queued.
     const { server, port } = await startWebServer({
       configStore,
       coordinator,
@@ -888,15 +874,12 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       assert.equal(origin?.attemptCount, 1);
       assert.equal(origin?.swarmTaskId, second.taskId);
 
-      // The first run delivers while the stacked run is still live: the origin stays dispatched.
       await coordinator.reportTaskStatus(first.id, {
         status: 'completed',
         prUrl: 'https://github.com/OtterBoops/agylity/pull/1',
       });
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.status, 'dispatched');
 
-      // The stacked run then fails: the earlier delivery must win, so the item closes as
-      // completed instead of returning to pending and opening a duplicate PR.
       await coordinator.reportTaskStatus(second.taskId!, { status: 'failed', error: 'boom' });
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.status, 'completed');
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.swarmTaskId, undefined);
@@ -951,7 +934,6 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
     try {
       coordinator.onQuotaUpdated([poolAt('gemini', 0.9, 40)]);
       const { backlog, task: first } = dispatchBacklogTask(coordinator, dir);
-      // `first` is queued and unclaimed: its spawn spent the attempt.
 
       const second = await coordinator.dispatch({
         repositoryId: 'agylity',
@@ -962,7 +944,6 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       });
       assert.equal(second.success, true);
 
-      // The stacked run fails first while `first` is still live, so the origin stays untouched.
       await coordinator.reportTaskStatus(second.taskId!, { status: 'failed', error: 'boom' });
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.status, 'dispatched');
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.attemptCount, 1);
@@ -1001,11 +982,9 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       assert.equal(second.success, true);
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.attemptCount, 1);
 
-      // The first run settles while the stack is live, so its outcome is deferred.
       await coordinator.reportTaskStatus(first.id, { status: 'failed', error: 'boom' });
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.status, 'dispatched');
 
-      // The stacked run never spent an attempt, so settling it must not refund one.
       await coordinator.reportTaskStatus(second.taskId!, { status: 'aborted', error: 'stopped' });
 
       const origin = coordinator.queue.getBacklogTask(backlog.id);
@@ -1044,8 +1023,6 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.status, 'dispatched');
       assert.equal(coordinator.queue.getBacklogTask(backlog.id)?.attemptCount, 1);
 
-      // `second` is a stacked spawn: it consumed no attempt. Expiring it must release the pointer
-      // and return the item to pending with its attempt count intact (no free retry handed back).
       const pastIso = new Date(Date.now() - 60_000).toISOString();
       db.getRawDb()
         .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
@@ -1095,7 +1072,6 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       });
       assert.equal(second.success, true);
 
-      // T1 expires unclaimed while T2 is still queued -> attempt credit transfers to T2.
       const pastIso = new Date(Date.now() - 60_000).toISOString();
       db.getRawDb()
         .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
@@ -1105,7 +1081,6 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       assert.equal(coordinator.queue.taskSpawnSpentAttempt(first.id), false);
       assert.equal(coordinator.queue.taskSpawnSpentAttempt(second.taskId!), true);
 
-      // T2 also expires unclaimed -> attempt is refunded instead of settling failed with 0 claims.
       db.getRawDb()
         .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
         .run(pastIso, second.taskId!);
@@ -1203,8 +1178,6 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       });
       assert.equal(second.success, true);
 
-      // Claim and fail T2 so origin.swarmTaskId points to T2 (terminal) while T1 is still queued.
-      // Clear T1's spawn_spent_attempt to simulate a non-spending non-primary last task expiring.
       db.getRawDb()
         .prepare("UPDATE swarm_tasks SET status = 'failed', claimed_at = ? WHERE id = ?")
         .run(new Date().toISOString(), second.taskId!);
@@ -1222,5 +1195,162 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       db.close();
       cleanup();
     }
+  });
+});
+
+const backlogOrigin = (overrides: Partial<BacklogTaskRecord> = {}): BacklogTaskRecord => ({
+  id: 'backlog-1',
+  taskNumber: 7,
+  title: 'Ship the thing',
+  prompt: 'Ship it',
+  repositoryId: 'OtterBoops/agylity',
+  cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+  autoCreatePr: true,
+  priorityOrder: 0,
+  status: 'dispatched',
+  attemptCount: 1,
+  maxAttempts: 2,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  ...overrides,
+});
+
+interface Recorder {
+  store: BacklogOriginStore;
+  patches: Array<Record<string, unknown>>;
+  transferred: string[];
+}
+
+const makeStore = (
+  current: BacklogTaskRecord | undefined,
+  options: { active?: boolean; delivered?: boolean; spawnSpent?: boolean } = {}
+): Recorder => {
+  const patches: Array<Record<string, unknown>> = [];
+  const transferred: string[] = [];
+  let state = current;
+  const store: BacklogOriginStore = {
+    getBacklogTask: () => state,
+    updateBacklogTask: (_id, patch) => {
+      patches.push(patch);
+      if (!state) return undefined;
+      state = { ...state, ...(patch as Partial<BacklogTaskRecord>) };
+      return state;
+    },
+    hasActiveTaskForOrigin: () => options.active ?? false,
+    hasDeliveredRunForOrigin: () => options.delivered ?? false,
+    taskSpawnSpentAttempt: () => options.spawnSpent ?? false,
+    transferSpawnSpentAttempt: (fromTaskId) => {
+      transferred.push(fromTaskId);
+      return true;
+    },
+  };
+  return { store, patches, transferred };
+};
+
+const status = (recorder: Recorder): BacklogStatus | undefined =>
+  recorder.patches.at(-1)?.status as BacklogStatus | undefined;
+
+describe('Backlog origin settlement', () => {
+  it('closes the origin when the run delivered', () => {
+    const recorder = makeStore(backlogOrigin());
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      taskId: 'task-1',
+      status: 'completed',
+      claimed: true,
+    });
+    assert.equal(status(recorder), 'completed');
+    assert.equal(recorder.patches.at(-1)?.swarmTaskId, null);
+  });
+
+  it('keeps an operator pause even when a stacked run delivered', () => {
+    // Pinning the branch order: the paused row records the reason and is not silently completed.
+    const recorder = makeStore(backlogOrigin({ status: 'paused' }), { delivered: true });
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      taskId: 'task-1',
+      status: 'failed',
+      claimed: true,
+      error: 'boom',
+    });
+    assert.equal(recorder.patches.length, 1);
+    assert.equal(recorder.patches[0]?.status, undefined);
+    assert.equal(recorder.patches[0]?.lastError, 'boom');
+  });
+
+  it('refunds the attempt of an unclaimed run that expired while the item was paused', () => {
+    const recorder = makeStore(backlogOrigin({ status: 'paused', attemptCount: 1 }), {
+      spawnSpent: true,
+    });
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      taskId: 'task-1',
+      status: 'aborted',
+      claimed: false,
+      error: 'Expired: no runner claimed the task within its queue window',
+    });
+    assert.equal(recorder.patches.at(-1)?.status, undefined);
+    assert.equal(recorder.patches.at(-1)?.attemptCount, 0);
+  });
+
+  it('leaves the origin alone while a sibling run is still live and hands the attempt over', () => {
+    const recorder = makeStore(backlogOrigin(), { active: true });
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      taskId: 'task-1',
+      status: 'aborted',
+      claimed: false,
+    });
+    assert.deepEqual(recorder.patches, []);
+    assert.deepEqual(recorder.transferred, ['task-1']);
+  });
+
+  it('leaves the origin alone when an active run has no taskId to exclude or transfer', () => {
+    const recorder = makeStore(backlogOrigin(), { active: true });
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      status: 'aborted',
+      claimed: false,
+    });
+    assert.deepEqual(recorder.patches, []);
+    assert.deepEqual(recorder.transferred, []);
+  });
+
+  it('fails the origin when a claimed run exhausts its attempts', () => {
+    const recorder = makeStore(backlogOrigin({ attemptCount: 2, maxAttempts: 2 }));
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      taskId: 'task-1',
+      status: 'failed',
+      claimed: true,
+      error: 'boom',
+    });
+    assert.equal(status(recorder), 'failed');
+  });
+
+  it('returns an unclaimed run to pending and refunds the attempt it spent', () => {
+    const recorder = makeStore(backlogOrigin({ attemptCount: 1, maxAttempts: 2 }), {
+      spawnSpent: true,
+    });
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      taskId: 'task-1',
+      status: 'aborted',
+      claimed: false,
+      error: 'Expired: no runner claimed the task within its queue window',
+    });
+    assert.equal(status(recorder), 'pending');
+    assert.equal(recorder.patches.at(-1)?.attemptCount, 0);
+  });
+
+  it('never rewrites a terminal origin', () => {
+    const recorder = makeStore(backlogOrigin({ status: 'completed' }));
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      taskId: 'task-1',
+      status: 'failed',
+      claimed: true,
+    });
+    assert.deepEqual(recorder.patches, []);
   });
 });

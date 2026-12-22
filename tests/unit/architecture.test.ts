@@ -30,8 +30,7 @@ const resolveSpecifier = (from: string, specifier: string): string | null => {
   return candidates.find((candidate) => FILE_SET.has(candidate)) ?? null;
 };
 
-// `import type` and an all-`type` named list are erased at compile time, so they cannot create an
-// initialisation cycle; only runtime edges are counted here.
+// `import type` and an all-`type` named list are erased at compile time, so they cannot create an initialisation cycle; only runtime edges are counted here.
 const IMPORT_RE =
   /(?:^|\n)\s*(?:import|export)\s+(type\s+)?([\s\S]*?)\sfrom\s+['"]([^'"]+)['"]|(?:^|\n)\s*import\(\s*['"]([^'"]+)['"]\s*\)/g;
 
@@ -124,8 +123,7 @@ describe('Architecture constraints', () => {
   });
 });
 
-// Ambient reads are plumbing or bootstrap, never a knob: a config knob is read through the registry so
-// a dashboard override applies. Listing each site makes a new silent bypass fail the suite.
+// Ambient reads are plumbing or bootstrap, never a knob: a config knob is read through the registry so a dashboard override applies. Listing each site makes a new silent bypass fail the suite.
 const AMBIENT_ENV_READS: Record<string, readonly string[]> = {
   'src/index.ts': ['NODE_TEST_CONTEXT', 'VITEST'],
   'src/cli/main.ts': ['WEB_UI_AUTH_TOKEN', 'GITHUB_TOKEN', 'AGYLITY_SECRET_KEY'],
@@ -174,8 +172,7 @@ describe('Ambient environment access', () => {
   });
 });
 
-// `crypto.ts` needs the registry's secret-key list to decide what to encrypt at rest. Every other
-// storage -> config edge is a schema or a default reaching into a consumer and is refused.
+// `crypto.ts` needs the registry's secret-key list to decide what to encrypt at rest. Every other storage -> config edge is a schema or a default reaching into a consumer and is refused.
 const STORAGE_CONFIG_EDGES = new Set(['src/storage/crypto.ts -> src/config/registry.ts']);
 
 describe('Layer direction', () => {

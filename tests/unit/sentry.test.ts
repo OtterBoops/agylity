@@ -116,10 +116,6 @@ const conflictingDiscoveryExec =
     };
   };
 
-// ==========================================
-// Test Fixtures: 13 Antigravity Models
-// ==========================================
-
 // Local mirror of the response shape; the models module only exports the schema.
 type LanguageServerResponse = z.infer<typeof LanguageServerResponseSchema>;
 
@@ -251,9 +247,6 @@ const createMock13ModelsResponse = (): LanguageServerResponse => ({
 });
 
 describe('Milestone 2: Quota Sentry & RPC Engine', () => {
-  // ==========================================
-  // 1. Models & Pool Aggregation
-  // ==========================================
   describe('1. Models & Pool Aggregator', () => {
     it('validates QuotaInfoSchema bounds', () => {
       assert.doesNotThrow(() => {
@@ -263,7 +256,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         });
       });
 
-      // Bound errors
       assert.throws(() => {
         QuotaInfoSchema.parse({
           remainingFraction: 1.5,
@@ -303,7 +295,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         poolGroupForModelConfig({ modelId: 'gemini-4-hydrogen-high' })?.poolGroup,
         'gemini'
       );
-      // The display name follows the group, not the codename that resolved it.
       assert.equal(
         poolGroupForModelConfig({ modelId: 'gemini-4-argon-medium' })?.displayName,
         'Gemini Models'
@@ -450,7 +441,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         snapshots.map((snapshot) => snapshot.poolGroup),
         ['gemini', 'gemini', 'gemini', 'gemini']
       );
-      // The suffixed pools keep their own identity; only the group prefix moved.
       assert.deepEqual(
         snapshots.map((snapshot) => snapshot.poolId),
         ['gemini', 'gemini:gemini-pro', 'gemini:hydrogen-wtu', 'gemini:argon-wtu']
@@ -485,10 +475,8 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const pools = aggregateQuotaPools(configs);
       const geminiPool = pools.find((p) => p.poolGroup === 'gemini');
       assert.ok(geminiPool);
-      // Same telemetry as the merged Gemini pool, so the unknown codename joins its model list.
       assert.ok(geminiPool.models.includes('Q7 Nebula'));
       assert.equal(geminiPool.models.length, 3);
-      // And it must not leak into another pool.
       assert.ok(!pools.find((p) => p.poolGroup === 'claude')?.models.includes('Q7 Nebula'));
     });
 
@@ -512,7 +500,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           modelId: 'q7-nebula-high',
           quotaInfo: { remainingFraction: 0.5, resetTime },
         },
-        // Telemetry that matches no pool at all.
         {
           label: 'Q8 Pulsar',
           modelId: 'q8-pulsar-high',
@@ -588,17 +575,13 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
     });
   });
 
-  // ==========================================
-  // 2. Sentry State Manager
-  // ==========================================
   describe('2. Sentry State Manager & Persistence', () => {
     const testDir = join(
       tmpdir(),
       'test_sentry_state_' + Date.now() + '_' + Math.random().toString(36).slice(2)
     );
     const stateFile = join(testDir, 'state.json');
-    // The ledger lives beside the state path and holds the file open, so every handle is closed
-    // before the temp directory is removed.
+    // The ledger lives beside the state path and holds the file open, so every handle is closed before the temp directory is removed.
     const opened: SentryStateManager[] = [];
     const openState = (statePath: string = stateFile): SentryStateManager => {
       const manager = new SentryStateManager(statePath);
@@ -636,7 +619,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       await manager.save();
       assert.equal(existsSync(join(testDir, 'state.db')), true);
 
-      // Verify second manager loads exact state
       const manager2 = openState(stateFile);
       const loaded = await manager2.load();
 
@@ -653,13 +635,11 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       await manager.load();
       const nowMs = Date.parse('2026-10-20T09:00:00Z');
 
-      // Cycle 1
       manager.updatePoolQuota('claude', 0.5, '2026-10-20T10:00:00Z', nowMs);
       manager.recordMilestoneFired('claude', 24);
       manager.recordMilestoneFired('claude', 12);
       assert.equal(manager.isMilestoneFired('claude', 24), true);
 
-      // Cycle 2: the stored deadline elapsed and the probe reports the next one
       const rolledOver = manager.updatePoolQuota(
         'claude',
         0.95,
@@ -674,7 +654,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
     });
 
     it('quarantines a corrupt pre-SQLite state file and initializes fresh state', async () => {
-      // Write corrupted JSON to the legacy state path the ledger imports from.
       writeFileSync(stateFile, '{"version": 1, "pools": INVALID_JSON_SYNTAX', 'utf-8');
 
       const manager = openState(stateFile);
@@ -683,7 +662,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(state.version, 1);
       assert.deepEqual(state.pools, {});
 
-      // Verify corrupted file was quarantined
       const quarantined = readdirSync(testDir).filter((f) => f.includes('.corrupt.'));
       assert.equal(quarantined.length, 1);
     });
@@ -732,12 +710,10 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const state = await manager.load();
 
       assert.deepEqual(Object.keys(state.pools).sort(), ['gemini', 'gemini:gemini-pro']);
-      // Both legacy Gemini keys collapse onto one id, so the newer quota cycle decides which
-      // state survives; the suffixed pool keeps its own id with only the prefix rewritten.
+      // Both legacy Gemini keys collapse onto one id, so the newer quota cycle decides which state survives; the suffixed pool keeps its own id with only the prefix rewritten.
       assert.equal(state.pools['gemini']?.remainingFraction, 0.9);
       assert.equal(state.pools['gemini:gemini-pro']?.remainingFraction, 0.2);
       assert.equal(state.earlyResetNotice?.pools[0]?.poolId, 'gemini');
-      // A state file that imported cleanly is history, not corruption.
       assert.deepEqual(
         readdirSync(testDir).filter((f) => f.includes('.corrupt.')),
         []
@@ -768,8 +744,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         },
       ]);
 
-      // The probe now reports the merged Gemini pool alone; the retired pools must not linger,
-      // but one short probe is not enough to retire them.
+      // The probe now reports the merged Gemini pool alone; the retired pools must not linger, but one short probe is not enough to retire them.
       assert.deepEqual(manager.reconcilePools(['gemini']), []);
       assert.deepEqual(manager.reconcilePools(['gemini']), []);
       const removed = manager.reconcilePools(['gemini']).sort();
@@ -913,10 +888,8 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(snapBack.earlyReset, null);
       assert.equal(snapBack.heldState, undefined);
       assert.equal(manager.getPoolState('claude')?.remainingFraction, 0.39);
-      // The two held probes wrote nothing, so the drain is the only sample on record.
       assert.equal(manager.getPoolState('claude')?.samples?.length, samplesBefore + 1);
 
-      // The counter restarted with the snap-back, so this spike is a first hit again.
       const restart = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 240_000);
       assert.equal(restart.earlyReset, null);
       assert.ok(restart.heldState);
@@ -942,7 +915,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(third.earlyReset?.previousRemainingFraction, 0.4);
       assert.equal(manager.getPoolState('claude')?.remainingFraction, 1);
 
-      // The run is spent: a later drain and spike needs its own three probes.
       manager.updatePoolQuota('claude', 0.4, resetTime, nowMs + 240_000);
       const later = manager.updatePoolQuota('claude', 1, resetTime, nowMs + 300_000);
       assert.equal(later.earlyReset, null);
@@ -977,7 +949,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(recorded, true);
       assert.equal(manager.hasEarlyResetAlert('claude', resetTime), true);
 
-      // Drain and refill again inside the same cycle: the ledger row is the dedupe key.
       const drain = manager.updatePoolQuota('claude', 0.43, resetTime, nowMs + 240_000);
       assert.equal(drain.earlyReset, null);
       const flap = confirmRefill(manager, 'claude', 1, resetTime, nowMs + 300_000);
@@ -1007,7 +978,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         manager.updatePoolQuota(poolId, 0.5, resetTime, nowMs);
         manager.updatePoolQuota(poolId, 0.4, resetTime, nowMs + 20 * 60_000);
         manager.recordMilestoneFired(poolId, 24, firedAt);
-        // The cycle's early reset has already been told, so the refill below is deduped.
         manager.recordCycleAlert({ poolId, resetTime, kind: 'early_reset' });
         assert.equal(manager.getPoolState(poolId)?.samples?.length, 2, poolId);
 
@@ -1026,7 +996,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         assert.equal(pool?.samples?.[0]?.remainingFraction, 1, poolId);
       }
 
-      // The next cycle must start on its own samples, not the drained fractions of the dead one.
       manager.updatePoolQuota('claude', 0.95, nextReset, nowMs + 50 * 60_000);
       const carried = manager.getPoolState('claude')?.samples ?? [];
       assert.equal(
@@ -1048,7 +1017,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       manager.updatePoolQuota('claude', 0.2, firstReset, nowMs);
       manager.recordCycleAlert({ poolId: 'claude', resetTime: firstReset, kind: 'early_reset' });
 
-      // The deadline rolls on its own, then the refill lands inside the new cycle.
       manager.updatePoolQuota('claude', 0.15, secondReset, nowMs + 60_000);
       const next = confirmRefill(manager, 'claude', 1, secondReset, nowMs + 120_000);
 
@@ -1091,7 +1059,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(manager.getPoolState('claude')?.lastAlertSentAt, null);
       assert.equal(manager.isMilestoneFired('claude', 24), false);
 
-      // Verify the cleared ledger was persisted to SQLite, not only in memory.
       const reloaded = openState(stateFile);
       await reloaded.load();
       assert.deepEqual(reloaded.getPoolState('claude')?.firedMilestones, []);
@@ -1193,7 +1160,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       manager.updatePoolQuota('claude', 0.5, resetTime, nowMs);
       manager.recordMilestoneFired('claude', 24);
 
-      // Same instant, different rendering: this is not a new cycle.
       const sameInstant = manager.updatePoolQuota(
         'claude',
         0.5,
@@ -1320,7 +1286,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       );
       assert.equal(manager.isMilestoneFired('claude', 24), true);
 
-      // A second identical delivery is deduped by the unique key in both tables.
       manager.recordDeliveredAlert({
         poolId: 'claude',
         resetTime,
@@ -1329,7 +1294,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       });
       assert.equal(manager.listAlertEvents().events.length, 1);
 
-      // And the milestone row survives a reload, which is what stops a re-alert after a restart.
       const reloaded = openState(stateFile);
       assert.equal(reloaded.isMilestoneFired('claude', 24), true);
       assert.equal(reloaded.listAlertEvents().events.length, 1);
@@ -1389,8 +1353,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         headroomPercent: 100,
         firedAt: '2026-11-14T12:00:00.000Z',
       });
-      // The same premature reset observed twice is one event: `milestone_hours` is NULL here, and
-      // the partial unique index is what makes that dedupe hold.
+      // The same premature reset observed twice is one event: `milestone_hours` is NULL here, and the partial unique index is what makes that dedupe hold.
       manager.recordCycleAlert({
         poolId: 'claude',
         resetTime: previousResetTime,
@@ -1440,14 +1403,12 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(lastPage.events.length, 1);
       assert.equal(lastPage.nextBefore, null);
 
-      // A pool filter narrows the same ledger without disturbing the order.
       const filtered = manager.listAlertEvents({ poolId: 'claude' });
       assert.deepEqual(
         filtered.events.map((event) => event.poolId),
         ['claude', 'claude', 'claude']
       );
 
-      // Clearing alert history hides existing rows while preserving cycle deduplication.
       manager.recordCycleAlert({
         poolId: 'gemini',
         resetTime: '2026-04-12T10:00:00Z',
@@ -1462,9 +1423,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
     });
   });
 
-  // ==========================================
-  // 3. Quota Evaluator Math & Late-Wake Anti-Spam
-  // ==========================================
   describe('3. Quota Evaluator Math & Late-Wake Reconciliation', () => {
     it('collapses a pre-merge Claude pool id onto the group it was merged into', () => {
       assert.equal(upgradePoolGroupId('sonnet'), 'claude');
@@ -1498,14 +1456,12 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       first.recordMilestoneFired('claude', '24h', new Date(now).toISOString());
       assert.deepEqual(first.getPoolState('claude')?.firedMilestones, ['24h']);
 
-      // The deadline jitters forward (same cycle), then back onto the instant the ledger already knows.
       const jittered = new Date(now + 20 * 3600 * 1000 + 1000).toISOString();
       first.updatePoolQuota('claude', 0.5, jittered, now + 1000);
       const rolled = first.updatePoolQuota('claude', 0.5, reset, now + 2000);
       assert.equal(rolled?.cycleRolled, true);
       assert.deepEqual(first.getPoolState('claude')?.firedMilestones, []);
 
-      // A restart must not read the retired milestone back out of the ledger.
       const second = new SentryStateManager({ db: new AppDatabase(dbPath) });
       assert.deepEqual(second.getPoolState('claude')?.firedMilestones, []);
       cleanup();
@@ -1605,33 +1561,28 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
 
       const fired: (number | string)[] = [];
 
-      // Step 1: 23 hours remaining -> fires 24h
       const now1 = resetTime - 23 * 3600 * 1000;
       const r1 = evaluator.evaluatePool(makeSnapshot(now1), fired, now1);
       assert.ok(r1.alert);
       assert.equal(r1.alert.milestoneHours, 24);
       fired.push(r1.alert.milestoneHours);
 
-      // Step 2: 15 hours remaining -> 24h already fired, 12h not reached yet
       const now2 = resetTime - 15 * 3600 * 1000;
       const r2 = evaluator.evaluatePool(makeSnapshot(now2), fired, now2);
       assert.equal(r2.alert, null);
 
-      // Step 3: 11 hours remaining -> fires 12h
       const now3 = resetTime - 11 * 3600 * 1000;
       const r3 = evaluator.evaluatePool(makeSnapshot(now3), fired, now3);
       assert.ok(r3.alert);
       assert.equal(r3.alert.milestoneHours, 12);
       fired.push(r3.alert.milestoneHours);
 
-      // Step 4: 2.5 hours remaining -> fires 3h
       const now4 = resetTime - 2.5 * 3600 * 1000;
       const r4 = evaluator.evaluatePool(makeSnapshot(now4), fired, now4);
       assert.ok(r4.alert);
       assert.equal(r4.alert.milestoneHours, 3);
       fired.push(r4.alert.milestoneHours);
 
-      // Step 5: 1 hour remaining -> all milestones fired
       const now5 = resetTime - 1 * 3600 * 1000;
       const r5 = evaluator.evaluatePool(makeSnapshot(now5), fired, now5);
       assert.equal(r5.alert, null);
@@ -1645,7 +1596,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
 
       const resetTime = new Date('2026-10-20T12:00:00Z').getTime();
 
-      // Daemon wakes at 2 hours remaining (crossing 24h, 12h, and 3h simultaneously)
       const now = resetTime - 2 * 3600 * 1000;
       const snapshot = {
         poolId: 'claude',
@@ -1660,9 +1610,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const result = evaluator.evaluatePool(snapshot, [], now);
 
       assert.ok(result.alert);
-      // Most urgent is 3
       assert.equal(result.alert.milestoneHours, 3);
-      // Superseded are 24 and 12
       const superseded = result.supersededMilestones.toSorted();
       assert.deepEqual(superseded, [12, 24]);
     });
@@ -1692,7 +1640,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       ];
 
       try {
-        // First run: fires 3h milestone, supersedes 24 and 12
         const alerts = evaluator.evaluate(snapshots, stateManager);
         assert.equal(alerts.length, 1);
         assert.equal(alerts[0]?.milestoneHours, 3);
@@ -1701,7 +1648,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         assert.equal(stateManager.isMilestoneFired('claude', 12), true);
         assert.equal(stateManager.isMilestoneFired('claude', 24), true);
 
-        // Second run immediately after: zero new alerts
         const alerts2 = evaluator.evaluate(snapshots, stateManager);
         assert.equal(alerts2.length, 0);
       } finally {
@@ -1711,9 +1657,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
     });
   });
 
-  // ==========================================
-  // 4. Connect-RPC Quota Client & Fallbacks
-  // ==========================================
   describe('4. CLI Quota Probe & Connect-RPC Client', () => {
     let mockServer: Server;
     let mockPort: number;
@@ -1807,7 +1750,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
     });
 
     it('fails closed when the CLI can only report models, not quota', async () => {
-      // Mock execFileFn simulating successful CLI output
       const mockExecFile = async () => {
         return {
           stdout: JSON.stringify({
@@ -1828,7 +1770,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       };
 
       const client = new ConnectRpcQuotaClient({
-        port: 59999, // unreachable
+        port: 59999,
         fallbackPorts: [59999],
         csrfToken: 'invalid',
         enableCli: true,
@@ -1837,8 +1779,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         execFileFn: mockExecFile,
       });
 
-      // Detected pools are reported as unknown rather than invented at 100% headroom,
-      // so the probe reports failure and dispatch stays locked.
+      // Detected pools are reported as unknown rather than invented at 100% headroom, so the probe reports failure and dispatch stays locked.
       await assert.rejects(async () => {
         await client.fetchQuota();
       });
@@ -2060,8 +2001,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         assert.equal(geminiWeekly.remainingFraction, 0.73);
         assert.equal(geminiWeekly.shortTerm?.remainingFraction, 0.99);
 
-        // The Argon WTU group folds into the same pool group under its own pool id: weekly 0.28,
-        // no 5h limit.
+        // The Argon WTU group folds into the same pool group under its own pool id: weekly 0.28, no 5h limit.
         const argon = snapshots.find((s) => s.poolId === 'gemini:gemini-4-argon');
         assert.ok(argon);
         assert.equal(argon.poolGroup, 'gemini');
@@ -2116,7 +2056,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       );
       assert.equal(snapshots[1]?.poolGroup, 'gemini');
 
-      // The cached state path must still resolve a qualified id back to its group.
       const cached = snapshotsFromSentryState({
         pools: {
           'gemini-hydrogen:gemini-pro': {
@@ -2285,7 +2224,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
     });
 
     it('parses overageInfo and sets overageEnabled flag accurately', () => {
-      // 1. Overage enabled via camelCase overageInfo
       const summaryWithOverage = {
         response: {
           groups: [
@@ -2311,7 +2249,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const snapshotsWithOverage = aggregateUserQuotaSummary(parsedWithOverage);
       assert.equal(snapshotsWithOverage[0]?.overageEnabled, true);
 
-      // 2. Overage disabled via snake_case overage_info
       const summaryCapped = {
         response: {
           groups: [
@@ -2337,7 +2274,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const snapshotsCapped = aggregateUserQuotaSummary(parsedCapped);
       assert.equal(snapshotsCapped[0]?.overageEnabled, false);
 
-      // 3. No overage signal at all: unknown, distinct from disabled
       const summaryOmitted = {
         response: {
           groups: [
@@ -2427,7 +2363,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
 
       assert.equal(snapshots.length, 2);
       const byPoolGroup = new Map(snapshots.map((snapshot) => [snapshot.poolGroup, snapshot]));
-      // A legacy Gemini key still resolves to the merged group and borrows its default models.
       assert.equal(byPoolGroup.get('gemini')?.poolId, 'gemini');
       assert.deepEqual(byPoolGroup.get('gemini')?.models, [
         'Gemini Helium',
@@ -2561,16 +2496,14 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           execFileFn: mockExecFile,
         });
 
-        // 1. fetchQuota returns immediately without blocking
         const snapshots = await client.fetchQuota();
         assert.equal(snapshots.length, 1);
 
-        // 2. Await the background refresh probe directly
         const credits = await client.triggerCreditsRefreshInBackground(true);
         assert.equal(credits, 717);
         assert.equal(await client.getRemainingCredits(), 717);
 
-        // 3. Verify execution hygiene: direct binary execution with windowsHide to prevent terminal windows from popping up
+        // Direct binary execution with windowsHide prevents terminal windows popping up.
         assert.equal(capturedCmd, 'agy');
         assert.deepEqual(capturedArgs, ['--output-format', 'json', '-p', '/credits']);
         assert.equal(capturedOptions.windowsHide, true);
@@ -2597,7 +2530,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         execFileFn: mockExecFile,
       });
 
-      // 1. Initial attempt fails with AUTH_REQUIRED and actionable text
       await assert.rejects(
         () => client.fetchQuota(),
         (err: any) => {
@@ -2608,7 +2540,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       );
       assert.equal(execCount, 1, 'Executed agy once on initial failure');
 
-      // 2. Second attempt within cooldown window is blocked by circuit breaker without executing agy
       await assert.rejects(
         () => client.fetchQuota(),
         (err: any) => {
@@ -2618,7 +2549,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       );
       assert.equal(execCount, 1, 'Circuit breaker prevented repeated CLI execution');
 
-      // 3. Forcing refresh bypasses the circuit breaker
       await assert.rejects(
         () => client.fetchQuota(true),
         (err: any) => {
@@ -2700,7 +2630,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         assert.equal(snapshots.length, 1);
         assert.equal(snapshots[0]?.overageEnabled, true);
 
-        // Absent plan signal: the flag stays undefined instead of being guessed.
         serveUserStatus = false;
         const withoutStatus = new ConnectRpcQuotaClient({
           endpointUrl: `http://127.0.0.1:${port}`,
@@ -2801,9 +2730,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
     });
   });
 
-  // ==========================================
-  // 5. Process Discovery
-  // ==========================================
   describe('5. Process Discovery', () => {
     it('matches the language_server PID as an exact netstat column, not a substring', () => {
       const netstat = [
@@ -2819,9 +2745,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
     });
   });
 
-  // ==========================================
-  // 6. Burn-Rate Sampling & Projection
-  // ==========================================
   describe('6. Burn-Rate Sampling & Projection', () => {
     const testDir = join(
       tmpdir(),
@@ -3123,7 +3046,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       // A single sample is history, but not a rate.
       assert.equal(byPoolId.get('gemini:argon-wtu')?.burnProjection, undefined);
 
-      // The emitted snapshot must survive the API payload schema.
       const parsed = QuotaSnapshotSchema.parse(byPoolId.get('claude'));
       assert.equal(parsed.burnProjection?.projectedRemainingAtResetPercent, 56);
     });
@@ -3137,7 +3059,7 @@ describe('Process execution (defaultExecFileAsync)', () => {
       `agylity-kill-${Date.now()}-${Math.random().toString(36).slice(2)}`
     );
     const script =
-      `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), 3000);` +
+      `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), 1200);` +
       `setTimeout(() => {}, 6000);`;
 
     await assert.rejects(
@@ -3145,10 +3067,8 @@ describe('Process execution (defaultExecFileAsync)', () => {
       (err: any) => err?.killed === true && err?.code === 'ETIMEDOUT'
     );
 
-    // The child is gone, so the write it had scheduled for later never happens. The wait has to
-    // outlast the kill's own latency (a spawned taskkill on Windows) while still ending before a
-    // survivor's write, or a slow kill reads as a survivor.
-    await new Promise((resolve) => setTimeout(resolve, 3500));
+    // The child is gone, so the write it had scheduled for later never happens. The wait has to outlast the kill's own latency (a spawned taskkill on Windows) while still ending before a survivor's write, or a slow kill reads as a survivor.
+    await new Promise((resolve) => setTimeout(resolve, 1600));
     assert.equal(existsSync(marker), false);
   });
 
@@ -3253,7 +3173,6 @@ describe('Epoch-zero reset windows', () => {
     assert.equal(snapshot.weekly?.hoursUntilReset, null);
     assert.equal(snapshot.buckets?.[0]?.hoursUntilReset, null);
 
-    // The emitted snapshot still satisfies the API payload schema.
     assert.equal(QuotaSnapshotSchema.parse(snapshot).resetTime, '');
   });
 
@@ -3519,7 +3438,6 @@ describe('Sentry diagnostic logging', () => {
     assert.equal(usageCalls, 1, 'concurrent fetchQuota calls must share one probe');
     assert.equal(firstRes?.length, 1);
 
-    // A follow-up call within the refresh window is served from cache.
     await successClient.fetchQuota();
 
     const lines = memory.records.filter((r) => r.level === 'debug').map((r) => r.formatted);

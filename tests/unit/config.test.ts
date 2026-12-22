@@ -35,7 +35,6 @@ describe('Zod Configuration Schema & Preprocessors', () => {
       WEB_UI_AUTH_TOKEN: 'secret-token-123',
     };
     const parsed = RawEnvSchema.parse(raw);
-    // RawEnvSchema publishes the converted value: a channel list, not the raw comma string.
     assert.deepEqual(parsed.NOTIFICATION_CHANNELS, ['discord']);
     assert.equal(parsed.QUOTA_CHECK_INTERVAL_SECONDS, 600);
     assert.equal(parsed.QUOTA_ALERT_THRESHOLD_PERCENT, 30);
@@ -189,17 +188,14 @@ describe('Zod Configuration Schema & Preprocessors', () => {
     assert.equal(parsed[0]?.path, '/opt/agylity');
     assert.equal(parsed[0]?.defaultBranch, 'main');
 
-    // Empty or omitted falls back to empty array
     assert.deepEqual(RepositoriesJsonSchema.parse(''), []);
     assert.deepEqual(RepositoriesJsonSchema.parse('[]'), []);
 
-    // Malformed JSON throws
     assert.throws(
       () => RepositoriesJsonSchema.parse('{ broken json'),
       /REPOSITORIES_JSON contains invalid JSON syntax/
     );
 
-    // Missing required field throws
     const invalidEntry = JSON.stringify([{ id: 'missing_path_and_name' }]);
     assert.throws(() => RepositoriesJsonSchema.parse(invalidEntry));
   });
@@ -270,7 +266,6 @@ describe('Zod Configuration Schema & Preprocessors', () => {
     assert.equal(legacy.poolGroupPolicies?.['gemini-flash'], undefined);
     assert.equal(legacy.poolGroupPolicies?.['gemini-argon'], undefined);
 
-    // A payload that already names the merged group keeps it, even beside a legacy spelling.
     const current = validateConfigOverridePatch({
       poolGroupPolicies: {
         claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -329,27 +324,22 @@ describe('ConfigStore Fallback Precedence Hierarchy (R5)', () => {
     };
     const store = new ConfigStore(':memory:', envOverrides);
 
-    // Initial state: Level 2 wins over Level 3
     assert.equal(store.get('quotaCheckIntervalSeconds'), 1200);
     assert.equal(store.get('notificationChannel'), 'webhook');
 
-    // Apply SQLite UI override (Level 1)
     store.setOverride('quotaCheckIntervalSeconds', 300);
     store.setOverride('notificationChannel', 'discord');
 
-    // Level 1 wins over Level 2
     assert.equal(store.get('quotaCheckIntervalSeconds'), 300);
     assert.equal(store.get('notificationChannel'), 'discord');
     const resolved = store.resolveConfig();
     assert.equal(resolved.quotaCheckIntervalSeconds, 300);
     assert.equal(resolved.notificationChannel, 'discord');
 
-    // Removing SQLite UI override cleanly restores Level 2 (env)
     store.deleteOverride('quotaCheckIntervalSeconds');
     assert.equal(store.get('quotaCheckIntervalSeconds'), 1200);
     assert.equal(store.resolveConfig().quotaCheckIntervalSeconds, 1200);
 
-    // Removing another override restores Level 2
     store.removeOverride('notificationChannel');
     assert.equal(store.get('notificationChannel'), 'webhook');
 
@@ -553,7 +543,6 @@ describe('parseRawEnv malformed-value resilience', () => {
     assert.equal(parsed.webUiEnabled, undefined);
     assert.deepEqual(parsed.quotaMilestoneHours, [48, 24, 12]);
 
-    // The ConfigStore constructor must not crash; the resolved config uses the defaults
     const store = new ConfigStore(':memory:', parsed);
     const config = store.resolveConfig();
     assert.deepEqual(config.repositories, []);
@@ -689,18 +678,15 @@ describe('Backlog dispatch headroom configuration', () => {
         backlogMinHeadroomPercent: 60,
       });
       try {
-        // Level 2 beats the built-in default.
         assert.equal(store.resolveConfig().backlogMinHeadroomPercent, 60);
         assert.equal(store.getSources().backlogMinHeadroomPercent, 'env');
 
-        // Level 1 beats both env and the default.
         store.setOverride('backlogMinHeadroomPercent', 25);
         assert.equal(store.resolveConfig().backlogMinHeadroomPercent, 25);
         assert.equal(store.get('backlogMinHeadroomPercent'), 25);
         assert.equal(store.get('BACKLOG_MIN_HEADROOM_PERCENT'), 25);
         assert.equal(store.getSources().backlogMinHeadroomPercent, 'override');
 
-        // Clearing the override falls back to the env value.
         store.deleteOverride('backlogMinHeadroomPercent');
         assert.equal(store.resolveConfig().backlogMinHeadroomPercent, 60);
         assert.equal(store.getSources().backlogMinHeadroomPercent, 'env');
@@ -905,5 +891,49 @@ describe('TRUSTED_PROXY_RANGES validation', () => {
     assert.throws(() => validateConfigOverridePatch({ trustedProxyRanges: ['not-an-ip'] }));
     assert.throws(() => validateConfigOverridePatch({ trustedProxyRanges: ['10.0.0.0/33'] }));
     assert.throws(() => validateConfigOverridePatch({ trustedProxyRanges: [''] }));
+  });
+});
+
+describe('RepositoriesJsonSchema cloneUrl validation', () => {
+  it('derives repository id and name from a clone URL with a trailing slash', () => {
+    const [plain] = RepositoriesJsonSchema.parse([{ cloneUrl: 'https://github.com/owner/repo' }]);
+    const [slashed] = RepositoriesJsonSchema.parse([
+      { cloneUrl: 'https://github.com/owner/repo/' },
+    ]);
+    const [slashedGit] = RepositoriesJsonSchema.parse([
+      { cloneUrl: 'https://github.com/owner/repo.git/' },
+    ]);
+
+    for (const repo of [plain, slashed, slashedGit]) {
+      assert.equal(repo?.id, 'repo');
+      assert.equal(repo?.name, 'owner/repo');
+      assert.equal(repo?.path, '/repos/repo');
+    }
+  });
+
+  it('accepts https, ssh, git@, and empty cloneUrl, and rejects disallowed schemes', () => {
+    const valid = RepositoriesJsonSchema.parse([
+      { id: 'r1', name: 'r1', path: '/repos/r1', cloneUrl: 'https://github.com/owner/r1.git' },
+      { id: 'r2', name: 'r2', path: '/repos/r2', cloneUrl: 'ssh://git@github.com/owner/r2.git' },
+      { id: 'r3', name: 'r3', path: '/repos/r3', cloneUrl: 'git@github.com:owner/r3.git' },
+      { id: 'r4', name: 'r4', path: '/repos/r4', cloneUrl: '   ' },
+    ]);
+    assert.equal(valid[3]?.cloneUrl, undefined);
+
+    for (const badUrl of [
+      'file:///etc/passwd',
+      '/local/repo',
+      'ext::sh -c id',
+      'http://github.com/owner/repo.git',
+      'git://github.com/owner/repo.git',
+    ]) {
+      assert.throws(
+        () =>
+          RepositoriesJsonSchema.parse([
+            { id: 'bad', name: 'bad', path: '/repos/bad', cloneUrl: badUrl },
+          ]),
+        /cloneUrl must use/
+      );
+    }
   });
 });

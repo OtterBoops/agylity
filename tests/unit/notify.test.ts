@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type {
+  DeliveryOutcome,
   Notifier,
   QuotaAlert,
   QuotaSnapshot,
@@ -27,9 +28,13 @@ import {
 import { shouldPingOwner } from '../../src/notify/pings.js';
 import {
   DEFAULT_NOTIFICATION_TYPES,
+  NOTIFICATION_KINDS,
+  NOTIFICATION_KIND_VALUES,
+  dispatchKind,
   normalizeNotificationPingEvents,
+  notificationKindEnabled,
 } from '../../src/shared/notificationKinds.js';
-import { NotificationPingEventsSchema } from '../../src/config/env.js';
+import { NotificationPingEventsSchema, NotificationTypesSchema } from '../../src/config/env.js';
 import { createMemorySink } from '../e2e/harness/index.js';
 import { logger } from '../../src/logs/logger.js';
 import {
@@ -123,6 +128,39 @@ const createMockInteraction = (
   };
 };
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+const sampleAlert: QuotaAlert = {
+  pool: {
+    poolId: 'claude',
+    poolGroup: 'claude',
+    displayName: 'Claude',
+    remainingFraction: 0.2,
+    resetTime: '2026-10-20T12:00:00Z',
+    hoursUntilReset: 3,
+    models: ['Claude'],
+  },
+  milestoneHours: 3,
+  remainingPercentage: 20,
+  triggeredAt: '2026-10-19T13:15:00.000Z',
+};
+
+const recordingNotifier = (): Notifier & { infos: number } => {
+  const fake = {
+    channelName: 'fake',
+    infos: 0,
+    initialize: async () => {},
+    shutdown: async () => {},
+    notifyQuotaAlert: async (): Promise<DeliveryOutcome> => ({ delivered: true, results: {} }),
+    notifyDispatchStatus: async () => {},
+    notifyInfo: async (): Promise<DeliveryOutcome> => {
+      fake.infos += 1;
+      return { delivered: true, results: { fake: { success: true } } };
+    },
+  };
+  return fake;
+};
+
 describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture', () => {
   describe('2. Dynamic Import Factory & Channel Isolation', () => {
     it('creates the concrete notifier class that matches each remote channel', async () => {
@@ -161,7 +199,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         notificationChannels: ['Webhook', 'webhook', 'WEBHOOK'],
       } as any);
 
-      // Three spellings of one channel must produce one adapter, not three.
       assert.equal(composite.notifiers.length, 1);
       assert.equal(composite.notifiers[0]?.channelName, 'webhook:webhook-seed');
     });
@@ -184,8 +221,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
     });
 
     it('channel isolation: creating a webhook notifier does NOT evaluate discord.js in fresh process', async () => {
-      // In a separate Node process, load factory and create the webhook notifier.
-      // Assert that discord.js is not loaded into memory cache.
       const testCode = `
         import { createRequire } from 'node:module';
         const req = createRequire(import.meta.url);
@@ -355,14 +390,12 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         }
       );
 
-      // Launch both submissions concurrently
       await Promise.all([
         notifier.handleInteraction(interaction1),
         notifier.handleInteraction(interaction2),
       ]);
 
       assert.equal(dispatchCount, 1);
-      // One succeeded, one was debounced
       const edit1 = interaction1.state.editedData?.content ?? '';
       const edit2 = interaction2.state.editedData?.content ?? '';
       assert.ok(edit1.includes('already in progress') || edit2.includes('already in progress'));
@@ -640,7 +673,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       const modalData = select.state.modalShown.toJSON();
       assert.equal(modalData.custom_id, 'modal_dispatch::claude');
 
-      // The operator re-picks the repository inside the modal; the alert's pool group rides along.
       const submit = createMockInteraction({
         customId: modalData.custom_id,
         taskPrompt: 'Tune the pool',
@@ -1323,7 +1355,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.ok(named.includes('Queued'), named);
       assert.ok(named.length > 0 && named.length < 2000);
 
-      // A routine run with no title of its own still gets a status word rather than empty content.
       await notifier.notifyDispatchStatus({
         taskId: 'task-a',
         status: 'executing',
@@ -1364,7 +1395,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.equal(loginAttempts, 1);
       assert.equal(notifier.initialized, false);
 
-      // Simulate the retry window elapsing, then deliver again.
       (notifier as any).loginRetryAt = 0;
       const outcome = await notifier.notifyInfo({
         kind: 'burn_kick',
@@ -1469,31 +1499,26 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
     });
 
     it('sanitizeWebhookUrl masks Discord, Slack, query parameters, and basic auth credentials', async () => {
-      // Discord webhook
       assert.equal(
         sanitizeWebhookUrl('https://discord.com/api/webhooks/12345/abcdef_token_secret'),
         'https://discord.com/api/webhooks/12345/***'
       );
 
-      // Slack webhook
       assert.equal(
         sanitizeWebhookUrl('https://hooks.slack.com/services/T123/B456/token789'),
         'https://hooks.slack.com/services/T123/B456/***'
       );
 
-      // Query parameter masking (the single-segment path secret is masked too)
       assert.equal(
         sanitizeWebhookUrl('https://example.com/hook?token=secret123&key=val456'),
         'https://example.com/***?token=***&key=***'
       );
 
-      // Basic auth masking
       assert.equal(
         sanitizeWebhookUrl('https://user:password@example.com/hook'),
         'https://***:***@example.com/***'
       );
 
-      // Hash fragment masking / stripping
       assert.equal(
         sanitizeWebhookUrl('https://example.com/webhook#token=secret123'),
         'https://example.com/***'
@@ -1505,7 +1530,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         'https://webhook.example.com/api/***?token=***'
       );
 
-      // Generic multi-segment path masking (short token < 24 chars)
       assert.equal(
         sanitizeWebhookUrl('https://webhook.example.org/webhook/shortkey123'),
         'https://webhook.example.org/webhook/***'
@@ -1515,16 +1539,13 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         'https://hooks.example.com/alerts/***'
       );
 
-      // Single-segment path secret is masked regardless of length heuristics
       assert.equal(sanitizeWebhookUrl('https://example.com/secret123'), 'https://example.com/***');
 
-      // Query-parameter secret is masked
       assert.equal(
         sanitizeWebhookUrl('https://example.com/alerts/notify?token=superSecretQuery'),
         'https://example.com/alerts/***?token=***'
       );
 
-      // Error message masking
       const raw =
         'Request failed with status code 404: POST https://discord.com/api/webhooks/12345/abcdef_secret';
       assert.equal(
@@ -1532,7 +1553,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         'Request failed with status code 404: POST https://discord.com/api/webhooks/12345/***'
       );
 
-      // A response body can quote a bare secret with no URL around it
       assert.equal(
         sanitizeErrorMessage(
           'Request failed: {"error":"bad token SECRET_TOKEN_REDACT_TEST_12345"}',
@@ -1673,13 +1693,10 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         }
       );
 
-      // Submit modal in flight
       const handlePromise = notifier.handleInteraction(interaction);
 
-      // Allow microtasks to execute so deferReply and the interaction registration take place
       await new Promise((r) => setImmediate(r));
 
-      // Now relay dispatch status while task is in flight
       await notifier.notifyDispatchStatus({
         status: 'waking',
         repositoryName: 'repo-1',
@@ -1700,7 +1717,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         content: 'Continuation ready on branch antigravity/continuation-42',
       });
 
-      // Complete the dispatch
       resolveDispatch({
         success: true,
         branchName: 'antigravity/continuation-42',
@@ -1709,7 +1725,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
 
       await handlePromise;
 
-      // The finished dispatch releases its interaction: a later status no longer rewrites the reply.
       const finalReply = interaction.state.editedData;
       assert.ok(finalReply?.content);
       await notifier.notifyDispatchStatus({
@@ -1759,7 +1774,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       const terminalReply = first.state.editedData;
       assert.equal(terminalReply?.content, 'Continuation complete');
 
-      // A terminal status releases the retained interaction: a later status does not edit it again.
       await notifier.notifyDispatchStatus({
         status: 'executing',
         taskId: 'task-slash-1',
@@ -1767,7 +1781,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       });
       assert.deepEqual(first.state.editedData, terminalReply);
 
-      // The bounded cap evicts the oldest retained interaction instead of growing forever.
       notifier.maxActiveInteractions = 2;
       const second = await submit('Run 1');
       const third = await submit('Run 2');
@@ -1852,7 +1865,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       );
       notifier.initialized = true;
 
-      // 1. Task queued - should send initial embed to channel
       await notifier.notifyDispatchStatus({
         taskId: 'task-123',
         status: 'polling',
@@ -1867,7 +1879,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       // The dispatch mode rides the header now, where it cannot be mistaken for the task id.
       assert.equal(queuedEmbed.data.title, '[Task: Queued] • Immediate');
 
-      // 2. Intermediate progress heartbeats (runner claimed, checkout, launching agy) - should be suppressed from channel
       await notifier.notifyDispatchStatus({
         taskId: 'task-123',
         status: 'executing',
@@ -1890,7 +1901,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         'Should NOT send messages for intermediate progress heartbeats'
       );
 
-      // 3. Task completed - should send final completion embed with prominent duration in title and fields
       await notifier.notifyDispatchStatus({
         taskId: 'task-123',
         status: 'completed',
@@ -1910,13 +1920,11 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       const completedEmbed = sentPayloads[1].embeds[0];
       assert.equal(completedEmbed.data.title, '[Task: Completed] • Took 18.2s');
 
-      // The title already carries the duration, so it is not repeated as a field.
       assert.equal(
         completedEmbed.data.fields.find((f: any) => f.name === 'Duration'),
         undefined
       );
 
-      // Repository and model share one subtext pill line instead of two inline field headers.
       assert.equal(
         completedEmbed.data.fields.find((f: any) => f.name === 'Model'),
         undefined
@@ -1933,7 +1941,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       const timelineField = completedEmbed.data.fields.find((f: any) => f.name === 'Timeline');
       assert.ok(timelineField);
 
-      // Footer carries the version, not a hardcoded product string.
       assert.ok(String(completedEmbed.data.footer?.text).startsWith('Agylity v'));
 
       await notifier.shutdown();
@@ -2020,7 +2027,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         triggeredAt: new Date().toISOString(),
       });
 
-      // The discovered owner is what the delivered ping carries, and the caller is told about it.
       const payload = mock.getSentPayload();
       assert.ok(payload);
       assert.equal(payload.content, '<@141254861575553024>');
@@ -2287,7 +2293,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         'Multiple task lifecycle paths (`POST /api/tasks/:id/cancel`, `POST /api/tasks/:id/retry`, `POST /api/backlog/:id/dispatch`, and `POST /api/routines/:id/dispatch`) violate SQLite state invariants for `backlog_tasks` and `routine_tasks`, causing premature retries, permanently wedged `dispatched` rows, and stale `attemptCount` values across restarts.',
       ].join('\n');
 
-      // A queued ad-hoc dispatch names itself from the prompt; a finished embed never shows one.
       const embed = buildDispatchStatusEmbed({
         step: 'polling',
         taskId: 'fcd7d6',
@@ -2310,7 +2315,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.ok(finished?.startsWith('**'));
       assert.equal(finished?.includes('**Prompt:**'), false);
 
-      // An explicit title keeps the prompt preview as a second line.
       const titled = buildDispatchStatusEmbed({
         step: 'polling',
         taskId: 'fcd7d6',
@@ -2328,7 +2332,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       );
       assert.equal(fallback.url, `${baseUrl}/tasks`);
 
-      // An early quota reset belongs on the overview, not the task list.
       const routed = buildInfoNoticeEmbed(
         {
           title: 'Quota reset early',
@@ -2359,7 +2362,6 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.equal(queuedFields.includes('Repository'), false);
       assert.equal(queuedFields.includes('Model'), false);
       assert.equal(queued.description?.startsWith('**Restore the sidebar rail tooltip**'), true);
-      // An ad-hoc dispatch keeps the prompt preview under its explicit title.
       assert.equal(queued.description?.includes('**Prompt:** *'), true);
       assert.equal(
         queued.description?.endsWith('-# `OtterBoops/agylity` · `claude-sonnet-5-5 · low`'),
@@ -2630,10 +2632,6 @@ describe('DiscordNotifier: reconnect and concurrency', () => {
   });
 });
 
-/* -------------------------------------------------------------------------- */
-/* Diagnostic logging: Discord adapter delivery failures                      */
-/* -------------------------------------------------------------------------- */
-
 describe('DiscordNotifier: diagnostic logging on delivery failure', () => {
   const repoConfig = {
     repositories: [{ id: 'repo-1', name: 'Repo One', path: '/opt/repo1', defaultBranch: 'main' }],
@@ -2659,7 +2657,6 @@ describe('DiscordNotifier: diagnostic logging on delivery failure', () => {
           durationMs: 5,
         }),
       });
-      // Put the interaction on the active map so notifyDispatchStatus relays to it.
       notifier.activeInteractions.set('task-edit-fail', interaction);
 
       await notifier.notifyDispatchStatus({
@@ -2740,8 +2737,7 @@ describe('DiscordNotifier: diagnostic logging on delivery failure', () => {
     const sink = createMemorySink();
     const detach = logger.addSink(sink.sink);
     try {
-      // A synchronous throw from fetch() escapes the per-call .catch(() => null) guards
-      // and reaches the outer owner-discovery handler.
+      // A synchronous fetch() throw escapes the .catch(() => null) guards into owner discovery.
       const mockClient = {
         guilds: {
           fetch: () => {
@@ -2809,10 +2805,6 @@ describe('DiscordNotifier: diagnostic logging on delivery failure', () => {
     }
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Owner pings: global master switch, per-kind list, per-destination toggle    */
-/* -------------------------------------------------------------------------- */
 
 describe('Owner ping gating', () => {
   const sampleAlert: QuotaAlert = {
@@ -3282,5 +3274,449 @@ describe('Webhook delivery retry policy', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('Notify hardening', () => {
+  it('returns an empty autocomplete list for an unauthorized Discord user', async () => {
+    const notifier = new DiscordNotifier({
+      discordOwnerUserId: 'owner-1',
+      repositories: [
+        { id: 'agylity', name: 'Agylity', path: '/repos/agylity', defaultBranch: 'main' },
+      ],
+    });
+
+    let intruderChoices: unknown = null;
+    await notifier.handleInteraction({
+      user: { id: 'intruder-2', username: 'intruder' },
+      isChatInputCommand: () => false,
+      isAutocomplete: () => true,
+      options: { getFocused: () => ({ name: 'repository', value: '' }) },
+      respond: async (choices: unknown) => {
+        intruderChoices = choices;
+      },
+    });
+    assert.deepEqual(intruderChoices, []);
+
+    let ownerChoices: Array<{ name: string; value: string }> | null = null;
+    await notifier.handleInteraction({
+      user: { id: 'owner-1', username: 'otter' },
+      isChatInputCommand: () => false,
+      isAutocomplete: () => true,
+      options: { getFocused: () => ({ name: 'repository', value: '' }) },
+      respond: async (choices: Array<{ name: string; value: string }>) => {
+        ownerChoices = choices;
+      },
+    });
+    assert.deepEqual(ownerChoices, [{ name: 'Agylity', value: 'agylity' }]);
+  });
+
+  it('waits for startup owner discovery before TOFU pinning an interaction', async () => {
+    let releaseGuild: () => void = () => {};
+    const guildGate = new Promise<void>((resolve) => {
+      releaseGuild = resolve;
+    });
+    let discoveryStarted = false;
+    const client = {
+      on: () => {},
+      login: async () => 'ok',
+      guilds: {
+        fetch: async () => {
+          discoveryStarted = true;
+          await guildGate;
+          return { id: 'guild-1', name: 'Guild', ownerId: 'real-owner' };
+        },
+      },
+      removeAllListeners: () => {},
+      destroy: async () => {},
+    };
+    const notifier = new DiscordNotifier(
+      { discordToken: 'token', discordGuildId: 'guild-1' },
+      { client: client as any }
+    );
+
+    try {
+      const initPromise = notifier.initialize();
+      while (!discoveryStarted) await sleep(5);
+
+      let reply: any = null;
+      const interactionPromise = notifier.handleInteraction({
+        user: { id: 'intruder-9', username: 'intruder' },
+        commandName: 'quota',
+        isChatInputCommand: () => true,
+        reply: async (payload: any) => {
+          reply = payload;
+        },
+      });
+      await sleep(10);
+      releaseGuild();
+      await interactionPromise;
+      await initPromise;
+
+      assert.equal(notifier.getBoundOwnerUserId(), 'real-owner');
+      assert.equal(reply?.ephemeral, true);
+      assert.match(String(reply?.content), /Single-User Binding/);
+    } finally {
+      releaseGuild();
+      await notifier.shutdown();
+    }
+  });
+
+  it('ignores a login that completes after shutdown', async () => {
+    let releaseLogin: () => void = () => {};
+    const loginGate = new Promise<void>((resolve) => {
+      releaseLogin = resolve;
+    });
+    let loginStarted = false;
+    const client = {
+      on: () => {},
+      login: async () => {
+        loginStarted = true;
+        await loginGate;
+        return 'ok';
+      },
+      guilds: { fetch: async () => null },
+      removeAllListeners: () => {},
+      destroy: async () => {},
+    };
+    const notifier = new DiscordNotifier({ discordToken: 'token' }, { client: client as any });
+
+    try {
+      const initPromise = notifier.initialize();
+      while (!loginStarted) await sleep(5);
+      await notifier.shutdown();
+      assert.equal(notifier.initialized, false);
+
+      releaseLogin();
+      await initPromise;
+      assert.equal(notifier.initialized, false);
+      assert.equal(notifier.client, null);
+    } finally {
+      releaseLogin();
+      await notifier.shutdown();
+    }
+  });
+
+  it('ignores a stale owner-discovery callback after shutdown', async () => {
+    let releaseGuild: () => void = () => {};
+    const guildGate = new Promise<void>((resolve) => {
+      releaseGuild = resolve;
+    });
+    let discoveryStarted = false;
+    const discovered: string[] = [];
+    const client = {
+      on: () => {},
+      login: async () => 'ok',
+      guilds: {
+        fetch: async () => {
+          discoveryStarted = true;
+          await guildGate;
+          return { id: 'guild-1', name: 'Guild', ownerId: 'late-owner' };
+        },
+      },
+      removeAllListeners: () => {},
+      destroy: async () => {},
+    };
+    const notifier = new DiscordNotifier(
+      { discordToken: 'token', discordGuildId: 'guild-1' },
+      {
+        client: client as any,
+        onOwnerDiscovered: (ownerId) => {
+          discovered.push(ownerId);
+        },
+      }
+    );
+
+    try {
+      const initPromise = notifier.initialize();
+      while (!discoveryStarted) await sleep(5);
+      await notifier.shutdown();
+
+      releaseGuild();
+      await initPromise;
+      assert.deepEqual(discovered, []);
+      assert.equal(notifier.getBoundOwnerUserId(), undefined);
+      assert.equal(notifier.initialized, false);
+    } finally {
+      releaseGuild();
+      await notifier.shutdown();
+    }
+  });
+
+  it('snapshots notifiers during CompositeNotifier fan-out', async () => {
+    let releaseSlow: () => void = () => {};
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    let started = false;
+    const slow: Notifier = {
+      channelName: 'slow',
+      initialize: async () => {},
+      shutdown: async () => {},
+      notifyDispatchStatus: async () => {},
+      notifyInfo: async () => {},
+      notifyQuotaAlert: async () => {
+        started = true;
+        await slowGate;
+        return { delivered: true, results: { slow: { success: true } } };
+      },
+    };
+    const composite = new CompositeNotifier([slow]);
+    try {
+      const pending = composite.notifyQuotaAlert(sampleAlert);
+      while (!started) await sleep(5);
+      composite.notifiers.length = 0;
+      releaseSlow();
+      const outcome = await pending;
+      assert.equal(outcome.delivered, true);
+      assert.equal(outcome.results.slow?.success, true);
+    } finally {
+      releaseSlow();
+    }
+  });
+
+  it('does not follow webhook redirects while still delivering to plain HTTP URLs', async () => {
+    let redirectedHits = 0;
+    const sink = http.createServer((_req, res) => {
+      redirectedHits += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{}');
+    });
+    const redirector = http.createServer((_req, res) => {
+      const sinkPort = (sink.address() as { port: number }).port;
+      res.writeHead(302, { Location: `http://127.0.0.1:${sinkPort}/stolen` });
+      res.end();
+    });
+
+    try {
+      await new Promise<void>((resolve) => sink.listen(0, '127.0.0.1', () => resolve()));
+      await new Promise<void>((resolve) => redirector.listen(0, '127.0.0.1', () => resolve()));
+      const sinkUrl = `http://127.0.0.1:${(sink.address() as { port: number }).port}/hook`;
+      const redirectUrl = `http://127.0.0.1:${(redirector.address() as { port: number }).port}/hook`;
+
+      const redirected = new WebhookNotifier({ notificationWebhookUrl: redirectUrl });
+      const redirectResult = await redirected.testNotification();
+      assert.equal(redirectResult.success, false);
+      assert.equal(redirectedHits, 0, 'a redirect target must never receive the signed POST');
+
+      const direct = new WebhookNotifier({ notificationWebhookUrl: sinkUrl });
+      const directResult = await direct.testNotification();
+      assert.equal(directResult.success, true);
+      assert.equal(redirectedHits, 1);
+    } finally {
+      redirector.closeAllConnections?.();
+      sink.closeAllConnections?.();
+      await new Promise<void>((resolve) => redirector.close(() => resolve()));
+      await new Promise<void>((resolve) => sink.close(() => resolve()));
+    }
+  });
+});
+
+describe('Notifications: type registry and per-type switches', () => {
+  it('gives every kind a label, a description and an enabled default', () => {
+    assert.equal(new Set(NOTIFICATION_KIND_VALUES).size, NOTIFICATION_KIND_VALUES.length);
+    for (const entry of NOTIFICATION_KINDS) {
+      assert.ok(entry.label.length > 0, entry.kind);
+      assert.ok(entry.description.length > 0, entry.kind);
+      assert.equal(DEFAULT_NOTIFICATION_TYPES[entry.kind], entry.defaultEnabled);
+    }
+  });
+
+  it('treats a missing switch as the registry default', () => {
+    assert.equal(notificationKindEnabled(undefined, 'burn_kick'), true);
+    assert.equal(notificationKindEnabled({}, 'burn_kick'), true);
+    assert.equal(notificationKindEnabled({ burn_kick: false }, 'burn_kick'), false);
+  });
+
+  it('accepts a partial map from a settings override', () => {
+    assert.deepEqual(NotificationTypesSchema.parse({ burn_kick: false }), {
+      ...DEFAULT_NOTIFICATION_TYPES,
+      burn_kick: false,
+    });
+  });
+
+  it('carries a pre-split dispatch switch onto both halves', () => {
+    assert.deepEqual(NotificationTypesSchema.parse({ dispatch: false }), {
+      ...DEFAULT_NOTIFICATION_TYPES,
+      dispatch_queued: false,
+      dispatch_completed: false,
+    });
+    // A half that is already set keeps its own value; the retired key only fills silence.
+    assert.deepEqual(NotificationTypesSchema.parse({ dispatch: false, dispatch_completed: true }), {
+      ...DEFAULT_NOTIFICATION_TYPES,
+      dispatch_queued: false,
+    });
+  });
+
+  it('routes each dispatch step to its own kind', () => {
+    assert.equal(dispatchKind({ status: 'polling' }), 'dispatch_queued');
+    assert.equal(dispatchKind({ step: 'waking' }), 'dispatch_queued');
+    assert.equal(dispatchKind({ status: 'completed' }), 'dispatch_completed');
+    assert.equal(dispatchKind({ status: 'no_changes' }), 'dispatch_completed');
+    assert.equal(dispatchKind({ status: 'aborted' }), 'dispatch_completed');
+    assert.equal(dispatchKind({ status: 'failed' }), 'dispatch_failed');
+  });
+
+  it('silences every kind from the send master, logs once per mute, and re-arms on resume', async () => {
+    const sink = createMemorySink();
+    const detach = logger.addSink(sink.sink);
+    try {
+      const fake = recordingNotifier();
+      const types = { ...DEFAULT_NOTIFICATION_TYPES };
+      const composite = new CompositeNotifier([fake], undefined, {
+        notificationSendEnabled: false,
+        notificationTypes: types,
+      });
+      const muteLines = () =>
+        sink.records.filter((record) => record.formatted.includes('switched off')).length;
+      const info = { kind: 'burn_kick' as const, title: 'Burn started', message: 'Routine #1.' };
+
+      const outcome = await composite.notifyInfo(info);
+      await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+      assert.equal(outcome.delivered, false);
+      assert.equal(outcome.suppressed, true);
+      assert.equal(muteLines(), 1);
+      assert.equal(fake.infos, 0);
+      assert.deepEqual(types, DEFAULT_NOTIFICATION_TYPES);
+
+      await composite.updateConfig({ notificationSendEnabled: true });
+      await composite.notifyInfo(info);
+      assert.equal(fake.infos, 1, 'delivery resumes once the master switch is back on');
+
+      await composite.updateConfig({ notificationSendEnabled: false });
+      await composite.notifyInfo(info);
+      await composite.notifyInfo(info);
+      assert.equal(muteLines(), 2, 'the second mute logs again, and only once');
+    } finally {
+      detach();
+    }
+  });
+
+  it('skips delivery of a switched-off kind without dropping the other kinds', async () => {
+    const fake = recordingNotifier();
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, early_reset: false },
+    });
+
+    const suppressed = await composite.notifyInfo({
+      kind: 'early_reset',
+      title: 'Quota reset early',
+      message: 'Claude refilled ahead of schedule.',
+    });
+    assert.equal(suppressed.delivered, false);
+    assert.equal(suppressed.suppressed, true);
+    assert.deepEqual(suppressed.results, { fake: { success: false, suppressed: true } });
+    assert.equal(fake.infos, 0);
+
+    await composite.notifyInfo({ kind: 'burn_kick', title: 'Burn', message: 'Started.' });
+    assert.equal(fake.infos, 1);
+  });
+
+  it('marks a suppressed quota alert with suppressed: true so callers do not retry it as a delivery failure', async () => {
+    let alertCalls = 0;
+    const fake: Notifier = {
+      channelName: 'fake',
+      initialize: async () => {},
+      shutdown: async () => {},
+      notifyQuotaAlert: async () => {
+        alertCalls += 1;
+        return { delivered: true, results: { fake: { success: true } } };
+      },
+      notifyDispatchStatus: async () => {},
+      notifyInfo: async () => ({ delivered: true, results: {} }),
+    };
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, quota_alert: false },
+    });
+
+    const outcome = await composite.notifyQuotaAlert({
+      pool: {
+        poolId: 'claude',
+        poolGroup: 'claude',
+        displayName: 'Claude',
+        remainingFraction: 0.6,
+        resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
+        hoursUntilReset: 6,
+        models: ['Claude'],
+      },
+      milestoneHours: 12,
+      remainingPercentage: 60,
+      triggeredAt: new Date().toISOString(),
+    });
+
+    assert.equal(outcome.delivered, false);
+    assert.equal(outcome.suppressed, true);
+    assert.deepEqual(outcome.results, { fake: { success: false, suppressed: true } });
+    assert.equal(alertCalls, 0);
+  });
+
+  it('suppresses a dispatch embed the same way as an info notice', async () => {
+    let dispatched = 0;
+    const fake: Notifier = {
+      channelName: 'fake',
+      initialize: async () => {},
+      shutdown: async () => {},
+      notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+      notifyDispatchStatus: async () => {
+        dispatched += 1;
+      },
+      notifyInfo: async () => ({ delivered: true, results: {} }),
+    };
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, dispatch_completed: false },
+    });
+
+    await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+    assert.equal(dispatched, 0);
+  });
+
+  it('gates the queued and completed halves independently', async () => {
+    const dispatched: string[] = [];
+    const fake: Notifier = {
+      channelName: 'fake',
+      initialize: async () => {},
+      shutdown: async () => {},
+      notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+      notifyDispatchStatus: async (status) => {
+        dispatched.push(String(status.status ?? status.step));
+      },
+      notifyInfo: async () => ({ delivered: true, results: {} }),
+    };
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, dispatch_queued: false },
+    });
+
+    await composite.notifyDispatchStatus({ status: 'polling', taskId: 't1' });
+    await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+
+    assert.deepEqual(dispatched, ['completed']);
+  });
+
+  it('still relays interactive replies when channel dispatch broadcasts are muted', async () => {
+    const channelBroadcasts: string[] = [];
+    const interactionRelays: string[] = [];
+    const fake: Notifier = {
+      channelName: 'discord:main',
+      initialize: async () => {},
+      shutdown: async () => {},
+      notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+      notifyDispatchStatus: async (status) => {
+        channelBroadcasts.push(String(status.status ?? status.step));
+      },
+      relayInteractionStatus: async (status) => {
+        interactionRelays.push(String(status.status ?? status.step));
+      },
+      notifyInfo: async () => ({ delivered: true, results: {} }),
+    };
+    const composite = new CompositeNotifier([fake], undefined, {
+      notificationSendEnabled: false,
+      notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, dispatch_queued: false },
+    });
+
+    await composite.notifyDispatchStatus({ status: 'polling', taskId: 't1' });
+    await composite.notifyDispatchStatus({ status: 'completed', taskId: 't1' });
+
+    assert.deepEqual(channelBroadcasts, []);
+    assert.deepEqual(interactionRelays, ['polling', 'completed']);
   });
 });

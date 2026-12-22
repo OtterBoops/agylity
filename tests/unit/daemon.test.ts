@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import net from 'node:net';
@@ -57,8 +57,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         },
       });
 
-      // The declared types already guarantee the wiring; what matters is that the explicit
-      // options reached the store every subsystem resolves from.
+      // The declared types already guarantee the wiring; what matters is that the explicit options reached the store every subsystem resolves from.
       const resolved = daemon.configStore.resolveConfig();
       assert.equal(resolved.quotaCheckIntervalSeconds, 60);
       assert.equal(resolved.webUiEnabled, false);
@@ -84,7 +83,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
       const mockNotifier = new MockNotifier();
 
-      // Mock quota client returning snapshot crossing 12h milestone with 60% headroom
       const now = Date.now();
       const mockClient = {
         async fetchQuota(): Promise<QuotaSnapshot[]> {
@@ -150,11 +148,9 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         autoCheckOnStart: true,
       });
 
-      // Starting with a failing quota probe should not throw
       await daemon.start();
       assert.equal(daemon.isRunning, true);
 
-      // Verify probe state recorded as unreachable
       const state = daemon.sentryState.getState();
       assert.equal(state.lastProbeSource, 'unreachable');
 
@@ -337,7 +333,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
       assert.equal(daemon.isRunning, true);
 
-      // Execute shutdown
       await stopDaemon(daemon);
 
       assert.equal(daemon.isRunning, false);
@@ -363,7 +358,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         },
       });
 
-      // Call shutdown 3 times consecutively
       await daemon.shutdown();
       await daemon.shutdown();
       await daemon.shutdown();
@@ -395,7 +389,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
       try {
         assert.equal(daemon.isRunning, true);
 
-        // Mutate interval override to 45 seconds
         daemon.configStore.setOverride('quotaCheckIntervalSeconds', 45);
         await new Promise((r) => setTimeout(r, 50));
 
@@ -915,8 +908,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
       };
 
       try {
-        // 0.43 -> 1.0 -> 0.43 -> 1.0 on one deadline: the refill flaps, the cycle does not change.
-        // Each refill needs three consecutive probes before it commits.
+        // 0.43 -> 1.0 -> 0.43 -> 1.0 on one deadline: the refill flaps, the cycle does not change. Each refill needs three consecutive probes before it commits.
         for (const next of [1, 1, 1, 0.43, 1, 1, 1]) {
           remainingFraction = next;
           await daemon.checkQuota();
@@ -986,7 +978,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         assert.equal(notices.length, 1);
         assert.match(notices[0]?.message ?? '', /Claude Pool/);
 
-        // Same cycle again: nothing new to announce, and the stored notice is left untouched.
         await announce.call(daemon, [recordedPool]);
         assert.equal(notices.length, 1);
         assert.equal(daemon.sentryState.listAlertEvents().events.length, 1);
@@ -994,7 +985,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           discord: { success: true },
         });
 
-        // A batch carrying one already-recorded pool announces only the fresh one.
         await announce.call(daemon, [recordedPool, freshPool]);
         assert.equal(notices.length, 2);
         assert.match(notices[1]?.message ?? '', /Gemini Pool/);
@@ -1076,8 +1066,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
       });
 
       try {
-        // Pins the documented ordering: the early-reset hook must run BEFORE onQuotaUpdated swaps the
-        // quota view, because the hook re-arms routines keyed on the reset time the new snapshot no longer carries.
+        // Pins the documented ordering: the early-reset hook must run BEFORE onQuotaUpdated swaps the quota view, because the hook re-arms routines keyed on the reset time the new snapshot no longer carries.
         const callOrder: string[] = [];
         const coordinator = daemon.coordinator;
         const earlyResetHook = coordinator.onEarlyQuotaReset.bind(coordinator);
@@ -1177,8 +1166,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         assert.equal(events[0]?.headroomPercent, 60);
         assert.deepEqual(events[0]?.channels, { console: { success: true } });
 
-        // The dedupe row is written by the same transaction as the event; the two superseded
-        // windows are recorded like fired ones, exactly as the legacy state file did.
+        // The dedupe row is written by the same transaction as the event; the two superseded windows are recorded like fired ones, exactly as the legacy state file did.
         const milestoneRows = daemon.database
           .getRawDb()
           .prepare('SELECT * FROM pool_milestones WHERE pool_id = ? ORDER BY milestone_hours ASC')
@@ -1224,7 +1212,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
       try {
         const first = await daemon.checkQuota();
         assert.equal(first.length, 1);
-        // Nothing recorded, so the milestone is still armed for the retry.
         assert.equal(daemon.sentryState.isMilestoneFired('claude', 12), false);
         assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
         assert.equal(
@@ -1244,7 +1231,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         assert.equal(daemon.sentryState.isMilestoneFired('claude', 12), true);
         assert.equal(daemon.sentryState.listAlertEvents().events.length, 1);
 
-        // A third probe is a no-op: the delivered milestone is now deduplicated.
         const third = await daemon.checkQuota();
         assert.equal(third.length, 0);
         assert.equal(notifier.calls, 2);
@@ -1318,8 +1304,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         assert.equal(events[0]?.milestoneHours, null);
         assert.equal(events[0]?.resetTime, resetTime);
 
-        // A second observation of the same premature reset is the same event, and dismissing the
-        // notice must not delete the history row.
+        // A second observation of the same premature reset is the same event, and dismissing the notice must not delete the history row.
         await daemon.checkQuota();
         assert.equal(daemon.sentryState.listAlertEvents().events.length, 1);
         daemon.sentryState.dismissEarlyResetNotice();
@@ -1332,10 +1317,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     });
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Periodic agy update (idle-only)                                            */
-/* -------------------------------------------------------------------------- */
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -1452,10 +1433,6 @@ describe('Daemon: idle-only agy update', () => {
   });
 });
 
-/* -------------------------------------------------------------------------- */
-/* Live settings overrides (written by the Web UI)                             */
-/* -------------------------------------------------------------------------- */
-
 const inertAgyUpdater = {
   getVersion: async () => null,
   getCachedVersion: () => null,
@@ -1545,10 +1522,6 @@ describe('Daemon: live settings overrides', () => {
     }
   });
 });
-
-/* -------------------------------------------------------------------------- */
-/* Timer clamping, config serialization and shutdown drain                     */
-/* -------------------------------------------------------------------------- */
 
 class GatedNotifier extends NotifierStub {
   public active = 0;
@@ -1687,7 +1660,6 @@ describe('Daemon: robustness under hostile timers and overlapping work', () => {
       probeGate.resolve([snapshot]);
       await shutdown;
       assert.equal(shutdownSettled, true);
-      // A write into a closed database would reject here.
       await probe;
       assert.equal(daemon.isDbClosed, true);
     } finally {
@@ -1765,12 +1737,16 @@ describe('Daemon: robustness under hostile timers and overlapping work', () => {
       await settle();
       assert.equal(notifier.active, 1, 'the sync must be in flight before shutdown starts');
 
-      const startedAt = Date.now();
-      await daemon.shutdown();
-      const elapsedMs = Date.now() - startedAt;
+      mock.timers.enable({ apis: ['setTimeout'] });
+      try {
+        const pending = daemon.shutdown();
+        mock.timers.tick(5000);
+        await pending;
+      } finally {
+        mock.timers.reset();
+      }
 
       assert.equal(daemon.isDbClosed, true);
-      assert.ok(elapsedMs < 10_000, `shutdown must not wait on a hung sync (took ${elapsedMs}ms)`);
     } finally {
       gate.resolve();
       await daemon.shutdown();
@@ -1848,7 +1824,6 @@ describe('Epoch-zero early-reset notices', () => {
       await announce.call(daemon, [unsetPool]);
 
       assert.equal(notices.length, 1);
-      // With no deadline to count down the notice must omit the field rather than send an empty one.
       assert.equal(notices[0]?.resetTime, undefined);
       assert.equal(notices[0]?.poolGroup, 'claude');
 
@@ -1859,7 +1834,6 @@ describe('Epoch-zero early-reset notices', () => {
       );
       assert.equal(stored?.pools[0]?.resetTime, '');
 
-      // The alert is still recorded against the cycle that refilled early.
       assert.equal(daemon.sentryState.listAlertEvents().events[0]?.resetTime, previousResetTime);
     } finally {
       await daemon.shutdown();
@@ -2096,7 +2070,6 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
     try {
       const startPromise = daemon.start();
       await initDone.promise;
-      // Trigger shutdown while start() is transitioning into / awaiting startWebServer().
       const shutdownPromise = daemon.shutdown();
       await Promise.all([startPromise, shutdownPromise]);
 

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { test } from 'node:test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -10,6 +9,7 @@ import { startWebServer, closeWebServer } from '../../src/web/server.js';
 import { RemoteSwarmRunner, TaskExecutor } from '../../src/runner/index.js';
 import { SentryStateManager } from '../../src/sentry/state.js';
 import { defaultExecFileAsync, type ExecFileAsyncFn } from '../../src/sentry/discovery.js';
+import { makeTempDir } from './harness/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -20,7 +20,7 @@ const runGit = async (args: string[], cwd: string): Promise<string> => {
 
 const runDispatchE2e = async (): Promise<void> => {
   console.log('[E2E Test] Starting Autonomous Worker & Dispatch Verification...');
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agylity_e2e_dispatch_'));
+  const { dir: tmpRoot, cleanup } = makeTempDir('agylity_e2e_dispatch_');
   const repoDir = path.join(tmpRoot, 'test-target-repo');
   const dbPath = path.join(tmpRoot, 'coordinator.db');
   const runnerStatePath = path.join(tmpRoot, 'runner-state.json');
@@ -29,7 +29,6 @@ const runDispatchE2e = async (): Promise<void> => {
   let configStore: ConfigStore | null = null;
 
   try {
-    // 1. Initialize a realistic local Git repository fixture
     console.log(`[E2E Test] 1. Initializing Git fixture at: ${repoDir}`);
     fs.mkdirSync(repoDir, { recursive: true });
     await runGit(['init', '-b', 'main'], repoDir);
@@ -47,7 +46,6 @@ const runDispatchE2e = async (): Promise<void> => {
     const initialBranch = await runGit(['branch', '--show-current'], repoDir);
     console.log(`[E2E Test] Fixture ready on ${initialBranch} (${baseRev.slice(0, 7)})`);
 
-    // 2. Initialize Coordinator & Web Server
     console.log('[E2E Test] 2. Booting Agylity Coordinator & HTTP API...');
     configStore = new ConfigStore(dbPath, {
       coordinatorEnabled: true,
@@ -91,7 +89,6 @@ const runDispatchE2e = async (): Promise<void> => {
     const baseUrl = `http://127.0.0.1:${port}`;
     console.log(`[E2E Test] Coordinator listening on ${baseUrl}`);
 
-    // Verify Coordinator models endpoint returns the configured default hydrogen medium
     const modelsRes = await ky.get(`${baseUrl}/api/models`).json<any>();
     console.log(
       `[E2E Test] Models endpoint default: ${modelsRes.defaultModel} (effort: ${modelsRes.defaultEffort})`
@@ -102,7 +99,6 @@ const runDispatchE2e = async (): Promise<void> => {
       );
     }
 
-    // 3. Generate runner registration token
     console.log('[E2E Test] 3. Requesting Runner Registration Token...');
     const tokenRes = await ky
       .post(`${baseUrl}/api/runners/registration-token`, {
@@ -116,11 +112,9 @@ const runDispatchE2e = async (): Promise<void> => {
       `[E2E Test] Registration token received: ${tokenRes.registrationToken.slice(0, 16)}...`
     );
 
-    // 4. Spin up pull-worker runner with intercepted agy simulation
     console.log('[E2E Test] 4. Booting Swarm Pull-Worker Runner...');
     const interceptedAgyCalls: { binary: string; args: readonly string[]; cwd?: string }[] = [];
 
-    // Custom execFileFn: delegates real git commands to host git, intercepts agy CLI
     const customExecFile: ExecFileAsyncFn = async (
       file: string,
       args: readonly string[],
@@ -138,7 +132,6 @@ const runDispatchE2e = async (): Promise<void> => {
         console.log(`[Worker Intercept] Simulated agy command executed in ${options?.cwd}`);
         console.log(`[Worker Intercept] Args: ${args.join(' ')}`);
 
-        // Simulate agent making changes requested in task prompt
         const cwd = (options?.cwd as string) || repoDir;
         fs.appendFileSync(
           path.join(cwd, 'README.md'),
@@ -175,6 +168,7 @@ const runDispatchE2e = async (): Promise<void> => {
       registrationToken: tokenRes.registrationToken,
       runnerStatePath,
       executor,
+      execFileFn: async () => ({ stdout: '', stderr: '' }),
     });
 
     // Runner registers and exchanges agyr_reg_ for agyr_run_
@@ -184,7 +178,6 @@ const runDispatchE2e = async (): Promise<void> => {
     );
     console.log(`[E2E Test] Persistent runner token: ${runner.getRunnerToken()?.slice(0, 16)}...`);
 
-    // Verify runner appears in coordinator registry
     const runnersList = await ky.get(`${baseUrl}/api/runners`).json<any>();
     const runnersArr = Array.isArray(runnersList) ? runnersList : (runnersList?.runners ?? []);
     console.log(`[E2E Test] Coordinator reports ${runnersArr.length} active runner(s)`);
@@ -192,7 +185,6 @@ const runDispatchE2e = async (): Promise<void> => {
       throw new Error('Runner not found in coordinator registry');
     }
 
-    // 5. Dispatch task with instructions/prompt
     const samplePrompt = 'Refactor error handling in README and generate task verification result';
     console.log(`[E2E Test] 5. Dispatching Task: "${samplePrompt}"`);
     const dispatchRes = await ky
@@ -211,7 +203,6 @@ const runDispatchE2e = async (): Promise<void> => {
       `[E2E Test] Task queued: id=${dispatchRes.taskId}, status=${dispatchRes.status ?? dispatchRes.task?.status}`
     );
 
-    // Verify task is queued in coordinator
     let tasksRes = await ky.get(`${baseUrl}/api/tasks`).json<any>();
     let tasksArr = Array.isArray(tasksRes) ? tasksRes : (tasksRes?.tasks ?? []);
     let taskRecord = tasksArr.find((t: any) => t.id === dispatchRes.taskId);
@@ -220,12 +211,10 @@ const runDispatchE2e = async (): Promise<void> => {
       throw new Error(`Expected task to be 'queued', got '${taskRecord?.status}'`);
     }
 
-    // 6. Runner polls for work, claims, and executes
     console.log('[E2E Test] 6. Runner polling and executing task...');
     const claimedTask = await runner.pollOnce();
     console.log(`[E2E Test] Runner claimed and finished processing task: ${claimedTask?.id}`);
 
-    // 7. Verify task status in coordinator after execution
     tasksRes = await ky.get(`${baseUrl}/api/tasks`).json<any>();
     tasksArr = Array.isArray(tasksRes) ? tasksRes : (tasksRes?.tasks ?? []);
     taskRecord = tasksArr.find((t: any) => t.id === dispatchRes.taskId);
@@ -239,7 +228,6 @@ const runDispatchE2e = async (): Promise<void> => {
       );
     }
 
-    // 8. Verify Git Branch Isolation and Commits on Disk
     console.log('[E2E Test] 8. Verifying Git branch and commit artifacts on disk...');
     const branches = (await runGit(['branch', '--list'], repoDir))
       .split('\n')
@@ -250,11 +238,9 @@ const runDispatchE2e = async (): Promise<void> => {
       throw new Error(`Expected branch ${taskRecord.branchName} to exist in repository!`);
     }
 
-    // Check branch commit log
     const branchLog = await runGit(['log', '-n', '2', '--oneline', taskRecord.branchName], repoDir);
     console.log(`[E2E Test] Branch commit log:\n${branchLog}`);
 
-    // Check files on the task branch
     await runGit(['checkout', taskRecord.branchName], repoDir);
     const readmeContent = fs.readFileSync(path.join(repoDir, 'README.md'), 'utf8');
     const resultJsonExists = fs.existsSync(path.join(repoDir, 'result.json'));
@@ -268,7 +254,6 @@ const runDispatchE2e = async (): Promise<void> => {
       throw new Error('Expected file changes on continuation branch were not found!');
     }
 
-    // Return to main branch and verify main was untouched (Branch Isolation Invariant)
     await runGit(['checkout', 'main'], repoDir);
     const mainReadme = fs.readFileSync(path.join(repoDir, 'README.md'), 'utf8');
     const mainResultExists = fs.existsSync(path.join(repoDir, 'result.json'));
@@ -279,7 +264,6 @@ const runDispatchE2e = async (): Promise<void> => {
       throw new Error('Branch isolation violated: changes leaked into main branch!');
     }
 
-    // 9. Verify CLI invocation arguments passed to agy
     console.log('[E2E Test] 9. Verifying CLI invocation contract:');
     if (interceptedAgyCalls.length !== 1) {
       throw new Error(`Expected 1 agy call, got ${interceptedAgyCalls.length}`);
@@ -321,9 +305,7 @@ const runDispatchE2e = async (): Promise<void> => {
     if (configStore) {
       configStore.close();
     }
-    try {
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
-    } catch {}
+    cleanup();
   }
 };
 

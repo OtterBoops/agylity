@@ -1,9 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { makeTempDir } from '../e2e/harness/index.js';
 import { AppDatabase } from '../../src/storage/db.js';
 import { ConfigStore } from '../../src/config/store.js';
 import { decryptSecret } from '../../src/storage/crypto.js';
@@ -33,15 +32,6 @@ import type { DeliveryOutcome, Notifier } from '../../src/notify/types.js';
 import { SentryStateManager } from '../../src/sentry/state.js';
 import type { NotificationDestination } from '../../src/shared/contracts.js';
 
-const withTempDir = async (fn: (dir: string) => Promise<void> | void): Promise<void> => {
-  const dir = mkdtempSync(join(tmpdir(), 'agylity-dest-'));
-  try {
-    await fn(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-};
-
 const legacyInstance = (
   id: string,
   type: NotificationDestination['type'],
@@ -56,8 +46,9 @@ const legacyInstance = (
 });
 
 describe('Notification destinations: migration', () => {
-  it('folds the legacy settings keys into instances and retires them in one transaction', () =>
-    withTempDir(async (dir) => {
+  it('folds the legacy settings keys into instances and retires them in one transaction', async () => {
+    const { dir, cleanup } = makeTempDir('agylity-dest-');
+    try {
       const path = join(dir, 'agylity.db');
       new AppDatabase(path).close();
 
@@ -91,17 +82,20 @@ describe('Notification destinations: migration', () => {
         assert.equal(webhook?.config.url, 'https://example.test/hook/secret');
         assert.equal(webhook?.config.secret, 'hmac-key');
 
-        // The legacy rows are gone, and a re-run of the registry finds nothing to fold.
         assert.equal(db.get('discordToken'), undefined);
         assert.equal(db.get('notificationWebhookUrl'), undefined);
         assert.equal(db.get('notificationChannels'), undefined);
       } finally {
         db.close();
       }
-    }));
+    } finally {
+      cleanup();
+    }
+  });
 
-  it('is a no-op when an explicit destinations row already exists', () =>
-    withTempDir(async (dir) => {
+  it('is a no-op when an explicit destinations row already exists', async () => {
+    const { dir, cleanup } = makeTempDir('agylity-dest-');
+    try {
       const path = join(dir, 'agylity.db');
       new AppDatabase(path).close();
 
@@ -123,17 +117,20 @@ describe('Notification destinations: migration', () => {
           resolved.destinations.map((entry) => entry.id),
           ['kept']
         );
-        // The legacy row is still retired, but it never folded into a second instance.
         assert.equal(db.get('discordToken'), undefined);
       } finally {
         db.close();
       }
-    }));
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe('Notification destinations: per-instance secrets', () => {
-  it('encrypts each secret at rest, decrypts on resolve and masks it for the client', () =>
-    withTempDir(async (dir) => {
+  it('encrypts each secret at rest, decrypts on resolve and masks it for the client', async () => {
+    const { dir, cleanup } = makeTempDir('agylity-dest-');
+    try {
       const db = new AppDatabase(join(dir, 'agylity.db'));
       try {
         const store = new ConfigStore(db, {});
@@ -169,10 +166,14 @@ describe('Notification destinations: per-instance secrets', () => {
       } finally {
         db.close();
       }
-    }));
+    } finally {
+      cleanup();
+    }
+  });
 
-  it('keeps a stored secret when the masked placeholder is saved back', () =>
-    withTempDir(async (dir) => {
+  it('keeps a stored secret when the masked placeholder is saved back', async () => {
+    const { dir, cleanup } = makeTempDir('agylity-dest-');
+    try {
       const db = new AppDatabase(join(dir, 'agylity.db'));
       try {
         const store = new ConfigStore(db, {});
@@ -197,7 +198,10 @@ describe('Notification destinations: per-instance secrets', () => {
       } finally {
         db.close();
       }
-    }));
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe('Notification destinations: resolution and fan-out', () => {
@@ -260,8 +264,9 @@ describe('Notification destinations: resolution and fan-out', () => {
 });
 
 describe('Notification destinations: alert ledger', () => {
-  it('persists suppressed channel results in channels_json', () =>
-    withTempDir(async (dir) => {
+  it('persists suppressed channel results in channels_json', async () => {
+    const { dir, cleanup } = makeTempDir('agylity-dest-');
+    try {
       const db = new AppDatabase(join(dir, 'agylity.db'));
       try {
         const state = new SentryStateManager({ db });
@@ -282,12 +287,16 @@ describe('Notification destinations: alert ledger', () => {
       } finally {
         db.close();
       }
-    }));
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe('Notification destinations: database key and object secrets', () => {
-  it('encrypts a custom keyPath database with its own key, including object secrets', () =>
-    withTempDir(async (dir) => {
+  it('encrypts a custom keyPath database with its own key, including object secrets', async () => {
+    const { dir, cleanup } = makeTempDir('agylity-dest-');
+    try {
       const path = join(dir, 'agylity.db');
       const keyPath = join(dir, 'custom.key');
       const db = new AppDatabase({ path, keyPath });
@@ -322,10 +331,14 @@ describe('Notification destinations: database key and object secrets', () => {
       } finally {
         db.close();
       }
-    }));
+    } finally {
+      cleanup();
+    }
+  });
 
-  it('folds a legacy ciphertext into an instance under a custom keyPath', () =>
-    withTempDir(async (dir) => {
+  it('folds a legacy ciphertext into an instance under a custom keyPath', async () => {
+    const { dir, cleanup } = makeTempDir('agylity-dest-');
+    try {
       const path = join(dir, 'agylity.db');
       const keyPath = join(dir, 'custom.key');
       const first = new AppDatabase({ path, keyPath });
@@ -348,7 +361,10 @@ describe('Notification destinations: database key and object secrets', () => {
       } finally {
         db.close();
       }
-    }));
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 describe('Notification destinations: composite config updates', () => {

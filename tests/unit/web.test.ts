@@ -43,6 +43,56 @@ const setBacklogStatus = (dbPath: string, id: string, status: BacklogStatusValue
   }
 };
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+const createMockResponse = (): {
+  res: http.ServerResponse;
+  getBody: () => any;
+  getStatus: () => number;
+} => {
+  let status = 200;
+  let raw = '';
+  const res = {
+    writeHead(code: number) {
+      status = code;
+      return res;
+    },
+    setHeader() {},
+    end(chunk?: string | Buffer) {
+      if (chunk) raw += chunk.toString();
+    },
+  } as unknown as http.ServerResponse;
+  return {
+    res,
+    getStatus: () => status,
+    getBody: () => (raw ? JSON.parse(raw) : undefined),
+  };
+};
+
+const sendRawRequest = (
+  port: number,
+  method: string,
+  reqPath: string,
+  headers: Record<string, string>,
+  body?: string
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> =>
+  new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: reqPath, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+      res.on('end', () =>
+        resolve({
+          status: res.statusCode ?? 0,
+          headers: res.headers,
+          body: Buffer.concat(chunks).toString('utf8'),
+        })
+      );
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+
 describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
   describe('1. Server Lifecycle & Port Management', () => {
     it('starts on ephemeral port (0) and exposes bound port and host', async () => {
@@ -58,7 +108,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         server = started.server;
 
-        // The reported host:port must be the socket actually listening, not the requested 0.
         assert.ok(started.port > 0, `Expected assigned port > 0, got ${started.port}`);
         const health = await ky
           .get(`http://${started.host}:${started.port}/api/health`, { retry: 0 })
@@ -75,7 +124,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       const { dir, cleanup } = makeTempDir('web_test_collision_');
       const store = new ConfigStore(path.join(dir, 'test.db'), {});
 
-      // Occupy an ephemeral port
       const blocker = http.createServer((_, res) => res.end('blocker'));
       try {
         await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()));
@@ -116,14 +164,12 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         serverInstance = server;
 
-        // Keep an idle connection open
         client = net.createConnection({ port, host: '127.0.0.1' });
         await new Promise<void>((r) => client!.once('connect', () => r()));
 
         await closeWebServer(server);
         serverInstance = undefined;
 
-        // Verify port is freed
         const isReachable = await new Promise<boolean>((resolve) => {
           const socket = net.createConnection({ port, host: '127.0.0.1', timeout: 50 }, () => {
             socket.destroy();
@@ -163,7 +209,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.ok(body.includes('Agylity Dashboard'));
         assert.ok(body.includes('id="app"'));
 
-        // Locate and verify compiled Preact application bundle
         const scriptMatch = body.match(/src="(\/assets\/[^"]+\.js)"/);
         assert.ok(scriptMatch, 'Expected script module asset link in index.html');
         const scriptRes = await ky.get(`http://127.0.0.1:${port}${scriptMatch[1]}`);
@@ -174,13 +219,10 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         );
         assert.equal(scriptRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
         const scriptBody = await scriptRes.text();
-        // The retired DispatchModal left this marker behind; the palette id proves the shell ships.
         assert.ok(scriptBody.includes('command-palette-dialog'));
         assert.ok(scriptBody.includes('quotaGrid'));
-        // Settings search moved into the palette, so the field catalogue must ship with the shell.
         assert.ok(scriptBody.includes('Polling interval (seconds)'));
 
-        // Invariant: Zero external CDN links
         const movedCdnHosts = new Set([
           'cdnjs.cloudflare.com',
           'cdn.jsdelivr.net',
@@ -674,7 +716,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       });
       await provider.refreshModels();
 
-      // A cached snapshot keeps its own stale model list; the route must override it.
       const mockQuotaClient: QuotaClient = {
         fetchQuota: async (): Promise<QuotaSnapshot[]> => [
           {
@@ -803,7 +844,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         const after = await ky.get(`${base}/api/alerts`).json<any>();
         assert.equal(after.earlyResetNotice, null);
 
-        // Dismissal is POST-only.
         await assert.rejects(
           async () => {
             await ky.get(`${base}/api/alerts/early-reset/dismiss`, { retry: 0 });
@@ -990,7 +1030,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           (err: any) => err.response?.status === 400
         );
 
-        // Neither the valid half nor the delete half may land.
         assert.equal(store.getAllOverrides().quotaCheckIntervalSeconds, undefined);
         assert.equal(store.get('quotaCheckIntervalSeconds'), 60);
 
@@ -1081,7 +1120,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         assert.equal(ok.status, 200);
 
-        // A valid loopback allowlist still serves the control plane it was set from.
         const health = await ky.get(`${base}/api/health`, { retry: 0, throwHttpErrors: false });
         assert.equal(health.status, 200);
       } finally {
@@ -1347,7 +1385,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           assert.equal(res.status, 400, `${key} must never reach the settings store`);
         }
 
-        // The same key set is refused on the POST path, including a masked secret value.
         for (const payload of [
           { key: '__proto__', value: 'x' },
           { notAConfigKey: 'x' },
@@ -1385,11 +1422,9 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         server = started.server;
 
-        // Healthcheck reflects auth requirement
         const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
         assert.equal(health.authRequired, true);
 
-        // Missing auth -> 401
         await assert.rejects(
           async () => {
             await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
@@ -1400,7 +1435,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           (err: any) => err.response?.status === 401
         );
 
-        // Invalid auth -> 401
         await assert.rejects(
           async () => {
             await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
@@ -1412,7 +1446,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           (err: any) => err.response?.status === 401
         );
 
-        // Valid auth -> 200
         const successRes = await ky
           .post(`http://127.0.0.1:${started.port}/api/config`, {
             headers: { Authorization: 'Bearer secret-auth-token-12345' },
@@ -1444,11 +1477,9 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         server = started.server;
 
-        // Health reports authRequired: false for localhost
         const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
         assert.equal(health.authRequired, false);
 
-        // Control plane route succeeds without auth
         const res = await ky.get(`http://127.0.0.1:${started.port}/api/config`).json<any>();
         assert.ok(res.resolved);
       } finally {
@@ -1473,7 +1504,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         server = started.server;
 
-        // Rejected IP -> 403 Forbidden
         await assert.rejects(
           async () => {
             await ky.get(`http://127.0.0.1:${started.port}/api/health`, { retry: 0 });
@@ -1481,7 +1511,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           (err: any) => err.response?.status === 403
         );
 
-        // Update allowedIpRanges to include 127.0.0.1 -> 200 OK
         store.set('allowedIpRanges', ['127.0.0.1']);
         const res = await ky
           .get(`http://127.0.0.1:${started.port}/api/health`, { retry: 0 })
@@ -1517,7 +1546,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         startedPort = started.port;
         const forgedCloudflare = { 'cf-connecting-ip': '198.51.100.42' };
 
-        // Default mode trusts only X-Forwarded-For, so the forged Cloudflare header names nothing.
         assert.equal(await statusWith(forgedCloudflare), 403);
         assert.equal(await statusWith({ 'x-forwarded-for': '198.51.100.42' }), 200);
 
@@ -1594,7 +1622,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           })
           .json<any>();
 
-        // Queueing it would strand the task: claiming re-checks eligibility and refuses.
         assert.equal(res.success, false);
         assert.equal(res.code, 'TELEMETRY_UNAVAILABLE');
       } finally {
@@ -1755,8 +1782,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           assert.equal(typeof body.error, 'string', `${label} must explain the rejection`);
         }
 
-        // A known model with an unknown effort is normalised, not rejected: it clamps to the
-        // model's default effort ('medium' for hydrogen).
+        // An unknown effort clamps to the model's default ('medium' for hydrogen).
         const clamped = await post([{ model: 'gemini-4-hydrogen', effort: 'ultra' }]);
         assert.equal(clamped.status, 200);
         const clampedBody = (await clamped.json()) as any;
@@ -1767,7 +1793,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(fetchedClamped.model, 'gemini-4-hydrogen');
         assert.equal(fetchedClamped.effort, 'medium');
 
-        // The first hop is what dispatches, carrying ITS effort — not the model default, not hop 2.
         const first = await post([
           { model: 'gemini-4-hydrogen', effort: 'low' },
           { model: 'claude-sonnet-5-5', effort: 'high' },
@@ -1828,8 +1853,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           }
         );
 
-        // When allowOverage: true is supplied, dispatch proceeds past the safety floor check
-        // and reports dispatch disabled in alerting-only mode
+        // allowOverage bypasses the safety floor; alerting-only mode still reports disabled.
         const res = await ky
           .post(`http://127.0.0.1:${port}/api/dispatch`, {
             json: { repositoryId: 'agylity', prompt: 'Continue work', allowOverage: true },
@@ -2313,14 +2337,12 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         server = started.server;
 
-        // A client route is the app's to resolve (NotFoundView), not the server's.
         const shell = await ky.get(`http://127.0.0.1:${started.port}/unknown/path/here`, {
           retry: 0,
           throwHttpErrors: false,
         });
         assert.notEqual(shell.status, 404);
 
-        // A path naming a file is an asset request, so it still 404s.
         await assert.rejects(
           async () => {
             await ky.get(`http://127.0.0.1:${started.port}/unknown/asset.js`, { retry: 0 });
@@ -2373,7 +2395,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         server = started.server;
 
-        // DELETE /api/config without key
         await assert.rejects(
           async () => {
             await ky.delete(`http://127.0.0.1:${started.port}/api/config`, { retry: 0 });
@@ -2381,7 +2402,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           (err: any) => err.response?.status === 405
         );
 
-        // POST /
         await assert.rejects(
           async () => {
             await ky.post(`http://127.0.0.1:${started.port}/`, { json: {}, retry: 0 });
@@ -2389,7 +2409,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           (err: any) => err.response?.status === 405
         );
 
-        // GET /api/dispatch
         await assert.rejects(
           async () => {
             await ky.get(`http://127.0.0.1:${started.port}/api/dispatch`, { retry: 0 });
@@ -2397,7 +2416,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           (err: any) => err.response?.status === 405
         );
 
-        // DELETE /api/quota
         await assert.rejects(
           async () => {
             await ky.delete(`http://127.0.0.1:${started.port}/api/quota`, { retry: 0 });
@@ -2612,25 +2630,21 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         server = started.server;
 
-        // /api/health remains public and reports authRequired: true
         const healthRes = await ky.get(`http://127.0.0.1:${started.port}/api/health`);
         assert.equal(healthRes.status, 200);
         const healthData: any = await healthRes.json();
         assert.equal(healthData.authRequired, true);
 
-        // /api/quota rejected with 401 without token
         const quotaErr = await ky
           .get(`http://127.0.0.1:${started.port}/api/quota`, { throwHttpErrors: false })
           .then((r) => r.status);
         assert.equal(quotaErr, 401);
 
-        // /api/models rejected with 401 without token
         const modelsErr = await ky
           .get(`http://127.0.0.1:${started.port}/api/models`, { throwHttpErrors: false })
           .then((r) => r.status);
         assert.equal(modelsErr, 401);
 
-        // /api/quota accepted with valid Bearer token
         const validRes = await ky.get(`http://127.0.0.1:${started.port}/api/quota`, {
           headers: { Authorization: `Bearer ${secretToken}` },
         });
@@ -2644,9 +2658,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
 
     it('engages rate limiter with HTTP 429 after 10 failed auth attempts', async () => {
       const { dir, cleanup } = makeTempDir('web_test_ratelimit_');
-      // The failure counter is module-global and keyed by client IP, so this test sends a
-      // forwarded address: its counter cannot be primed by an earlier test's success, and
-      // being blocked at the end cannot rate-limit the 127.0.0.1 tests that follow.
+      // Module-global IP counters use a forwarded address so this test cannot prime other tests.
       const forwarded = { 'x-forwarded-for': '203.0.113.77' };
       const store = new ConfigStore(path.join(dir, 'test.db'), {
         webUiAuthToken: 'correct_token',
@@ -2664,14 +2676,12 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         server = started.server;
         const base = `http://127.0.0.1:${started.port}`;
 
-        // Prove the counter starts at zero rather than inheriting another test's failures.
         const primed = await ky.get(`${base}/api/quota`, {
           headers: { ...forwarded, Authorization: 'Bearer correct_token' },
           throwHttpErrors: false,
         });
         assert.equal(primed.status, 200);
 
-        // 9 failed attempts should return 401
         for (let i = 0; i < 9; i++) {
           const res = await ky.get(`${base}/api/quota`, {
             headers: { ...forwarded, Authorization: 'Bearer wrong_token' },
@@ -2680,7 +2690,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           assert.equal(res.status, 401);
         }
 
-        // 10th failed attempt triggers 429
         const tenthRes = await ky.get(`${base}/api/quota`, {
           headers: { ...forwarded, Authorization: 'Bearer wrong_token' },
           throwHttpErrors: false,
@@ -2855,7 +2864,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         server = started.server;
         const base = `http://127.0.0.1:${started.port}`;
 
-        // A runner brute-force locks the runner domain only.
         for (let i = 0; i < 10; i++) {
           const res = await ky.post(`${base}/api/tasks/poll`, {
             headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
@@ -2873,14 +2881,12 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         assert.equal(runnerBlocked.status, 429);
 
-        // The same peer's control-plane token must still be accepted.
         const controlOk = await ky.get(`${base}/api/quota`, {
           headers: { 'x-forwarded-for': runnerIp, Authorization: 'Bearer control-token-888' },
           throwHttpErrors: false,
         });
         assert.equal(controlOk.status, 200);
 
-        // Mirror: a control-plane brute-force locks the control domain only.
         for (let i = 0; i < 10; i++) {
           await ky.get(`${base}/api/quota`, {
             headers: { 'x-forwarded-for': controlIp, Authorization: 'Bearer wrong' },
@@ -3050,7 +3056,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           .json<{ id: string; status: string }>();
         assert.equal(created.status, 'pending');
 
-        // The dispatch sub-route is POST-only; a PATCH must not fall through to the row update.
         const res = await ky.patch(
           `${base}/api/backlog/${encodeURIComponent(created.id)}/dispatch`,
           {
@@ -3105,7 +3110,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           assert.equal(res.status, 400, `expected 400 for body ${body}, got ${res.status}`);
         }
 
-        // The row is untouched by the rejected patches.
         const after = await ky.get(url).json<{ title: string }>();
         assert.equal(after.title, 'B');
       } finally {
@@ -3342,8 +3346,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         server = started.server;
         const base = `http://127.0.0.1:${started.port}`;
 
-        // A truthy object or array used to pass validation and be stored as
-        // "[object Object]" / "1,2".
+        // Non-string payloads must be rejected instead of stored as "[object Object]".
         const rejected: Array<Record<string, unknown>> = [
           { title: { x: 1 }, prompt: 'P', repositoryId: 'agylity' },
           { title: 'Valid title', prompt: [1, 2], repositoryId: 'agylity' },
@@ -3502,7 +3505,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(body.items[0]!.status, 'paused');
         assert.deepEqual([...body.skipped].sort(), [settled.id, missing].sort());
 
-        // A settled row keeps its outcome, and the paused row leaves the pending pool.
         const settledAfter = await ky
           .get(`${base}/api/backlog/${encodeURIComponent(settled.id)}`)
           .json<{ status: string }>();
@@ -3587,7 +3589,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           'a pending row must be pausable'
         );
 
-        // A repeated id is one row, not two updates.
         const resumed = await ky.patch(`${base}/api/backlog/bulk`, {
           json: { ids: [created.id, created.id], action: 'resume' },
           retry: 0,
@@ -3608,7 +3609,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           .json<{ status: string }>();
         assert.equal(after.status, 'pending');
 
-        // Resuming something already pending changes nothing and says so.
         const again = await ky.patch(`${base}/api/backlog/bulk`, {
           json: { ids: [created.id], action: 'resume' },
           retry: 0,
@@ -3663,7 +3663,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           throwHttpErrors: false,
         });
         assert.equal(res.status, 200);
-        // Delete is allowed for settled rows, and deleted ids echo the request order.
         assert.deepEqual(await res.json(), {
           deleted: 2,
           ids: [completed.id, canceled.id],
@@ -3817,7 +3816,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           return rows.map((row) => row.id);
         };
 
-        // No query parameter still means every row, which is what the dashboard relied on before.
         assert.deepEqual(
           [...(await idsFor(''))].sort(),
           [pending.id, completed.id, canceled.id, failed.id].sort()
@@ -3826,12 +3824,10 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           [...(await idsFor('?scope=active'))].sort(),
           [pending.id, failed.id].sort()
         );
-        // Finished rows come back newest first, and paging follows that order.
         assert.deepEqual(await idsFor('?scope=finished'), [canceled.id, completed.id]);
         assert.deepEqual(await idsFor('?scope=finished&limit=1&offset=1'), [completed.id]);
         assert.deepEqual(await idsFor('?scope=active&status=failed'), [failed.id]);
         assert.deepEqual(await idsFor('?limit=2&offset=2'), [canceled.id, failed.id]);
-        // An offset without a limit is a valid page, not a rejected request.
         assert.deepEqual(await idsFor('?offset=3'), [failed.id]);
 
         const bare = await ky.get(`${base}/api/backlog`, { retry: 0 });
@@ -4073,7 +4069,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           .json<any>();
         assert.ok(disp.taskId);
 
-        // First report marks the task failed (as the reaper would)
         const failed = await ky
           .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
             headers: authHeaders,
@@ -4083,7 +4078,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(failed.success, true);
         assert.equal(failed.task.status, 'failed');
 
-        // A late 'completed' report must be refused, not reported as success
         await assert.rejects(
           async () => {
             await ky.post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
@@ -4138,7 +4132,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           .json<any>();
         assert.equal(poll.task?.id, disp.taskId);
 
-        // A patch from runner-b must be refused
         await assert.rejects(
           async () => {
             await ky.post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
@@ -4153,7 +4146,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           }
         );
 
-        // The owning runner-a patch is still accepted
         const accepted = await ky
           .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
             headers: authHeaders,
@@ -4238,7 +4230,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           })
           .json<any>();
 
-        // The claim is the coordinator's, so the runner's later reports are the ones under test.
         await ky.post(`${baseUrl}/api/tasks/poll`, {
           headers: authHeaders,
           json: { runnerId: 'runner-a', timeoutMs: 0 },
@@ -4273,7 +4264,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(reported.success, true);
         assert.equal(reported.task.title, 'Parser drops the trailing token');
         assert.deepEqual(reported.task.issueUrls, issueUrls);
-        // A discarded branch is cleared, not merely left at whatever the executing report said.
         assert.equal(reported.task.branchName, undefined);
 
         const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
@@ -4356,7 +4346,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           retry: 0,
         });
 
-        // Raise the floor above the pool's remaining headroom: the retry is a 400, not a 200.
         store.set('minDispatchHeadroomPercent', 90);
         const blocked = await ky.post(`${base}/api/tasks/${disp.taskId}/retry`, {
           retry: 0,
@@ -4368,11 +4357,9 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(blockedBody.code, 'OVERAGE_PROTECTION_TRIGGERED');
         assert.match(blockedBody.error, /safety floor/);
 
-        // Nothing was enqueued by the refused retry.
         const afterBlock = await ky.get(`${base}/api/tasks`).json<{ tasks: any[] }>();
         assert.equal(afterBlock.tasks.length, 1);
 
-        // With the floor back under the pool's headroom the same retry succeeds.
         store.set('minDispatchHeadroomPercent', 10);
         const retried = await ky
           .post(`${base}/api/tasks/${disp.taskId}/retry`, { retry: 0 })
@@ -4449,7 +4436,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             limit: number;
           }>();
 
-        // The unfiltered page reports the match set, not the page length.
         const all = await list('?limit=2');
         assert.equal(all.tasks.length, 2);
         assert.equal(all.total, 3);
@@ -4461,7 +4447,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(paged.total, 3);
         assert.equal(paged.offset, 2);
 
-        // A title hit. The `chart` row carries "quarterly" only in its prompt and must not appear.
         const byTitle = await list('?q=quarterly');
         assert.deepEqual(
           byTitle.tasks.map((t) => t.title),
@@ -4469,7 +4454,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         );
         assert.equal(byTitle.total, 1);
 
-        // A repository-name hit, matched case-insensitively.
         const byRepo = await list('?q=NEBULA');
         assert.deepEqual(
           byRepo.tasks.map((t) => t.title),
@@ -4477,10 +4461,8 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         );
         assert.equal(byRepo.total, 1);
 
-        // A prompt-only term finds nothing.
         assert.equal((await list('?q=prompt-only')).total, 0);
 
-        // `%` is literal: it matches only the row whose title contains one, never everything.
         const byPercent = await list('?q=%25');
         assert.deepEqual(
           byPercent.tasks.map((t) => t.title),
@@ -4488,7 +4470,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         );
         assert.equal(byPercent.total, 1);
 
-        // taskNumber names exactly one row.
         const row = all.tasks.find((t) => t.id === percent.taskId) ?? byPercent.tasks[0];
         const byNumber = await list(`?taskNumber=${row.taskNumber}`);
         assert.equal(byNumber.total, 1);
@@ -4497,7 +4478,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           [percent.taskId]
         );
 
-        // An unknown status is a caller error, not a filter that silently matches nothing.
         const badStatus = await ky.get(`${base}/api/tasks?status=bogus`, {
           retry: 0,
           throwHttpErrors: false,
@@ -4505,11 +4485,9 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(badStatus.status, 400);
         assert.ok((await badStatus.json<{ error?: string }>()).error);
 
-        // The list is live state and must never be cached.
         const listRes = await ky.get(`${base}/api/tasks`, { retry: 0 });
         assert.equal(listRes.headers.get('cache-control'), 'no-store');
 
-        // Comma-separated statuses match any listed status, and DELETE /api/tasks/:id deletes a run.
         await ky.post(`${base}/api/tasks/${percent.taskId}/cancel`, { retry: 0 });
         const failedOrAborted = await list('?status=failed,aborted');
         assert.equal(failedOrAborted.total, 1);
@@ -4578,7 +4556,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(disp.success, true);
         assert.ok(disp.taskId);
 
-        // The run failed, so the row is back in the queue with the failure recorded.
         await ky.post(`${base}/api/tasks/${disp.taskId}/status`, {
           headers: runnerHeaders,
           json: { status: 'failed', error: 'runner crashed' },
@@ -4703,7 +4680,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           { triggerBeforeResetHours: 'abc' },
           { minHeadroomPercent: -1 },
           { minHeadroomPercent: 101 },
-          // A cascade patch is validated hop by hop, never silently coerced.
           { cascade: [] },
           { cascade: 'gemini-4-hydrogen' },
           { cascade: [{}] },
@@ -4741,13 +4717,11 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         });
         assert.equal(nan.status, 400);
 
-        // The refused patches changed nothing.
         const untouched = await ky.get(url).json<any>();
         assert.equal(untouched.title, 'Guarded routine');
         assert.equal(untouched.triggerBeforeResetHours, 12);
         assert.equal(untouched.minHeadroomPercent, 15);
 
-        // A real edit still lands.
         const updated = await ky
           .patch(url, {
             json: {
@@ -4773,7 +4747,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         const reread = await ky.get(url).json<any>();
         assert.equal(reread.title, 'Renamed routine');
         assert.equal(reread.prompt, 'Original prompt');
-        // The cascade is echoed back on read, hop order and effort intact.
         assert.deepEqual(reread.cascade, [
           { model: 'gemini-4-hydrogen', effort: 'low' },
           { model: 'claude-sonnet-5-5', effort: 'high' },
@@ -4859,7 +4832,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           { prompt: ' \t ' },
           { repositoryId: '' },
           { title: 7 },
-          // A cascade patch is validated hop by hop, never silently coerced.
           { cascade: [] },
           { cascade: 'gemini-4-hydrogen' },
           { cascade: [{}] },
@@ -4953,13 +4925,11 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         const created = await createdRes.json<any>();
         const url = `${base}/api/routines/${created.id}`;
 
-        // Server-side verdict travels with the routine, and the routine keeps all of its own fields.
         assertEligibility(created.eligibility, 'POST /api/routines');
         assert.equal(created.title, 'Eligibility list routine');
         assert.equal(created.prompt, 'Audit the dispatch queue');
         assert.equal(created.repositoryId, 'agylity');
         assert.equal(created.enabled, true);
-        // The posted cascade is echoed back as hops, effort included.
         assert.deepEqual(created.cascade, [{ model: 'gemini-3.8-flash', effort: 'medium' }]);
 
         const listRes = await ky.get(`${base}/api/routines`, { retry: 0 });
@@ -5039,7 +5009,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assertEligibility(live.eligibility, 'POST enabled routine');
         assert.equal(live.eligibility.state, 'no_telemetry');
 
-        // The list recomputes the same verdicts for both rows.
         const list = await ky.get(`${base}/api/routines`, { retry: 0 }).json<any[]>();
         const byId = new Map(list.map((rt) => [rt.id, rt]));
         assert.equal(byId.get(disabled.id)?.eligibility.state, 'disabled');
@@ -5120,7 +5089,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(second.task.output, longTail.slice(-HEARTBEAT_TAIL_CAP));
         assert.notEqual(second.task.output, longTail);
 
-        // The persisted row (not just the response echo) carries the capped tail.
         const row = await ky.get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 }).json<any>();
         assert.equal(row.status, 'claimed');
         assert.equal(row.output.length, HEARTBEAT_TAIL_CAP);
@@ -5201,7 +5169,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(refused.task.status, 'failed');
         assert.equal(refused.task.output, 'before-terminal');
 
-        // Neither the status transition nor the refused beat clobbered the stored tail.
         const row = await ky.get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 }).json<any>();
         assert.equal(row.status, 'failed');
         assert.equal(row.error, 'runner crashed');
@@ -5419,18 +5386,15 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(secondPage.events[0].milestoneHours, 12);
         assert.equal(secondPage.nextBefore, null);
 
-        // A pool filter narrows the ledger without disturbing the ordering.
         const filtered = await ky.get(`${baseUrl}/api/alerts/events?pool=claude`).json<any>();
         assert.deepEqual(
           filtered.events.map((event: any) => event.poolId),
           ['claude']
         );
 
-        // The limit is clamped, not trusted.
         const clamped = await ky.get(`${baseUrl}/api/alerts/events?limit=9999`).json<any>();
         assert.equal(clamped.events.length, 3);
 
-        // DELETE /api/alerts/events clears visible history without removing cycle dedupe.
         const cleared = await ky.delete(`${baseUrl}/api/alerts/events`).json<any>();
         assert.equal(cleared.cleared, 3);
         const afterClear = await ky.get(`${baseUrl}/api/alerts/events`).json<any>();
@@ -5519,7 +5483,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(blocked.pool.effectivePercent, 5);
         assert.equal(blocked.pool.limitingWindow, 'weekly');
         assert.equal(blocked.pool.resetTime, resetTime);
-        // A state-derived snapshot synthesizes a weekly bucket and no short-term one.
         assert.equal(blocked.pool.weeklyPercent, 5);
         assert.equal(blocked.pool.shortTermPercent, null);
         assert.equal(blocked.telemetry.probeSource, 'connect_rpc');
@@ -5800,30 +5763,6 @@ describe('Web: Antigravity CLI version reporting', () => {
   });
 
   describe('GitHub Backlog Sync (#14)', () => {
-    const createMockResponse = (): {
-      res: http.ServerResponse;
-      getBody: () => any;
-      getStatus: () => number;
-    } => {
-      let status = 200;
-      let raw = '';
-      const res = {
-        writeHead(code: number) {
-          status = code;
-          return res;
-        },
-        setHeader() {},
-        end(chunk?: string | Buffer) {
-          if (chunk) raw += chunk.toString();
-        },
-      } as unknown as http.ServerResponse;
-      return {
-        res,
-        getStatus: () => status,
-        getBody: () => (raw ? JSON.parse(raw) : undefined),
-      };
-    };
-
     it('resolves repoSlug from cloneUrl, id, name, or local git origin remote', async () => {
       // Unused: these cases resolve before the origin-remote fallback runs.
       const unusedExec = async () => {
@@ -5965,7 +5904,6 @@ describe('Web: Antigravity CLI version reporting', () => {
       const coordinator = new Coordinator({ configStore: store });
 
       try {
-        // Canceled row for issue #10 should NOT block re-importing #10.
         const canceledRow = coordinator.queue.createBacklogTask({
           title: '[GH #10] Previously canceled',
           prompt: 'Old prompt',
@@ -5974,7 +5912,6 @@ describe('Web: Antigravity CLI version reporting', () => {
         });
         coordinator.queue.updateBacklogTask(canceledRow.id, { status: 'canceled' });
 
-        // Active pending row for issue #11 SHOULD block duplicate import.
         coordinator.queue.createBacklogTask({
           title: '[GH #11] Still pending',
           prompt: 'Active prompt',
@@ -6233,7 +6170,6 @@ describe('Web: Antigravity CLI version reporting', () => {
         );
 
         assert.equal(mockRes.getStatus(), 200);
-        // Finished rows are history, so only the live pending row is canceled.
         assert.equal(mockRes.getBody().canceledCount, 1);
         assert.equal(infos.length, 1);
         assert.match(String(infos[0]?.[0]), /GitHub backlog sync/);
@@ -6816,7 +6752,6 @@ describe('Control plane: cross-site write protection', () => {
       const sameSite = await post({ 'Sec-Fetch-Site': 'same-site' });
       assert.equal(sameSite.status, 403);
 
-      // The refused writes left the override store alone.
       assert.equal('quotaAlertThresholdPercent' in store.getAllOverrides(), false);
 
       const browserSameOrigin = await post({ 'Sec-Fetch-Site': 'same-origin', Origin: base });
@@ -6884,8 +6819,6 @@ describe('Route registry: advertised verbs match the handlers', () => {
   });
 });
 
-describe('Request body reading', () => {});
-
 describe('Request body reading', () => {
   it('reads a body that arrived while the handler was busy', async () => {
     const received: string[] = [];
@@ -6916,35 +6849,6 @@ describe('Request body reading', () => {
 });
 
 describe('Control plane: audited regressions', () => {
-  const sendRawRequest = (
-    port: number,
-    method: string,
-    reqPath: string,
-    headers: Record<string, string>,
-    body?: string
-  ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> =>
-    new Promise((resolve, reject) => {
-      const req = http.request(
-        { host: '127.0.0.1', port, method, path: reqPath, headers },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on('data', (chunk) =>
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-          );
-          res.on('end', () =>
-            resolve({
-              status: res.statusCode ?? 0,
-              headers: res.headers,
-              body: Buffer.concat(chunks).toString('utf8'),
-            })
-          );
-        }
-      );
-      req.on('error', reject);
-      if (body !== undefined) req.write(body);
-      req.end();
-    });
-
   it('aborts active runner long-polls on shutdown without stalling for the 5s grace window', async () => {
     const { dir, cleanup } = makeTempDir('web_shutdown_longpoll_');
     const store = new ConfigStore(path.join(dir, 'test.db'), {
@@ -7049,7 +6953,6 @@ describe('Control plane: audited regressions', () => {
       assert.equal(r2.status, 409);
       assert.ok(coordinator.queue.getBacklogTask(pausedWithLiveRun.id));
 
-      // Once settled, deletion succeeds.
       coordinator.queue.updateTaskStatus(liveTask.id, { status: 'completed' });
       const r3 = await ky.delete(`${base}/api/backlog/${pausedWithLiveRun.id}`, {
         retry: 0,
@@ -7169,7 +7072,6 @@ describe('Control plane: audited regressions', () => {
       });
       assert.equal(okRes.status, 200);
 
-      // Dispatching a backlog origin that is already completed returns 409.
       const backlogItem = coordinator.queue.createBacklogTask({
         title: 'Already completed',
         prompt: 'Work',
@@ -7434,5 +7336,506 @@ describe('Control plane: audited regressions', () => {
         cleanup();
       }
     });
+  });
+});
+
+describe('Web hardening', () => {
+  it('refuses the loopback auth exemption when Host is not a loopback name', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_loopback_host_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {
+      webUiAuthToken: 'secret-token-12345',
+    });
+    const started = await startWebServer({
+      configStore: store,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const rebinding = await sendRawRequest(started.port, 'GET', '/api/config', {
+        Host: 'attacker.example',
+      });
+      assert.equal(rebinding.status, 401);
+
+      const loopback = await sendRawRequest(started.port, 'GET', '/api/config', {
+        Host: `127.0.0.1:${started.port}`,
+      });
+      assert.equal(loopback.status, 200);
+
+      const localhost = await sendRawRequest(started.port, 'GET', '/api/config', {
+        Host: `localhost:${started.port}`,
+      });
+      assert.equal(localhost.status, 200);
+    } finally {
+      await closeWebServer(started.server);
+      store.close();
+      cleanup();
+    }
+  });
+
+  it('refuses clearing or placeholder-setting webUiAuthToken on a non-loopback listener', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_nonloopback_token_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {
+      webUiAuthToken: 'bound-secret-token',
+    });
+    const started = await startWebServer({
+      configStore: store,
+      host: '0.0.0.0',
+      port: 0,
+    });
+
+    try {
+      const base = `http://127.0.0.1:${started.port}`;
+      const headers = { Authorization: 'Bearer bound-secret-token' };
+
+      const clearEnvelope = await ky.post(`${base}/api/config`, {
+        headers,
+        json: { clear: ['webUiAuthToken'] },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(clearEnvelope.status, 400);
+
+      const placeholder = await ky.post(`${base}/api/config`, {
+        headers,
+        json: { webUiAuthToken: 'your_web_ui_auth_token_here' },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(placeholder.status, 400);
+
+      const deleted = await ky.delete(`${base}/api/config/webUiAuthToken`, {
+        headers,
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(deleted.status, 400);
+
+      assert.equal(store.resolveConfig().webUiAuthToken, 'bound-secret-token');
+    } finally {
+      await closeWebServer(started.server);
+      store.close();
+      cleanup();
+    }
+  });
+
+  it('rejects a dispatch whose repositoryPath does not belong to the resolved repositoryId', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_dispatch_path_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+    const pathA = path.join(dir, 'repo-a');
+    const pathB = path.join(dir, 'repo-b');
+    store.setOverride('repositories', [
+      { id: 'repo-a', name: 'Repo A', path: pathA, defaultBranch: 'main' },
+      { id: 'repo-b', name: 'Repo B', path: pathB, defaultBranch: 'main' },
+    ]);
+    const coordinator = new Coordinator({ configStore: store });
+    const started = await startWebServer({
+      configStore: store,
+      coordinator,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const base = `http://127.0.0.1:${started.port}`;
+      const mismatched = await ky.post(`${base}/api/dispatch`, {
+        json: {
+          repositoryId: 'repo-a',
+          repositoryPath: pathB,
+          prompt: 'Inspect',
+          allowOverage: true,
+        },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(mismatched.status, 400);
+      const body = await mismatched.json<{ success: boolean; error?: string }>();
+      assert.equal(body.success, false);
+      assert.match(String(body.error), /repositoryPath/);
+
+      const borrowed = await ky.post(`${base}/api/dispatch`, {
+        json: {
+          repositoryId: 'unconfigured-slug',
+          repositoryPath: pathA,
+          prompt: 'Inspect',
+          allowOverage: true,
+        },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(borrowed.status, 400);
+
+      assert.equal(coordinator.queue.listTasks({ limit: 10 }).length, 0);
+    } finally {
+      await closeWebServer(started.server);
+      store.close();
+      cleanup();
+    }
+  });
+
+  it('rejects a concurrent duplicate retry for the same task id', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_retry_race_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {});
+    const task = { id: 'task-dup', status: 'completed' };
+    let releaseRetry: () => void = () => {};
+    const retryGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+    let retryCalls = 0;
+    const fakeCoordinator = {
+      queue: {
+        getTask: (id: string) => (id === task.id ? task : undefined),
+      },
+      retryTask: async () => {
+        retryCalls += 1;
+        await retryGate;
+        return { success: true, taskId: 'task-retried' };
+      },
+    } as unknown as Coordinator;
+    const started = await startWebServer({
+      configStore: store,
+      coordinator: fakeCoordinator,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const base = `http://127.0.0.1:${started.port}`;
+      const firstPromise = ky.post(`${base}/api/tasks/${task.id}/retry`, {
+        retry: 0,
+        throwHttpErrors: false,
+      });
+
+      while (retryCalls === 0) await sleep(5);
+
+      const second = await ky.post(`${base}/api/tasks/${task.id}/retry`, {
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(second.status, 409);
+      assert.equal(retryCalls, 1);
+
+      releaseRetry();
+      const first = await firstPromise;
+      assert.equal(first.status, 200);
+
+      const third = await ky.post(`${base}/api/tasks/${task.id}/retry`, {
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(third.status, 200);
+      assert.equal(retryCalls, 2, 'the in-flight guard must clear after a retry finishes');
+    } finally {
+      releaseRetry();
+      await closeWebServer(started.server);
+      store.close();
+      cleanup();
+    }
+  });
+
+  it('bulk resume skips a paused row that still has an in-flight run', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_bulk_resume_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+    const coordinator = new Coordinator({ configStore: store });
+    const started = await startWebServer({
+      configStore: store,
+      coordinator,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const base = `http://127.0.0.1:${started.port}`;
+      const row = coordinator.queue.createBacklogTask({
+        title: 'Paused live run',
+        prompt: 'Work',
+        repositoryId: 'agylity',
+      });
+      const run = coordinator.queue.enqueue({
+        repositoryId: 'agylity',
+        repositoryName: 'agylity',
+        repositoryPath: path.join(dir, 'repo'),
+        prompt: 'Work',
+        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        prPolicy: 'all',
+        tier: 'backlog',
+        originId: row.id,
+      });
+      coordinator.queue.updateBacklogTask(row.id, { status: 'paused', swarmTaskId: run.id });
+
+      const blocked = await ky.patch(`${base}/api/backlog/bulk`, {
+        json: { ids: [row.id], action: 'resume' },
+        retry: 0,
+      });
+      const blockedBody = await blocked.json<{ updated: number; skipped: string[] }>();
+      assert.equal(blockedBody.updated, 0);
+      assert.deepEqual(blockedBody.skipped, [row.id]);
+      assert.equal(coordinator.queue.getBacklogTask(row.id)?.status, 'paused');
+
+      coordinator.queue.updateTaskStatus(run.id, { status: 'completed' });
+      const resumed = await ky
+        .patch(`${base}/api/backlog/bulk`, {
+          json: { ids: [row.id], action: 'resume' },
+          retry: 0,
+        })
+        .json<{ updated: number; items: Array<{ status: string }> }>();
+      assert.equal(resumed.updated, 1);
+      assert.equal(resumed.items[0]?.status, 'pending');
+    } finally {
+      await closeWebServer(started.server);
+      store.close();
+      cleanup();
+    }
+  });
+
+  it('gates on_reset cycle seeding on the updated trigger mode when cascade changes too', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_routine_seed_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {
+      coordinatorEnabled: true,
+      defaultDispatchModel: 'claude-sonnet-5-5',
+    });
+    const sentryState = new SentryStateManager({ db: store.getDatabase() });
+    const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
+    sentryState.setState({
+      version: 1,
+      lastProbeAt: new Date().toISOString(),
+      lastProbeSource: 'connect_rpc',
+      pools: {
+        claude: {
+          resetTime,
+          remainingFraction: 0.8,
+          firedMilestones: [],
+          lastAlertSentAt: null,
+        },
+      },
+    });
+    const coordinator = new Coordinator({ configStore: store, sentryState });
+    const started = await startWebServer({
+      configStore: store,
+      coordinator,
+      sentryState,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const base = `http://127.0.0.1:${started.port}`;
+      const created = await ky
+        .post(`${base}/api/routines`, {
+          json: {
+            title: 'On-reset routine',
+            prompt: 'Run',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+            triggerMode: 'on_reset',
+          },
+          retry: 0,
+        })
+        .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
+      assert.equal(created.lastTriggeredCycles.claude, resetTime);
+
+      const patched = await ky
+        .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
+          json: {
+            triggerMode: 'pre_reset',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+          },
+          retry: 0,
+        })
+        .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
+      assert.equal(patched.triggerMode, 'pre_reset');
+      assert.deepEqual(
+        patched.lastTriggeredCycles,
+        {},
+        'a pre_reset routine must not keep on_reset cycle stamps'
+      );
+    } finally {
+      await closeWebServer(started.server);
+      store.close();
+      cleanup();
+    }
+  });
+});
+
+describe('Backlog GitHub sync hardening', () => {
+  const repoConfig = (dir: string) => ({
+    coordinatorEnabled: true,
+    githubBacklogLabel: 'backlog',
+    repositories: [
+      {
+        id: 'OtterBoops/repo',
+        name: 'repo',
+        path: path.join(dir, 'repo'),
+        defaultBranch: 'main',
+      },
+    ],
+  });
+
+  it('preserves a paused row whose run is still live when its issue closes', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_sync_paused_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
+    const coordinator = new Coordinator({ configStore: store });
+
+    try {
+      const row = coordinator.queue.createBacklogTask({
+        title: '[GH #7] Paused',
+        prompt: 'Work',
+        repositoryId: 'OtterBoops/repo',
+        githubIssueNumber: 7,
+      });
+      const run = coordinator.queue.enqueue({
+        repositoryId: 'OtterBoops/repo',
+        repositoryName: 'repo',
+        repositoryPath: path.join(dir, 'repo'),
+        prompt: 'Work',
+        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        prPolicy: 'all',
+        tier: 'backlog',
+        originId: row.id,
+      });
+      coordinator.queue.updateBacklogTask(row.id, { status: 'paused', swarmTaskId: run.id });
+
+      const mockRes = createMockResponse();
+      await handleSyncGithubBacklog(
+        {} as http.IncomingMessage,
+        mockRes.res,
+        { configStore: store, coordinator },
+        'POST',
+        { listOpenIssues: async () => ({ ok: true, truncated: false, issues: [] }) }
+      );
+
+      assert.equal(mockRes.getStatus(), 200);
+      assert.equal(mockRes.getBody().canceledCount, 0);
+      assert.equal(coordinator.queue.getBacklogTask(row.id)?.status, 'paused');
+    } finally {
+      store.close();
+      cleanup();
+    }
+  });
+
+  it('re-reads a pending row before rewriting its prompt after an async relationship fetch', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_sync_reread_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
+    const coordinator = new Coordinator({ configStore: store });
+    let releaseRelations: () => void = () => {};
+    const relationsGate = new Promise<void>((resolve) => {
+      releaseRelations = resolve;
+    });
+    let relationsStarted = false;
+
+    try {
+      const row = coordinator.queue.createBacklogTask({
+        title: '[GH #9] Pending',
+        prompt: 'Base body',
+        repositoryId: 'OtterBoops/repo',
+        githubIssueNumber: 9,
+      });
+      const mockRes = createMockResponse();
+      const syncPromise = handleSyncGithubBacklog(
+        {} as http.IncomingMessage,
+        mockRes.res,
+        { configStore: store, coordinator },
+        'POST',
+        {
+          listOpenIssues: async () => ({
+            ok: true,
+            truncated: false,
+            issues: [{ number: 9, title: 'Pending', body: 'Base body' }],
+          }),
+          listIssueRelations: async () => {
+            relationsStarted = true;
+            await relationsGate;
+            return {
+              ok: true,
+              relations: {
+                blockedBy: [{ number: 12, title: 'Blocker', state: 'open' }],
+                blocking: [],
+                subIssues: [],
+              },
+            };
+          },
+        }
+      );
+
+      while (!relationsStarted) await sleep(5);
+      coordinator.queue.updateBacklogTask(row.id, {
+        status: 'paused',
+        prompt: 'User edit during sync',
+      });
+      releaseRelations();
+      await syncPromise;
+
+      const after = coordinator.queue.getBacklogTask(row.id);
+      assert.equal(after?.status, 'paused');
+      assert.equal(after?.prompt, 'User edit during sync');
+    } finally {
+      releaseRelations();
+      store.close();
+      cleanup();
+    }
+  });
+
+  it('serializes concurrent GitHub backlog syncs into one in-flight run', async () => {
+    const { dir, cleanup } = makeTempDir('hardening_sync_concurrent_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
+    const coordinator = new Coordinator({ configStore: store });
+    let releaseIssues: () => void = () => {};
+    const issuesGate = new Promise<void>((resolve) => {
+      releaseIssues = resolve;
+    });
+    let issueCalls = 0;
+
+    try {
+      const deps = {
+        listOpenIssues: async () => {
+          issueCalls += 1;
+          await issuesGate;
+          return {
+            ok: true as const,
+            truncated: false,
+            issues: [{ number: 1, title: 'One', body: 'Body' }],
+          };
+        },
+        listIssueRelations: async () => ({
+          ok: true as const,
+          relations: { blockedBy: [], blocking: [], subIssues: [] },
+        }),
+      };
+      const options = { configStore: store, coordinator };
+      const res1 = createMockResponse();
+      const res2 = createMockResponse();
+      const first = handleSyncGithubBacklog(
+        {} as http.IncomingMessage,
+        res1.res,
+        options,
+        'POST',
+        deps
+      );
+
+      while (issueCalls === 0) await sleep(5);
+
+      const second = handleSyncGithubBacklog(
+        {} as http.IncomingMessage,
+        res2.res,
+        options,
+        'POST',
+        deps
+      );
+      await sleep(20);
+      releaseIssues();
+      await Promise.all([first, second]);
+
+      assert.equal(issueCalls, 1, 'a concurrent sync must join the in-flight run');
+      assert.equal(res1.getBody().importedCount, 1);
+      assert.equal(res2.getBody().importedCount, 1);
+      assert.equal(
+        coordinator.queue.listBacklogTasks().filter((task) => task.githubIssueNumber === 1).length,
+        1
+      );
+    } finally {
+      releaseIssues();
+      store.close();
+      cleanup();
+    }
   });
 });

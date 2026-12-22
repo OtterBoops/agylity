@@ -142,11 +142,9 @@ describe('Runner: agy stream-json progress', () => {
       })}\n`
     );
 
-    // Indented incomplete JSON must not leak into `text` and must not parse before newline.
     formatter.feed('   {"event":"step_update","partial":true');
     assert.equal(formatter.text, 'ok');
 
-    // Exceeding the 256 KB partial cap drops the malformed `{`-prefixed line instead of growing unbounded.
     formatter.feed('x'.repeat(260 * 1024));
     assert.equal(formatter.text, 'ok');
   });

@@ -15,6 +15,7 @@ import {
   resolveMasterKey,
   SecretDecryptionError,
   isSecretKey,
+  ENCRYPTION_PREFIX,
 } from '../../src/storage/db.js';
 
 describe('AppDatabase (node:sqlite Native Storage)', () => {
@@ -33,7 +34,6 @@ describe('AppDatabase (node:sqlite Native Storage)', () => {
     const syncPragma = raw.prepare('PRAGMA synchronous;').get() as { synchronous: number };
     assert.equal(syncPragma.synchronous, 1); // 1 = NORMAL
 
-    // Verify settings table exists
     const tableCheck = raw
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='settings';")
       .get() as { name: string } | undefined;
@@ -207,7 +207,6 @@ describe('AppDatabase (node:sqlite Native Storage)', () => {
     const headers = { Authorization: 'Bearer abc123', 'X-Api-Key': 'k-42' };
     db.set('webhookCustomHeaders', headers);
 
-    // The stored row is ciphertext, not the header map.
     const raw = db.getRaw('webhookCustomHeaders');
     assert.ok(raw);
     assert.equal(raw.includes('Bearer abc123'), false);
@@ -216,7 +215,6 @@ describe('AppDatabase (node:sqlite Native Storage)', () => {
     assert.deepEqual(read, headers);
     assert.deepEqual(db.getAll().webhookCustomHeaders, headers);
 
-    // A string secret keeps its plain form through the same path.
     db.set('webhookSecret', 'plain-token');
     assert.equal(db.get('webhookSecret'), 'plain-token');
   });
@@ -234,7 +232,6 @@ describe('AppDatabase (node:sqlite Native Storage)', () => {
       const fileDb = new AppDatabase({ path: dbPath });
       assert.equal(existsSync(dbPath), true);
 
-      // Verify WAL mode on persistent disk file
       const pragma = fileDb.getRawDb().prepare('PRAGMA journal_mode;').get() as {
         journal_mode: string;
       };
@@ -250,32 +247,26 @@ describe('AppDatabase (node:sqlite Native Storage)', () => {
   });
 
   it('performs full CRUD lifecycle on diverse data types', () => {
-    // 1. String
     db.set('channel', 'discord');
     assert.equal(db.get<string>('channel'), 'discord');
 
-    // 2. Number
     db.set('interval', 600);
     assert.equal(db.get<number>('interval'), 600);
 
-    // 3. Boolean
     db.set('enabled', true);
     assert.equal(db.get<boolean>('enabled'), true);
     db.set('disabled', false);
     assert.equal(db.get<boolean>('disabled'), false);
 
-    // 4. Array
     db.set('milestones', [24, 12, 3]);
     assert.deepEqual(db.get<number[]>('milestones'), [24, 12, 3]);
 
-    // 5. Object
     db.set('repo', { id: 'agylity', name: 'Agylity' });
     assert.deepEqual(db.get<{ id: string; name: string }>('repo'), {
       id: 'agylity',
       name: 'Agylity',
     });
 
-    // 6. getRaw and getRecord
     const rawVal = db.getRaw('channel');
     assert.equal(rawVal, '"discord"');
 
@@ -285,33 +276,26 @@ describe('AppDatabase (node:sqlite Native Storage)', () => {
     assert.equal(record.value, '"discord"');
     assert.ok(record.updated_at);
 
-    // 7. Non-existent key
     assert.equal(db.get('non_existent_key'), undefined);
     assert.equal(db.getRaw('non_existent_key'), undefined);
     assert.equal(db.getRecord('non_existent_key'), undefined);
 
-    // 8. Update (upsert)
     db.set('channel', 'console');
     assert.equal(db.get<string>('channel'), 'console');
 
-    // 9. getAll
     const all = db.getAll();
     assert.equal(all['channel'], 'console');
     assert.equal(all['interval'], 600);
     assert.equal(all['enabled'], true);
     assert.deepEqual(all['milestones'], [24, 12, 3]);
 
-    // 10. getAllRecords
     const allRecords = db.getAllRecords();
-    // Six distinct keys were written above; the later channel write was an upsert.
     assert.equal(allRecords.length, 6);
 
-    // 11. Delete
     assert.equal(db.delete('channel'), true);
     assert.equal(db.get('channel'), undefined);
-    assert.equal(db.delete('channel'), false); // Second delete returns false
+    assert.equal(db.delete('channel'), false);
 
-    // 12. Clear
     db.clear();
     assert.deepEqual(db.getAll(), {});
   });
@@ -406,8 +390,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
         cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
       });
 
-      // Rewind to the v5 shape rather than inventing a fixture: drop the v6 column and its record,
-      // and rewind v7 with it so the next apply runs the whole v6..v7 tail.
+      // Rewind to the v5 shape rather than inventing a fixture: drop the v6 column and its record, and rewind v7 with it so the next apply runs the whole v6..v7 tail.
       raw.exec('ALTER TABLE swarm_tasks DROP COLUMN issue_urls_json');
       raw
         .prepare('DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14)')
@@ -508,26 +491,21 @@ describe('Secret encryption failure surfacing (AES-256-GCM)', () => {
     const ciphertext = encryptSecret('super-secret-token', key);
     assert.equal(decryptSecret(ciphertext, key), 'super-secret-token');
 
-    // A wrong key fails GCM auth-tag verification
     assert.throws(() => decryptSecret(ciphertext, Buffer.alloc(32, 2)), SecretDecryptionError);
 
-    // A corrupted auth tag
     const parts = ciphertext.split(':');
     const tag = parts[2]!;
     parts[2] = (tag[0] === '0' ? '1' : '0') + tag.slice(1);
     assert.throws(() => decryptSecret(parts.join(':'), key), SecretDecryptionError);
 
-    // A payload carrying the enc:v1: prefix but no valid structure
     assert.throws(() => decryptSecret('enc:v1:not-valid', key), SecretDecryptionError);
 
-    // Plaintext values pass through untouched
     assert.equal(decryptSecret('plain-value', key), 'plain-value');
   });
 
   it('propagates SecretDecryptionError out of AppDatabase.get for undecryptable values', () => {
     const db = new AppDatabase(':memory:');
     try {
-      // Ciphertext produced with a foreign key the database cannot resolve
       const foreign = encryptSecret('web-ui-token', Buffer.alloc(32, 9));
       db.getRawDb().exec(
         `INSERT INTO settings (key, value) VALUES ('webUiAuthToken', '"${foreign}"');`
@@ -676,8 +654,7 @@ describe('swarm_tasks schema coverage (TaskQueue round-trip)', () => {
         );
       };
 
-      // One entry per column spec: the keys are checked against SWARM_TASK_COLUMNS below, so a new
-      // migration column cannot ship without an assertion wired to it.
+      // One entry per column spec: the keys are checked against SWARM_TASK_COLUMNS below, so a new migration column cannot ship without an assertion wired to it.
       const coverage: Record<string, () => void> = {
         id: () => roundTrips('id', task.id, enqueued.id),
         task_number: () => roundTrips('task_number', task.taskNumber, 1),
@@ -838,5 +815,43 @@ describe('swarm_tasks schema coverage (TaskQueue round-trip)', () => {
       if (prevEnv !== undefined) process.env.AGYLITY_SECRET_KEY = prevEnv;
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+const KEY = Buffer.alloc(32, 7);
+const OTHER_KEY = Buffer.alloc(32, 9);
+
+const splitCiphertext = (value: string): [string, string, string] => {
+  const parts = value.slice(ENCRYPTION_PREFIX.length).split(':');
+  assert.equal(parts.length, 3);
+  return [parts[0]!, parts[1]!, parts[2]!];
+};
+
+describe('crypto', () => {
+  it('round-trips a secret through encryptSecret and decryptSecret', () => {
+    const encrypted = encryptSecret('hello', KEY);
+    assert.notEqual(encrypted, 'hello');
+    assert.equal(decryptSecret(encrypted, KEY), 'hello');
+  });
+
+  it('rejects a truncated auth tag instead of decrypting', () => {
+    const [ivHex, tagHex, dataHex] = splitCiphertext(encryptSecret('hello', KEY));
+    const truncatedTag = tagHex.slice(0, 16);
+    assert.equal(truncatedTag.length, 16);
+
+    const tampered = `${ENCRYPTION_PREFIX}${ivHex}:${truncatedTag}:${dataHex}`;
+    assert.throws(
+      () => decryptSecret(tampered, KEY),
+      (err: unknown) => err instanceof SecretDecryptionError && /auth tag/i.test(err.message)
+    );
+  });
+
+  it('rejects decryption with the wrong key', () => {
+    const encrypted = encryptSecret('hello', KEY);
+    assert.throws(() => decryptSecret(encrypted, OTHER_KEY), SecretDecryptionError);
+  });
+
+  it('passes an unprefixed plain value through unchanged', () => {
+    assert.equal(decryptSecret('plain-value', KEY), 'plain-value');
   });
 });

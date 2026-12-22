@@ -18,7 +18,11 @@ import {
   isOrchestratorModelId,
   modelSupportsEffort,
   resolveReasoningEffortForModel,
+  annotateModelsWithQuota,
+  calculateEffectiveHeadroomPercent,
 } from '../../src/coordinator/models.js';
+import type { AgyModelCatalogEntry } from '../../src/shared/models.js';
+import type { QuotaSnapshot } from '../../src/sentry/models.js';
 import { createLogger } from '../../src/logs/logger.js';
 
 const jsonEnvelope = (models: Array<{ id: string; label?: string; disabled?: boolean }>): string =>
@@ -134,7 +138,6 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
     });
 
     it("preserves a known model's declared default effort through the live catalog", () => {
-      // gemini-4-argon and claude-sonnet-5-5 are canonical 'high'; a live probe must not downshift them.
       assert.equal(byId.get('gemini-4-argon')?.defaultEffort, 'high');
       assert.equal(byId.get('claude-sonnet-5-5')?.defaultEffort, 'high');
       assert.equal(byId.get('gemini-3.8-flash')?.defaultEffort, 'medium');
@@ -192,7 +195,6 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
     });
 
     it('never picks a route as a group default when the listing lacks the default model', () => {
-      // A tier without Gemini 4 Hydrogen still lists the Neon orchestrator route.
       const grouped = groupAgyModels(
         parseAgyModelsOutput(
           jsonEnvelope([
@@ -226,7 +228,6 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
       );
       assert.equal(grouped.models[0]?.poolGroup, 'gemini');
 
-      // Carbon ships in the bundle now: a member of the pool, never its default.
       const bundled = CANONICAL_AGY_MODELS.find((m) => m.id === 'gemini-4-carbon');
       assert.equal(bundled?.poolGroup, 'gemini');
       assert.equal(bundled?.defaultEffort, 'high');
@@ -310,7 +311,6 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
       const carbon = models.find((m) => m.id === 'gemini-4-carbon');
       assert.equal(carbon?.poolGroup, 'gemini');
       assert.equal(carbon?.defaultForGroup, false);
-      // Helium's bundled default still wins over a dynamically discovered sibling.
       assert.equal(models.find((m) => m.id === 'gemini-helium')?.defaultForGroup, true);
       assert.ok(CANONICAL_AGY_MODELS.some((m) => m.id === 'gemini-4-carbon'));
       assert.deepEqual(provider.getUnattributedModels(), []);
@@ -370,7 +370,6 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
 
       await provider.refreshModels();
       const afterFailure = calls;
-      // Every request now hits the backoff window rather than the CLI.
       provider.getModels();
       provider.getModels();
       provider.getModels();
@@ -404,7 +403,6 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
       });
       provider.getModels();
       provider.getModels();
-      // getModels fires exactly one background revalidation per instance; the in-flight guard dedupes.
       assert.equal(calls, 1);
     });
   });
@@ -441,7 +439,6 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
       assert.equal(modelSupportsEffort('gemini-pro-orchestrator-neon'), false);
       assert.equal(modelSupportsEffort('gemini-4-carbon', []), false);
       assert.equal(modelSupportsEffort('gemini-4-hydrogen'), true);
-      // Carbon is bundled, so its declaration alone proves it takes an effort.
       assert.equal(modelSupportsEffort('gemini-4-carbon'), true);
       assert.equal(modelSupportsEffort('gemini-4-carbon', ['low', 'high']), true);
       // The pool card splits its member list on this predicate, so a route must not read as a model.
@@ -524,7 +521,6 @@ describe('GET /api/models: dynamic catalog annotation', () => {
       for (const model of body.models) {
         assert.ok('effectiveHeadroomPercent' in model);
         assert.ok('belowSafetyFloor' in model);
-        // No pools means headroom is unknown, not zero — the dispatch gate locks separately.
         assert.equal(model.effectiveHeadroomPercent, null);
       }
     });
@@ -535,5 +531,47 @@ describe('GET /api/models: dynamic catalog annotation', () => {
       const body: any = await ky.get(`${baseUrl}/api/models`).json();
       assert.deepEqual(body.unattributedModels, []);
     });
+  });
+});
+
+const CATALOG: readonly AgyModelCatalogEntry[] = [
+  {
+    id: 'claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5',
+    poolGroup: 'claude',
+    defaultEffort: 'high',
+  },
+];
+
+const poolAt = (fraction: number): QuotaSnapshot => ({
+  poolId: 'claude',
+  poolGroup: 'claude',
+  displayName: 'Claude',
+  remainingFraction: fraction,
+  resetTime: '2026-01-01T00:00:00.000Z',
+  hoursUntilReset: 20,
+  models: [],
+  weekly: { bucketId: '3p-weekly', displayName: 'Weekly', remainingFraction: fraction },
+  shortTerm: { bucketId: '3p-5h', displayName: '5-Hour', remainingFraction: fraction },
+});
+
+describe('annotateModelsWithQuota percent display', () => {
+  it('floors 0.696 to the 69 the dispatch gate sees', () => {
+    const pool = poolAt(0.696);
+    const annotated = annotateModelsWithQuota([pool], 70, 0, CATALOG);
+    assert.equal(annotated.length, 1);
+    assert.equal(annotated[0]?.weeklyRemainingPercent, 69);
+    assert.equal(annotated[0]?.shortTermRemainingPercent, 69);
+    assert.equal(annotated[0]?.effectiveHeadroomPercent, 69);
+    assert.equal(annotated[0]?.effectiveHeadroomPercent, calculateEffectiveHeadroomPercent(pool));
+    assert.equal(annotated[0]?.belowSafetyFloor, true);
+  });
+
+  it('floors 0.996 to 99 rather than rounding up to 100', () => {
+    const annotated = annotateModelsWithQuota([poolAt(0.996)], 10, 0, CATALOG);
+    assert.equal(annotated[0]?.weeklyRemainingPercent, 99);
+    assert.equal(annotated[0]?.shortTermRemainingPercent, 99);
+    assert.equal(annotated[0]?.effectiveHeadroomPercent, 99);
+    assert.equal(annotated[0]?.belowSafetyFloor, false);
   });
 });

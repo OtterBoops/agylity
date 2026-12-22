@@ -30,7 +30,6 @@ describe('Universal Logger', () => {
     assert.equal(memory.records[0]!.level, 'warn');
     assert.equal(memory.records[1]!.level, 'error');
 
-    // Dynamic level adjustment
     log.setLevel('debug');
     log.debug('now visible debug');
     assert.equal(memory.records.length, 3);

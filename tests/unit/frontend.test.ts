@@ -1,11 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 
-/*
- * The dashboard is compiled with bundler module resolution, so its sources cannot join this
- * NodeNext program: a computed specifier keeps these imports runtime-only while still exercising
- * the real client modules. The client's own `tsc` still type-checks them.
- */
+// Bundler-resolution sources stay runtime-only here; the client's tsc still type-checks them.
 const importClient = (specifier: string): Promise<Record<string, any>> => import(specifier);
 
 // A browser-like origin so the dashboard client's ky instance can build absolute requests under Node.
@@ -69,6 +66,33 @@ const formatRelativeTime = time.formatRelativeTime as (
   nowMs?: number
 ) => string;
 
+const quotaStore = await importClient('../../frontend/src/state/quotaStore.ts');
+const normalizeDispatchForecast = quotaStore.normalizeDispatchForecast as (raw: unknown) => any;
+const readForecastCache = quotaStore.readForecastCache as () => any;
+const FORECAST_CACHE_KEY = quotaStore.FORECAST_CACHE_KEY as string;
+
+const frontendSource = (path: string): string =>
+  readFileSync(new URL(`../../frontend/src/${path}`, import.meta.url), 'utf8');
+
+const frontendSourceDir = (dir: string): string =>
+  readdirSync(new URL(`../../frontend/src/${dir}`, import.meta.url))
+    .filter((entry) => /\.(ts|tsx)$/.test(entry))
+    .sort()
+    .map((entry) =>
+      readFileSync(new URL(`../../frontend/src/${dir}/${entry}`, import.meta.url), 'utf8')
+    )
+    .join('\n');
+
+const tasksViewSource = [
+  frontendSource('components/TasksView.tsx'),
+  frontendSourceDir('components/tasks/view'),
+].join('\n');
+const verdictBarSource = frontendSource('components/VerdictBar.tsx');
+const sidebarSource = [
+  frontendSource('components/Sidebar.tsx'),
+  frontendSourceDir('components/sidebar'),
+].join('\n');
+
 describe('Frontend: derived issue-filed display status', () => {
   it('treats only a completed run with issues and no PR as an issue deliverable', () => {
     assert.equal(
@@ -79,7 +103,6 @@ describe('Frontend: derived issue-filed display status', () => {
       }),
       true
     );
-    // A PR is the deliverable when there is one.
     assert.equal(
       isIssueFiledTask({
         status: 'completed',
@@ -135,7 +158,6 @@ describe('Frontend: derived issue-filed display status', () => {
       }),
       'text-pine-iris'
     );
-    // A task without an issue deliverable keeps the plain status badge, pulse included.
     assert.equal(taskDisplayBadgeClass({ status: 'executing' }), taskStatusBadgeClass('executing'));
     assert.equal(taskDisplayDotTextClass({ status: 'failed' }), 'text-pine-love');
   });
@@ -149,7 +171,6 @@ describe('Frontend: GitHub link labels', () => {
 
   it('labels a pull request with its number, distinct from an issue label', () => {
     assert.equal(githubPrLabel('https://github.com/OtterBoops/agylity/pull/99'), 'PR #99');
-    // A tab path appended by the browser must not become the label.
     assert.equal(githubPrLabel('https://github.com/OtterBoops/agylity/pull/99/files'), 'PR #99');
     assert.equal(githubPrLabel(''), '');
   });
@@ -161,17 +182,14 @@ describe('Frontend: quota reset-window helpers', () => {
 
   it('reads the epoch placeholder as an unstarted window, never as a passed deadline', () => {
     assert.equal(resetWindowState(EPOCH_ZERO, NOW_MS), 'unset');
-    // Every other way of saying "no deadline" lands on the same state.
     assert.equal(resetWindowState('', NOW_MS), 'unset');
     assert.equal(resetWindowState(null, NOW_MS), 'unset');
     assert.equal(resetWindowState(undefined, NOW_MS), 'unset');
     assert.equal(resetWindowState('not-a-date', NOW_MS), 'unset');
 
-    // Both verbs describe an idle pool the same way; neither counts anything down.
     assert.equal(resetWindowLabel(EPOCH_ZERO, NOW_MS, 'Resets'), 'Starts on first use');
     assert.equal(resetWindowLabel(EPOCH_ZERO, NOW_MS, 'Refreshes'), 'Starts on first use');
     assert.equal(resetWindowLabel(EPOCH_ZERO, NOW_MS, 'Resets', 100), 'Starts on first use');
-    // An exhausted pool with no deadline cannot claim it "starts on first use".
     assert.equal(resetWindowLabel(EPOCH_ZERO, NOW_MS, 'Resets', 0), 'Reset time unavailable');
     assert.equal(resetDateLabel(EPOCH_ZERO), '');
   });
@@ -183,7 +201,6 @@ describe('Frontend: quota reset-window helpers', () => {
 
     const past = new Date(NOW_MS - 60_000).toISOString();
     assert.equal(resetWindowState(past, NOW_MS), 'now');
-    // The label owns the verb, so an expired window must read "Resetting now".
     assert.equal(resetWindowLabel(past, NOW_MS), 'Resetting now');
     assert.equal(resetWindowLabel(past, NOW_MS, 'Refreshes'), 'Refreshing now');
   });
@@ -209,7 +226,6 @@ describe('Frontend: quota reset-window helpers', () => {
     assert.equal(unstarted.tone, 'idle');
     assert.notEqual(unstarted.text, 'Use it or lose it');
 
-    // The same figures on a window that has started are an expiring balance.
     const expiring = quotaStatus({
       weeklyPercent: 100,
       shortTermPercent: null,
@@ -242,7 +258,6 @@ describe('Frontend: quota reset-window helpers', () => {
     assert.equal(belowFloor.tone, 'floor');
     assert.equal(belowFloor.text, 'Safety floor');
 
-    // A short-term window sitting exactly at the floor is not in burst cooldown.
     const shortTermAtFloor = quotaStatus({
       weeklyPercent: 50,
       shortTermPercent: 10,
@@ -262,7 +277,6 @@ describe('Frontend: quota reset-window helpers', () => {
     assert.equal(shortTermBelowFloor.tone, 'burst');
     assert.equal(shortTermBelowFloor.text, '5h Burst Cooldown');
 
-    // A floor above 25% must not mislabel a pool sitting exactly at the floor as "Well spent".
     const highFloorAtBoundary = quotaStatus({
       weeklyPercent: 50,
       shortTermPercent: null,
@@ -433,6 +447,154 @@ describe('Frontend: model id normalisation', () => {
         { id: 'gemini-pro-orchestrator-argon' },
       ]),
       'gemini-pro-orchestrator-argon'
+    );
+  });
+});
+
+describe('Frontend hardening: forecast cache normalization', () => {
+  it('rejects non-object cache payloads', () => {
+    assert.equal(normalizeDispatchForecast(null), null);
+    assert.equal(normalizeDispatchForecast('stale'), null);
+    assert.equal(normalizeDispatchForecast([]), null);
+  });
+
+  it('defaults missing malformed gates and warnings safely', () => {
+    const normalized = normalizeDispatchForecast({
+      headline: 'Held',
+      gates: { manual: { status: 'holding' }, backlog: null },
+      warnings: 'not-an-array',
+      tone: 'bogus',
+      overageAllowed: 'yes',
+    });
+    assert.equal(normalized.headline, 'Held');
+    assert.deepEqual(normalized.gates.manual, {
+      status: 'holding',
+      reason: 'Forecast gate detail unavailable.',
+    });
+    assert.deepEqual(normalized.gates.backlog, {
+      status: 'off',
+      reason: 'Forecast gate data unavailable.',
+    });
+    assert.deepEqual(normalized.gates.routines, {
+      status: 'off',
+      reason: 'Forecast gate data unavailable.',
+    });
+    assert.deepEqual(normalized.warnings, []);
+    assert.equal(normalized.tone, 'off');
+    assert.equal(normalized.overageAllowed, false);
+  });
+
+  it('keeps valid gate, warning and pool fields and drops non-string warnings', () => {
+    const normalized = normalizeDispatchForecast({
+      evaluatedAt: '2026-12-22T10:00:00.000Z',
+      headline: 'Ready',
+      state: 'armed',
+      tone: 'ready',
+      pool: 'gemini',
+      gates: {
+        manual: { status: 'ready', reason: 'Manual dispatch allowed' },
+        backlog: { status: 'blocked', reason: 'No pending backlog' },
+        routines: { status: 'off', reason: 'Routines disabled' },
+      },
+      overageAllowed: true,
+      warnings: ['auth required', 42, '0 runners online'],
+    });
+    assert.equal(normalized.state, 'armed');
+    assert.equal(normalized.tone, 'ready');
+    assert.equal(normalized.pool, 'gemini');
+    assert.deepEqual(normalized.gates.manual, {
+      status: 'ready',
+      reason: 'Manual dispatch allowed',
+    });
+    assert.deepEqual(normalized.warnings, ['auth required', '0 runners online']);
+    assert.equal(normalized.overageAllowed, true);
+  });
+
+  it('normalizes a malformed cached forecast and returns null for broken JSON', () => {
+    const previousStorage = globals.localStorage;
+    const store = new Map<string, string>();
+    globals.localStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    };
+    try {
+      store.set(
+        FORECAST_CACHE_KEY,
+        JSON.stringify({ headline: 'Cached', gates: null, warnings: 'oops' })
+      );
+      const cached = readForecastCache();
+      assert.equal(cached?.headline, 'Cached');
+      assert.deepEqual(cached?.warnings, []);
+      assert.equal(cached?.gates.manual.status, 'off');
+
+      store.set(FORECAST_CACHE_KEY, '"not-an-object"');
+      assert.equal(readForecastCache(), null);
+
+      store.set(FORECAST_CACHE_KEY, '{broken');
+      assert.equal(readForecastCache(), null);
+    } finally {
+      if (previousStorage === undefined) delete globals.localStorage;
+      else globals.localStorage = previousStorage;
+    }
+  });
+});
+
+describe('Frontend hardening: VerdictBar source contracts', () => {
+  it('normalizes cached and polled forecasts before rendering gates and warnings', () => {
+    assert.match(verdictBarSource, /readForecastCache\(\)/);
+    assert.match(verdictBarSource, /normalizeDispatchForecast\(next\)/);
+  });
+});
+
+describe('Frontend hardening: Sidebar source contracts', () => {
+  it('retries a failed health fetch instead of locking build provenance to dev', () => {
+    assert.match(sidebarSource, /health\.status === 'error'/);
+    assert.match(sidebarSource, /retryTimer = setTimeout\(loadBuild, delay\)/);
+    assert.match(sidebarSource, /clearTimeout\(retryTimer\)/);
+  });
+
+  it('highlights Overview on both / and /overview', () => {
+    assert.match(sidebarSource, /currentPath === '\/' \|\| currentPath === '\/overview'/);
+  });
+});
+
+describe('Frontend hardening: TasksView source contracts', () => {
+  it('resolves ?id only after the initial lists settle and fetches past-page tasks', () => {
+    assert.match(
+      tasksViewSource,
+      /if \(!executionsInitialLoaded \|\| !routinesInitialLoaded \|\| !backlogInitialLoaded\) return;/
+    );
+    assert.match(tasksViewSource, /lastSearchRoute\.current !== routeUrl/);
+    assert.match(tasksViewSource, /void getTask\(targetId\)/);
+  });
+
+  it('guards routine toggles, prunes selections, and caps loaded rows', () => {
+    assert.match(
+      tasksViewSource,
+      /if \(pendingRoutineToggles\.current\.has\(routine\.id\)\) return;/
+    );
+    assert.match(tasksViewSource, /lastPruneSearch\.current !== searchTerm/);
+    assert.match(tasksViewSource, /const MAX_VISIBLE_TASKS = 500;/);
+    assert.match(tasksViewSource, /Math\.min\(\s*MAX_VISIBLE_TASKS/);
+  });
+
+  it('routes Active Run and inspector aborts through requestAbort confirmation', () => {
+    assert.doesNotMatch(tasksViewSource, /onAbort=\{handleCancelTask\}/);
+    const abortBindings = tasksViewSource.match(/onAbort=\{requestAbort\}/g) ?? [];
+    assert.equal(abortBindings.length >= 4, true);
+  });
+
+  it('refetches or clears a stale inspector task and closes it on retry', () => {
+    assert.match(tasksViewSource, /void getTask\(current\.id\)/);
+    assert.match(tasksViewSource, /prev\?\.id === current\.id \? null : prev/);
+    assert.match(
+      tasksViewSource,
+      /closeInspector\(\);\n\s*showNotification\('success', `Task re-queued`\)/
     );
   });
 });

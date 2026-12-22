@@ -25,6 +25,11 @@ import {
   RemoteSwarmRunner,
 } from '../../src/coordinator/index.js';
 import { clampPollTimeoutMs } from '../../src/coordinator/coordinator.js';
+import { createBurnKickTracker } from '../../src/coordinator/burnKick.js';
+import { computeDispatchForecast } from '../../src/coordinator/forecast.js';
+import { RegistrationTokenError } from '../../src/coordinator/runnerRegistry.js';
+import { MAX_REGISTRATION_TOKEN_TTL_MS } from '../../src/shared/contracts.js';
+import { CANONICAL_AGY_MODELS } from '../../src/shared/models.js';
 import { parseRunnerCliArgs } from '../../src/runner-cli.js';
 import { capOutput, OUTPUT_CAP } from '../../src/coordinator/queue.js';
 import type { Logger } from '../../src/logs/logger.js';
@@ -60,7 +65,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       // The configured default is user input too: `agy --model claude` is not a model id.
       assert.equal(resolveConcreteModelId(undefined, 'gemini'), 'gemini-helium');
       assert.equal(resolveConcreteModelId(undefined, 'claude'), 'claude-sonnet-5-5');
-      // A shorthand with no pool default still resolves through the group alias table.
       assert.equal(resolveConcreteModelId('3p'), 'claude-sonnet-5-5');
       // Neon bills Hydrogen, so a dispatch against it draws that pool's headroom.
       assert.equal(resolvePoolGroupForModelOrNull('gemini-4-neon'), 'gemini');
@@ -133,7 +137,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         },
       ];
 
-      // 1. Dispatching Claude Opus is blocked because Claude pool is at 4%
       const claudeCheck = evaluateModelDispatchEligibility({
         requestedModel: 'claude-opus-5-5-high',
         pools,
@@ -144,7 +147,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(claudeCheck.poolGroup, 'claude');
       assert.equal(claudeCheck.effectiveHeadroomPercent, 4);
 
-      // 2. Dispatching Gemini 4 Argon is allowed because Argon pool is at 85%
       const argonCheck = evaluateModelDispatchEligibility({
         requestedModel: 'gemini-4-argon-high',
         pools,
@@ -185,7 +187,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       });
       assert.equal(readyCheck.allowed, true);
 
-      // An explicit quotaBurnMaxHours still narrows the window.
       const narrowedCheck = evaluateModelDispatchEligibility({
         requestedModel: 'gemini-4-argon-high',
         scheduleMode: 'pre_reset',
@@ -218,7 +219,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
         });
 
-        // Worker claims first task
         const claimed1 = queue.claimNext({
           runnerId: 'runner-docker-1',
         });
@@ -232,7 +232,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(refused, null);
         assert.equal(queue.getTask(t2.id)?.status, 'queued');
 
-        // The runner's own terminal report clears the pointer and releases it for the next claim
         queue.updateTaskStatus(t1.id, {
           status: 'completed',
           runnerId: 'runner-docker-1',
@@ -292,20 +291,16 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
         });
 
-        // Runner 1 claims the first bug-hunt run.
         const claimed1 = queue.claimNext({ runnerId: 'runner-1' });
         assert.equal(claimed1?.id, hunt1.id);
 
-        // Runner 2 skips the stacked bug-hunt run for the active origin and claims the distinct routine instead.
         const claimed2 = queue.claimNext({ runnerId: 'runner-2' });
         assert.equal(claimed2?.id, docsRun.id);
 
-        // Runner 3 sees only the blocked stacked bug-hunt run and gets nothing while run 1 is still active.
         const blocked = queue.claimNext({ runnerId: 'runner-3' });
         assert.equal(blocked, null);
         assert.equal(queue.getTask(hunt2.id)?.status, 'queued');
 
-        // Once run 1 finishes, runner 3 can immediately claim run 2.
         queue.updateTaskStatus(hunt1.id, {
           status: 'completed',
           runnerId: 'runner-1',
@@ -338,12 +333,10 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(claimed?.id, task.id);
         assert.equal(claimed?.status, 'claimed');
 
-        // A runner may not demote its own claimed task back to queued...
         const demoted = queue.updateTaskStatus(task.id, { status: 'queued', runnerId: 'runner-1' });
         assert.equal(demoted?.applied, false);
         assert.equal(queue.getTask(task.id)?.status, 'claimed');
 
-        // ...nor re-claim it while staking its runner id.
         const reclaimed = queue.updateTaskStatus(task.id, {
           status: 'claimed',
           runnerId: 'runner-1',
@@ -351,7 +344,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(reclaimed?.applied, false);
         assert.equal(queue.getTask(task.id)?.status, 'claimed');
 
-        // The same runner can still settle the task for real.
         const settled = queue.updateTaskStatus(task.id, {
           status: 'completed',
           runnerId: 'runner-1',
@@ -377,7 +369,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           repositories: [],
         });
 
-        // The poll payload only narrows matching for an ad-hoc runner, never the stored record.
         queue.claimNext({
           runnerId: 'runner-open',
           labels: ['gpu'],
@@ -448,7 +439,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(stored?.prUrl, undefined);
         assert.deepEqual(stored?.issueUrls, ['https://github.com/OtterBoops/agylity/issues/1']);
 
-        // A real PR link still lands.
         const second = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'report a real link',
@@ -581,7 +571,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         queue.enqueue({
           repositoryName: 'Nebula',
           title: 'Chart cleanup',
-          // The only occurrence of "quarterly" for this row is inside the prompt.
           prompt: 'quarterly prompt-only term',
           cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
         });
@@ -599,7 +588,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           cascade: [{ model: 'claude-opus-5-5', effort: 'high' }],
         });
 
-        // Title match. The second row carries the term in its prompt and must not surface.
         const byTitle = queue.listTasks({ q: 'quarterly' });
         assert.deepEqual(
           byTitle.map((t) => t.title),
@@ -607,19 +595,16 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         );
         assert.equal(queue.countTasks({ q: 'quarterly' }), 1);
 
-        // Repository name, matched case-insensitively.
         assert.deepEqual(
           queue.listTasks({ q: 'NEBULA' }).map((t) => t.title),
           ['Chart cleanup']
         );
 
-        // The model is searchable, which is what the dashboard filter advertises.
         assert.deepEqual(
           queue.listTasks({ q: 'opus' }).map((t) => t.id),
           [modelRow.id]
         );
 
-        // Origin title is searchable; the prompt is not.
         assert.deepEqual(
           queue.listTasks({ q: 'zebras' }).map((t) => t.id),
           [percentRow.id]
@@ -668,7 +653,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           );
         }
 
-        // The list is newest-first, so the four known ids come back in reverse creation order.
         const newestFirst = [...created].reverse();
         assert.deepEqual(
           queue.listTasks({ q: 'Searchable' }).map((t) => t.id),
@@ -725,13 +709,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         queue.updateBacklogTask(canceled.id, { status: 'canceled' });
         queue.updateBacklogTask(failed.id, { status: 'failed' });
 
-        // A failed row is still work in progress, so an unscoped list keeps every row.
         assert.equal(queue.listBacklogTasks().length, 4);
         assert.deepEqual(
           queue.listBacklogTasks({ scope: 'active' }).map((row) => row.id),
           [pending.id, failed.id]
         );
-        // Finished rows are newest first so offset paging stays stable.
         assert.deepEqual(
           queue.listBacklogTasks({ scope: 'finished' }).map((row) => row.id),
           [canceled.id, completed.id]
@@ -745,7 +727,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(queue.countBacklogTasks({ scope: 'active' }), 2);
         assert.equal(queue.countBacklogTasks({ scope: 'finished' }), 2);
         assert.equal(queue.countBacklogTasks({ status: 'canceled' }), 1);
-        // scope and status are ANDed, so a finished status cannot survive an active scope.
         assert.equal(queue.countBacklogTasks({ scope: 'active', status: 'completed' }), 0);
       } finally {
         db.close();
@@ -884,8 +865,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const queue = new TaskQueue(db);
         const cascade = [{ model: 'gemini-4-argon', effort: 'high' }] as const;
 
-        // The dashboard row and the branch/commit/PR surfaces share one title, so a dispatch prompt
-        // written as a Markdown heading must land as the readable title, markers stripped.
+        // The dashboard row and the branch/commit/PR surfaces share one title, so a dispatch prompt written as a Markdown heading must land as the readable title, markers stripped.
         const derived = queue.enqueue({
           repositoryName: 'agylity',
           prompt: '## Fix the parser\n\nThe body is not the title.',
@@ -893,7 +873,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(derived.title, 'Fix the parser');
 
-        // An explicit title still wins over the prompt's heading.
         const explicit = queue.enqueue({
           repositoryName: 'agylity',
           title: 'Explicit queue title',
@@ -902,7 +881,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(explicit.title, 'Explicit queue title');
 
-        // The old literal fallback is gone: a prompt with nothing to say yields the shared default.
         const blank = queue.enqueue({
           repositoryName: 'agylity',
           prompt: '   \n\n\t',
@@ -940,7 +918,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         blankTitle.run('', markdown.id);
         blankTitle.run('', empty.id);
 
-        // Neither the first 100 chars of the prompt nor the literal 'Task' may come back.
         assert.equal(queue.getTask(markdown.id)?.title, 'Fix the parser');
         assert.equal(queue.getTask(empty.id)?.title, 'Untitled task');
       } finally {
@@ -1100,7 +1077,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.notEqual(result.branchName, 'main');
         const branchName = result.branchName!;
 
-        // 1a. Stashes a dirty tree, then switches back to the default base branch ('main')
         assert.equal(invocations[0]?.file, 'git');
         assert.deepEqual(invocations[0]?.args, ['status', '--porcelain']);
         assert.equal(invocations[1]?.file, 'git');
@@ -1116,13 +1092,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(invocations[3]?.file, 'git');
         assert.deepEqual(invocations[3]?.args, ['pull', '--ff-only']);
 
-        // 1b. Then resolves the base commit and checks out the isolated continuation branch from it
         assert.equal(invocations[4]?.file, 'git');
         assert.deepEqual(invocations[4]?.args, ['rev-parse', '--verify', 'main^{commit}']);
         assert.equal(invocations[5]?.file, 'git');
         assert.deepEqual(invocations[5]?.args, ['checkout', '-B', branchName, 'main']);
 
-        // 2. Next command must be official agy CLI with explicit --model and --effort
         assert.equal(invocations[6]?.file, 'agy');
         assert.deepEqual(invocations[6]?.args, [
           '-p',
@@ -1138,7 +1112,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           'stream-json',
         ]);
 
-        // 3. Subsequent commands stage, commit, and push the isolated branch
         assert.ok(
           invocations.some(
             (inv) => inv.file === 'git' && inv.args[0] === 'push' && inv.args.includes(branchName)
@@ -1211,7 +1184,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           assert.match(String(res.error), /must be a configured repository or a plain slug/);
         }
 
-        // A configured repository, a plain slug, and an id the sanitiser can fold still dispatch.
         for (const repositoryId of ['agylity', 'not-configured-yet', 'my:repo@v1']) {
           const res = await coordinator.dispatch({
             repositoryId,
@@ -1403,7 +1375,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         ],
       });
 
-      // Provide live quota telemetry so the queued task passes the safety-floor eligibility check
       const sentryState = new SentryStateManager({ db: store.getDatabase() });
       sentryState.setState({
         version: 1,
@@ -1429,17 +1400,14 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       try {
         const baseUrl = `http://127.0.0.1:${port}`;
 
-        // 1. GET /api/models returns annotated model catalog
         const modelsRes = await ky.get(`${baseUrl}/api/models`).json<any>();
         assert.equal(modelsRes.defaultModel, 'gemini-helium');
-        // Six Gemini models, three orchestrator routes and three Claude/GPT models.
         assert.equal(modelsRes.models.length, 12);
         const helium = modelsRes.models.find((m: any) => m.id === 'gemini-helium');
         assert.ok(helium, 'bundled catalog must offer Gemini Helium offline');
         assert.equal(helium.poolGroup, 'gemini');
         assert.ok(helium.supportedEfforts.includes('xhigh'));
 
-        // 2. Unauthenticated poll is rejected with 401
         await assert.rejects(
           async () => {
             await ky.post(`${baseUrl}/api/tasks/poll`, {
@@ -1450,7 +1418,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           (err: any) => err.response?.status === 401
         );
 
-        // 3. Dispatch a task via POST /api/dispatch (queues for remote runner)
         const dispRes = await ky
           .post(`${baseUrl}/api/dispatch`, {
             json: {
@@ -1467,7 +1434,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(dispRes.model, 'gemini-4-hydrogen');
         assert.ok(dispRes.taskId);
 
-        // 4. RemoteSwarmRunner polls, claims, executes via mock executor, and reports completion
         const executedTasks: string[] = [];
         let currentBranch = 'main';
         const mockExecutor = new TaskExecutor({
@@ -1516,6 +1482,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           runnerId: 'runner-worker-1',
           sharedSecret: 'swarm-secret-token-999',
           executor: mockExecutor,
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
         });
 
         const claimedTask = await worker.pollOnce();
@@ -1524,7 +1491,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(claimedTask?.model, 'gemini-4-hydrogen');
         assert.equal(executedTasks.length, 1);
 
-        // 5. Verify task is marked completed in GET /api/tasks
         const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
         assert.equal(tasks[0]?.status, 'completed');
         assert.ok(tasks[0]?.branchName?.startsWith('agy/'));
@@ -1560,7 +1526,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         ],
       });
 
-      // Provide live quota telemetry so dispatched tasks pass the safety-floor eligibility check
       const sentryState = new SentryStateManager({ db: store.getDatabase() });
       sentryState.setState({
         version: 1,
@@ -1588,7 +1553,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const runner1StatePath = path.join(dir, 'runner1.json');
         const runner2StatePath = path.join(dir, 'runner2.json');
 
-        // 1. Generate one-time registration tokens for two distinct runners (linux-runner-1 & desktop-gpu)
         const reg1 = await ky
           .post(`${baseUrl}/api/runners/registration-token`, {
             json: {
@@ -1614,12 +1578,12 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           execFileFn: async () => ({ stdout: 'done', stderr: '' }),
         });
 
-        // 2. Runner 1 boots with registrationToken -> exchanges for persistent agyr_run_... and saves runner1.json
         const worker1 = new RemoteSwarmRunner({
           coordinatorUrl: baseUrl,
           registrationToken: reg1.registrationToken,
           runnerStatePath: runner1StatePath,
           executor: mockExecutor,
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
         });
         const regRecord1 = await worker1.registerIfNeeded();
         assert.ok(regRecord1);
@@ -1627,8 +1591,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.deepEqual(regRecord1?.labels, ['docker', 'linux']);
         assert.ok(worker1.getRunnerToken()?.startsWith('agyr_run_'));
 
-        // 3. The token is spent by the runner's first authenticated poll, not by the exchange itself,
-        //    so a poll is what makes any later reuse fail.
         await ky.post(`${baseUrl}/api/tasks/poll`, {
           headers: { Authorization: `Bearer ${worker1.getRunnerToken()}` },
           json: { timeoutMs: 0 },
@@ -1645,26 +1607,25 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           (err: any) => err.response?.status === 401
         );
 
-        // 4. Restarting Runner 1 from persisted runner1.json works without registrationToken
         const worker1Restarted = new RemoteSwarmRunner({
           coordinatorUrl: baseUrl,
           runnerStatePath: runner1StatePath,
           executor: mockExecutor,
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
         });
         assert.equal(worker1Restarted.getRunnerId(), worker1.getRunnerId());
         assert.equal(worker1Restarted.getRunnerToken(), worker1.getRunnerToken());
 
-        // 5. Register Runner 2
         const worker2 = new RemoteSwarmRunner({
           coordinatorUrl: baseUrl,
           registrationToken: reg2.registrationToken,
           runnerStatePath: runner2StatePath,
           executor: mockExecutor,
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
         });
         await worker2.registerIfNeeded();
         assert.ok(worker2.getRunnerToken()?.startsWith('agyr_run_'));
 
-        // 6. Dispatch a task requiring ['gpu'] label in 'visible' mode -> Runner 1 cannot claim it, Runner 2 claims it!
         const gpuDispatch = await ky
           .post(`${baseUrl}/api/dispatch`, {
             json: {
@@ -1683,7 +1644,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const claimedByRunner2 = await worker2.pollOnce();
         assert.equal(claimedByRunner2?.id, gpuDispatch.taskId);
 
-        // 7. Pause Runner 1 via PATCH /api/runners/:id -> Runner 1 cannot claim headless docker tasks while paused
         const headlessDispatch = await ky
           .post(`${baseUrl}/api/dispatch`, {
             json: {
@@ -1705,14 +1665,12 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const claimWhilePaused = await worker1Restarted.pollOnce();
         assert.equal(claimWhilePaused, null);
 
-        // Resume Runner 1 -> now claims and completes the task
         await ky.patch(`${baseUrl}/api/runners/${encodeURIComponent(worker1.getRunnerId())}`, {
           json: { enabled: true },
         });
         const claimAfterResume = await worker1Restarted.pollOnce();
         assert.equal(claimAfterResume?.id, headlessDispatch.taskId);
 
-        // 8. Revoke Runner 1 via DELETE /api/runners/:id -> invalidates token (401 on subsequent poll)
         const delRes = await ky
           .delete(`${baseUrl}/api/runners/${encodeURIComponent(worker1.getRunnerId())}`)
           .json<any>();
@@ -1757,7 +1715,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
         });
 
-        // The socket closed before the claim ran: nothing may be handed to it.
         const gone = new AbortController();
         gone.abort();
         const stranded = await coordinator.pollForTask(
@@ -1767,7 +1724,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(stranded, null);
         assert.equal(coordinator.queue.getTask(task.id)?.status, 'queued');
 
-        // Positive control: a live client still claims the same task.
         const live = await coordinator.pollForTask({ runnerId: 'runner-live', timeoutMs: 0 });
         assert.equal(live?.id, task.id);
       } finally {
@@ -1851,7 +1807,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           runnerId: 'runner-cascade',
           timeoutMs: 0,
         });
-        // Skipping the task would strand it while its fallback pool sits idle.
         assert.equal(claimed?.id, task.id);
         assert.equal(claimed?.model, 'gemini-4-argon');
         assert.equal(claimed?.poolGroup, 'gemini');
@@ -2022,7 +1977,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       const modelSelect = data.components[1].component;
       assert.equal(modelSelect.custom_id, 'task_model');
       assert.ok(modelSelect.options.length > 0);
-      // A claude pool must not offer gemini models.
       assert.ok(modelSelect.options.every((o: any) => !o.value.startsWith('gemini-')));
       assert.equal(modelSelect.options.find((o: any) => o.default)?.value, 'claude-sonnet-5-5');
 
@@ -2093,13 +2047,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         triggeredAt: new Date().toISOString(),
       };
 
-      // 1. Default (discordPingOwner = true): pings owner in message content
       await notifier.notifyQuotaAlert(sampleAlert);
       assert.equal(sentPayloads.length, 1);
       assert.equal(sentPayloads[0].content, '<@334455667788990011>');
       assert.ok(!sentPayloads[0].embeds[0].description.includes('<@334455667788990011>'));
 
-      // 2. Toggle off (discordPingOwner = false): omits owner mention from content and embed description
       await notifier.updateConfig({ discordPingOwner: false });
       await notifier.notifyQuotaAlert(sampleAlert);
       assert.equal(sentPayloads.length, 2);
@@ -2125,7 +2077,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         }
       );
 
-      // 1. Intruder attempts /quota
       let quotaReply: any = null;
       await notifier.handleInteraction({
         user: { id: 'intruder-999', username: 'intruder' },
@@ -2138,7 +2089,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(quotaReply?.ephemeral, true);
       assert.ok(quotaReply?.content.includes('[Blocked] Single-User Binding'));
 
-      // 2. Intruder attempts repo_select
       let selectReply: any = null;
       let modalShown = false;
       await notifier.handleInteraction({
@@ -2158,7 +2108,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(selectReply?.ephemeral, true);
       assert.ok(selectReply?.content.includes('[Blocked] Single-User Binding'));
 
-      // 3. Intruder attempts modal_dispatch
       let modalEdit: any = null;
       await notifier.handleInteraction({
         user: { id: 'intruder-999', username: 'intruder' },
@@ -2175,7 +2124,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(dispatchCount, 0);
       assert.ok(modalEdit?.content.includes('[Blocked] Single-User Binding'));
 
-      // 4. Configured owner succeeds
       let ownerEdit: any = null;
       await notifier.handleInteraction({
         user: { id: 'owner-user-1', username: 'otter' },
@@ -2205,7 +2153,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         }
       );
 
-      // First user interacts and gets pinned as session owner
       let firstReply: any = null;
       await notifier.handleInteraction({
         user: { id: 'first-user-1', username: 'otter' },
@@ -2218,7 +2165,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.ok(firstReply?.embeds);
       assert.equal(notifier.getBoundOwnerUserId(), 'first-user-1');
 
-      // Second distinct user in the same server is blocked
       let secondReply: any = null;
       await notifier.handleInteraction({
         user: { id: 'second-user-2', username: 'other' },
@@ -2305,8 +2251,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('QuotaEvaluator.updateConfig dynamically updates milestoneHours and alertThresholdPercent', () => {
-      // Non-default values in non-sorted order: the assertion must fail if the constructor
-      // ignores the options or skips its descending sort.
+      // Non-default values in non-sorted order: the assertion must fail if the constructor ignores the options or skips its descending sort.
       const evaluator = new QuotaEvaluator({
         milestoneHours: [6, 36, 18],
         alertThresholdPercent: 30,
@@ -2329,12 +2274,10 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     it('parseAgyTelemetry extracts NDJSON and JSON tokens, turns, and conversationId while gracefully falling back to plain text', async () => {
       const { parseAgyTelemetry } = await import('../../src/runner/index.js');
 
-      // 1. Plain text returns empty telemetry object
       assert.deepEqual(parseAgyTelemetry('Task completed cleanly'), {});
       assert.deepEqual(parseAgyTelemetry(''), {});
       assert.deepEqual(parseAgyTelemetry(undefined), {});
 
-      // 2. NDJSON stream parses usage and turns
       const ndjson = [
         'Starting task run...',
         '{"type":"init","conversation_id":"conv-abc-123"}',
@@ -2366,17 +2309,14 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         },
       });
 
-      // 1. Pre-claim check detects auth failure
       const isAuthed = await worker.checkAuthPreClaim();
       assert.equal(isAuthed, false);
       assert.equal(execCalls, 1);
 
-      // 2. Immediate second call is throttled by cooldown without executing CLI again
       const isAuthedSecond = await worker.checkAuthPreClaim();
       assert.equal(isAuthedSecond, false);
       assert.equal(execCalls, 1, 'Should not re-spawn CLI command during cooldown');
 
-      // 3. pollOnce returns null immediately without attempting network poll
       const task = await worker.pollOnce();
       assert.equal(task, null);
     });
@@ -2418,7 +2358,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(omitted.poolGroup, 'claude');
       assert.equal(omitted.code, 'OVERAGE_PROTECTION_TRIGGERED');
 
-      // Aliases without a literal 'claude' must still be governed by the claude policy
       for (const alias of ['sonnet', 'opus', 'gpt-oss', 'gpt-oss-120b']) {
         const check = coordinator.evaluateEligibility({ model: alias });
         assert.equal(check.allowed, false, `alias ${alias} should be blocked`);
@@ -2452,7 +2391,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         },
       ]);
 
-      // A disabled sibling group must not lock the Gemini default model out of dispatch.
       const omitted = coordinator.evaluateEligibility({});
       assert.equal(omitted.allowed, true);
       assert.equal(omitted.poolGroup, 'gemini');
@@ -2521,7 +2459,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(immediate.code, 'TELEMETRY_UNAVAILABLE');
       assert.ok(immediate.reason?.includes('could not be read'));
 
-      // allowOverage still overrides the failsafe
       const overridden = evaluateModelDispatchEligibility({
         requestedModel: 'gemini-4-argon',
         pools: [],
@@ -2529,7 +2466,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       });
       assert.equal(overridden.allowed, true);
 
-      // pre_reset keeps its existing queued behaviour when telemetry is missing
       const preReset = evaluateModelDispatchEligibility({
         requestedModel: 'gemini-4-argon',
         pools: [],
@@ -2551,7 +2487,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         ...over,
       });
 
-      // A healthy pool for a DIFFERENT group must not lend its headroom to this dispatch.
       const otherPoolGroup = evaluateModelDispatchEligibility({
         requestedModel: 'claude-sonnet-5-5',
         pools: [pool({})] as any,
@@ -2730,7 +2665,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       try {
         const queue = new TaskQueue(db);
 
-        // Registered with a docker-only scope.
         queue.runners.registerRunnerHeartbeat({
           runnerId: 'runner-scoped',
           name: 'scoped',
@@ -2746,7 +2680,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           requiredLabels: ['linux'],
         });
 
-        // Declaring the extra label at poll time must not widen the registration.
         const claimed = queue.claimNext({ runnerId: 'runner-scoped', labels: ['linux'] });
         assert.equal(claimed, null);
         assert.equal(queue.getTask(task.id)?.status, 'queued');
@@ -2907,12 +2840,10 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(claimed?.id, task.id);
         assert.equal(claimed?.status, 'claimed');
 
-        // Revoking the runner mid-flight returns the task to the queue.
         assert.equal(queue.runners.revokeRunner('runner-1'), true);
         assert.equal(queue.getTask(task.id)?.status, 'queued');
         assert.equal(queue.getTask(task.id)?.runnerId, undefined);
 
-        // The still-running runner's heartbeat must not flip the task back to executing.
         const result = queue.updateTaskStatus(task.id, {
           status: 'executing',
           runnerId: 'runner-1',
@@ -2951,7 +2882,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.ok(stored?.completedAt, 'a terminal status must stamp completedAt');
         assert.notEqual(stored?.branchName, 'main');
 
-        // Terminal means closed: a later patch must be refused.
         const later = queue.updateTaskStatus(task.id, {
           status: 'completed',
           runnerId: 'runner-1',
@@ -3010,7 +2940,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.ok(completedUpdate, 'the completion notice must reach the notifier');
         assert.deepEqual(completedUpdate.issueUrls, issueUrls);
 
-        // Terminal means closed: a later patch must be refused, exactly as for no_changes.
         const later = queue.updateTaskStatus(task.id, {
           status: 'completed',
           runnerId: 'runner-1',
@@ -3077,8 +3006,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         queue.claimNext({ runnerId: 'runner-1' });
 
-        // An unparsable stamp makes the elapsed derivation NaN; feeding that to duration_ms used to
-        // abort the UPDATE with a NOT NULL constraint violation.
+        // An unparsable stamp makes the elapsed derivation NaN; feeding that to duration_ms used to abort the UPDATE with a NOT NULL constraint violation.
         db.getRawDb()
           .prepare("UPDATE swarm_tasks SET claimed_at = 'not-a-timestamp' WHERE id = ?")
           .run(task.id);
@@ -3136,7 +3064,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const claimed = queue.claimNext({ runnerId: 'runner-owner' });
         assert.equal(claimed?.status, 'claimed');
 
-        // A foreign runner cannot transition a task owned by another runner.
         const foreign = queue.updateTaskStatus(task.id, {
           status: 'executing',
           runnerId: 'runner-intruder',
@@ -3145,7 +3072,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(queue.getTask(task.id)?.status, 'claimed');
         assert.equal(queue.getTask(task.id)?.runnerId, 'runner-owner');
 
-        // A queued task may never be taken straight to an active state.
         const queued = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Queued takeover guard',
@@ -3159,7 +3085,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(queue.getTask(queued.id)?.status, 'queued');
         assert.equal(queue.getTask(queued.id)?.runnerId, undefined);
 
-        // The owning runner may still advance its own task.
         const owned = queue.updateTaskStatus(task.id, {
           status: 'executing',
           runnerId: 'runner-owner',
@@ -3223,7 +3148,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
         });
 
-        // A runner that never claimed the task cannot settle it by reporting on it.
         const reported = queue.updateTaskStatus(task.id, {
           status: 'failed',
           runnerId: 'runner-opportunist',
@@ -3233,7 +3157,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(queue.getTask(task.id)?.status, 'queued');
         assert.equal(queue.getTask(task.id)?.runnerId, undefined);
 
-        // The coordinator settles it itself, which is the only path a queued task has.
         assert.equal(queue.updateTaskStatus(task.id, { status: 'aborted' })?.applied, true);
         assert.equal(queue.getTask(task.id)?.status, 'aborted');
       } finally {
@@ -3256,7 +3179,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(queue.claimNext({ runnerId: 'runner-stuck' })?.id, first.id);
         assert.equal(queue.runners.getRunner('runner-stuck')?.activeTaskId, first.id);
 
-        // Simulate a terminal report that never reached the coordinator.
         db.getRawDb()
           .prepare("UPDATE swarm_tasks SET status = 'failed' WHERE id = ?")
           .run(first.id);
@@ -3284,13 +3206,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const queue = new TaskQueue(db);
         const reg = queue.runners.createRegistrationToken({ nameHint: 'crashy' });
 
-        // First boot exchanges the token, then dies before it can write runner.json.
         const first = queue.runners.exchangeRegistrationToken({
           registrationToken: reg.registrationToken,
           runnerId: 'runner-crashy',
         });
 
-        // Second boot re-exchanges the same token instead of being stranded.
         const second = queue.runners.exchangeRegistrationToken({
           registrationToken: reg.registrationToken,
           runnerId: 'runner-crashy',
@@ -3302,7 +3222,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           'runner-crashy'
         );
 
-        // First authenticated use is what spends it.
         queue.runners.markRegistrationTokenUsed('runner-crashy');
         assert.throws(
           () =>
@@ -3313,7 +3232,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           /already been used/
         );
 
-        // Spending is idempotent, so a later poll cannot reopen the token.
         queue.runners.markRegistrationTokenUsed('runner-crashy');
         assert.throws(
           () =>
@@ -3384,7 +3302,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           /disabled/
         );
 
-        // Registering again must not undo the pause on its own.
         assert.equal(queue.runners.getRunner('runner-paused')?.enabled, false);
       } finally {
         db.close();
@@ -3420,7 +3337,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(reaped[0]!.durationMs, 45_000);
         assert.equal(reaped[0]!.status, 'failed');
 
-        // Falls back to the lease age only when claimed_at is missing.
         const fallback = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Reap fallback',
@@ -3489,7 +3405,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           });
         }
 
-        // Retention is a rolling window: the oldest registration is gone for good...
         assert.throws(
           () =>
             queue.runners.exchangeRegistrationToken({
@@ -3499,7 +3414,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           /Invalid runner registration token/
         );
 
-        // ...while the newest one a runner still holds is accepted.
         const newest = queue.runners.exchangeRegistrationToken({
           registrationToken: tokens[total - 1]!,
           runnerId: `worker-${total - 1}`,
@@ -3534,7 +3448,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         ]) {
           assert.ok(columns.has(expected), `v1 swarm_tasks should have ${expected}`);
         }
-        // The migration ledger records what this boot applied; a second boot must add nothing.
         const appliedMigrations = () =>
           (raw.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c;
         const afterFirstBoot = appliedMigrations();
@@ -3558,7 +3471,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           );
         }
 
-        // Booting the same database again must be a no-op, not a re-run.
         const second = new TaskQueue(db);
         assert.equal(
           appliedMigrations(),
@@ -3573,7 +3485,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(task.status, 'queued');
         assert.equal(task.taskNumber, 1);
-        // The list projection must not drag the transcript.
         assert.equal(second.listTasks({ limit: 5 })[0]?.output, undefined);
       } finally {
         db.close();
@@ -3603,7 +3514,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const listed = queue.listTasks({ limit: 5 })[0]!;
         assert.equal(listed.output, undefined);
         assert.equal(listed.summary, 'Checked the last ten issues, all ten are fixed.');
-        // The single-task read has the whole transcript and must resolve the same line from it.
         assert.equal(
           queue.getTask(task.id)?.summary,
           'Checked the last ten issues, all ten are fixed.'
@@ -3843,7 +3753,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             status: 'offline',
           });
         }
-        // Age everything well past the grace period.
         const stale = new Date(Date.now() - 60 * 60 * 1000).toISOString();
         db.getRawDb().prepare('UPDATE swarm_runners SET last_seen_at = ?').run(stale);
 
@@ -3871,8 +3780,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           name: 'dead-now',
           status: 'offline',
         });
-        // The reaper marks a worker offline the moment it goes quiet; that transition must be
-        // observable rather than deleted in the same cycle.
+        // The reaper marks a worker offline the moment it goes quiet; that transition must be observable rather than deleted in the same cycle.
         queue.runners.pruneOldRunners();
         assert.equal(queue.runners.listRunners().length, 1);
         assert.equal(queue.runners.listRunners()[0]?.status, 'offline');
@@ -4109,7 +4017,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.ok(created.id.startsWith('backlog-'));
         assert.equal(created.taskNumber, 1);
         assert.equal(created.title, 'Implement feature X');
-        // Order and per-hop effort both survive the round trip.
         assert.deepEqual(created.cascade, [
           { model: 'gemini-4-hydrogen', effort: 'medium' },
           { model: 'gemini-4-argon', effort: 'high' },
@@ -4189,7 +4096,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           swarmTaskId: run.id,
         });
 
-        // Stop & Pause: the row is paused first, then the in-flight run is aborted.
         coordinator.queue.updateBacklogTask(origin.id, { status: 'paused' });
         await coordinator.cancelTask(run.id);
 
@@ -4214,7 +4120,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(whilePaused.length, 0);
         assert.equal(coordinator.queue.getBacklogTask(origin.id)?.status, 'paused');
 
-        // Resume is the only path back into the queue.
         coordinator.queue.updateBacklogTask(origin.id, { status: 'pending' });
         const afterResume = await coordinator.triggerEligibleAutonomousTasks(snapshots);
         assert.equal(afterResume.length, 1);
@@ -4258,7 +4163,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           triggerBeforeResetHours: 12,
         });
 
-        // Set lastManualDispatchAt to 30 minutes ago (within 2h window)
         coordinator.setLastManualDispatchAt(Date.now() - 30 * 60 * 1000);
 
         const snapshots: QuotaSnapshot[] = [
@@ -4274,7 +4178,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         ];
 
         const spawned = await coordinator.triggerEligibleAutonomousTasks(snapshots);
-        assert.equal(spawned.length, 0); // Quenched!
+        assert.equal(spawned.length, 0);
 
         // Move manual dispatch to 2.5 hours ago (>2h quench window)
         coordinator.setLastManualDispatchAt(Date.now() - 2.5 * 3600 * 1000);
@@ -4320,13 +4224,12 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const resetTime = '2026-11-08T01:30:44Z';
 
-        // 1. When pool is 15h away (>12h), scheduler does NOT trigger
         const farSnapshots: QuotaSnapshot[] = [
           {
             poolId: 'claude',
             poolGroup: 'claude',
             displayName: 'Claude and GPT models',
-            remainingFraction: 0.5, // 50%
+            remainingFraction: 0.5,
             resetTime,
             hoursUntilReset: 15,
             models: ['Claude Sonnet'],
@@ -4336,13 +4239,12 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(spawnedFar.length, 0);
         assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTriggeredResetTime, undefined);
 
-        // 2. When pool is 10h away (<=12h), scheduler TRIGGERS the routine task
         const imminentSnapshots: QuotaSnapshot[] = [
           {
             poolId: 'claude',
             poolGroup: 'claude',
             displayName: 'Claude and GPT models',
-            remainingFraction: 0.5, // 50%
+            remainingFraction: 0.5,
             resetTime,
             hoursUntilReset: 10,
             models: ['Claude Sonnet'],
@@ -4354,17 +4256,14 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(task.tier, 'routine');
         assert.equal(task.originId, rt.id);
         assert.equal(task.model, 'claude-sonnet-5-5');
-        // The routine's own window already gated the spawn, so the queue must hand it out at once
-        // rather than re-check it against the global pre-reset window at claim time.
+        // The routine's own window already gated the spawn, so the queue must hand it out at once rather than re-check it against the global pre-reset window at claim time.
         assert.equal(task.scheduleMode, 'immediate');
         assert.equal(task.status, 'queued');
 
-        // Verify routine task was stamped with lastTriggeredResetTime and lastTaskId
         const updatedRt = coordinator.queue.getRoutineTask(rt.id);
         assert.equal(updatedRt?.lastTriggeredResetTime, resetTime);
         assert.equal(updatedRt?.lastTaskId, task.id);
 
-        // 3. A still-running task blocks the cycle: one in-flight run per routine at a time
         const recheck = await coordinator.triggerEligibleRoutines(imminentSnapshots);
         assert.equal(recheck.length, 0);
       } finally {
@@ -4478,21 +4377,17 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           models: ['Gemini 4 Argon'],
         });
 
-        // 1. Claude's cycle fires and its run fails: the claude cycle is burned.
         const first = await coordinator.triggerEligibleRoutines([claudePool(5), geminiPool(48)]);
         assert.equal(first.length, 1);
         assert.equal(first[0]!.model, 'claude-sonnet-5-5');
         await coordinator.reportTaskStatus(first[0]!.id, { status: 'failed', error: 'boom' });
 
-        // 2. Gemini fires in its own cycle and completes.
         const second = await coordinator.triggerEligibleRoutines([claudePool(48), geminiPool(5)]);
         assert.equal(second.length, 1);
         assert.equal(second[0]!.model, 'gemini-4-hydrogen');
         await coordinator.reportTaskStatus(second[0]!.id, { status: 'completed', durationMs: 10 });
 
-        // 3. Claude's cycle comes back around inside the same reset: it must stay burned because
-        //    claude's own run failed. The completed gemini run belongs to another pool and must
-        //    not re-arm claude's cycle.
+        // Claude's cycle comes back around inside the same reset: it must stay burned because claude's own run failed. The completed gemini run belongs to another pool and must not re-arm claude's cycle.
         const third = await coordinator.triggerEligibleRoutines([claudePool(5), geminiPool(48)]);
         assert.equal(third.length, 0);
       } finally {
@@ -4550,12 +4445,10 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const firstTask = first[0]!;
         assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTriggeredResetTime, resetTime);
 
-        // Still queued: a second pass must not stack a second run
         assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
 
         await coordinator.reportTaskStatus(firstTask.id, { status: 'completed' });
 
-        // Same resetTime, later in the cycle: completion re-arms the routine
         const second = await coordinator.triggerEligibleRoutines(snapshots);
         assert.equal(second.length, 1);
         const secondTask = second[0]!;
@@ -4564,7 +4457,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(secondTask.tier, 'routine');
         assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTaskId, secondTask.id);
 
-        // And it keeps looping: a third completion yields a third run in the same cycle
         await coordinator.reportTaskStatus(secondTask.id, { status: 'completed' });
         const third = await coordinator.triggerEligibleRoutines(snapshots);
         assert.equal(third.length, 1);
@@ -4640,13 +4532,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(notices[0]!.resetTime, resetTime);
         assert.match(notices[0]!.message, /Routine #1/);
 
-        // Looping inside the same cycle must not re-announce for the same pool.
         await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
         const second = await coordinator.triggerEligibleRoutines(snapshots);
         assert.equal(second.length, 1);
         assert.equal(notices.length, 1);
 
-        // A new reset cycle is a new kick, so it announces again.
         await coordinator.reportTaskStatus(second[0]!.id, { status: 'completed' });
         const nextCycle: QuotaSnapshot[] = [
           {
@@ -4723,7 +4613,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         await coordinator.reportTaskStatus(first[0]!.id, { status: 'failed', error: 'boom' });
         assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
 
-        // The probe reports the suffixed pool id, which must still map back to the group.
         coordinator.onEarlyQuotaReset([
           {
             poolId: 'claude:claude-sonnet-5-5',
@@ -4736,7 +4625,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const rearmed = await coordinator.triggerEligibleRoutines(snapshots);
         assert.equal(rearmed.length, 1);
-        // The cleared burn-kick cycle is what lets the same reset announce again.
         assert.equal(notices.length, 2);
       } finally {
         db.close();
@@ -4784,7 +4672,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const taskId = spawned[0]!.id;
         assert.equal(spawned[0]!.originId, rt.id);
 
-        // queued -> claimed through the queue's own claim path, then executing
         const claimed = coordinator.queue.claimNext({
           runnerId: 'runner-test',
           runnerName: 'test',
@@ -4845,12 +4732,9 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           error: 'boom',
         });
 
-        // Same cycle, condition still met, but the cycle is burned by the failure
-        assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
         assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
         assert.equal(coordinator.queue.getRoutineTask(failing.id)?.lastTaskId, firstRun[0]!.id);
 
-        // A cancel inside the cycle stops it just the same
         coordinator.queue.updateRoutineTask(failing.id, { enabled: false });
         const cancelled = coordinator.queue.createRoutineTask({
           title: 'Claude Cancel Stop',
@@ -4865,7 +4749,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         await coordinator.cancelTask(cancelRun[0]!.id);
         assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
 
-        // A new reset cycle re-arms both routines
         const nextCycle: QuotaSnapshot[] = [
           {
             ...snapshots[0]!,
@@ -4915,7 +4798,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           },
         ];
 
-        // Skipped because pool policy has dispatchEnabled: false
         const spawned = await coordinator.triggerEligibleRoutines(snapshots);
         assert.equal(spawned.length, 0);
       } finally {
@@ -5022,7 +4904,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         const snapshots = [poolSnapshot('claude', 10, 0.5)];
 
-        // Neither has run yet, so the single claude slot goes to sortOrder.
         const firstTick = await coordinator.triggerEligibleRoutines(snapshots);
         assert.equal(firstTick.length, 1);
         assert.equal(firstTick[0]!.originId, firstInOrder.id);
@@ -5096,12 +4977,10 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           'ready'
         );
 
-        // One dispatch slot per pool group, so the routines asserted above must not compete for
-        // the merged Gemini slot the rest of this test drives.
+        // One dispatch slot per pool group, so the routines asserted above must not compete for the merged Gemini slot the rest of this test drives.
         coordinator.queue.updateRoutineTask(waiting.id, { enabled: false });
         coordinator.queue.updateRoutineTask(ready.id, { enabled: false });
 
-        // Disabled and under-floor routines must not claim the claude slot either.
         assert.equal(
           (await coordinator.triggerEligibleRoutines([poolSnapshot('claude', 10, 0.05)])).length,
           0
@@ -5157,7 +5036,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(failedRun.length, 1);
         assert.equal(failedRun[0]!.originId, failing.id);
 
-        // A failure is terminal for the cycle and must read as a failure, not as completed work.
         await coordinator.reportTaskStatus(failedRun[0]!.id, {
           status: 'failed',
           error: 'runner exited 1',
@@ -5203,7 +5081,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(bareBeat?.applied, true);
         assert.equal(bareBeat?.task.output, 'step 1\nstep 2');
 
-        // A foreign runner cannot write into a run it does not own.
         const stolen = coordinator.heartbeatTask(task.id, 'runner-other', undefined, 'stolen');
         assert.equal(stolen?.applied, false);
         assert.equal(coordinator.queue.getTask(task.id)?.output, 'step 1\nstep 2');
@@ -5468,8 +5345,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
-    // Both terminal policies short-circuit the same guard in the executor; only the message
-    // and the issues-only prompt injection differ, so they run as one table.
+    // Both terminal policies short-circuit the same guard in the executor; only the message and the issues-only prompt injection differ, so they run as one table.
     it('suppresses all PRs and pushes for prPolicy=none and issues_only', async () => {
       const rows = [
         { policy: 'none', prompt: 'Audit only', dirty: ' M README.md\n', injects: false },
@@ -5656,7 +5532,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(first.success, true);
         assert.ok(first.taskId, 'the first attempt must enqueue a swarm task');
 
-        // The attempt failed: the origin row goes back to pending with the failure recorded.
         await coordinator.reportTaskStatus(first.taskId, {
           status: 'failed',
           error: 'runner crashed',
@@ -5681,7 +5556,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const retriedTask = coordinator.queue.getTask(retry.taskId);
         assert.equal(retriedTask?.tier, 'backlog');
         assert.equal(retriedTask?.originId, backlog.id);
-        // The finished run is left exactly as it ended.
         assert.equal(coordinator.queue.getTask(first.taskId)?.status, 'failed');
       } finally {
         store.close();
@@ -5735,7 +5609,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const row = coordinator.queue.getRoutineTask(routine.id);
         assert.equal(row?.lastTaskId, retry.taskId);
-        // A retry is a new run in the same cycle, not a new cycle.
         assert.equal(row?.lastTriggeredResetTime, resetTime);
 
         const retriedTask = coordinator.queue.getTask(retry.taskId);
@@ -5815,7 +5688,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           },
         ];
 
-        // Both pools are inside their window, so both routines burn and both announce the kick.
         const first = await coordinator.triggerEligibleRoutines(snapshots);
         assert.equal(first.length, 2);
         assert.deepEqual(notices.map((n) => n.poolGroup).sort(), ['claude', 'gemini']);
@@ -5827,7 +5699,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const claudeKicks = () => notices.filter((n) => n.poolGroup === 'claude').length;
         const hydrogenKicks = () => notices.filter((n) => n.poolGroup === 'gemini').length;
 
-        // Only the claude pool replenishes early; the flash pool's cycle is untouched.
         coordinator.onEarlyQuotaReset([
           {
             poolId: 'claude',
@@ -5840,13 +5711,10 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         ]);
 
         const afterReset = await coordinator.triggerEligibleRoutines(snapshots);
-        // The replenished pool reopens its announcement window...
         assert.equal(claudeKicks(), 2);
         assert.ok(afterReset.some((t) => t.tier === 'routine' && t.poolGroup === 'claude'));
-        // ...while a still-burning pool in the same cycle is not announced twice.
         assert.equal(hydrogenKicks(), 1);
         assert.equal(notices.length, 3);
-        // The untouched pool keeps its cycle stamp exactly where the early reset left it.
         assert.equal(
           coordinator.queue.getRoutineTask(hydrogenRoutine.id)?.lastTriggeredResetTime,
           resetTime
@@ -5959,7 +5827,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const updated = coordinator.queue.getRoutineTask(routine.id);
         assert.deepEqual(updated?.lastTriggeredCycles, { gemini: hydrogenCycle });
-        // A surviving cycle from the other pool keeps the reset stamp in place.
         assert.equal(updated?.lastTriggeredResetTime, claudeCycle);
       } finally {
         db.close();
@@ -6076,7 +5943,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(patchedRoutine?.title, 'Routine title');
         assert.equal(patchedRoutine?.prompt, 'Routine prompt');
         assert.equal(patchedRoutine?.repositoryId, 'agylity');
-        // A real value still overwrites, trimmed.
         assert.equal(
           queue.updateRoutineTask(routine.id, { title: ' Renamed routine ' })?.title,
           'Renamed routine'
@@ -6107,8 +5973,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
   });
 
   describe('14. Backlog tier gating, immediate claimability & unclaimed expiry', () => {
-    // 100h out is deliberately far outside any pre-reset burn window, so a spawn here can only be
-    // the backlog tier's own path.
+    // 100h out is deliberately far outside any pre-reset burn window, so a spawn here can only be the backlog tier's own path.
     const hydrogenPools = (remainingFraction: number, hoursUntilReset = 100): QuotaSnapshot[] => [
       {
         poolId: 'gemini',
@@ -6169,7 +6034,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
         assert.equal(coordinator.queue.countActiveBacklogTasks(), 1);
 
-        // One in flight: a queued backlog run must hold the tier even though another row is pending.
         const queuedTick = await coordinator.triggerEligibleAutonomousTasks(pools);
         assert.equal(queuedTick.length, 0);
         assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
@@ -6286,7 +6150,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const origin = createOrigin(coordinator, 'Expiring backlog item', 1);
         const pastIso = new Date(Date.now() - 60_000).toISOString();
 
-        // Path 1: the coordinator sweep reaps a deadline that passed with no runner polling at all.
         const spawned = await coordinator.triggerEligibleAutonomousTasks(pools);
         assert.equal(spawned.length, 1);
         assert.equal(coordinator.queue.getBacklogTask(origin.id)?.attemptCount, 1);
@@ -6303,12 +6166,10 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const settled = coordinator.queue.getBacklogTask(origin.id);
         assert.equal(settled?.status, 'pending');
-        // The run never reached a runner, so the attempt is handed back rather than burned.
         assert.equal(settled?.attemptCount, 0);
         assert.equal(settled?.swarmTaskId, undefined);
         assert.equal(coordinator.queue.getNextEligibleBacklogTask()?.id, origin.id);
 
-        // Path 2: a runner polling past the deadline expires it lazily and gets nothing.
         const respawned = await coordinator.triggerEligibleAutonomousTasks(pools);
         assert.equal(respawned.length, 1);
         assert.equal(respawned[0]?.originId, origin.id);
@@ -6357,7 +6218,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           return row;
         };
 
-        // A spent origin must refuse the retry instead of spawning past its budget.
         const spent = createOrigin(coordinator, 'Spent backlog item', 1);
         coordinator.queue.updateBacklogTask(spent.id, { status: 'failed', attemptCount: 2 });
         assert.equal(coordinator.queue.getBacklogTask(spent.id)?.maxAttempts, 2);
@@ -6378,7 +6238,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(stillSpent.attemptCount, 2);
         assert.equal(coordinator.queue.getNextEligibleBacklogTask(), undefined);
 
-        // A run stacked behind the last attempt expires unclaimed: terminal, not pending-at-the-cap.
         const stackedOrigin = createOrigin(coordinator, 'Stacked backlog item', 2);
         coordinator.queue.updateBacklogTask(stackedOrigin.id, {
           status: 'dispatched',
@@ -6411,7 +6270,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(settled.swarmTaskId, undefined);
         assert.match(settled.lastError ?? '', /queue window/);
 
-        // A stacked run cancelled at the cap must settle terminal too, not pending-at-the-cap.
         const cancelledOrigin = createOrigin(coordinator, 'Cancelled stacked item', 3);
         const firstRun = await coordinator.dispatch({
           repositoryId: 'agylity',
@@ -6583,7 +6441,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(claimed1?.id, run1.taskId);
 
-        // Runner 2 enters a long poll while run 1 is active; completing run 1 must wake it immediately.
         const controller = new AbortController();
         const startedAt = Date.now();
         const pollPromise = coordinator.pollForTask(
@@ -6633,7 +6490,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const coordinator = new Coordinator({ configStore });
         const pools = hydrogenPools(0.8);
 
-        // Register 3 online enabled runners.
         for (const id of ['runner-1', 'runner-2', 'runner-3']) {
           coordinator.queue.runners.registerRunnerHeartbeat({
             runnerId: id,
@@ -6657,7 +6513,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const a2 = addItem('agylity', 'Repo A #2', 2);
         const b1 = addItem('repo-b', 'Repo B #1', 3);
 
-        // Default mode is `per_repo`: spawns 1 for agylity and 1 for repo-b, holding Repo A #2 back.
         const perRepoSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
         assert.equal(perRepoSpawned.length, 2);
         assert.deepEqual(
@@ -6666,13 +6521,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         );
         assert.equal(coordinator.queue.getBacklogTask(a2.id)?.status, 'pending');
 
-        // Switching to `per_runner` immediately allows the 3rd online runner slot to pick up Repo A #2.
         configStore.setOverride('backlogConcurrency', 'per_runner');
         const perRunnerSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
         assert.equal(perRunnerSpawned.length, 1);
         assert.equal(perRunnerSpawned[0]?.originId, a2.id);
 
-        // Complete all 3 runs, add 2 fresh items across distinct repos, and verify `single` caps at 1 globally.
         for (const task of [...perRepoSpawned, ...perRunnerSpawned]) {
           await coordinator.reportTaskStatus(task.id, { status: 'completed', durationMs: 100 });
         }
@@ -6805,8 +6658,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           assert.match(res.error ?? '', /configured repository or a plain slug/);
         }
 
-        // Autonomous backlog dispatch must skip dot-only unconfigured repositoryIds rather than
-        // spawning a task with repositoryPath '/repos/'.
+        // Autonomous backlog dispatch must skip dot-only unconfigured repositoryIds rather than spawning a task with repositoryPath '/repos/'.
         const badBacklog = coordinator.queue.createBacklogTask({
           title: 'Dot-only repo',
           prompt: 'Should not spawn',
@@ -6847,7 +6699,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
         });
 
-        // Direct calls without runnerId must be refused.
         assert.equal(
           coordinator.queue.updateTaskStatus(task.id, { status: 'executing' })?.applied,
           false
@@ -6857,8 +6708,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           false
         );
 
-        // Simulate a TOCTOU race where getTask returns a stale 'claimed' snapshot while the DB row
-        // is still 'queued': the SQL WHERE clause itself must reject both transitions.
+        // Simulate a TOCTOU race where getTask returns a stale 'claimed' snapshot while the DB row is still 'queued': the SQL WHERE clause itself must reject both transitions.
         const origGetTask = coordinator.queue.getTask.bind(coordinator.queue);
         let spoofOnce = true;
         coordinator.queue.getTask = (id: string) => {
@@ -6995,8 +6845,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       return { db, cleanup, coordinator: new Coordinator({ configStore }) };
     };
 
-    // A live deadline: the spawned runs expire with their reset window, so a claim would reap a
-    // past-dated fixture before the concurrency case could exercise it.
+    // A live deadline: the spawned runs expire with their reset window, so a claim would reap a past-dated fixture before the concurrency case could exercise it.
     const liveResetTime = (): string => new Date(Date.now() + 10 * 3600_000).toISOString();
 
     const liveSnapshot = (resetTime: string): QuotaSnapshot => ({
@@ -7054,7 +6903,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(first[0]!.repositoryId, 'repo-a');
         assert.equal(coordinator.queue.getRoutineTask(rt.id)!.repoCursor, 1);
 
-        // Completion re-arms the same reset cycle, and the cursor moves the next run onward.
         await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
 
         const second = await coordinator.triggerEligibleRoutines(snapshots);
@@ -7093,7 +6941,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         );
         assert.equal(new Set(spawned.map((task) => task.id)).size, 2);
 
-        // Both runs are still queued, so the routine-level gate keeps the next tick empty.
         assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
       } finally {
         db.close();
@@ -7126,7 +6973,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           'repo-b',
         ]);
 
-        // A second run stacked on an already-claimed repository must wait for that repository.
         const stacked = coordinator.queue.enqueue({
           repositoryId: claimed1.repositoryId,
           repositoryName: claimed1.repositoryName,
@@ -7282,6 +7128,1037 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       assert.equal(coordinator.queue.listTasks({}).length, 0);
     } finally {
       store.close();
+      cleanup();
+    }
+  });
+});
+
+const quietLog = { debug() {}, info() {}, warn() {}, error() {} } as any;
+
+const createTracker = (seed?: string) => {
+  const store = new Map<string, string>();
+  if (seed !== undefined) store.set('burnKickAnnouncedCycles', seed);
+  return createBurnKickTracker({
+    runtime: {
+      get: (key) => store.get(key),
+      set: (key, value) => {
+        store.set(key, value);
+      },
+    },
+    log: quietLog,
+    notifier: () => undefined,
+    resolveConfig: () => ({}) as any,
+    getActivePools: () => [],
+  });
+};
+
+describe('Coordinator: burn-kick announced cycles', () => {
+  it('rejects persisted primitives, arrays and null', () => {
+    for (const seed of ['5', '"x"', '[]', 'null']) {
+      assert.deepEqual(createTracker(seed).readCycles(), {}, `seed ${seed}`);
+    }
+  });
+
+  it('keeps only string-valued entries from a persisted object', () => {
+    const cycles = createTracker('{"gemini":"2026-01-01T00:00:00Z","bad":5}').readCycles();
+
+    assert.deepEqual(cycles, { gemini: '2026-01-01T00:00:00Z' });
+  });
+
+  it('returns an empty map when nothing was persisted', () => {
+    assert.deepEqual(createTracker().readCycles(), {});
+    assert.deepEqual(createTracker('').readCycles(), {});
+  });
+});
+
+const cascade = [{ model: 'gemini-4-hydrogen', effort: 'medium' }] as const;
+
+const withQueue = (prefix: string, fn: (queue: TaskQueue) => void): void => {
+  const { dir, cleanup } = makeTempDir(prefix);
+  const db = new AppDatabase(path.join(dir, 'test.db'));
+  try {
+    fn(new TaskQueue(db));
+  } finally {
+    db.close();
+    cleanup();
+  }
+};
+
+describe('Queue and runner registry regressions', () => {
+  it('expires a queued stacked backlog task during claim without a nested transaction failure', () => {
+    withQueue('queue_expiry_nested_', (queue) => {
+      const origin = queue.createBacklogTask({
+        title: 'Stacked',
+        prompt: 'Ship it',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+        maxAttempts: 2,
+      });
+      const first = queue.spawnBacklogTask(
+        {
+          repositoryName: 'agylity',
+          prompt: 'Ship it',
+          tier: 'backlog',
+          originId: origin.id,
+          cascade: [...cascade],
+        },
+        { id: origin.id, attemptCount: 1 }
+      );
+      assert.equal(queue.claimNext({ runnerId: 'runner-1' })?.id, first.id);
+
+      const stacked = queue.spawnBacklogTask(
+        {
+          repositoryName: 'agylity',
+          prompt: 'Ship it again',
+          tier: 'backlog',
+          originId: origin.id,
+          cascade: [...cascade],
+          expiresAt: new Date(Date.now() - 1000).toISOString(),
+        },
+        { id: origin.id, attemptCount: 1 }
+      );
+
+      assert.equal(queue.claimNext({ runnerId: 'runner-2' }), null);
+      assert.equal(queue.getTask(stacked.id)?.status, 'aborted');
+      assert.equal(queue.getBacklogTask(origin.id)?.status, 'dispatched');
+      assert.equal(queue.getBacklogTask(origin.id)?.attemptCount, 1);
+    });
+  });
+
+  it('binds a registration token to the first runner that exchanges it', () => {
+    withQueue('registry_token_bind_', (queue) => {
+      const token = queue.runners.createRegistrationToken({});
+      queue.runners.exchangeRegistrationToken({
+        registrationToken: token.registrationToken,
+        runnerId: 'r1',
+      });
+
+      assert.throws(
+        () =>
+          queue.runners.exchangeRegistrationToken({
+            registrationToken: token.registrationToken,
+            runnerId: 'r2',
+          }),
+        RegistrationTokenError
+      );
+
+      // Crash recovery: the same runner may exchange again until it authenticates once.
+      const again = queue.runners.exchangeRegistrationToken({
+        registrationToken: token.registrationToken,
+        runnerId: 'r1',
+      });
+      assert.equal(again.runner.runnerId, 'r1');
+
+      queue.runners.markRegistrationTokenUsed('r1');
+      assert.throws(
+        () =>
+          queue.runners.exchangeRegistrationToken({
+            registrationToken: token.registrationToken,
+            runnerId: 'r1',
+          }),
+        RegistrationTokenError
+      );
+    });
+  });
+
+  it('resumes the bound runner when an anonymous crash recovery re-exchanges its token', () => {
+    withQueue('registry_token_anonymous_', (queue) => {
+      const token = queue.runners.createRegistrationToken({});
+      const first = queue.runners.exchangeRegistrationToken({
+        registrationToken: token.registrationToken,
+      });
+      const retry = queue.runners.exchangeRegistrationToken({
+        registrationToken: token.registrationToken,
+      });
+      assert.equal(retry.runner.runnerId, first.runner.runnerId);
+    });
+  });
+
+  it('clamps a huge registration token TTL instead of throwing a RangeError', () => {
+    withQueue('registry_token_ttl_', (queue) => {
+      const before = Date.now();
+      const token = queue.runners.createRegistrationToken({ ttlMs: 9e15 });
+      const expiresMs = Date.parse(token.expiresAt);
+      assert.ok(Number.isFinite(expiresMs));
+      assert.ok(expiresMs > before);
+      assert.ok(expiresMs <= before + MAX_REGISTRATION_TOKEN_TTL_MS + 5000);
+    });
+  });
+
+  it('rejects a huge registration-token TTL through the control plane with 400', async () => {
+    const { dir, cleanup } = makeTempDir('web_registry_ttl_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {});
+    const { server, port } = await startWebServer({
+      configStore: store,
+      host: '127.0.0.1',
+      port: 0,
+    });
+
+    try {
+      const jsonCases = [{ ttlMs: 9e15 }, { ttlMs: -5 }, { ttlMs: '9e15' }, { ttlMs: 0 }];
+      for (const payload of jsonCases) {
+        const res = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
+          json: payload,
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 400, JSON.stringify(payload));
+      }
+      const overflow = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
+        body: '{"ttlMs":1e400}',
+        headers: { 'Content-Type': 'application/json' },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(overflow.status, 400);
+    } finally {
+      await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+  it('settles a deleted queued backlog task back to pending and refunds its attempt', () => {
+    withQueue('queue_delete_backlog_', (queue) => {
+      const origin = queue.createBacklogTask({
+        title: 'Delete queued',
+        prompt: 'Ship it',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+        maxAttempts: 2,
+      });
+      const task = queue.spawnBacklogTask(
+        {
+          repositoryName: 'agylity',
+          prompt: 'Ship it',
+          tier: 'backlog',
+          originId: origin.id,
+          cascade: [...cascade],
+        },
+        { id: origin.id, attemptCount: 1 }
+      );
+
+      assert.equal(queue.deleteTask(task.id).deleted, true);
+      const settled = queue.getBacklogTask(origin.id);
+      assert.equal(settled?.status, 'pending');
+      assert.equal(settled?.attemptCount, 0);
+      assert.equal(settled?.swarmTaskId, undefined);
+      assert.equal(queue.getTask(task.id), undefined);
+    });
+  });
+
+  it('clears a routine last-task pointer when its queued task is deleted', () => {
+    withQueue('queue_delete_routine_', (queue) => {
+      const routine = queue.createRoutineTask({
+        title: 'Routine',
+        prompt: 'Do routine work',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+      });
+      const task = queue.enqueue({
+        repositoryName: 'agylity',
+        prompt: 'Do routine work',
+        tier: 'routine',
+        originId: routine.id,
+        cascade: [...cascade],
+      });
+      queue.updateRoutineTask(routine.id, { lastTaskId: task.id });
+
+      assert.equal(queue.deleteTask(task.id).deleted, true);
+      assert.equal(queue.getRoutineTask(routine.id)?.lastTaskId, undefined);
+    });
+  });
+
+  it('reconciles dispatched backlog rows on repository rename and removal', () => {
+    withQueue('queue_reconcile_dispatched_', (queue) => {
+      const renamed = queue.createBacklogTask({
+        title: 'Renamed target',
+        prompt: 'Run on the renamed repository',
+        repositoryId: 'old-id',
+        cascade: [...cascade],
+      });
+      const removed = queue.createBacklogTask({
+        title: 'Removed target',
+        prompt: 'Run on the removed repository',
+        repositoryId: 'gone-id',
+        cascade: [...cascade],
+      });
+      queue.updateBacklogTask(renamed.id, { status: 'dispatched', swarmTaskId: 'task-renamed' });
+      queue.updateBacklogTask(removed.id, { status: 'dispatched', swarmTaskId: 'task-removed' });
+
+      const result = queue.reconcileRepositoryReferences({
+        renames: [{ from: 'old-id', to: 'new-id' }],
+        removed: ['gone-id'],
+      });
+
+      assert.equal(result.backlogUpdated, 1);
+      assert.equal(result.backlogCanceled.length, 1);
+      assert.equal(result.backlogCanceled[0]?.id, removed.id);
+      assert.equal(queue.getBacklogTask(renamed.id)?.repositoryId, 'new-id');
+      assert.equal(queue.getBacklogTask(renamed.id)?.status, 'dispatched');
+      const canceled = queue.getBacklogTask(removed.id);
+      assert.equal(canceled?.status, 'canceled');
+      assert.match(canceled?.lastError ?? '', /was removed from configuration/);
+    });
+  });
+
+  it('clears a dangling backlog swarm_task_id when a claimed backlog task is deleted', () => {
+    withQueue('queue_delete_claimed_backlog_', (queue) => {
+      const origin = queue.createBacklogTask({
+        title: 'Claimed delete',
+        prompt: 'Ship it',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+        maxAttempts: 2,
+      });
+      const task = queue.spawnBacklogTask(
+        {
+          repositoryName: 'agylity',
+          prompt: 'Ship it',
+          tier: 'backlog',
+          originId: origin.id,
+          cascade: [...cascade],
+        },
+        { id: origin.id, attemptCount: 1 }
+      );
+      assert.equal(queue.claimNext({ runnerId: 'runner-delete' })?.id, task.id);
+      assert.equal(
+        queue.updateTaskStatus(task.id, { status: 'completed', runnerId: 'runner-delete' })
+          ?.applied,
+        true
+      );
+      assert.equal(queue.getBacklogTask(origin.id)?.swarmTaskId, task.id);
+
+      assert.equal(queue.deleteTask(task.id).deleted, true);
+      assert.equal(queue.getBacklogTask(origin.id)?.swarmTaskId, undefined);
+      assert.deepEqual(
+        queue.listBacklogTasks().filter((row) => row.swarmTaskId === task.id),
+        []
+      );
+    });
+  });
+
+  it('invalidates a bound unconsumed registration token when its runner is revoked', () => {
+    withQueue('registry_token_revoke_', (queue) => {
+      const token = queue.runners.createRegistrationToken({});
+      queue.runners.exchangeRegistrationToken({
+        registrationToken: token.registrationToken,
+        runnerId: 'r1',
+      });
+      assert.equal(queue.runners.revokeRunner('r1'), true);
+
+      assert.throws(
+        () =>
+          queue.runners.exchangeRegistrationToken({
+            registrationToken: token.registrationToken,
+            runnerId: 'r1',
+          }),
+        RegistrationTokenError
+      );
+      assert.throws(
+        () =>
+          queue.runners.exchangeRegistrationToken({
+            registrationToken: token.registrationToken,
+          }),
+        RegistrationTokenError
+      );
+    });
+  });
+
+  it('stores only positive integer GitHub issue numbers on backlog tasks', () => {
+    withQueue('queue_issue_number_', (queue) => {
+      const created = queue.createBacklogTask({
+        title: 'Issue',
+        prompt: 'Fix it',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+        githubIssueNumber: 1.5,
+      });
+      assert.equal(created.githubIssueNumber, undefined);
+
+      assert.equal(
+        queue.updateBacklogTask(created.id, { githubIssueNumber: 12 })?.githubIssueNumber,
+        12
+      );
+      assert.equal(
+        queue.updateBacklogTask(created.id, { githubIssueNumber: 1.5 })?.githubIssueNumber,
+        12
+      );
+      assert.equal(
+        queue.updateBacklogTask(created.id, { githubIssueNumber: 0 })?.githubIssueNumber,
+        12
+      );
+      assert.equal(
+        queue.updateBacklogTask(created.id, { githubIssueNumber: null })?.githubIssueNumber,
+        undefined
+      );
+    });
+  });
+});
+
+const makeCoordinator = (
+  dir: string,
+  options: { defaultDispatchModel?: string; notifier?: any } = {}
+) => {
+  const db = new AppDatabase(path.join(dir, 'test.db'));
+  const configStore = new ConfigStore(db, {
+    coordinatorEnabled: true,
+    defaultDispatchModel: options.defaultDispatchModel ?? 'claude-sonnet-5-5',
+    poolGroupPolicies: {
+      claude: { alertsEnabled: true, dispatchEnabled: true },
+      gemini: { alertsEnabled: true, dispatchEnabled: true },
+    },
+    repositories: [{ id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' }],
+  });
+  const coordinator = new Coordinator({
+    configStore,
+    ...(options.notifier ? { notifier: options.notifier } : {}),
+  });
+  return { db, configStore, coordinator };
+};
+
+const unopenedPool = (poolGroup: 'gemini' | 'claude', fraction = 1): QuotaSnapshot => ({
+  poolId: poolGroup,
+  poolGroup,
+  displayName: poolGroup === 'claude' ? 'Claude and GPT models' : 'Gemini Models',
+  remainingFraction: fraction,
+  resetTime: '',
+  hoursUntilReset: 0,
+  models: [],
+});
+
+const openPool = (
+  poolGroup: 'gemini' | 'claude',
+  resetTime: string,
+  fraction = 0.5,
+  hoursUntilReset = 10
+): QuotaSnapshot => ({
+  poolId: poolGroup,
+  poolGroup,
+  displayName: poolGroup === 'claude' ? 'Claude and GPT models' : 'Gemini Models',
+  remainingFraction: fraction,
+  resetTime,
+  hoursUntilReset,
+  models: [],
+});
+
+describe('Routine on_reset trigger mode', () => {
+  it('fires once on an unopened pool, stamps unopened, bounds expiry and skips burn kick', async () => {
+    const { dir, cleanup } = makeTempDir('onreset_unopened_');
+    const notices: InfoNotice[] = [];
+    const { db, coordinator } = makeCoordinator(dir, {
+      notifier: {
+        channelName: 'test',
+        initialize: async () => {},
+        notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+        notifyDispatchStatus: async () => {},
+        notifyInfo: async (notice: InfoNotice) => {
+          notices.push(notice);
+        },
+        shutdown: async () => {},
+      },
+    });
+    try {
+      const rt = coordinator.queue.createRoutineTask({
+        title: 'On Reset Routine',
+        prompt: 'Run on a fresh pool',
+        repositoryId: 'agylity',
+        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+        triggerBeforeResetHours: 1,
+        minHeadroomPercent: 10,
+        triggerMode: 'on_reset',
+      });
+
+      const before = Date.now();
+      const spawned = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+      assert.equal(spawned.length, 1);
+      const task = spawned[0]!;
+      assert.equal(task.tier, 'routine');
+      assert.equal(task.scheduleMode, 'immediate');
+      assert.ok(task.expiresAt, 'an on_reset spawn must carry a bounded expiry');
+      const ttl = Date.parse(task.expiresAt) - before;
+      assert.ok(ttl > 60 * 60 * 1000 && ttl < 3 * 60 * 60 * 1000, `expected ~2h TTL, got ${ttl}`);
+      assert.equal(notices.length, 0, 'on_reset spawns never announce a burn kick');
+
+      const stamped = coordinator.queue.getRoutineTask(rt.id)!;
+      assert.equal(stamped.lastTriggeredCycles.claude, 'unopened');
+      assert.equal(stamped.lastTriggeredResetTime, 'unopened');
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('never loops within the same cycle after completion', async () => {
+    const { dir, cleanup } = makeTempDir('onreset_no_loop_');
+    const { db, coordinator } = makeCoordinator(dir);
+    try {
+      const rt = coordinator.queue.createRoutineTask({
+        title: 'No loop',
+        prompt: 'Run once',
+        repositoryId: 'agylity',
+        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+        minHeadroomPercent: 10,
+        triggerMode: 'on_reset',
+      });
+      const resetTime = new Date(Date.now() + 48 * 3_600_000).toISOString();
+      const snapshots = [openPool('claude', resetTime)];
+
+      const first = await coordinator.triggerEligibleRoutines(snapshots);
+      assert.equal(first.length, 1);
+      await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
+
+      const second = await coordinator.triggerEligibleRoutines(snapshots);
+      assert.equal(second.length, 0, 'on_reset must not re-arm inside the same weekly cycle');
+      assert.equal(
+        coordinator.computeRoutineEligibility(coordinator.queue.getRoutineTask(rt.id)!, snapshots)
+          .state,
+        'cycle_complete'
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const nextCycle = [openPool('claude', new Date(Date.now() + 168 * 3_600_000).toISOString())];
+      const third = await coordinator.triggerEligibleRoutines(nextCycle);
+      assert.equal(third.length, 1);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('does not re-arm an unopened cycle after completion', async () => {
+    const { dir, cleanup } = makeTempDir('onreset_no_loop_unopened_');
+    const { db, coordinator } = makeCoordinator(dir);
+    try {
+      coordinator.queue.createRoutineTask({
+        title: 'No loop unopened',
+        prompt: 'Run once',
+        repositoryId: 'agylity',
+        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+        triggerMode: 'on_reset',
+      });
+      const first = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+      assert.equal(first.length, 1);
+      await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
+      const second = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+      assert.equal(second.length, 0);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('promotes an unopened stamp to the weekly resetTime before ticks so the opened pool does not double-fire', async () => {
+    const { dir, cleanup } = makeTempDir('onreset_promote_');
+    const { db, coordinator } = makeCoordinator(dir);
+    try {
+      const rt = coordinator.queue.createRoutineTask({
+        title: 'Promote me',
+        prompt: 'Run once',
+        repositoryId: 'agylity',
+        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+        triggerMode: 'on_reset',
+      });
+
+      const first = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+      assert.equal(first.length, 1);
+      await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
+
+      const resetTime = new Date(Date.now() + 6 * 24 * 3_600_000).toISOString();
+      coordinator.onQuotaUpdated([openPool('claude', resetTime)]);
+
+      const promoted = coordinator.queue.getRoutineTask(rt.id)!;
+      assert.equal(promoted.lastTriggeredCycles.claude, resetTime);
+      assert.equal(promoted.lastTriggeredResetTime, resetTime);
+
+      await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
+      const tasks = coordinator.queue
+        .listTasks({ limit: 10 })
+        .filter((task) => task.originId === rt.id);
+      assert.equal(tasks.length, 1, 'opening the pool must not fire a second run');
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('holds on a 0% short-term cooldown even with full weekly headroom', async () => {
+    const { dir, cleanup } = makeTempDir('onreset_5h_cooldown_');
+    const { db, coordinator } = makeCoordinator(dir);
+    try {
+      const rt = coordinator.queue.createRoutineTask({
+        title: 'Cooldown gate',
+        prompt: 'Wait for the 5h window',
+        repositoryId: 'agylity',
+        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+        minHeadroomPercent: 10,
+        triggerMode: 'on_reset',
+      });
+      const cooldown: QuotaSnapshot = {
+        ...unopenedPool('claude', 1),
+        shortTerm: {
+          bucketId: '3p-5h',
+          displayName: '5-Hour',
+          remainingFraction: 0,
+          resetTime: '',
+        },
+      };
+      assert.equal((await coordinator.triggerEligibleRoutines([cooldown])).length, 0);
+      assert.equal(
+        coordinator.computeRoutineEligibility(coordinator.queue.getRoutineTask(rt.id)!, [cooldown])
+          .state,
+        'low_headroom'
+      );
+      assert.equal(coordinator.queue.getRoutineTask(rt.id)!.lastTriggeredCycles.claude, undefined);
+
+      const recovered: QuotaSnapshot = {
+        ...cooldown,
+        shortTerm: { ...cooldown.shortTerm!, remainingFraction: 0.4 },
+      };
+      const spawned = await coordinator.triggerEligibleRoutines([recovered]);
+      assert.equal(spawned.length, 1);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('seeds active pools mid-week while leaving unopened pools to fire on the next tick', async () => {
+    const { dir, cleanup } = makeTempDir('onreset_seed_');
+    const { db, coordinator } = makeCoordinator(dir);
+    try {
+      const resetTime = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString();
+      await coordinator.triggerEligibleAutonomousTasks([
+        openPool('claude', resetTime),
+        unopenedPool('gemini'),
+      ]);
+
+      const created = coordinator.queue.createRoutineTask({
+        title: 'Multi pool seed',
+        prompt: 'Run on either pool',
+        repositoryId: 'agylity',
+        cascade: [
+          { model: 'claude-sonnet-5-5', effort: 'medium' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+        triggerMode: 'on_reset',
+      });
+      const seeded = coordinator.seedOnResetRoutineCycles(created);
+      assert.equal(seeded.lastTriggeredCycles.claude, resetTime);
+      assert.equal(seeded.lastTriggeredCycles.gemini, undefined);
+
+      const spawned = await coordinator.triggerEligibleRoutines([
+        openPool('claude', resetTime),
+        unopenedPool('gemini'),
+      ]);
+      assert.equal(spawned.length, 1);
+      assert.equal(spawned[0]!.poolGroup, 'gemini');
+      const stamped = coordinator.queue.getRoutineTask(created.id)!;
+      assert.equal(stamped.lastTriggeredCycles.claude, resetTime);
+      assert.equal(stamped.lastTriggeredCycles.gemini, 'unopened');
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('rejects manual pre_reset dispatch when no targeted pool reports a reset deadline', async () => {
+    const { dir, cleanup } = makeTempDir('pre_reset_refusal_');
+    const { db, coordinator } = makeCoordinator(dir, { defaultDispatchModel: 'claude-sonnet-5-5' });
+    try {
+      await coordinator.triggerEligibleAutonomousTasks([unopenedPool('claude')]);
+      const refused = await coordinator.dispatch({
+        repositoryId: 'agylity',
+        prompt: 'Burn nothing forever',
+        scheduleMode: 'pre_reset',
+      });
+      assert.equal(refused.success, false);
+      assert.equal(refused.code, 'QUOTA_BURN_CONDITIONS_NOT_MET');
+      assert.match(String(refused.error), /reset deadline/);
+      assert.equal(coordinator.queue.listTasks({ limit: 10 }).length, 0);
+
+      const refusedNoTelemetry = await coordinator.dispatch({
+        repositoryId: 'agylity',
+        prompt: 'No telemetry either',
+        scheduleMode: 'pre_reset',
+      });
+      assert.equal(refusedNoTelemetry.success, false);
+      assert.equal(refusedNoTelemetry.code, 'QUOTA_BURN_CONDITIONS_NOT_MET');
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('pre_reset eligibility prefers the soonest active countdown over a sibling no-deadline message', async () => {
+    const { dir, cleanup } = makeTempDir('routine_mask_');
+    const { db, coordinator } = makeCoordinator(dir);
+    try {
+      const rt = coordinator.queue.createRoutineTask({
+        title: 'Multi hop',
+        prompt: 'Prefer live countdown',
+        repositoryId: 'agylity',
+        cascade: [
+          { model: 'claude-sonnet-5-5', effort: 'medium' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+        triggerBeforeResetHours: 4,
+        minHeadroomPercent: 10,
+      });
+      const eligibility = coordinator.computeRoutineEligibility(rt, [
+        unopenedPool('claude'),
+        openPool('gemini', new Date(Date.now() + 10 * 3_600_000).toISOString(), 0.8, 10),
+      ]);
+      assert.equal(eligibility.state, 'waiting_window');
+      assert.match(eligibility.detail, /Reset in 10\.0h/);
+      assert.doesNotMatch(eligibility.detail, /no pending reset deadline/);
+
+      const soonest = coordinator.computeRoutineEligibility(rt, [
+        openPool('claude', new Date(Date.now() + 20 * 3_600_000).toISOString(), 0.8, 20),
+        openPool('gemini', new Date(Date.now() + 10 * 3_600_000).toISOString(), 0.8, 10),
+      ]);
+      assert.equal(soonest.state, 'waiting_window');
+      assert.match(soonest.detail, /Reset in 10\.0h/);
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('prefers a ready routine over an upcoming burn window and an under-floor pool', () => {
+    const nowMs = Date.parse('2026-12-20T12:00:00.000Z');
+    const base = {
+      nowMs,
+      coordinatorEnabled: true,
+      routinesEnabled: true,
+      authRequired: false,
+      defaultModel: 'claude-sonnet-5-5',
+      minDispatchHeadroomPercent: 10,
+      quotaBurnMaxHours: 12,
+      allowOverage: false,
+      poolGroupPolicies: {
+        gemini: { alertsEnabled: true, dispatchEnabled: true },
+        claude: { alertsEnabled: true, dispatchEnabled: true },
+      },
+      autonomy: { quenched: false, remainingMs: 0 },
+      runnersOnline: 1,
+      activeRuns: [],
+      catalog: CANONICAL_AGY_MODELS,
+      backlog: {
+        pendingItems: [],
+        activeRepositoryIds: [],
+        activeCount: 0,
+        concurrency: 'single' as const,
+        minHeadroomPercent: 10,
+      },
+      routines: [
+        {
+          enabled: true,
+          eligibility: { state: 'ready' as const, label: 'Ready', detail: 'Dispatches on Claude' },
+        },
+      ],
+    };
+
+    const upcoming = computeDispatchForecast({
+      ...base,
+      quotas: [
+        { ...unopenedPool('claude'), models: ['claude-sonnet-5-5'] },
+        openPool('gemini', new Date(nowMs + 48 * 3_600_000).toISOString(), 0.8, 48),
+      ],
+    });
+    assert.equal(upcoming.state, 'armed');
+    assert.match(upcoming.headline, /Routine ready/);
+    assert.doesNotMatch(upcoming.headline, /Swarm ready/);
+
+    const underFloor = computeDispatchForecast({
+      ...base,
+      quotas: [
+        { ...unopenedPool('claude'), models: ['claude-sonnet-5-5'] },
+        openPool('gemini', new Date(nowMs + 48 * 3_600_000).toISOString(), 0.05, 48),
+      ],
+    });
+    assert.equal(underFloor.state, 'armed');
+    assert.match(underFloor.headline, /Routine ready/);
+    assert.doesNotMatch(underFloor.headline, /below 10% dispatch floor/);
+  });
+
+  it('explains unopened and seeded mid-week on_reset cycles as waiting, not burned', async () => {
+    const { dir, cleanup } = makeTempDir('onreset_copy_');
+    const { db, coordinator } = makeCoordinator(dir);
+    try {
+      const unopenedRoutine = coordinator.queue.createRoutineTask({
+        title: 'Unopened copy',
+        prompt: 'Run once',
+        repositoryId: 'agylity',
+        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+        triggerMode: 'on_reset',
+      });
+      const spawned = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+      assert.equal(spawned.length, 1);
+      await coordinator.reportTaskStatus(spawned[0]!.id, { status: 'completed' });
+
+      const unopenedEligibility = coordinator.computeRoutineEligibility(
+        coordinator.queue.getRoutineTask(unopenedRoutine.id)!,
+        [unopenedPool('claude')]
+      );
+      assert.equal(unopenedEligibility.state, 'cycle_complete');
+      assert.equal(
+        unopenedEligibility.detail,
+        'Waiting for Claude and GPT models reset window to appear after opening run.'
+      );
+
+      const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
+      await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
+      const seededRoutine = coordinator.seedOnResetRoutineCycles(
+        coordinator.queue.createRoutineTask({
+          title: 'Seeded copy',
+          prompt: 'Wait for reset',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+          triggerMode: 'on_reset',
+        })
+      );
+      assert.equal(seededRoutine.lastTriggeredCycles.claude, resetTime);
+      const seededEligibility = coordinator.computeRoutineEligibility(seededRoutine, [
+        openPool('claude', resetTime),
+      ]);
+      assert.equal(seededEligibility.state, 'cycle_complete');
+      assert.equal(
+        seededEligibility.detail,
+        `Waiting for the next weekly reset on Claude and GPT models (current cycle ends ${resetTime}).`
+      );
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('shows an unopened pool with an armed on_reset routine as ready in the forecast', () => {
+    const nowMs = Date.parse('2026-12-20T12:00:00.000Z');
+    const forecast = computeDispatchForecast({
+      nowMs,
+      coordinatorEnabled: true,
+      routinesEnabled: true,
+      authRequired: false,
+      quotas: [
+        {
+          ...unopenedPool('claude'),
+          models: ['claude-sonnet-5-5'],
+        },
+      ],
+      defaultModel: 'claude-sonnet-5-5',
+      minDispatchHeadroomPercent: 10,
+      quotaBurnMaxHours: 12,
+      allowOverage: false,
+      poolGroupPolicies: {
+        gemini: { alertsEnabled: true, dispatchEnabled: true },
+        claude: { alertsEnabled: true, dispatchEnabled: true },
+      },
+      autonomy: { quenched: false, remainingMs: 0 },
+      runnersOnline: 1,
+      activeRuns: [],
+      catalog: CANONICAL_AGY_MODELS,
+      backlog: {
+        pendingItems: [],
+        activeRepositoryIds: [],
+        activeCount: 0,
+        concurrency: 'single',
+        minHeadroomPercent: 10,
+      },
+      routines: [
+        {
+          enabled: true,
+          eligibility: { state: 'ready', label: 'Ready', detail: 'Dispatches on Claude' },
+        },
+      ],
+    });
+    assert.equal(forecast.state, 'armed');
+    assert.notEqual(forecast.headline, 'Holding · No dispatchable pool');
+    assert.match(forecast.headline, /Routine ready/);
+  });
+});
+
+describe('Routine trigger mode HTTP contract and seeding', () => {
+  it('defaults to pre_reset, validates triggerMode, and seeds on_reset creation and mode switches', async () => {
+    const { dir, cleanup } = makeTempDir('routine_mode_http_');
+    const { db, configStore, coordinator } = makeCoordinator(dir, {
+      defaultDispatchModel: 'claude-sonnet-5-5',
+    });
+    const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
+    await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
+    const { server, port } = await startWebServer({
+      configStore,
+      coordinator,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    try {
+      const base = `http://127.0.0.1:${port}`;
+      const baseRoutine = {
+        title: 'Mode routine',
+        prompt: 'Do the routine',
+        repositoryId: 'agylity',
+        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+      };
+
+      const invalid = await ky.post(`${base}/api/routines`, {
+        json: { ...baseRoutine, triggerMode: 'whenever' },
+        throwHttpErrors: false,
+      });
+      assert.equal(invalid.status, 400);
+
+      const defaulted = await ky
+        .post(`${base}/api/routines`, { json: baseRoutine })
+        .json<{ id: string; triggerMode: string }>();
+      assert.equal(defaulted.triggerMode, 'pre_reset');
+
+      const onReset = await ky
+        .post(`${base}/api/routines`, {
+          json: { ...baseRoutine, title: 'On reset routine', triggerMode: 'on_reset' },
+        })
+        .json<{ id: string; triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
+      assert.equal(onReset.triggerMode, 'on_reset');
+      assert.equal(onReset.lastTriggeredCycles.claude, resetTime);
+
+      const patched = await ky
+        .patch(`${base}/api/routines/${encodeURIComponent(defaulted.id)}`, {
+          json: { triggerMode: 'on_reset' },
+        })
+        .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
+      assert.equal(patched.triggerMode, 'on_reset');
+      assert.equal(patched.lastTriggeredCycles.claude, resetTime);
+
+      const back = await ky
+        .patch(`${base}/api/routines/${encodeURIComponent(defaulted.id)}`, {
+          json: { triggerMode: 'pre_reset' },
+        })
+        .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
+      assert.equal(back.triggerMode, 'pre_reset');
+      assert.deepEqual(back.lastTriggeredCycles, {});
+    } finally {
+      await closeWebServer(server);
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('preserves existing on_reset stamps and seeds a newly added active pool on cascade patch', async () => {
+    const { dir, cleanup } = makeTempDir('routine_cascade_seed_');
+    const { db, configStore, coordinator } = makeCoordinator(dir);
+    const geminiReset = new Date(Date.now() + 5 * 24 * 3_600_000).toISOString();
+    await coordinator.triggerEligibleAutonomousTasks([
+      unopenedPool('claude'),
+      openPool('gemini', geminiReset),
+    ]);
+    const { server, port } = await startWebServer({
+      configStore,
+      coordinator,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    try {
+      const base = `http://127.0.0.1:${port}`;
+      const created = await ky
+        .post(`${base}/api/routines`, {
+          json: {
+            title: 'Cascade seed',
+            prompt: 'Run once per cycle',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+            triggerMode: 'on_reset',
+          },
+        })
+        .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
+      assert.equal(created.lastTriggeredCycles.claude, undefined);
+
+      const spawned = await coordinator.triggerEligibleRoutines([
+        unopenedPool('claude'),
+        openPool('gemini', geminiReset),
+      ]);
+      assert.equal(spawned.length, 1);
+      assert.equal(spawned[0]!.poolGroup, 'claude');
+      assert.equal(
+        coordinator.queue.getRoutineTask(created.id)!.lastTriggeredCycles.claude,
+        'unopened'
+      );
+
+      const patched = await ky
+        .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
+          json: {
+            cascade: [
+              { model: 'claude-sonnet-5-5', effort: 'medium' },
+              { model: 'gemini-4-hydrogen', effort: 'medium' },
+            ],
+          },
+        })
+        .json<{ lastTriggeredCycles: Record<string, string>; lastTriggeredResetTime: string }>();
+      assert.equal(patched.lastTriggeredCycles.claude, 'unopened');
+      assert.equal(patched.lastTriggeredCycles.gemini, geminiReset);
+      assert.equal(patched.lastTriggeredResetTime, 'unopened');
+
+      await coordinator.reportTaskStatus(spawned[0]!.id, { status: 'completed' });
+      await ky.patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
+        json: { cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }] },
+      });
+      const eligibility = coordinator.computeRoutineEligibility(
+        coordinator.queue.getRoutineTask(created.id)!,
+        [unopenedPool('claude'), openPool('gemini', geminiReset)]
+      );
+      assert.equal(eligibility.state, 'cycle_complete');
+      assert.equal(
+        eligibility.detail,
+        `Waiting for the next weekly reset on Gemini Models (current cycle ends ${geminiReset}).`
+      );
+    } finally {
+      await closeWebServer(server);
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('leaves a newly added unopened pool unstamped when patching an on_reset cascade', async () => {
+    const { dir, cleanup } = makeTempDir('routine_cascade_unopened_');
+    const { db, configStore, coordinator } = makeCoordinator(dir);
+    const claudeReset = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString();
+    await coordinator.triggerEligibleAutonomousTasks([
+      openPool('claude', claudeReset),
+      unopenedPool('gemini'),
+    ]);
+    const { server, port } = await startWebServer({
+      configStore,
+      coordinator,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    try {
+      const base = `http://127.0.0.1:${port}`;
+      const created = await ky
+        .post(`${base}/api/routines`, {
+          json: {
+            title: 'Cascade unopened',
+            prompt: 'Run once per cycle',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+            triggerMode: 'on_reset',
+          },
+        })
+        .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
+      assert.equal(created.lastTriggeredCycles.claude, claudeReset);
+
+      const patched = await ky
+        .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
+          json: {
+            cascade: [
+              { model: 'claude-sonnet-5-5', effort: 'medium' },
+              { model: 'gemini-4-hydrogen', effort: 'medium' },
+            ],
+          },
+        })
+        .json<{ lastTriggeredCycles: Record<string, string> }>();
+      assert.equal(patched.lastTriggeredCycles.claude, claudeReset);
+      assert.equal(patched.lastTriggeredCycles.gemini, undefined);
+    } finally {
+      await closeWebServer(server);
+      db.close();
       cleanup();
     }
   });

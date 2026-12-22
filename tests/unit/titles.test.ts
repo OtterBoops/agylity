@@ -1,32 +1,28 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { headWindow, tailWindow } from '../../src/shared/text.js';
 import {
   resolveTaskTitle,
   stripConventionalPrefix,
   summarizeRunOutput,
 } from '../../src/shared/titles.js';
 
-// One title feeds the dashboard row, the branch slug, the commit subject and the PR title, so the
-// helper is asserted directly instead of only through the surfaces that call it.
 describe('Shared: resolveTaskTitle', () => {
   it('prefers an explicit title over the prompt and collapses its whitespace', () => {
     assert.equal(
       resolveTaskTitle('  Fix   the\tparser  ', '## Ignore this heading\n\nbody'),
       'Fix the parser'
     );
-    // Newlines inside an explicit title are whitespace too, not a reason to fall back to the prompt.
     assert.equal(
       resolveTaskTitle('Fix the parser\nand the scheduler', 'other'),
       'Fix the parser and the scheduler'
     );
-    // A blank explicit title is not a title.
     assert.equal(resolveTaskTitle('   ', '## Fix the parser'), 'Fix the parser');
   });
 
   it('derives the first meaningful prompt line with its Markdown markers stripped', () => {
     assert.equal(resolveTaskTitle(undefined, '## Fix the parser\n\nbody text'), 'Fix the parser');
     assert.equal(resolveTaskTitle(null, '# Fix the parser'), 'Fix the parser');
-    // Bullets, blockquotes and ordered-list numbering are decoration, including when stacked.
     assert.equal(resolveTaskTitle(undefined, '- Fix the parser'), 'Fix the parser');
     assert.equal(resolveTaskTitle(undefined, '* Fix the parser'), 'Fix the parser');
     assert.equal(resolveTaskTitle(undefined, '> Fix the parser'), 'Fix the parser');
@@ -56,7 +52,6 @@ describe('Shared: resolveTaskTitle', () => {
     );
     assert.equal(resolveTaskTitle(undefined, '```ts\nconst x = 1;\n```'), 'Untitled task');
     assert.equal(resolveTaskTitle(undefined, '```\nnpm test\n```'), 'Untitled task');
-    // An unclosed fence swallows the rest: there is no prose to title from.
     assert.equal(resolveTaskTitle(undefined, '```ts\nconst x = 1;'), 'Untitled task');
   });
 
@@ -66,15 +61,12 @@ describe('Shared: resolveTaskTitle', () => {
       '-1 is returned for empty input'
     );
     assert.equal(resolveTaskTitle(undefined, '3.14 is parsed as 3'), '3.14 is parsed as 3');
-    // A marker without whitespace after it is content, not decoration.
     assert.equal(resolveTaskTitle(undefined, '###Fix the parser'), '###Fix the parser');
-    // A leading bold span is emphasis around the title, not part of it.
     assert.equal(resolveTaskTitle(undefined, '**Fix** the parser'), 'Fix the parser');
   });
 
   it('skips blank leading lines before deriving the title', () => {
     assert.equal(resolveTaskTitle(undefined, '\n\n   \n## Fix the parser\nbody'), 'Fix the parser');
-    // A prompt that is nothing but decoration has no title to offer.
     assert.equal(resolveTaskTitle(undefined, '##\n\n-   \n'), 'Untitled task');
   });
 
@@ -107,7 +99,6 @@ describe('Shared: resolveTaskTitle', () => {
 
     assert.equal(title.length <= 72, true);
     assert.equal(title.endsWith('…'), true);
-    // The clip lands after a whole word, never mid-word.
     assert.equal(/^word(?: word)*…$/.test(title), true, `unexpected clip: ${title}`);
   });
 
@@ -135,7 +126,6 @@ describe('Shared: resolveTaskTitle', () => {
     );
     assert.equal(resolveTaskTitle('feat!: drop Node 20', 'ignored'), 'Drop Node 20');
     assert.equal(resolveTaskTitle('docs: document the levers', 'ignored'), 'Document the levers');
-    // A prompt-derived line reaches the same choke point, after its Markdown markers come off.
     assert.equal(
       resolveTaskTitle(undefined, '## fix(parser): handle the empty input'),
       'Handle the empty input'
@@ -250,7 +240,6 @@ describe('Shared: summarizeRunOutput', () => {
       summarizeRunOutput('The parser is clean and [the docs](https://example.com/x) were updated'),
       'The parser is clean and the docs were updated'
     );
-    // A lone asterisk is arithmetic, not emphasis, and must survive untouched.
     assert.equal(
       summarizeRunOutput('Scaling 5 * 3 things is fine'),
       'Scaling 5 * 3 things is fine'
@@ -259,7 +248,6 @@ describe('Shared: summarizeRunOutput', () => {
 
   it('walks back past a closing fragment to the last sentence worth reading', () => {
     assert.equal(summarizeRunOutput('The parser is clean.\n\nDone.'), 'The parser is clean.');
-    // With no sentence at all, the final line is still better than an empty cell.
     assert.equal(summarizeRunOutput('Clean.'), 'Clean.');
   });
 
@@ -343,5 +331,63 @@ describe('Shared: summarizeRunOutput', () => {
         `unexpected for ${JSON.stringify(output)}`
       );
     }
+  });
+});
+
+const EMOJI = '😀';
+const STRADDLING = `a${EMOJI.repeat(5)}`;
+
+describe('Shared: tailWindow', () => {
+  it('stays within the cap when the cut lands on a low surrogate', () => {
+    // cap 9 cuts on the low half of the second pair; keeping the pair would return 10 units.
+    const result = tailWindow(STRADDLING, 9);
+    assert.ok(result.length <= 9, `length ${result.length}`);
+    assert.equal(result, EMOJI.repeat(4));
+  });
+
+  it('drops the pair at every cap and never starts on a lone low surrogate', () => {
+    for (let cap = 0; cap <= STRADDLING.length; cap += 1) {
+      const result = tailWindow(STRADDLING, cap);
+      assert.ok(result.length <= cap, `cap ${cap} returned ${result.length} units`);
+      const head = result.charCodeAt(0);
+      assert.ok(!(head >= 0xdc00 && head <= 0xdfff), `cap ${cap} starts on a lone low surrogate`);
+    }
+  });
+
+  it('leaves the non-surrogate path unchanged', () => {
+    assert.equal(tailWindow('abc', 2), 'bc');
+    assert.equal(tailWindow('abc', 3), 'abc');
+    assert.equal(tailWindow('abc', 10), 'abc');
+    assert.equal(tailWindow('abc', 0), '');
+    assert.equal(tailWindow('', 0), '');
+  });
+});
+
+describe('Shared: headWindow', () => {
+  it('stays within the cap when the cut lands on a high surrogate', () => {
+    // STRADDLING is 'a' (1) + 5 * emoji (10) = 11 units; cap 2 cuts after the first high surrogate.
+    const result = headWindow(STRADDLING, 2);
+    assert.ok(result.length <= 2, `length ${result.length}`);
+    assert.equal(result, 'a');
+  });
+
+  it('drops the pair at every cap and never ends on a lone high surrogate', () => {
+    for (let cap = 0; cap <= STRADDLING.length; cap += 1) {
+      const result = headWindow(STRADDLING, cap);
+      assert.ok(result.length <= cap, `cap ${cap} returned ${result.length} units`);
+      if (result.length > 0) {
+        const tail = result.charCodeAt(result.length - 1);
+        assert.ok(!(tail >= 0xd800 && tail <= 0xdbff), `cap ${cap} ends on a lone high surrogate`);
+      }
+    }
+  });
+
+  it('leaves the non-surrogate path unchanged', () => {
+    assert.equal(headWindow('abc', 2), 'ab');
+    assert.equal(headWindow('abc', 3), 'abc');
+    assert.equal(headWindow('abc', 10), 'abc');
+    assert.equal(headWindow('abc', 0), '');
+    assert.equal(headWindow('abc', -1), '');
+    assert.equal(headWindow('', 0), '');
   });
 });
