@@ -43,6 +43,14 @@ export const redactGitSecrets = (
   return redacted;
 };
 
+export const gitErrorText = (
+  err: unknown,
+  tokens: readonly (string | undefined)[] = []
+): string => {
+  const detail = err as { stderr?: string; message?: string } | undefined;
+  return redactGitSecrets(detail?.stderr?.trim() || detail?.message || String(err), tokens);
+};
+
 const githubHttpsHost = (repoUrl: string): string | undefined => {
   const trimmed = repoUrl.trim();
   if (!isAllowedCloneUrl(trimmed) || !isGithubRemoteUrl(trimmed)) return undefined;

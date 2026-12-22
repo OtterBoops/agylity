@@ -5,6 +5,7 @@ import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
 import { resolveTaskTitle } from '../shared/titles.js';
 import { scrubCredentialEnv } from '../shared/childEnv.js';
+import { gitErrorText } from './git.js';
 
 export interface CommitDeps {
   execFile: ExecFileAsyncFn;
@@ -208,7 +209,7 @@ export const commitWorkingTree = async (
       }
     }
   } catch (commitErr: any) {
-    commitError = commitErr?.stderr?.trim() || commitErr?.message || String(commitErr);
+    commitError = gitErrorText(commitErr);
     deps.log.error(
       'Failed to commit working tree changes on %s: %s',
       input.branchName,

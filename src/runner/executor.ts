@@ -1,72 +1,52 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import ky from 'ky';
 import { defaultExecFileAsync, type ExecFileAsyncFn } from '../sentry/discovery.js';
 import { logger, type Logger } from '../logs/logger.js';
 import type { SwarmTask, TaskStatusPatch } from '../coordinator/queue.js';
 import {
   modelSupportsEffort,
-  normalizeCascade,
   resolveReasoningEffortForModel,
   type CascadeHop,
 } from '../coordinator/models.js';
 import { type PrPolicy } from '../shared/contracts.js';
 import { resolveTaskTitle } from '../shared/titles.js';
-import { resolveGithubRepoSlug } from '../shared/github.js';
 import { sanitizeCloneUrlForDisplay } from '../shared/urls.js';
-import { AgyStreamFormatter } from './agyStream.js';
 import { stripUntrustedAttribution } from './attribution.js';
 import { ensureRepository, type RepositoryDeps } from './repository.js';
-import {
-  applyPrPolicy,
-  discardBranch,
-  discardWorkingTree,
-  openPullRequest,
-  prPolicySuppressionDetail,
-  pushTaskBranch,
-  type DiscardBranchResult,
-  type PrPolicyOutcome,
-  type PublishDeps,
-  type PullRequestResult,
-} from './publish.js';
-import {
-  commitWorkingTree,
-  countCommitsAhead,
-  gitStatusPorcelain,
-  hardenGitArgs,
-  listUntracked,
-  type CommitDeps,
-} from './commit.js';
-import {
-  AGY_USAGE_ERROR_MAX_BYTES,
-  FLAG_REJECTION_RE,
-  buildCapacityContinuationPrompt,
-  capacityFailureSurface,
-  hasTelemetryValues,
-  isCapacityExhaustedOutput,
-  parseAgyTelemetry,
-  scanAgyStdout,
-  sumAgyTelemetry,
-  type TaskExecutionTelemetry,
-} from './cascade.js';
-export type { TaskExecutionTelemetry } from './cascade.js';
+import { applyPrPolicy, discardBranch, openPullRequest, pushTaskBranch } from './publish.js';
+import { commitWorkingTree, listUntracked, type CommitDeps } from './commit.js';
+import { hasTelemetryValues, parseAgyTelemetry } from './cascade.js';
+import type { TaskExecutionTelemetry as CascadeTelemetry } from './cascade.js';
+export type TaskExecutionTelemetry = CascadeTelemetry;
 export { isCapacityExhaustedOutput, parseAgyTelemetry, sumAgyTelemetry } from './cascade.js';
 import {
-  combineOutput,
-  type ExecDeps,
-  type SpawnFn,
-  runStreamedCommand,
   defaultKillProcessTree,
   spawnFromExecFileFn,
+  type ExecDeps,
+  type SpawnFn,
 } from './exec.js';
 export type { SpawnFn } from './exec.js';
-import { AGYLITY_FOOTER_MARKER, buildPrompt } from './prompt.js';
-import { buildGitAuthArgs, redactGitSecrets } from './git.js';
-import { scrubCredentialEnv } from '../shared/childEnv.js';
+import { buildPrompt } from './prompt.js';
+import { gitErrorText, redactGitSecrets } from './git.js';
 import { buildContinuationBranchName, normalizePrPolicy } from './policy.js';
+import {
+  assertOnBranch,
+  inspectPartialWork,
+  isUsableBranchRef,
+  prepareBranch,
+  renameBranch,
+} from './workspace.js';
+import { defaultResolveGithubIdentity, resolveGitIdentityEnv } from './identity.js';
+import { runAgentWithCascade } from './agentRun.js';
+import {
+  failureResult,
+  noChangesResult,
+  settleIssueDeliverable,
+  settleUnpublishedRun,
+  telemetryFields,
+} from './deliverables.js';
 
 export interface TaskExecutorOptions {
   agyBinPath?: string;
@@ -85,11 +65,6 @@ export interface TaskExecutorOptions {
   useMirrorCache?: boolean;
   /** Optional hook for resolving git author identity from a leased GitHub token (overridable in tests). */
   resolveGithubIdentityFn?: (token: string) => Promise<{ name: string; email: string } | undefined>;
-}
-
-/** A failed attempt carries the agent's own last words, which the caller surfaces. */
-interface AttemptError extends Error {
-  agyText?: string;
 }
 
 export interface TaskExecuteOptions {
@@ -121,61 +96,6 @@ export interface TaskExecutionResult {
 
 // GitHub allows 256; a PR title carries the issue subject, which the 72-char task-title budget truncates.
 const PR_TITLE_MAX_LENGTH = 200;
-const ISSUE_DELIVERABLE_LIMIT = 50;
-const ISSUE_DELIVERABLE_MAX_URLS = 10;
-const defaultResolveGithubIdentity = async (
-  token: string
-): Promise<{ name: string; email: string } | undefined> => {
-  try {
-    const user = await ky
-      .get('https://api.github.com/user', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'agylity-runner',
-        },
-        timeout: 10000,
-        retry: 0,
-      })
-      .json<{ id?: number; login?: string; name?: string | null; email?: string | null }>();
-    const login = typeof user.login === 'string' ? user.login.trim() : '';
-    const name = (typeof user.name === 'string' ? user.name.trim() : '') || login;
-    const explicitEmail = typeof user.email === 'string' ? user.email.trim() : '';
-    const noreplyEmail =
-      typeof user.id === 'number' && Number.isFinite(user.id) && login
-        ? `${user.id}+${login}@users.noreply.github.com`
-        : '';
-    const email = explicitEmail || noreplyEmail;
-    if (!name || !email) return undefined;
-    return { name, email };
-  } catch {
-    return undefined;
-  }
-};
-
-const BRANCH_REF_FORBIDDEN = /[\s~^:?*\[\\\u0000-\u001f\u007f]/;
-
-const errorText = (err: unknown): string => {
-  const detail = err as { stderr?: string; message?: string } | undefined;
-  return detail?.stderr?.trim() || detail?.message || String(err);
-};
-
-// Git's ref rules that matter before one is handed to clone/checkout/push: no leading '-', no control
-// characters, no '..', no '@{', and nothing that leaves a dangling path segment.
-const isUsableBranchRef = (value: string): boolean =>
-  value.length > 0 &&
-  value.length <= 255 &&
-  !value.startsWith('-') &&
-  !value.startsWith('/') &&
-  !value.startsWith('.') &&
-  !BRANCH_REF_FORBIDDEN.test(value) &&
-  !value.includes('..') &&
-  !value.includes('@{') &&
-  !value.includes('//') &&
-  !value.endsWith('/') &&
-  !value.endsWith('.') &&
-  !value.endsWith('.lock');
 
 export class TaskExecutor {
   private readonly agyBinPath: string;
@@ -218,156 +138,8 @@ export class TaskExecutor {
     this.onStatusUpdate = options.onStatusUpdate;
   }
 
-  // Stream-json is the only way the pane sees progress mid-run; a binary that rejects the flag
-  // still gets its attempt, in text mode.
-  private async runAgy(
-    args: readonly string[],
-    options: {
-      cwd: string;
-      timeoutMs: number;
-      signal?: AbortSignal | undefined;
-      onOutput?: ((tail: string) => void) | undefined;
-      redactTokens?: readonly (string | undefined)[] | undefined;
-      env?: NodeJS.ProcessEnv;
-    }
-  ): Promise<{ stdout: string; stderr: string; text: string }> {
-    const formatter = new AgyStreamFormatter();
-    try {
-      const streamed = await this.runStreamedCommand(
-        this.agyBinPath,
-        [...args, '--output-format', 'stream-json'],
-        { ...options, streamFormatter: formatter }
-      );
-      return { ...streamed, text: formatter.text };
-    } catch (err: any) {
-      const stderr = typeof err?.stderr === 'string' ? err.stderr : '';
-      const stdout = typeof err?.stdout === 'string' ? err.stdout : '';
-      const rejectedFlag =
-        !options.signal?.aborted &&
-        !scanAgyStdout(stdout).sawStreamEvent &&
-        stderr.length <= AGY_USAGE_ERROR_MAX_BYTES &&
-        FLAG_REJECTION_RE.test(stderr);
-      if (!rejectedFlag) {
-        if (err && typeof err === 'object') (err as AttemptError).agyText = formatter.text;
-        throw err;
-      }
-      this.log.warn('agy rejected --output-format stream-json; retrying this attempt in text mode');
-      const streamed = await this.runStreamedCommand(this.agyBinPath, args, options);
-      return { ...streamed, text: '' };
-    }
-  }
-
   private execDeps(): ExecDeps {
     return { spawn: this.spawnFn, log: this.log, killProcessTree: this.killProcessTreeFn };
-  }
-
-  private runStreamedCommand(
-    file: string,
-    args: readonly string[],
-    options: Parameters<typeof runStreamedCommand>[2]
-  ): Promise<{ stdout: string; stderr: string }> {
-    return runStreamedCommand(file, args, options, this.execDeps());
-  }
-
-  private async inspectPartialWork(
-    cwd: string,
-    baseBranch: string
-  ): Promise<{ dirty: boolean; statusShort: string; diffStat: string }> {
-    let statusShort = '';
-    let diffStat = '';
-    let aheadOfBase = 0;
-
-    try {
-      statusShort = await this.gitStatusPorcelain(cwd);
-    } catch (err: any) {
-      this.log.debug(
-        'Partial-work inspection: git status failed in %s: %s',
-        cwd,
-        err?.message ?? String(err)
-      );
-    }
-
-    try {
-      aheadOfBase = await this.countCommitsAhead(cwd, baseBranch);
-    } catch (err: any) {
-      this.log.debug(
-        'Partial-work inspection: countCommitsAhead against %s failed in %s: %s',
-        baseBranch,
-        cwd,
-        err?.message ?? String(err)
-      );
-    }
-
-    const dirty = statusShort !== '' || aheadOfBase > 0;
-    if (dirty) {
-      try {
-        const { stdout } = await this.execFileFn('git', hardenGitArgs(['diff', '--stat']), {
-          cwd,
-          timeout: 15000,
-        });
-        diffStat = stdout.trim();
-      } catch (err: any) {
-        this.log.debug(
-          'Partial-work inspection: git diff --stat failed in %s: %s',
-          cwd,
-          err?.message ?? String(err)
-        );
-      }
-    }
-
-    return { dirty, statusShort, diffStat };
-  }
-
-  private pickNextCandidateHop(
-    task: SwarmTask,
-    failedModel: string,
-    attempted: Set<string>
-  ): CascadeHop | undefined {
-    const chain = normalizeCascade(
-      task.cascade?.length ? task.cascade : (this.cascade ?? []),
-      failedModel
-    );
-    const failedIndex = chain.findIndex((hop) => hop.model === failedModel);
-    const ordered =
-      failedIndex === -1
-        ? chain
-        : [...chain.slice(failedIndex + 1), ...chain.slice(0, failedIndex)];
-    return ordered.find((hop) => hop.model !== failedModel && !attempted.has(hop.model));
-  }
-
-  private failureResult(
-    branchName: string,
-    startMs: number,
-    error: string,
-    output = ''
-  ): TaskExecutionResult {
-    return { success: false, branchName, output, error, durationMs: Date.now() - startMs };
-  }
-
-  private telemetryFields(
-    telemetry: TaskExecutionTelemetry
-  ): Pick<TaskExecutionResult, 'numTurns' | 'totalTokens' | 'thinkingTokens'> {
-    return {
-      numTurns: telemetry.numTurns,
-      totalTokens: telemetry.totalTokens,
-      thinkingTokens: telemetry.thinkingTokens,
-    };
-  }
-
-  /** The terminal result for a run with nothing to ship; a null branch clears the stored column. */
-  private noChangesResult(
-    output: string,
-    startMs: number,
-    telemetry: TaskExecutionTelemetry
-  ): TaskExecutionResult {
-    return {
-      success: true,
-      noChanges: true,
-      branchName: null,
-      output,
-      durationMs: Date.now() - startMs,
-      ...this.telemetryFields(telemetry),
-    };
   }
 
   private repositoryDeps(): RepositoryDeps {
@@ -381,642 +153,8 @@ export class TaskExecutor {
     };
   }
 
-  private async ensureRepository(
-    task: SwarmTask,
-    branchName: string,
-    startMs: number,
-    githubToken: string | undefined
-  ): Promise<TaskExecutionResult | null> {
-    const { error } = await ensureRepository(
-      {
-        repositoryPath: task.repositoryPath,
-        cloneUrl: task.cloneUrl,
-        githubToken,
-        onCloning: async (cloneUrl) => {
-          await this.onStatusUpdate?.({
-            status: 'executing',
-            branchName,
-            message: `Cloning repository from ${sanitizeCloneUrlForDisplay(cloneUrl)} into ${task.repositoryPath}`,
-          });
-        },
-      },
-      this.repositoryDeps()
-    );
-    return error ? this.failureResult(branchName, startMs, error) : null;
-  }
-
-  /**
-   * Returns the working copy to the base branch and cuts the task branch off it.
-   *
-   * `/repos/<id>` can be a real working copy, so uncommitted state is stashed, never discarded, and
-   * the task branch is still created when the fast-forward fails, since an unreachable remote must
-   * not cancel a run that could otherwise succeed.
-   */
-  private async prepareBranch(
-    task: SwarmTask,
-    branchName: string,
-    baseBranch: string,
-    githubToken: string | undefined
-  ): Promise<string> {
-    const cwd = task.repositoryPath;
-    const dirtyOut = await this.gitStatusPorcelain(cwd);
-    if (dirtyOut !== '') {
-      const { stdout: stashOut } = await this.execFileFn(
-        'git',
-        hardenGitArgs(['stash', 'push', '--include-untracked', '-m', `agylity ${task.id}`]),
-        { cwd, timeout: 30000 }
-      );
-      this.log.warn(
-        'Stashed uncommitted changes in %s before task %s as "%s"; the stash is never popped automatically',
-        cwd,
-        task.id,
-        (stashOut ?? '').trim() || `agylity ${task.id}`
-      );
-    }
-    await this.execFileFn('git', hardenGitArgs(['checkout', baseBranch]), {
-      cwd,
-      timeout: 30000,
-    });
-    try {
-      const gitPullArgs = hardenGitArgs([
-        ...buildGitAuthArgs(task.cloneUrl, githubToken),
-        'pull',
-        '--ff-only',
-      ]);
-      await this.execFileFn('git', gitPullArgs, { cwd, timeout: 30000 });
-    } catch (pullErr: unknown) {
-      this.log.warn(
-        'Fast-forward pull on %s failed before task %s (branching from local %s): %s',
-        baseBranch,
-        task.id,
-        baseBranch,
-        redactGitSecrets(errorText(pullErr), [githubToken])
-      );
-    }
-
-    const { stdout: baseShaOut } = await this.execFileFn(
-      'git',
-      hardenGitArgs(['rev-parse', '--verify', `${baseBranch}^{commit}`]),
-      { cwd, timeout: 15000 }
-    );
-    const baseSha = baseShaOut.trim();
-    if (!baseSha) {
-      throw new Error(`Could not resolve base branch '${baseBranch}' to a commit`);
-    }
-    await this.execFileFn('git', hardenGitArgs(['checkout', '-B', branchName, baseBranch]), {
-      cwd,
-      timeout: 30000,
-    });
-    return baseSha;
-  }
-
-  private async currentBranchName(cwd: string): Promise<string> {
-    const { stdout } = await this.execFileFn(
-      'git',
-      hardenGitArgs(['rev-parse', '--abbrev-ref', 'HEAD']),
-      { cwd, timeout: 15000 }
-    );
-    return stdout.trim();
-  }
-
-  private async assertOnBranch(cwd: string, branchName: string): Promise<void> {
-    const current = await this.currentBranchName(cwd);
-    if (current !== branchName) {
-      throw new Error(
-        `Branch isolation invariant violation: HEAD is on '${current || 'unknown'}' instead of '${branchName}'`
-      );
-    }
-  }
-
-  private async resolveGitIdentityEnv(
-    githubToken?: string,
-    fallbackName?: string,
-    leaseIdentity?: { name?: string; email?: string }
-  ): Promise<{ env: Record<string, string>; owned: { name: string; email: string } }> {
-    // Dashboard override, then the coordinator's env (both arrive on the lease), then this host's env,
-    // then the account behind the token.
-    const leaseName = leaseIdentity?.name?.trim();
-    const leaseEmail = leaseIdentity?.email?.trim();
-    const envAuthorName = leaseName || process.env.GIT_AUTHOR_NAME?.trim();
-    const envAuthorEmail = leaseEmail || process.env.GIT_AUTHOR_EMAIL?.trim();
-    let resolved: { name: string; email: string } | undefined;
-
-    // Query the token's GitHub account only when name or email is still missing after lease/env.
-    if (githubToken && (!envAuthorName || !envAuthorEmail)) {
-      const cacheKey = createHash('sha256').update(githubToken).digest('hex');
-      resolved = this.githubIdentityCache.get(cacheKey);
-      if (!resolved) {
-        resolved = await this.resolveGithubIdentityFn(githubToken);
-        // A failed lookup is transient; caching it would permanently fall back for this token.
-        if (resolved) this.githubIdentityCache.set(cacheKey, resolved);
-      }
-    }
-
-    const authorName = envAuthorName || resolved?.name || fallbackName || 'Agylity Runner';
-    const authorEmail = envAuthorEmail || resolved?.email || 'noreply@agylity.local';
-    return {
-      env: {
-        GIT_AUTHOR_NAME: authorName,
-        GIT_AUTHOR_EMAIL: authorEmail,
-        // Keep committer aligned with the owned identity so ambient GIT_COMMITTER_* never
-        // overrides leaseIdentity or triggers self-inflicted attribution rewrites.
-        GIT_COMMITTER_NAME: authorName,
-        GIT_COMMITTER_EMAIL: authorEmail,
-      },
-      // The identity this run actually commits as is the one the guard treats as owned.
-      owned: { name: authorName, email: authorEmail },
-    };
-  }
-
-  /**
-   * Runs the agent, failing over along the cascade while upstream reports capacity exhaustion.
-   *
-   * Only capacity exhaustion fails over: every other error ends the run on the attempt that
-   * produced it, because a second model would burn quota on the same broken task.
-   */
-  private async runAgentWithCascade(
-    task: SwarmTask,
-    context: {
-      cwd: string;
-      branchName: string;
-      baseRef: string;
-      prompt: string;
-      policySuffix: string;
-      attributionSuffix: string;
-      primaryHop: CascadeHop;
-      signal?: AbortSignal | undefined;
-      onOutput?: ((tail: string) => void) | undefined;
-      githubToken?: string | undefined;
-      gitIdentityEnv: Record<string, string>;
-    }
-  ): Promise<{
-    output: string;
-    lastStdout: string;
-    telemetry: TaskExecutionTelemetry;
-    failure: unknown;
-    /** The hop whose attempt produced `output`, which a failover can move off the primary. */
-    executedHop: CascadeHop;
-  }> {
-    const { cwd, branchName, baseRef, prompt, policySuffix, attributionSuffix } = context;
-    const attemptTelemetry: TaskExecutionTelemetry[] = [];
-    const attemptedModels = new Set<string>([context.primaryHop.model]);
-    let attemptHop = context.primaryHop;
-    let attemptPrompt = prompt;
-    // The hop that actually ran, with the effort its model reports rather than the configured one.
-    let executedHop: CascadeHop = context.primaryHop;
-    let output = '';
-    let lastStdout = '';
-    let failure: unknown = null;
-
-    for (;;) {
-      const attemptModel = attemptHop.model;
-      const attemptEffort = resolveReasoningEffortForModel(attemptHop.model, attemptHop.effort);
-      executedHop = { model: attemptModel, effort: attemptEffort };
-      // A model with no effort variants rejects `--effort`, so the flag is absent, not defaulted.
-      const supportsEffort = modelSupportsEffort(attemptModel);
-      // Unprivileged containers reject agy's nested Linux namespace sandbox with EPERM on fork/exec.
-      const agyArgs: string[] = [
-        '-p',
-        attemptPrompt,
-        '--dangerously-skip-permissions',
-        '--settings',
-        '{"enableTerminalSandbox":false}',
-        '--model',
-        attemptModel,
-        ...(supportsEffort ? ['--effort', attemptEffort] : []),
-      ];
-
-      this.log.info(
-        'Executing agy task %s in %s on branch %s (model=%s, effort=%s)',
-        task.id,
-        cwd,
-        branchName,
-        attemptModel,
-        supportsEffort ? attemptEffort : 'none'
-      );
-
-      try {
-        const streamed = await this.runAgy(agyArgs, {
-          cwd,
-          timeoutMs: this.timeoutMs,
-          signal: context.signal,
-          onOutput: context.onOutput,
-          redactTokens: [context.githubToken],
-          // The lease is the only credential the child sees; the empty fallback keeps a stale
-          // GITHUB_TOKEN inherited from the runner environment out of the agent's reach.
-          // Provide a deterministic git identity so `agy` never hits "Author identity unknown"
-          // inside a container and improvises a third-party `@users.noreply.github.com` email.
-          env: {
-            ...context.gitIdentityEnv,
-            GITHUB_TOKEN: context.githubToken ?? '',
-          },
-        });
-        lastStdout = streamed.stdout || '';
-        output = combineOutput(streamed.text || streamed.stdout, streamed.stderr);
-        attemptTelemetry.push(parseAgyTelemetry(lastStdout));
-        failure = null;
-        break;
-      } catch (agyErr: any) {
-        lastStdout = agyErr?.stdout || '';
-        const attemptOutput = redactGitSecrets(
-          combineOutput(agyErr?.agyText || agyErr?.stdout, agyErr?.stderr),
-          [context.githubToken]
-        );
-        output = attemptOutput;
-        attemptTelemetry.push(parseAgyTelemetry(lastStdout));
-        failure = agyErr;
-
-        const failureText = capacityFailureSurface(agyErr);
-        if (context.signal?.aborted || !isCapacityExhaustedOutput(failureText)) break;
-
-        const nextHop = this.pickNextCandidateHop(task, attemptHop.model, attemptedModels);
-        if (!nextHop) {
-          this.log.warn(
-            'Model %s exhausted capacity and no untried hop remains for task %s',
-            attemptHop.model,
-            task.id
-          );
-          break;
-        }
-
-        attemptedModels.add(nextHop.model);
-        const partial = await this.inspectPartialWork(cwd, baseRef);
-        this.log.warn(
-          'Model %s (effort=%s) hit capacity exhaustion; falling back to %s (effort=%s, %s) for task %s',
-          attemptHop.model,
-          attemptEffort,
-          nextHop.model,
-          nextHop.effort,
-          partial.dirty ? 'continuation handoff' : 'clean retry',
-          task.id
-        );
-
-        // The policy and attribution suffixes are part of the brief, so a handoff prompt keeps them.
-        attemptPrompt = partial.dirty
-          ? `${buildCapacityContinuationPrompt({
-              failedModel: attemptHop.model,
-              statusShort: partial.statusShort,
-              diffStat: partial.diffStat,
-              tail: attemptOutput,
-              originalPrompt: task.prompt,
-            })}${policySuffix}${attributionSuffix}`
-          : prompt;
-        attemptHop = nextHop;
-      }
-    }
-
-    return {
-      output,
-      lastStdout,
-      telemetry: sumAgyTelemetry(attemptTelemetry),
-      failure,
-      executedHop,
-    };
-  }
-
-  private commitDeps(): CommitDeps {
+  private gitDeps(): CommitDeps {
     return { execFile: this.execFileFn, log: this.log };
-  }
-
-  private gitStatusPorcelain(cwd: string): Promise<string> {
-    return gitStatusPorcelain(cwd, this.commitDeps());
-  }
-
-  private listUntracked(cwd: string): Promise<string[]> {
-    return listUntracked(cwd, this.commitDeps());
-  }
-
-  private countCommitsAhead(cwd: string, baseBranch: string): Promise<number> {
-    return countCommitsAhead(cwd, baseBranch, this.commitDeps());
-  }
-
-  private commitWorkingTree(
-    task: SwarmTask,
-    branchName: string,
-    baseBranch: string,
-    gitIdentityEnv: Record<string, string>,
-    untrackedPaths: readonly string[]
-  ): Promise<{ commitsProduced: boolean; deliverableTitle?: string; commitError?: string }> {
-    return commitWorkingTree(
-      {
-        repositoryPath: task.repositoryPath,
-        title: task.title,
-        prompt: task.prompt,
-        branchName,
-        baseBranch,
-        gitIdentityEnv,
-        untrackedPaths,
-      },
-      this.commitDeps()
-    );
-  }
-
-  private publishDeps(): PublishDeps {
-    return { execFile: this.execFileFn, log: this.log };
-  }
-
-  private discardBranch(
-    cwd: string,
-    baseBranch: string,
-    branchName: string
-  ): Promise<DiscardBranchResult> {
-    return discardBranch(cwd, baseBranch, branchName, this.publishDeps());
-  }
-
-  private pushTaskBranch(
-    task: SwarmTask,
-    branchName: string,
-    githubToken: string | undefined
-  ): Promise<string | null> {
-    return pushTaskBranch(
-      {
-        repositoryPath: task.repositoryPath,
-        cloneUrl: task.cloneUrl,
-        branchName,
-        githubToken,
-      },
-      this.publishDeps()
-    );
-  }
-
-  private openPullRequest(
-    task: SwarmTask,
-    branchName: string,
-    baseBranch: string,
-    hop: CascadeHop,
-    githubToken: string | undefined,
-    title: string,
-    capturedOutput: string
-  ): Promise<PullRequestResult> {
-    return openPullRequest(
-      {
-        repositoryPath: task.repositoryPath,
-        branchName,
-        baseBranch,
-        hop,
-        githubToken,
-        title,
-        capturedOutput,
-        tier: task.tier || 'immediate',
-        issueNumber: task.originIssueNumber,
-        prompt: task.prompt,
-      },
-      this.publishDeps()
-    );
-  }
-
-  private gatePrPolicy(
-    task: SwarmTask,
-    context: {
-      branchName: string;
-      baseBranch: string;
-      baseSha: string;
-      prPolicy: PrPolicy;
-      githubToken?: string | undefined;
-    }
-  ): Promise<PrPolicyOutcome> {
-    return applyPrPolicy(
-      {
-        repositoryPath: task.repositoryPath,
-        branchName: context.branchName,
-        baseBranch: context.baseBranch,
-        baseSha: context.baseSha,
-        prPolicy: context.prPolicy,
-        githubToken: context.githubToken,
-        taskId: task.id,
-      },
-      this.publishDeps()
-    );
-  }
-
-  private taskGithubRepoSlug(task: SwarmTask): Promise<string | undefined> {
-    return resolveGithubRepoSlug(
-      { cloneUrl: task.cloneUrl, name: task.repositoryName, path: task.repositoryPath },
-      this.execFileFn
-    );
-  }
-
-  /**
-   * Finds the GitHub issues this run filed, which are the deliverable of a zero-diff run.
-   *
-   * The listing is ground truth from the GitHub API: issues created at or after the run started that
-   * carry the Agylity footer. A URL the agent merely mentions in prose is not evidence it created
-   * anything, so prose is never scraped.
-   */
-  private async collectIssueDeliverables(
-    task: SwarmTask,
-    sinceMs: number,
-    githubToken: string | undefined
-  ): Promise<Array<{ url: string; title: string }>> {
-    const slug = await this.taskGithubRepoSlug(task);
-    if (!slug) {
-      this.log.warn(
-        'Cannot resolve a GitHub owner/repo slug for %s; no issue deliverable can be reported',
-        task.id
-      );
-      return [];
-    }
-
-    let stdout = '';
-    try {
-      const listing = await this.execFileFn(
-        'gh',
-        [
-          'issue',
-          'list',
-          '--repo',
-          slug,
-          '--state',
-          'all',
-          '--limit',
-          String(ISSUE_DELIVERABLE_LIMIT),
-          '--json',
-          'number,title,url,body,createdAt',
-        ],
-        {
-          cwd: task.repositoryPath,
-          timeout: 20000,
-          env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: githubToken ?? '' },
-        }
-      );
-      stdout = listing.stdout || '';
-    } catch (listErr: unknown) {
-      this.log.warn(
-        'Could not query GitHub issues for %s: %s',
-        slug,
-        redactGitSecrets(listErr instanceof Error ? listErr.message : String(listErr), [
-          githubToken,
-        ])
-      );
-      return [];
-    }
-
-    let parsed: unknown = [];
-    try {
-      parsed = stdout.trim() ? JSON.parse(stdout) : [];
-    } catch (parseErr: unknown) {
-      this.log.warn(
-        'Could not parse the GitHub issue listing for %s: %s',
-        slug,
-        parseErr instanceof Error ? parseErr.message : String(parseErr)
-      );
-      return [];
-    }
-    if (!Array.isArray(parsed)) return [];
-
-    const created: Array<{ url: string; title: string; createdAt: number }> = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue;
-      const entry = item as { url?: unknown; title?: unknown; body?: unknown; createdAt?: unknown };
-      const url = typeof entry.url === 'string' ? entry.url.trim() : '';
-      const title = typeof entry.title === 'string' ? entry.title.trim() : '';
-      const body = typeof entry.body === 'string' ? entry.body : '';
-      const createdAt = typeof entry.createdAt === 'string' ? Date.parse(entry.createdAt) : NaN;
-      if (!url || !Number.isFinite(createdAt) || createdAt < sinceMs) continue;
-      if (!body.includes(AGYLITY_FOOTER_MARKER)) continue;
-      if (created.some((existing) => existing.url === url)) continue;
-      created.push({ url, title, createdAt });
-    }
-
-    created.sort((left, right) => left.createdAt - right.createdAt);
-
-    return created
-      .slice(0, ISSUE_DELIVERABLE_MAX_URLS)
-      .map((entry) => ({ url: entry.url, title: entry.title }));
-  }
-
-  /** Settles a run on the issues it filed, which is the only deliverable a zero-diff run can carry. */
-  private async settleIssueDeliverable(
-    task: SwarmTask,
-    context: {
-      sinceMs: number;
-      githubToken: string | undefined;
-      settleTitle: boolean;
-      output: string;
-      startMs: number;
-      telemetry: TaskExecutionTelemetry;
-      note?: string | undefined;
-    }
-  ): Promise<TaskExecutionResult | null> {
-    const issues = await this.collectIssueDeliverables(task, context.sinceMs, context.githubToken);
-    if (issues.length === 0) return null;
-
-    const issueUrls = issues.map((issue) => issue.url);
-    const issueTitle =
-      issues.length === 1
-        ? (issues[0]?.title ?? '')
-        : `${issues[0]?.title ?? ''} (+${issues.length - 1})`;
-    this.log.info(
-      'Task %s produced no commits but filed %d GitHub issue(s); reporting them as the deliverable',
-      task.id,
-      issueUrls.length
-    );
-    return {
-      success: true,
-      branchName: null,
-      issueUrls,
-      resolvedTitle: context.settleTitle
-        ? resolveTaskTitle(redactGitSecrets(issueTitle, [context.githubToken]), task.prompt)
-        : undefined,
-      output: [
-        context.output,
-        '',
-        ...(context.note ? [context.note] : []),
-        `[Deliverable] Filed GitHub issues: ${issueUrls.join(' ')}`,
-      ]
-        .join('\n')
-        .trim(),
-      durationMs: Date.now() - context.startMs,
-      ...this.telemetryFields(context.telemetry),
-    };
-  }
-
-  private async strayWorkingTreePaths(cwd: string): Promise<string[]> {
-    try {
-      const status = await this.gitStatusPorcelain(cwd);
-      return status === '' ? [] : status.split('\n').filter(Boolean);
-    } catch {
-      return [];
-    }
-  }
-
-  /**
-   * Settles a run the PR policy forbids publishing: no commit is taken, the branch is discarded, and
-   * an `issues_only` run still reports the issues it filed even when the agent left edits behind.
-   */
-  private async settleUnpublishedRun(
-    task: SwarmTask,
-    context: {
-      branchName: string;
-      baseBranch: string;
-      output: string;
-      prPolicy: PrPolicy;
-      telemetry: TaskExecutionTelemetry;
-      startMs: number;
-      githubToken: string | undefined;
-      settleTitle: boolean;
-    }
-  ): Promise<TaskExecutionResult> {
-    const cwd = task.repositoryPath;
-    const stray = await this.strayWorkingTreePaths(cwd);
-    if (stray.length > 0) {
-      this.log.warn(
-        'Agent left %d uncommitted path(s) on %s under the "%s" PR policy; discarding them instead of committing',
-        stray.length,
-        context.branchName,
-        context.prPolicy
-      );
-      const cleanup = await discardWorkingTree(cwd, this.publishDeps());
-      if (!cleanup.ok) {
-        return {
-          success: false,
-          branchName: context.branchName,
-          output: context.output,
-          error: cleanup.error,
-          durationMs: Date.now() - context.startMs,
-          ...this.telemetryFields(context.telemetry),
-        };
-      }
-    }
-    this.log.info(
-      'Autonomous PR policy is "%s": discarding branch %s for task %s without committing',
-      context.prPolicy,
-      context.branchName,
-      task.id
-    );
-    const discard = await this.discardBranch(cwd, context.baseBranch, context.branchName);
-    if (!discard.ok) {
-      return {
-        success: false,
-        branchName: context.branchName,
-        output: context.output,
-        error: discard.error,
-        durationMs: Date.now() - context.startMs,
-        ...this.telemetryFields(context.telemetry),
-      };
-    }
-
-    if (context.prPolicy === 'issues_only') {
-      const deliverable = await this.settleIssueDeliverable(task, {
-        sinceMs: context.startMs,
-        githubToken: context.githubToken,
-        settleTitle: context.settleTitle,
-        output: context.output,
-        startMs: context.startMs,
-        telemetry: context.telemetry,
-        note:
-          stray.length > 0
-            ? `[Policy Guard] Discarded ${stray.length} uncommitted path(s) the agent left behind.`
-            : undefined,
-      });
-      if (deliverable) return deliverable;
-    }
-
-    return this.noChangesResult(
-      `${context.output}\n\n${prPolicySuppressionDetail(context.prPolicy)}`,
-      context.startMs,
-      context.telemetry
-    );
   }
 
   public async execute(
@@ -1033,11 +171,11 @@ export class TaskExecutor {
     // A stored branch name can arrive from a runner report, so it has to be a usable ref before any
     // clone, checkout or push spends a run on it.
     if (options.signal?.aborted) {
-      return this.failureResult(branchName, startMs, 'Task aborted before start');
+      return failureResult(branchName, startMs, 'Task aborted before start');
     }
     const unusableBranch = !isUsableBranchRef(branchName);
     if (branchName === 'main' || branchName === 'master' || unusableBranch) {
-      return this.failureResult(
+      return failureResult(
         branchName,
         startMs,
         unusableBranch
@@ -1054,8 +192,22 @@ export class TaskExecutor {
       task.title.trim() !== resolveTaskTitle(undefined, task.prompt);
     let resolvedTitle: string | undefined;
 
-    const repositoryFailure = await this.ensureRepository(task, branchName, startMs, githubToken);
-    if (repositoryFailure) return repositoryFailure;
+    const { error: repositoryError } = await ensureRepository(
+      {
+        repositoryPath: task.repositoryPath,
+        cloneUrl: task.cloneUrl,
+        githubToken,
+        onCloning: async (cloneUrl) => {
+          await this.onStatusUpdate?.({
+            status: 'executing',
+            branchName,
+            message: `Cloning repository from ${sanitizeCloneUrlForDisplay(cloneUrl)} into ${task.repositoryPath}`,
+          });
+        },
+      },
+      this.repositoryDeps()
+    );
+    if (repositoryError) return failureResult(branchName, startMs, repositoryError);
 
     const cwd = task.repositoryPath;
     const baseBranch = (task.defaultBranch || 'main').trim() || 'main';
@@ -1070,7 +222,13 @@ export class TaskExecutor {
         message: `Checking out isolated branch ${branchName} (from ${baseBranch}) and launching agy (${task.model})`,
       });
 
-      const baseSha = await this.prepareBranch(task, branchName, baseBranch, githubToken);
+      const baseSha = await prepareBranch(
+        task,
+        branchName,
+        baseBranch,
+        githubToken,
+        this.gitDeps()
+      );
 
       const primaryHop: CascadeHop = {
         model: task.model,
@@ -1086,25 +244,43 @@ export class TaskExecutor {
         modelSupportsEffort(task.model) ? primaryHop.effort : undefined
       );
 
-      const { env: gitIdentityEnv, owned: ownedIdentity } = await this.resolveGitIdentityEnv(
+      const { env: gitIdentityEnv, owned: ownedIdentity } = await resolveGitIdentityEnv({
         githubToken,
-        task.requestedBy,
-        options.gitIdentity
-      );
-
-      const agent = await this.runAgentWithCascade(task, {
-        cwd,
-        branchName,
-        baseRef: baseSha,
-        prompt,
-        policySuffix,
-        attributionSuffix,
-        primaryHop,
-        signal: options.signal,
-        onOutput: options.onOutput,
-        githubToken,
-        gitIdentityEnv,
+        fallbackName: task.requestedBy,
+        leaseIdentity: options.gitIdentity,
+        hostIdentity: {
+          name: process.env.GIT_AUTHOR_NAME?.trim(),
+          email: process.env.GIT_AUTHOR_EMAIL?.trim(),
+        },
+        resolveGithubIdentity: this.resolveGithubIdentityFn,
+        cache: this.githubIdentityCache,
       });
+
+      const agent = await runAgentWithCascade(
+        task,
+        {
+          cwd,
+          branchName,
+          baseRef: baseSha,
+          prompt,
+          policySuffix,
+          attributionSuffix,
+          primaryHop,
+          signal: options.signal,
+          onOutput: options.onOutput,
+          githubToken,
+          gitIdentityEnv,
+        },
+        {
+          agyBinPath: this.agyBinPath,
+          timeoutMs: this.timeoutMs,
+          log: this.log,
+          cascade: this.cascade,
+          execDeps: this.execDeps(),
+          inspectPartialWork: (workCwd, baseRef) =>
+            inspectPartialWork(workCwd, baseRef, this.gitDeps()),
+        }
+      );
       capturedOutput = redactGitSecrets(agent.output, [githubToken]);
       capturedTelemetryRaw = agent.lastStdout;
       telemetry = agent.telemetry;
@@ -1115,28 +291,37 @@ export class TaskExecutor {
       // These policies never publish code, so committing first would leave a branch to discard and could
       // bury the issues an issues_only run filed behind a stray edit.
       if (effectivePrPolicy === 'issues_only' || effectivePrPolicy === 'none') {
-        return await this.settleUnpublishedRun(task, {
-          branchName,
-          baseBranch,
-          output: capturedOutput,
-          prPolicy: effectivePrPolicy,
-          telemetry,
-          startMs,
-          githubToken,
-          settleTitle: !hasExplicitTitleOverride,
-        });
+        return await settleUnpublishedRun(
+          task,
+          {
+            branchName,
+            baseBranch,
+            output: capturedOutput,
+            prPolicy: effectivePrPolicy,
+            telemetry,
+            startMs,
+            githubToken,
+            settleTitle: !hasExplicitTitleOverride,
+          },
+          this.gitDeps()
+        );
       }
 
-      await this.assertOnBranch(cwd, branchName);
+      await assertOnBranch(cwd, branchName, this.gitDeps());
       // Read the agent's own untracked files before committing, so a discarded download cannot slip in.
-      const agentUntracked = await this.listUntracked(cwd);
+      const agentUntracked = await listUntracked(cwd, this.gitDeps());
 
-      const commit = await this.commitWorkingTree(
-        task,
-        branchName,
-        baseSha,
-        gitIdentityEnv,
-        agentUntracked
+      const commit = await commitWorkingTree(
+        {
+          repositoryPath: task.repositoryPath,
+          title: task.title,
+          prompt: task.prompt,
+          branchName,
+          baseBranch: baseSha,
+          gitIdentityEnv,
+          untrackedPaths: agentUntracked,
+        },
+        this.gitDeps()
       );
       if (commit.commitError) {
         return {
@@ -1148,11 +333,11 @@ export class TaskExecutor {
             [githubToken]
           ),
           durationMs: Date.now() - startMs,
-          ...this.telemetryFields(telemetry),
+          ...telemetryFields(telemetry),
         };
       }
       if (!commit.commitsProduced) {
-        const discard = await this.discardBranch(cwd, baseBranch, branchName);
+        const discard = await discardBranch(cwd, baseBranch, branchName, this.gitDeps());
         if (!discard.ok) {
           return {
             success: false,
@@ -1160,35 +345,44 @@ export class TaskExecutor {
             output: capturedOutput,
             error: discard.error,
             durationMs: Date.now() - startMs,
-            ...this.telemetryFields(telemetry),
+            ...telemetryFields(telemetry),
           };
         }
-        const deliverable = await this.settleIssueDeliverable(task, {
-          sinceMs: startMs,
-          githubToken,
-          settleTitle: !hasExplicitTitleOverride,
-          output: capturedOutput,
-          startMs,
-          telemetry,
-        });
+        const deliverable = await settleIssueDeliverable(
+          task,
+          {
+            sinceMs: startMs,
+            githubToken,
+            settleTitle: !hasExplicitTitleOverride,
+            output: capturedOutput,
+            startMs,
+            telemetry,
+          },
+          this.gitDeps()
+        );
         if (deliverable) return deliverable;
         this.log.info(
           'Zero diff produced for task %s; cleaned up local branch %s',
           task.id,
           branchName
         );
-        return this.noChangesResult(capturedOutput, startMs, telemetry);
+        return noChangesResult(capturedOutput, startMs, telemetry);
       }
 
-      const gate = await this.gatePrPolicy(task, {
-        branchName,
-        baseBranch,
-        baseSha,
-        prPolicy: effectivePrPolicy,
-        githubToken,
-      });
+      const gate = await applyPrPolicy(
+        {
+          repositoryPath: task.repositoryPath,
+          branchName,
+          baseBranch,
+          baseSha,
+          prPolicy: effectivePrPolicy,
+          githubToken,
+          taskId: task.id,
+        },
+        this.gitDeps()
+      );
       if (gate.kind === 'suppress') {
-        return this.noChangesResult(`${capturedOutput}\n\n${gate.detail}`, startMs, telemetry);
+        return noChangesResult(`${capturedOutput}\n\n${gate.detail}`, startMs, telemetry);
       }
       if (gate.kind === 'reject') {
         return {
@@ -1197,7 +391,7 @@ export class TaskExecutor {
           output: capturedOutput,
           error: gate.error,
           durationMs: Date.now() - startMs,
-          ...this.telemetryFields(telemetry),
+          ...telemetryFields(telemetry),
         };
       }
 
@@ -1213,45 +407,24 @@ export class TaskExecutor {
       if (!hasExplicitTitleOverride && resolvedTitle) {
         const nextBranchName = buildContinuationBranchName(task.id, resolvedTitle);
         if (nextBranchName !== branchName) {
-          try {
-            await this.execFileFn(
-              'git',
-              hardenGitArgs(['branch', '-m', branchName, nextBranchName]),
-              {
-                cwd,
-                timeout: 15000,
-              }
-            );
-            finalBranchName = nextBranchName;
-          } catch (renameErr: any) {
-            let actualBranch = '';
-            try {
-              actualBranch = await this.currentBranchName(cwd);
-            } catch {}
-            if (actualBranch === nextBranchName) {
-              finalBranchName = nextBranchName;
-            } else {
-              this.log.warn(
-                'Could not rename %s to %s in %s; keeping the original branch: %s',
-                branchName,
-                nextBranchName,
-                cwd,
-                errorText(renameErr)
-              );
-            }
-          }
+          finalBranchName = await renameBranch(cwd, branchName, nextBranchName, this.gitDeps());
         }
       }
 
       let prUrl: string | undefined;
       if (task.pushBranch) {
-        await this.assertOnBranch(cwd, finalBranchName);
+        await assertOnBranch(cwd, finalBranchName, this.gitDeps());
         // Nothing unowned reaches the remote: the guard runs before the leased token can push.
-        await stripUntrustedAttribution(cwd, baseSha, ownedIdentity, {
-          execFile: this.execFileFn,
-          log: this.log,
-        });
-        const pushError = await this.pushTaskBranch(task, finalBranchName, githubToken);
+        await stripUntrustedAttribution(cwd, baseSha, ownedIdentity, this.gitDeps());
+        const pushError = await pushTaskBranch(
+          {
+            repositoryPath: task.repositoryPath,
+            cloneUrl: task.cloneUrl,
+            branchName: finalBranchName,
+            githubToken,
+          },
+          this.gitDeps()
+        );
         if (pushError) {
           return {
             success: false,
@@ -1260,7 +433,7 @@ export class TaskExecutor {
             output: capturedOutput,
             error: pushError,
             durationMs: Date.now() - startMs,
-            ...this.telemetryFields(telemetry),
+            ...telemetryFields(telemetry),
           };
         }
 
@@ -1271,14 +444,20 @@ export class TaskExecutor {
             ? task.title
             : (deliverableTitle ?? resolvedTitle ?? task.title);
           const prTitle = resolveTaskTitle(prTitleSource, task.prompt, PR_TITLE_MAX_LENGTH);
-          const pr = await this.openPullRequest(
-            task,
-            finalBranchName,
-            baseBranch,
-            agent.executedHop,
-            githubToken,
-            prTitle,
-            capturedOutput
+          const pr = await openPullRequest(
+            {
+              repositoryPath: task.repositoryPath,
+              branchName: finalBranchName,
+              baseBranch,
+              hop: agent.executedHop,
+              githubToken,
+              title: prTitle,
+              capturedOutput,
+              tier: task.tier || 'immediate',
+              issueNumber: task.originIssueNumber,
+              prompt: task.prompt,
+            },
+            this.gitDeps()
           );
           if (pr.error) {
             return {
@@ -1288,7 +467,7 @@ export class TaskExecutor {
               output: capturedOutput,
               error: `Pushed ${finalBranchName} but could not open a pull request: ${pr.error}`,
               durationMs: Date.now() - startMs,
-              ...this.telemetryFields(telemetry),
+              ...telemetryFields(telemetry),
             };
           }
           prUrl = pr.url;
@@ -1302,14 +481,12 @@ export class TaskExecutor {
         resolvedTitle,
         output: capturedOutput,
         durationMs: Date.now() - startMs,
-        ...this.telemetryFields(telemetry),
+        ...telemetryFields(telemetry),
       };
     } catch (err: any) {
       const durationMs = Date.now() - startMs;
       // Git stderr can carry a remote URL with an embedded credential, so it is redacted before any sink.
-      const errMessage = redactGitSecrets(err?.stderr?.trim() || err?.message || String(err), [
-        githubToken,
-      ]);
+      const errMessage = gitErrorText(err, [githubToken]);
       this.log.error('Task %s execution failed: %s', task.id, errMessage);
       if (err?.stdout || err?.stderr) {
         const extra = redactGitSecrets(
@@ -1332,7 +509,7 @@ export class TaskExecutor {
         output: failureOutput,
         error: errMessage,
         durationMs,
-        ...this.telemetryFields(failureTelemetry),
+        ...telemetryFields(failureTelemetry),
       };
     }
   }

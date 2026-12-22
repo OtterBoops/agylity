@@ -738,12 +738,21 @@ answers the same question is a second source of truth.
 | The pre-reset burn-kick announcement                     | `src/coordinator/burnKick.ts`                              |
 | Model id and effort resolution                           | `src/shared/models.ts`                                     |
 | Spawning, killing and streaming a child process          | `src/runner/exec.ts`                                       |
+| Git secret redaction and error formatting                | `src/runner/git.ts`                                        |
 | Cloning and mirror cache                                 | `src/runner/repository.ts`                                 |
+| Branch preparation, workspace checks and git identity    | `src/runner/workspace.ts`, `src/runner/identity.ts`        |
+| Agent invocation and capacity failover                   | `src/runner/agentRun.ts`                                   |
 | Turning a working tree into commits                      | `src/runner/commit.ts`                                     |
 | Pushing, PR creation and the PR policy gate              | `src/runner/publish.ts`                                    |
+| Deliverable settlement and issue collection              | `src/runner/deliverables.ts`                               |
 | Capacity classification and telemetry                    | `src/runner/cascade.ts`                                    |
 | Commit-attribution rewriting                             | `src/runner/attribution.ts`                                |
 | Prompt, policy directives and PR body                    | `src/runner/prompt.ts`                                     |
+| Coordinator HTTP transport and status payload fitting    | `src/runner/remoteTransport.ts`                            |
+| Persisted runner state file                              | `src/runner/remoteState.ts`                                |
+| Pre-claim CLI auth gate                                  | `src/runner/remoteAuthGate.ts`                             |
+| Scheduled `agy` update timer                             | `src/runner/agyUpdateScheduler.ts`                         |
+| Claimed task execution and lease heartbeat               | `src/runner/remoteTaskRun.ts`                              |
 | GitHub issue listing for backlog sync                    | `src/web/githubIssues.ts`                                  |
 | IP parsing and allow-listing                             | `src/net/ip.ts`                                            |
 

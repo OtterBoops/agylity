@@ -3,7 +3,7 @@ import type { CascadeHop, TaskTier } from '../shared/contracts.js';
 import type { PrPolicy } from '../shared/contracts.js';
 import type { Logger } from '../logs/logger.js';
 import type { ExecFileAsyncFn } from '../sentry/discovery.js';
-import { buildGitAuthArgs, redactGitSecrets } from './git.js';
+import { buildGitAuthArgs, gitErrorText } from './git.js';
 import { hardenGitArgs } from './commit.js';
 import { scrubCredentialEnv } from '../shared/childEnv.js';
 import { isDocumentationFile } from './policy.js';
@@ -13,11 +13,6 @@ export interface PublishDeps {
   execFile: ExecFileAsyncFn;
   log: Logger;
 }
-
-const gitErrorText = (err: unknown): string => {
-  const detail = err as { stderr?: string; message?: string } | undefined;
-  return detail?.stderr?.trim() || detail?.message || String(err);
-};
 
 /** The PR policy gate's verdict: publish it, settle it quietly, or fail it with a reason. */
 export type PrPolicyOutcome =
@@ -46,7 +41,7 @@ export const discardBranch = async (
       timeout: 15000,
     });
   } catch (err: any) {
-    checkoutError = redactGitSecrets(gitErrorText(err));
+    checkoutError = gitErrorText(err);
     deps.log.warn(
       'git checkout %s failed while discarding branch %s in %s: %s',
       baseBranch,
@@ -62,7 +57,7 @@ export const discardBranch = async (
       timeout: 15000,
     });
   } catch (err: any) {
-    deleteError = redactGitSecrets(gitErrorText(err));
+    deleteError = gitErrorText(err);
     deps.log.warn(
       'git branch -D failed for branch %s while discarding it in %s: %s',
       branchName,
@@ -118,7 +113,7 @@ export const discardWorkingTree = async (
   try {
     await deps.execFile('git', hardenGitArgs(['reset', '--hard']), { cwd, timeout: 15000 });
   } catch (err: any) {
-    resetError = redactGitSecrets(gitErrorText(err));
+    resetError = gitErrorText(err);
     deps.log.warn(
       'git reset --hard failed while discarding the working tree in %s: %s',
       cwd,
@@ -129,7 +124,7 @@ export const discardWorkingTree = async (
   try {
     await deps.execFile('git', hardenGitArgs(['clean', '-ffd']), { cwd, timeout: 15000 });
   } catch (err: any) {
-    cleanError = redactGitSecrets(gitErrorText(err));
+    cleanError = gitErrorText(err);
     deps.log.warn(
       'git clean -ffd failed while discarding untracked files in %s: %s',
       cwd,
@@ -181,7 +176,7 @@ export const pushTaskBranch = async (
     deps.log.info('Pushed %s to origin', input.branchName);
     return null;
   } catch (gitPushErr: any) {
-    const pushErrMsg = redactGitSecrets(gitErrorText(gitPushErr), [input.githubToken]);
+    const pushErrMsg = gitErrorText(gitPushErr, [input.githubToken]);
     deps.log.error('Git push failed on %s: %s', input.branchName, pushErrMsg);
     return input.githubToken
       ? `Git push to origin/${input.branchName} failed: ${pushErrMsg}`
@@ -257,7 +252,7 @@ export const openPullRequest = async (
     deps.log.info('Created pull request for %s: %s', input.branchName, match[0]);
     return { url: match[0].trim() };
   } catch (prErr: any) {
-    const prErrMsg = redactGitSecrets(gitErrorText(prErr), [input.githubToken]);
+    const prErrMsg = gitErrorText(prErr, [input.githubToken]);
     deps.log.warn('Auto PR creation failed for %s: %s', input.branchName, prErrMsg);
     return { error: prErrMsg };
   }
@@ -333,7 +328,7 @@ export const applyPrPolicy = async (
       .filter(Boolean)
       .filter((file) => !isDocumentationFile(file));
   } catch (diffErr: any) {
-    const diffError = redactGitSecrets(gitErrorText(diffErr), [input.githubToken]);
+    const diffError = gitErrorText(diffErr, [input.githubToken]);
     deps.log.warn(
       'Failed to inspect commit diff for bot policy check on %s: %s',
       input.branchName,
