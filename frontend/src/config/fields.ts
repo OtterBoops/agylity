@@ -58,10 +58,9 @@ export const toDisplay = (value: unknown): string => {
 
 export const normalizeModelId = (
   raw: string | undefined,
-  models: Array<{ id: string }> = [],
-  fallback = DEFAULT_DISPATCH_MODEL
+  models: Array<{ id: string }> = []
 ): string => {
-  if (!raw) return fallback;
+  if (!raw) return DEFAULT_DISPATCH_MODEL;
   const pool = models.length > 0 ? models : FALLBACK_CATALOG;
   const exact = pool.find((m) => raw === m.id);
   if (exact) return exact.id;

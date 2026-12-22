@@ -1036,7 +1036,7 @@ export const parseRawEnv = (env: Record<string, string | undefined>): Partial<Ap
     if (outcome === null || !outcome.success) {
       const reason =
         entry.invalidReason ??
-        (outcome !== null && !outcome.success
+        (outcome !== null
           ? (outcome.error.issues[0]?.message ?? 'invalid value')
           : 'invalid value');
       warnEnvFallback(entry.env, reason);

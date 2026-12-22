@@ -61,11 +61,10 @@ export const buildQuotaAlertEmbed = (
 ): StandardEmbed => {
   const poolName = (alert.pool.displayName || alert.pool.poolId || 'Quota Pool').slice(0, 256);
   const hours = alert.milestoneHours;
-  const fraction = alert.pool.remainingFraction ?? alert.remainingPercentage / 100;
   const resetTimestamp = formatResetWindow(alert.pool.resetTime);
   const weekly = alert.pool.weekly ?? alert.pool;
 
-  const valueLines = [`${renderSquareProgressBar(weekly.remainingFraction ?? fraction)} remaining`];
+  const valueLines = [`${renderSquareProgressBar(weekly.remainingFraction)} remaining`];
   valueLines.push(`-# resets ${resetTimestamp}`);
   if (alert.pool.models && alert.pool.models.length > 0) {
     valueLines.push(formatCompactModelPills(alert.pool.models));

@@ -102,7 +102,7 @@ const collectIssueDeliverables = async (
         env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: githubToken ?? '' },
       }
     );
-    stdout = listing.stdout || '';
+    stdout = listing.stdout;
   } catch (listErr: unknown) {
     deps.log.warn(
       'Could not query GitHub issues for %s: %s',

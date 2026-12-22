@@ -86,8 +86,8 @@ const evaluatePool = (pool: QuotaSnapshot, input: DispatchForecastInput): PoolCa
   if (input.poolGroupPolicies[pool.poolGroup]?.dispatchEnabled === false) {
     return null;
   }
-  const hoursUntilReset = poolHoursUntilReset(pool, input.nowMs);
-  if (hoursUntilReset === null || hoursUntilReset <= 0) return null;
+  const hoursUntilReset = poolHoursUntilReset(pool, input.nowMs)!;
+  if (hoursUntilReset <= 0) return null;
   const headroomPercent = calculateEffectiveHeadroomPercent(pool);
   if (headroomPercent === null || headroomPercent < input.minDispatchHeadroomPercent) {
     return null;
@@ -95,7 +95,7 @@ const evaluatePool = (pool: QuotaSnapshot, input: DispatchForecastInput): PoolCa
   return {
     poolGroup: pool.poolGroup,
     hoursUntilReset,
-    headroomPercent: headroomPercent ?? 100,
+    headroomPercent,
   };
 };
 
@@ -160,7 +160,7 @@ const evaluateManualGate = (input: DispatchForecastInput): ForecastTierGate => {
   }
   return gate(
     'ready',
-    `${label} at ${headroom ?? 100}% headroom, floor ${input.minDispatchHeadroomPercent}%`
+    `${label} at ${headroom}% headroom, floor ${input.minDispatchHeadroomPercent}%`
   );
 };
 
@@ -210,7 +210,7 @@ const evaluateBacklogGate = (input: DispatchForecastInput): ForecastTierGate => 
       catalog: input.catalog,
     });
     if (choice.allowed && choice.selectedModel) {
-      return gate('ready', `Backlog item dispatchable on ${poolLabel(choice.poolGroup ?? null)}`);
+      return gate('ready', `Backlog item dispatchable on ${poolLabel(choice.poolGroup!)}`);
     }
     lastReason = choice.reason ?? lastReason;
   }
@@ -242,7 +242,7 @@ const evaluateRoutinesGate = (input: DispatchForecastInput): ForecastTierGate =>
     if (input.runnersOnline === 0) return gate('holding', '0 runners online');
     return gate('holding', held.eligibility.detail);
   }
-  return gate('blocked', enabled[0]?.eligibility.detail ?? 'No routine is dispatchable');
+  return gate('blocked', enabled[0]!.eligibility.detail);
 };
 
 const autonomyHeadline = (input: DispatchForecastInput): DispatchForecast | null => {

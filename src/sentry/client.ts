@@ -191,7 +191,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       cliProbeAttempted = true;
       try {
         const cliSnapshots = await this.probeViaCli();
-        if (cliSnapshots && cliSnapshots.length > 0) {
+        if (cliSnapshots.length > 0) {
           return this.recordProbeSuccess(cliSnapshots, 'cli');
         }
       } catch (cliErr: unknown) {
@@ -220,7 +220,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       cliProbeAttempted = true;
       try {
         const cliSnapshots = await this.probeViaCli();
-        if (cliSnapshots && cliSnapshots.length > 0) {
+        if (cliSnapshots.length > 0) {
           return this.recordProbeSuccess(cliSnapshots, 'cli');
         }
       } catch (cliErr: unknown) {
@@ -254,7 +254,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
 
     try {
       const snapshots = await this.tryConnectRpc();
-      if (snapshots && snapshots.length > 0) {
+      if (snapshots.length > 0) {
         return this.recordProbeSuccess(snapshots, 'rpc', 'connect_rpc');
       }
     } catch (err: unknown) {
@@ -266,7 +266,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
         const discovered = await discoverLocalLanguageServer(this.execFileFn as any);
         if (this.applyDiscoveredCredentials(discovered)) {
           const snapshots = await this.tryConnectRpc();
-          if (snapshots && snapshots.length > 0) {
+          if (snapshots.length > 0) {
             return this.recordProbeSuccess(snapshots, 'rpc', 'connect_rpc');
           }
         }
@@ -277,7 +277,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       this.logger.info('Querying Antigravity CLI (/usage) via %s...', this.agyBinPath);
       try {
         const cliSnapshots = await this.probeViaCli();
-        if (cliSnapshots && cliSnapshots.length > 0) {
+        if (cliSnapshots.length > 0) {
           this.nextRpcProbeAt = Date.now() + 15 * 60 * 1000;
           this.logger.info('Retrieved %d model pools via Antigravity CLI', cliSnapshots.length);
           return this.recordProbeSuccess(cliSnapshots, 'cli');
@@ -442,7 +442,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       if (credits !== null) {
         this.cachedRemainingCredits = credits;
         this.lastCreditsProbeAt = Date.now();
-        if (this.lastKnownSnapshots && this.lastKnownSnapshots.length > 0) {
+        if (this.lastKnownSnapshots.length > 0) {
           for (const s of this.lastKnownSnapshots) {
             s.remainingCredits = credits;
           }

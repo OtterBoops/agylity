@@ -185,7 +185,7 @@ export const isValidIpRange = (entry: string): boolean => parseSubnet(entry) !==
 
 export const isIpAllowed = (clientIp: string, allowedRanges?: string[]): boolean => {
   if (!allowedRanges || allowedRanges.length === 0) {
-    return true; // Off by default: allow all
+    return true;
   }
 
   const norm = normalizeIp(clientIp);

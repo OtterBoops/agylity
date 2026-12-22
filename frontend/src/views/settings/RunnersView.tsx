@@ -15,10 +15,9 @@ import { pushErrorToast } from '../../state/toastStore';
 interface RunnersViewProps {
   config: ConfigData;
   onChanged: () => void;
-  searchQuery?: string;
 }
 
-export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps) => {
+export const RunnersView = ({ config, onChanged }: RunnersViewProps) => {
   const [runners, setRunners] = useState<SwarmRunnerRecord[]>([]);
   // Optimistic until the first poll answers: a transient failure must not accuse the config.
   const [credentialsAvailable, setCredentialsAvailable] = useState(true);
@@ -153,7 +152,6 @@ export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps
         fields={RUNNER_AUTH_FIELDS}
         config={config}
         onSaved={onChanged}
-        searchQuery={searchQuery}
       />
     </SettingsLayout>
   );

@@ -38,12 +38,7 @@ export const resolveRowKey = (event: KeyLike): RowKeyAction | null => {
   }
 };
 
-export const moveRowIndex = (
-  current: number,
-  total: number,
-  action: RowKeyAction,
-  pageSize = 10
-): number => {
+export const moveRowIndex = (current: number, total: number, action: RowKeyAction): number => {
   if (total <= 0) return -1;
   const last = total - 1;
   const from = current < 0 ? 0 : current;
@@ -57,9 +52,9 @@ export const moveRowIndex = (
     case 'last':
       return last;
     case 'page-down':
-      return Math.min(last, from + pageSize);
+      return Math.min(last, from + 10);
     case 'page-up':
-      return Math.max(0, from - pageSize);
+      return Math.max(0, from - 10);
     case 'open':
     case 'abort':
     case 'filter':

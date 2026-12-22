@@ -126,4 +126,4 @@ export const DEFAULT_NOTIFICATION_TYPES: Record<NotificationKind, boolean> = Obj
 export const notificationKindEnabled = (
   types: Partial<Record<NotificationKind, boolean>> | undefined,
   kind: NotificationKind
-): boolean => types?.[kind] ?? DEFAULT_NOTIFICATION_TYPES[kind] ?? true;
+): boolean => types?.[kind] ?? DEFAULT_NOTIFICATION_TYPES[kind];

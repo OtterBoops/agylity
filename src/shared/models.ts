@@ -251,7 +251,7 @@ export const resolveConcreteModelId = (
   requestedModel: string | undefined,
   defaultModel = DEFAULT_DISPATCH_MODEL
 ): string => {
-  const configured = (defaultModel ?? '').trim();
+  const configured = defaultModel.trim();
   const safeDefault =
     configured !== '' && configured.toLowerCase() !== 'auto'
       ? (resolveShorthandModelId(configured.toLowerCase()) ?? stripEffortSuffix(configured))

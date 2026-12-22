@@ -3,7 +3,7 @@ import type net from 'node:net';
 import { handleRequest, type WebServerOptions } from './routes.js';
 import { setBoundWebHost } from './controllers/config.js';
 import { logger } from '../logs/logger.js';
-import { resolveWebUiAuthToken, BUILTIN_DEFAULTS } from '../config/registry.js';
+import { resolveWebUiAuthToken } from '../config/registry.js';
 
 const IN_FLIGHT_GRACE_MS = 5000;
 
@@ -61,8 +61,8 @@ export const startWebServer = async (
 ): Promise<{ server: http.Server; port: number; host: string }> => {
   // A SecretDecryptionError propagates: a secret that cannot be decrypted must never read as absent.
   const resolved = options.configStore.resolveConfig();
-  const host = options.host ?? resolved.webUiHost ?? '0.0.0.0';
-  const port = options.port ?? resolved.webUiPort ?? BUILTIN_DEFAULTS.webUiPort;
+  const host = options.host ?? resolved.webUiHost;
+  const port = options.port ?? resolved.webUiPort;
   const expectedToken = resolveWebUiAuthToken(resolved);
   const log = options.logger ?? logger.child('web');
 

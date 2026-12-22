@@ -77,15 +77,6 @@ export const NavSection = ({
             >
               {item.label}
             </span>
-            {item.badge && (
-              <span
-                class={`ml-auto rounded-sm border border-pine-highlight bg-pine-overlay px-1.5 py-0.5 text-xs font-semibold tracking-wider whitespace-nowrap text-pine-subtle uppercase transition-opacity duration-150 ${
-                  collapsed ? 'opacity-0' : 'opacity-100'
-                }`}
-              >
-                {item.badge}
-              </span>
-            )}
           </Link>
         );
 

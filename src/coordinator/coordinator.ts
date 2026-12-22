@@ -202,7 +202,7 @@ export class Coordinator {
     if (!state) return [];
     if (state.authRequired === true) return [];
     if (state.lastProbeSource !== 'connect_rpc' && state.lastProbeSource !== 'cli') return [];
-    const probedAt = Date.parse(state.lastProbeAt ?? '');
+    const probedAt = Date.parse(state.lastProbeAt);
     if (!Number.isFinite(probedAt) || Date.now() - probedAt > maxAgeMs) return [];
     return snapshotsFromSentryState(state);
   }
@@ -445,14 +445,12 @@ export class Coordinator {
     runnerToken: string;
   } | null {
     const result = this.queue.runners.exchangeRegistrationToken(input);
-    if (result) {
-      this.log.info(
-        'Registered swarm runner "%s" (%s, labels=%s)',
-        result.runner.name,
-        result.runner.runnerId,
-        result.runner.labels.join(',') || 'none'
-      );
-    }
+    this.log.info(
+      'Registered swarm runner "%s" (%s, labels=%s)',
+      result.runner.name,
+      result.runner.runnerId,
+      result.runner.labels.join(',') || 'none'
+    );
     return result;
   }
 

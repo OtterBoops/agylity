@@ -445,8 +445,8 @@ export const getBacklogPage = async (
   };
 };
 
-export const getBacklogTasks = (status?: string): Promise<BacklogTaskRecord[]> =>
-  getBacklogPage({ status }).then((page) => page.tasks);
+export const getBacklogTasks = (): Promise<BacklogTaskRecord[]> =>
+  getBacklogPage().then((page) => page.tasks);
 
 export const getBacklogTask = (id: string): Promise<BacklogTaskRecord> =>
   api.get(`backlog/${encodeURIComponent(id)}`).json<BacklogTaskRecord>();

@@ -8,11 +8,10 @@ type DataAttributes = { [key: `data-${string}`]: string | number | boolean | und
 
 interface TableShellProps {
   children: ComponentChildren;
-  class?: string;
 }
 
-export const TableShell = ({ children, class: className }: TableShellProps) => (
-  <Card class={cx('overflow-hidden', className)}>
+export const TableShell = ({ children }: TableShellProps) => (
+  <Card class="overflow-hidden">
     <div class="overflow-x-auto">{children}</div>
   </Card>
 );

@@ -5,7 +5,6 @@ import {
   faCheck,
   faCopy,
   faExternalLinkAlt,
-  faTimes,
   faTriangleExclamation,
 } from '@fortawesome/free-solid-svg-icons';
 import type { SwarmTask } from '../../types';
@@ -68,8 +67,6 @@ interface ExecutionInspectorProps {
   actionLoading?: boolean;
   noRunnerOnline?: boolean;
   renderOrigin: (task: SwarmTask) => ComponentChildren;
-  onRequestClose?: () => void;
-  headingId?: string;
 }
 
 export const ExecutionInspectorContent = ({
@@ -82,8 +79,6 @@ export const ExecutionInspectorContent = ({
   actionLoading,
   noRunnerOnline,
   renderOrigin,
-  onRequestClose,
-  headingId = 'execution-inspector-title',
 }: ExecutionInspectorProps) => {
   const [timeFormat] = useTimeFormat();
   const outputRef = useRef<HTMLPreElement>(null);
@@ -194,7 +189,7 @@ export const ExecutionInspectorContent = ({
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <h2
-              id={headingId}
+              id="execution-inspector-title"
               tabIndex={-1}
               data-drawer-focus
               class="text-base font-bold wrap-break-word text-pine-text focus:outline-hidden"
@@ -245,16 +240,6 @@ export const ExecutionInspectorContent = ({
               }`}
             >
               {deleteArmed ? 'Confirm delete' : 'Delete'}
-            </button>
-          )}
-          {onRequestClose && (
-            <button
-              type="button"
-              onClick={onRequestClose}
-              aria-label="Close task details"
-              class="inline-flex size-11 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight text-pine-subtle hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-            >
-              <Icon icon={faTimes} class="size-4" />
             </button>
           )}
         </div>

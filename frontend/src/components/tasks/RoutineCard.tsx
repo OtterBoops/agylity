@@ -57,7 +57,6 @@ export const RoutineCard = ({
   const eligibility = resolveRoutineEligibility(routine);
   const primaryRepoLabel = repositoryLabels[0] ?? '';
   const extraRepoLabels = repositoryLabels.slice(1);
-  // A single-repo routine on the default strategy reads exactly as it did before multi-repo.
   const showStrategy = repositoryLabels.length > 1 || routine.repoStrategy !== 'first_only';
 
   return (

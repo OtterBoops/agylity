@@ -75,7 +75,7 @@ export const probeCliUsage = async (deps: CliUsageProbeDeps): Promise<QuotaSnaps
 
     logUnusableResetTimes(
       groups.flatMap((group: any) =>
-        (group.buckets ?? []).map((bucket: any) => ({
+        group.buckets.map((bucket: any) => ({
           bucketId: bucket.bucketId,
           raw: bucket.resetTime,
         }))

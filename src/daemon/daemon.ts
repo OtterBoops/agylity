@@ -406,7 +406,7 @@ export class AgylityDaemon {
     // An in-flight probe still writes through the live connection.
     await settleInFlight([this.probeInFlightPromise, this.agyUpdateInFlightPromise]);
 
-    if (this.notifier && !this.isNotifierShutdown) {
+    if (!this.isNotifierShutdown) {
       try {
         await this.notifier.shutdown();
         this.logger.info('Notification adapter shut down cleanly.');

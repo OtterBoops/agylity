@@ -169,7 +169,7 @@ export const triggerEligibleAutonomousTasks = async (
             originId: nextBacklog.id,
             originNumber: nextBacklog.taskNumber,
             originTitle: nextBacklog.title,
-            originIssueNumber: nextBacklog.githubIssueNumber ?? undefined,
+            originIssueNumber: nextBacklog.githubIssueNumber,
             requestedBy: `backlog:${nextBacklog.id}`,
             prPolicy: resolved.prPolicy,
             scheduleMode: 'immediate',

@@ -222,7 +222,6 @@ export const computeBurnProjection = (input: {
   const last = cycle[cycle.length - 1]!;
   const firstMs = Date.parse(first.at);
   const lastMs = Date.parse(last.at);
-  if (!Number.isFinite(firstMs) || !Number.isFinite(lastMs)) return undefined;
 
   const elapsedMs = lastMs - firstMs;
   if (elapsedMs < BURN_MIN_SPAN_MS) return undefined;
@@ -455,7 +454,7 @@ export const aggregateUserQuotaSummary = (
     const resolved = resolvePoolGroupForQuotaGroup(group.displayName);
     if (!resolved) continue;
 
-    const rawBuckets = group.buckets || [];
+    const rawBuckets = group.buckets;
 
     const bucketsWithHours: QuotaBucket[] = rawBuckets.map((b) => {
       const bReset = normalizeResetTime(b.resetTime);
@@ -593,12 +592,10 @@ export const aggregateQuotaPools = (
       if (nextResetMs !== null && (existingResetMs === null || nextResetMs < existingResetMs)) {
         existing.resetTime = nextResetTime;
       }
-      if (typeof config.quotaInfo.remainingFraction === 'number') {
-        existing.remainingFraction = Math.min(
-          existing.remainingFraction,
-          config.quotaInfo.remainingFraction
-        );
-      }
+      existing.remainingFraction = Math.min(
+        existing.remainingFraction,
+        config.quotaInfo.remainingFraction
+      );
     }
   }
 
@@ -650,7 +647,7 @@ export const snapshotsFromSentryState = (
   const merged = new Map<string, { poolGroup: PoolGroup; pool: QuotaStatePoolLike }>();
   for (const [poolId, pool] of Object.entries(state.pools ?? {})) {
     const rawId = poolId.toLowerCase().trim();
-    const poolGroup = POOL_GROUP_ALIASES[rawId] ?? POOL_GROUP_ALIASES[rawId.split(':')[0] ?? ''];
+    const poolGroup = POOL_GROUP_ALIASES[rawId] ?? POOL_GROUP_ALIASES[rawId.split(':')[0]!];
     if (!poolGroup) continue;
     const upgradedId = upgradePoolGroupId(poolId);
     const existing = merged.get(upgradedId);

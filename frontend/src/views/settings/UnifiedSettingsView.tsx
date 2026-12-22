@@ -9,7 +9,6 @@ import { RunnersView } from './RunnersView';
 interface UnifiedSettingsViewProps {
   config: ConfigData;
   onChanged: () => void;
-  path?: string;
   section?: SettingsSectionId;
 }
 

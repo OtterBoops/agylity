@@ -11,10 +11,9 @@ import { toModelOptions, useModelCatalog } from '../../state/modelCatalogStore';
 interface CoordinatorViewProps {
   config: ConfigData;
   onChanged: () => void;
-  searchQuery?: string;
 }
 
-export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorViewProps) => {
+export const CoordinatorView = ({ config, onChanged }: CoordinatorViewProps) => {
   const catalog = useModelCatalog();
 
   if (!config.resolved?.coordinatorEnabled) {
@@ -57,7 +56,6 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
         config={config}
         onSaved={onChanged}
         modelOptions={toModelOptions(catalog.models)}
-        searchQuery={searchQuery}
       />
 
       <SettingsForm
@@ -65,7 +63,6 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
         fields={GIT_GITHUB_FIELDS}
         config={config}
         onSaved={onChanged}
-        searchQuery={searchQuery}
       />
 
       <SettingsForm
@@ -74,7 +71,6 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
         config={config}
         onSaved={onChanged}
         modelOptions={toModelOptions(catalog.models)}
-        searchQuery={searchQuery}
       />
     </SettingsLayout>
   );

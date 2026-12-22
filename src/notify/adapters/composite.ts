@@ -307,15 +307,13 @@ export class CompositeNotifier implements Notifier {
     // A destination write carries its own membership; the legacy channel toggle only runs when the
     // caller did not send instances, so an instance edit never shuts the other instances down.
     const rawChannels =
-      newConfig.destinations !== undefined
-        ? undefined
-        : newConfig.notificationChannels !== undefined
-          ? newConfig.notificationChannels
-          : newConfig.notificationChannel !== undefined
-            ? newConfig.notificationChannel === 'none'
-              ? []
-              : [newConfig.notificationChannel]
-            : undefined;
+      newConfig.notificationChannels !== undefined
+        ? newConfig.notificationChannels
+        : newConfig.notificationChannel !== undefined
+          ? newConfig.notificationChannel === 'none'
+            ? []
+            : [newConfig.notificationChannel]
+          : undefined;
 
     if (rawChannels !== undefined) {
       const targetChannelNames = normalizeChannelNames(

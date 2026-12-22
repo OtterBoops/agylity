@@ -120,7 +120,7 @@ export const updateRoutineTask = (
   const repositoryId = repositoryIds[0] ?? existing.repositoryId;
   const repoStrategy = coerceRepoStrategy(patch.repoStrategy, existing.repoStrategy);
   const repoCursor = coerceNonNegativeInt(patch.repoCursor, existing.repoCursor);
-  const cascade = coerceCascade(patch.cascade ?? existing.cascade, existing.cascade[0]?.model);
+  const cascade = coerceCascade(patch.cascade ?? existing.cascade, existing.cascade[0]!.model);
   const autoCreatePr = patchFlag(patch.autoCreatePr, existing.autoCreatePr);
   const prPolicy =
     patch.prPolicy === null

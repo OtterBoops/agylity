@@ -47,7 +47,7 @@ const MAX_VISIBLE_ISSUE_LINKS = 3;
 
 // Issue URLs end in the issue number, so the short label is just the last path segment.
 export const githubIssueLabel = (url: string): string => {
-  const path = url.split(/[?#]/)[0] ?? '';
+  const path = url.split(/[?#]/)[0];
   const segment = path
     .split('/')
     .filter((part) => part !== '')
@@ -57,7 +57,7 @@ export const githubIssueLabel = (url: string): string => {
 
 // A PR URL carries its number after `/pull/`; a browser may append a tab path such as `/files`.
 export const githubPrLabel = (url: string): string => {
-  const path = url.split(/[?#]/)[0] ?? '';
+  const path = url.split(/[?#]/)[0];
   const match = /\/pull\/(\d+)/.exec(path);
   if (match?.[1]) return `PR #${match[1]}`;
   const segment = path

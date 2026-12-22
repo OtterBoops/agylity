@@ -85,7 +85,7 @@ const cascadeOptions = (options: WebServerOptions): CascadeRequestOptions => {
   const resolved = options.configStore.resolveConfig();
   return {
     fallbackModel: resolved.defaultDispatchModel || BUILTIN_DEFAULTS.defaultDispatchModel,
-    fallbackEffort: resolved.defaultDispatchEffort || BUILTIN_DEFAULTS.defaultDispatchEffort,
+    fallbackEffort: resolved.defaultDispatchEffort,
     knownModels: knownModelIds(options),
   };
 };
@@ -145,12 +145,12 @@ export const noteRunnerAuth = (
   options: WebServerOptions,
   authenticated: boolean
 ): { clientIp: string; lockedOut: boolean } => {
-  const resolved = options.configStore?.resolveConfig();
+  const resolved = options.configStore.resolveConfig();
   const clientIp = extractClientIp(
     req,
-    resolved?.trustedProxies ?? false,
-    resolved?.trustedProxyRanges ?? [],
-    resolved?.trustedProxyHeader ?? 'xff'
+    resolved.trustedProxies,
+    resolved.trustedProxyRanges,
+    resolved.trustedProxyHeader
   );
   if (authenticated) {
     clearAuthFailures(clientIp, 'runner');

@@ -159,10 +159,9 @@ const readBranchCommits = async (
     ]),
     { cwd, timeout: 20000 }
   );
-  return parseBranchCommitLog(stdout ?? '');
+  return parseBranchCommitLog(stdout);
 };
 
-/** Rebuilds one commit from its own tree and metadata, returning the new id. */
 const replayCommit = async (
   cwd: string,
   commit: BranchCommit,
@@ -188,7 +187,7 @@ const replayCommit = async (
         GIT_COMMITTER_DATE: commit.committerDate,
       },
     });
-    const sha = (stdout ?? '').trim();
+    const sha = stdout.trim();
     if (!sha) throw new Error(`git commit-tree produced no commit id for tree ${commit.tree}`);
     return sha;
   } finally {

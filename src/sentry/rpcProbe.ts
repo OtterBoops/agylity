@@ -112,7 +112,7 @@ export const tryConnectRpc = async (deps: RpcProbeDeps): Promise<QuotaSnapshot[]
 
       const rawJson = await response.json();
       const parsed = RetrieveUserQuotaSummaryResponseSchema.safeParse(rawJson);
-      if (parsed.success && parsed.data.response?.groups?.length > 0) {
+      if (parsed.success && parsed.data.response.groups.length > 0) {
         logUnusableResetTimes(
           parsed.data.response.groups.flatMap((group) =>
             group.buckets.map((bucket) => ({

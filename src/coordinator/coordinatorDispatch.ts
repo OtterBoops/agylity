@@ -204,16 +204,13 @@ export const dispatchTask = async (
     configuredDefault
   );
   let eligibility = core.evaluateEligibility({
-    model: requestedCascade[0]?.model,
+    model: requestedCascade[0]!.model,
     scheduleMode,
     allowOverage,
   });
   let chosenHop: CascadeHop = {
     model: eligibility.resolvedModel,
-    effort: resolveReasoningEffortForModel(
-      eligibility.resolvedModel,
-      requestedCascade[0]?.effort ?? resolved.defaultDispatchEffort
-    ),
+    effort: resolveReasoningEffortForModel(eligibility.resolvedModel, requestedCascade[0]!.effort),
   };
   for (const hop of requestedCascade.slice(1)) {
     if (eligibility.allowed) break;
@@ -234,7 +231,6 @@ export const dispatchTask = async (
     }
   }
 
-  // Both blocked codes answer with the same payload, so only the code varies.
   const blockedDispatch = (
     code: 'OVERAGE_PROTECTION_TRIGGERED' | 'TELEMETRY_UNAVAILABLE'
   ): DispatchTaskResponse => {
@@ -298,8 +294,7 @@ export const dispatchTask = async (
   }
 
   const matchedRepo = findConfiguredRepository(resolved, repositoryId);
-  const repoId =
-    matchedRepo?.id ?? (repositoryId.toLowerCase().replace(/[^a-z0-9_-]/g, '-') || 'default');
+  const repoId = matchedRepo?.id ?? repositoryId.toLowerCase().replace(/[^a-z0-9_-]/g, '-');
   const repoDisplayName = matchedRepo?.name ?? req.repositoryName ?? repositoryId;
   const repoPath =
     req.repositoryPath && req.repositoryPath.trim() !== ''
@@ -367,7 +362,7 @@ export const dispatchTask = async (
     originId,
     originNumber,
     originTitle,
-    originIssueNumber: backlogOrigin?.githubIssueNumber ?? undefined,
+    originIssueNumber: backlogOrigin?.githubIssueNumber,
     requestedBy: req.requestedBy || 'web-ui',
     prPolicy: req.prPolicy ?? resolved.prPolicy,
     scheduleMode,

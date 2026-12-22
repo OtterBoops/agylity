@@ -9,7 +9,6 @@
   --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --color-pine-sunken: var(--bg-sunken);
-  --color-pine-raised: var(--bg-raised);
 
   --color-pine-base: var(--bg-primary);
   --color-pine-surface: var(--bg-secondary);
@@ -23,7 +22,6 @@
   --color-pine-pine: var(--accent-green);
   --color-pine-gold: var(--accent-amber);
   --color-pine-love: var(--accent-red);
-  --color-pine-rose: var(--accent-rose);
 }
 
 @keyframes page-enter {
@@ -59,7 +57,6 @@
   color-scheme: dark;
   /* A plane below the page: table bodies, log panes, code blocks, drawer scroll areas. */
   --bg-sunken: #191724;
-  --bg-raised: #56526e;
   --bg-primary: #232136;
   --bg-secondary: #2a273f;
   --bg-tertiary: #393552;
@@ -73,10 +70,8 @@
   --accent-green: #3e8fb0;
   --accent-amber: #f6c177;
   --accent-red: #ee82a0;
-  --accent-rose: #ea9a97;
 }
 
-/* One scrollbar everywhere: the shell, the sidebar, dialogs, the palette and every textarea. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-color) transparent;

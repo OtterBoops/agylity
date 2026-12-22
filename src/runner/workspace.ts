@@ -46,7 +46,7 @@ export const prepareBranch = async (
       'Stashed uncommitted changes in %s before task %s as "%s"; the stash is never popped automatically',
       cwd,
       task.id,
-      (stashOut ?? '').trim() || `agylity ${task.id}`
+      stashOut.trim() || `agylity ${task.id}`
     );
   }
   await deps.execFile('git', hardenGitArgs(['checkout', baseBranch]), {

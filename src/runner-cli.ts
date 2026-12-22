@@ -132,7 +132,7 @@ export const parseRunnerCliArgs = (
     idlePollIntervalMs: readNonNegativeNumber(env.RUNNER_IDLE_INTERVAL_MS, 2000),
     agyUpdateIntervalHours: readNonNegativeNumber(env.AGY_UPDATE_INTERVAL_HOURS, 24),
     // An unrecognised policy must not reach the bot guards as "anything goes"; unknown inherits.
-    prPolicy: normalizePrPolicy(args['pr-policy'] || env.PR_POLICY) ?? undefined,
+    prPolicy: normalizePrPolicy(args['pr-policy'] || env.PR_POLICY),
   };
 };
 

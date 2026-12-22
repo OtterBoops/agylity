@@ -141,7 +141,7 @@ export const triggerEligibleRoutines = (
       if (!pool) continue;
 
       if (rt.triggerMode === 'on_reset') {
-        const cycleStamp = routineCycleStamp(pool, 'on_reset') ?? ROUTINE_UNOPENED_CYCLE;
+        const cycleStamp = routineCycleStamp(pool, 'on_reset')!;
         const poolKey = pool.poolId || pool.poolGroup;
         if (!routineMayTriggerAgain(core, rt, poolKey, cycleStamp)) continue;
 
@@ -170,9 +170,9 @@ export const triggerEligibleRoutines = (
       }
 
       const resetTime = pool.resetTime;
-      const hoursUntilReset = poolHoursUntilReset(pool, Date.now());
+      const hoursUntilReset = poolHoursUntilReset(pool, Date.now())!;
 
-      if (!resetTime || hoursUntilReset === null || hoursUntilReset <= 0) {
+      if (!resetTime || hoursUntilReset <= 0) {
         if (!resetTime) {
           const key = `${rt.id}:${poolGroup}`;
           if (!core.state.routineNoDeadlineLogged.has(key)) {
@@ -194,7 +194,7 @@ export const triggerEligibleRoutines = (
         continue;
       }
 
-      const cycleStamp = routineCycleStamp(pool) ?? resetTime;
+      const cycleStamp = routineCycleStamp(pool)!;
       // Looping inside a cycle is allowed, but only after the cycle's previous run succeeded.
       if (!routineMayTriggerAgain(core, rt, pool.poolId || pool.poolGroup, cycleStamp)) {
         continue;
@@ -249,7 +249,7 @@ export const triggerEligibleRoutines = (
       cascade.push(candidate.hop);
     }
 
-    const headroomPercent = calculateEffectiveHeadroomPercent(targetPool) ?? 0;
+    const headroomPercent = calculateEffectiveHeadroomPercent(targetPool)!;
     if (rt.triggerMode === 'on_reset') {
       core.log.info(
         'Auto-triggering routine task #%d ("%s") for pool %s with model %s (on reset, headroom=%d%%)',
@@ -326,7 +326,7 @@ export const triggerEligibleRoutines = (
     dispatchedPools.add(choice.poolGroup);
 
     const burnedPoolKey = targetPool.poolId || targetPool.poolGroup;
-    const cycleStamp = routineCycleStamp(targetPool, rt.triggerMode) ?? targetPool.resetTime;
+    const cycleStamp = routineCycleStamp(targetPool, rt.triggerMode)!;
     core.queue.updateRoutineTask(rt.id, {
       lastTriggeredResetTime: cycleStamp,
       lastTriggeredCycles: {

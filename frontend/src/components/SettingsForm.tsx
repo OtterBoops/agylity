@@ -17,12 +17,10 @@ import { ToggleSwitch } from './ToggleSwitch';
 
 interface SettingsFormProps {
   title: string;
-  description?: string;
   fields: FieldDef[];
   config: ConfigData;
   onSaved: () => void;
   modelOptions?: Array<{ value: string; label: string; supportedEfforts?: ReasoningEffort[] }>;
-  searchQuery?: string;
 }
 
 const CATALOG_OPTION_KEYS = new Set(['defaultDispatchModel']);
@@ -37,26 +35,12 @@ const normalizeValueForField = (
 const autocompleteFor = (field: FieldDef): string =>
   field.autocomplete ?? autocompleteForType(field.type);
 
-const fieldMatches = (field: FieldDef, query: string): boolean => {
-  const haystack = [field.label, field.key, field.hint, field.placeholder]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((term) => haystack.includes(term));
-};
-
 export const SettingsForm = ({
   title,
-  description,
   fields,
   config,
   onSaved,
   modelOptions = [],
-  searchQuery,
 }: SettingsFormProps) => {
   const { drafts } = useStore(configStore);
   const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
@@ -68,9 +52,6 @@ export const SettingsForm = ({
     id: o.value,
     supportedEfforts: o.supportedEfforts,
   }));
-
-  const query = (searchQuery ?? '').trim();
-  const visibleFields = query ? fields.filter((f) => fieldMatches(f, query)) : fields;
 
   const valueOf = (field: FieldDef): string => {
     const draft = drafts[field.key];
@@ -110,8 +91,6 @@ export const SettingsForm = ({
     }
   };
 
-  if (query && visibleFields.length === 0) return null;
-
   const inputClass =
     'rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text placeholder-pine-subtle transition-colors outline-none focus:border-pine-iris';
 
@@ -120,11 +99,10 @@ export const SettingsForm = ({
     <Card as="section" {...{ autoComplete: 'off' }} class="flex flex-col gap-5 p-6">
       <div>
         <h2 class="text-lg font-semibold text-pine-text">{title}</h2>
-        {description && <p class="mt-0.5 text-xs text-pine-subtle">{description}</p>}
       </div>
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {visibleFields.map((f) => {
+        {fields.map((f) => {
           const isSecret = f.type === 'password';
           const isConfigured = Boolean(config.secretsMeta?.[f.key]?.isSet || resolved[f.key]);
           const placeholder =

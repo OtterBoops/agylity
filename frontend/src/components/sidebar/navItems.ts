@@ -17,7 +17,6 @@ export interface NavItem {
   href: string;
   label: string;
   icon: IconDefinition;
-  badge?: string;
   /** Set for hash-routed items, where the router can only match the pathname. */
   active?: boolean;
   /** Present only on items that collapse in place while the coordinator is disabled. */
@@ -54,7 +53,6 @@ export const buildNavItems = (currentPath: string, coordinatorEnabled: boolean) 
       href: '/settings/notifications',
       label: 'Notifications',
       icon: faBullhorn,
-      active: undefined,
     },
     {
       href: '/settings/advanced',

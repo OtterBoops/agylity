@@ -99,13 +99,11 @@ export const CommandPalette = ({
   const liveRequested = useRef(false);
   const currentExecutionQuery = useRef('');
 
-  // Every command leaves the palette behind it.
   const navigate = (path: string) => {
     route(path);
     onClose();
   };
 
-  // Field-level settings jumps: the settings page no longer carries its own search box.
   const settingsFieldCommands: CommandItem[] = (
     [
       ['general', SENTRY_GENERAL_FIELDS],

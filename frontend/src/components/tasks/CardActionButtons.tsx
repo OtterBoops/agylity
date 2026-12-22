@@ -1,4 +1,4 @@
-import { faPencil, faPlay, faTimes, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faPlay, faTimes, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { Icon } from '../Icon';
 
 interface CardActionButtonsProps {
@@ -6,7 +6,6 @@ interface CardActionButtonsProps {
   busy: boolean;
   confirmingDelete: boolean;
   onTrigger?: () => void;
-  onEdit?: () => void;
   onAskDelete: () => void;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
@@ -18,7 +17,6 @@ export const CardActionButtons = ({
   busy,
   confirmingDelete,
   onTrigger,
-  onEdit,
   onAskDelete,
   onConfirmDelete,
   onCancelDelete,
@@ -37,21 +35,6 @@ export const CardActionButtons = ({
         aria-label={`Trigger ${entityLabel}`}
       >
         <Icon icon={faPlay} class="size-3" />
-      </button>
-    )}
-    {onEdit && (
-      <button
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation();
-          onEdit();
-        }}
-        disabled={busy}
-        class="inline-flex size-11 cursor-pointer items-center justify-center rounded-sm border border-pine-highlight bg-pine-overlay text-pine-subtle transition-colors hover:bg-pine-highlight hover:text-pine-text disabled:opacity-50 sm:size-7"
-        title="Edit"
-        aria-label={`Edit ${entityLabel}`}
-      >
-        <Icon icon={faPencil} class="size-3" />
       </button>
     )}
     {confirmingDelete ? (

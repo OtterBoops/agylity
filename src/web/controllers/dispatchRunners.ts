@@ -81,7 +81,6 @@ export const handlePollTasks = async (
 
   let leaseBlocked: RunnerLeaseBlockReason | undefined;
   const onLeaseBlocked = (task: SwarmTask, reason: RunnerLeaseBlockReason) => {
-    if (reason !== 'missing_github_token') return;
     leaseBlocked = reason;
     options.logger?.warn?.(
       'Withholding task %s on %s: the coordinator has no GitHub token and tokenless leasing is off',

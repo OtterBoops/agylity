@@ -145,7 +145,6 @@ export class RemoteSwarmRunner {
     return this.runnerToken;
   }
 
-  /** The configured coordinator base URL without a trailing slash. */
   private baseUrl(): string {
     return this.options.coordinatorUrl.replace(/\/+$/, '');
   }
@@ -200,7 +199,7 @@ export class RemoteSwarmRunner {
         this.options.repositories && this.options.repositories.length > 0
           ? this.options.repositories
           : undefined,
-      systemInfo: collectRunnerSystemInfo(this.agyUpdater?.getCachedVersion?.() ?? null),
+      systemInfo: collectRunnerSystemInfo(this.agyUpdater.getCachedVersion()),
     });
 
     if (generation !== undefined && (!this.isRunning || this.runGeneration !== generation)) {
@@ -287,7 +286,7 @@ export class RemoteSwarmRunner {
           runnerName: this.runnerName,
           labels: this.labels,
           repositories: this.repositories,
-          systemInfo: collectRunnerSystemInfo(this.agyUpdater?.getCachedVersion?.() ?? null),
+          systemInfo: collectRunnerSystemInfo(this.agyUpdater.getCachedVersion()),
           timeoutMs: this.options.pollTimeoutMs ?? 0,
         },
         signal

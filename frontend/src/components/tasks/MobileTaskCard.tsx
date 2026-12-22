@@ -15,7 +15,6 @@ interface MobileTaskCardProps {
   onOpen: (task: SwarmTask) => void;
   onAbort: (taskId: string) => void;
   onRetry: (taskId: string) => void;
-  selectable?: boolean;
   selectedIds?: Set<string>;
   onToggleSelected?: (id: string) => void;
 }
@@ -27,7 +26,6 @@ export const MobileTaskCard = ({
   onOpen,
   onAbort,
   onRetry,
-  selectable = false,
   selectedIds,
   onToggleSelected,
 }: MobileTaskCardProps) => {
@@ -46,19 +44,17 @@ export const MobileTaskCard = ({
       >
         <div class="flex items-center justify-between gap-2">
           <span class="flex items-center gap-2">
-            {selectable && (
-              <label
-                class="-m-2 inline-flex cursor-pointer items-center justify-center p-2"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <Checkbox
-                  ariaLabel={`Select task ${task.taskNumber}`}
-                  checked={selectedIds?.has(task.id) ?? false}
-                  onChange={() => onToggleSelected?.(task.id)}
-                  sizeClass="size-4"
-                />
-              </label>
-            )}
+            <label
+              class="-m-2 inline-flex cursor-pointer items-center justify-center p-2"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <Checkbox
+                ariaLabel={`Select task ${task.taskNumber}`}
+                checked={selectedIds?.has(task.id) ?? false}
+                onChange={() => onToggleSelected?.(task.id)}
+                sizeClass="size-4"
+              />
+            </label>
             <span class="font-mono text-xs text-pine-muted">#{task.taskNumber ?? 0}</span>
           </span>
           <span class="flex min-w-0 items-center gap-1.5">

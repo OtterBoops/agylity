@@ -10,17 +10,15 @@ import {
 interface AdvancedViewProps {
   config: ConfigData;
   onChanged: () => void;
-  searchQuery?: string;
 }
 
-export const AdvancedView = ({ config, onChanged, searchQuery }: AdvancedViewProps) => (
+export const AdvancedView = ({ config, onChanged }: AdvancedViewProps) => (
   <SettingsLayout>
     <SettingsForm
       title="Network &amp; Access Control"
       fields={NETWORK_SECURITY_FIELDS}
       config={config}
       onSaved={onChanged}
-      searchQuery={searchQuery}
     />
 
     <SettingsForm
@@ -28,7 +26,6 @@ export const AdvancedView = ({ config, onChanged, searchQuery }: AdvancedViewPro
       fields={TELEMETRY_OVERRIDE_FIELDS}
       config={config}
       onSaved={onChanged}
-      searchQuery={searchQuery}
     />
 
     <SettingsForm
@@ -36,7 +33,6 @@ export const AdvancedView = ({ config, onChanged, searchQuery }: AdvancedViewPro
       fields={RUNTIME_FIELDS}
       config={config}
       onSaved={onChanged}
-      searchQuery={searchQuery}
     />
   </SettingsLayout>
 );

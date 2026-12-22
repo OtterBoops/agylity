@@ -8,7 +8,6 @@ import type {
   RoutineRepoStrategy,
   RoutineTaskRecord,
   RoutineTriggerMode,
-  SwarmTask,
 } from '../../../types';
 import { moveOrderedItem } from '../OrderedItemList';
 import { parseBounded, type ComposerMode } from './composerFields';
@@ -55,7 +54,6 @@ export type ComposerPayload =
 
 export interface ComposerInitial {
   mode: ComposerMode;
-  task?: SwarmTask;
   backlog?: BacklogTaskRecord;
   routine?: RoutineTaskRecord;
 }
@@ -82,40 +80,29 @@ export const useComposerForm = ({
   const defaultChain = (): CascadeHop[] => [
     { model: defaultModel, effort: resolveModelEffort(catalog.models, defaultModel).defaultEffort },
   ];
-  const { task, backlog, routine } = initial ?? {};
-  const lockedMode: ComposerMode | null = backlog
-    ? 'backlog'
-    : routine
-      ? 'routine'
-      : task
-        ? 'run'
-        : null;
+  const { backlog, routine } = initial ?? {};
+  const lockedMode: ComposerMode | null = backlog ? 'backlog' : routine ? 'routine' : null;
 
   const singleRepoId = repositories.length === 1 ? repositories[0].id : '';
   const seedCascade: CascadeHop[] = backlog?.cascade?.length
     ? backlog.cascade
     : routine?.cascade?.length
       ? routine.cascade
-      : task?.cascade?.length
-        ? task.cascade
-        : task?.model
-          ? [{ model: task.model, effort: task.effort }]
-          : defaultChain();
+      : defaultChain();
   const startMode: ComposerMode = lockedMode ?? initial?.mode ?? 'run';
   // A backlog row has no PR policy column: its stored autoCreatePr is the whole intent, and a new
   // routine starts on inherit so it follows the Settings policy at dispatch time.
   const seedPrPolicy: PrPolicy | null = routine
     ? (routine.prPolicy ?? null)
-    : (task?.prPolicy ??
-      (backlog
-        ? backlog.autoCreatePr === false
-          ? 'none'
-          : 'docs_only'
-        : startMode === 'routine'
-          ? null
-          : 'docs_only'));
+    : backlog
+      ? backlog.autoCreatePr === false
+        ? 'none'
+        : 'docs_only'
+      : startMode === 'routine'
+        ? null
+        : 'docs_only';
   const seedPriority = backlog?.priorityOrder ?? 0;
-  const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? task?.repositoryId ?? '';
+  const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? '';
   // Checkbox order is the target order, so the array is seeded whole rather than filtered later.
   const seedRepositoryIds: string[] = routine?.repositoryIds?.length
     ? [...routine.repositoryIds]
@@ -126,8 +113,8 @@ export const useComposerForm = ({
         : [];
   const seedRepoStrategy: RoutineRepoStrategy = routine?.repoStrategy ?? 'first_only';
   const seedTriggerMode: RoutineTriggerMode = routine?.triggerMode ?? 'pre_reset';
-  const seedTitle = backlog?.title ?? routine?.title ?? task?.title ?? '';
-  const seedPrompt = backlog?.prompt ?? routine?.prompt ?? task?.prompt ?? '';
+  const seedTitle = backlog?.title ?? routine?.title ?? '';
+  const seedPrompt = backlog?.prompt ?? routine?.prompt ?? '';
   const seedTriggerHours = String(routine?.triggerBeforeResetHours ?? 4);
   const seedMinHeadroom = String(routine?.minHeadroomPercent ?? 10);
 

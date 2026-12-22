@@ -235,8 +235,7 @@ export class TaskExecutor {
         effort: resolveReasoningEffortForModel(task.model, task.effort),
       };
       const tierLabel = task.tier || 'immediate';
-      const effectivePrPolicy: PrPolicy =
-        normalizePrPolicy(task.prPolicy) ?? this.prPolicy ?? 'all';
+      const effectivePrPolicy: PrPolicy = normalizePrPolicy(task.prPolicy) ?? this.prPolicy;
       const { prompt, policySuffix, attributionSuffix } = buildPrompt(
         task,
         effectivePrPolicy,

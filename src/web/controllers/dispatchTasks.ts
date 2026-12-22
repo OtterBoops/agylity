@@ -47,7 +47,7 @@ export const handleGetModels = (
   const catalog = options.modelCatalog?.getModels() ?? CANONICAL_AGY_MODELS;
   const models = annotateModelsWithQuota(
     pools,
-    resolved.minDispatchHeadroomPercent ?? 10,
+    resolved.minDispatchHeadroomPercent,
     Date.now(),
     catalog
   );
@@ -59,7 +59,7 @@ export const handleGetModels = (
         resolved.defaultDispatchModel || BUILTIN_DEFAULTS.defaultDispatchModel,
         catalog
       ),
-      defaultEffort: resolved.defaultDispatchEffort || BUILTIN_DEFAULTS.defaultDispatchEffort,
+      defaultEffort: resolved.defaultDispatchEffort,
       models,
       unattributedModels: options.modelCatalog?.getUnattributedModels() ?? [],
     },

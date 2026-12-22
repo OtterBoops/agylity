@@ -282,9 +282,9 @@ const submitWrite = async (
   }
 };
 
-export const saveDrafts = async (keys?: string[]): Promise<ConfigWriteResult> => {
+export const saveDrafts = async (): Promise<ConfigWriteResult> => {
   const state = configStore.getState();
-  const scope = dirtyKeys(state.config).filter((key) => !keys || keys.includes(key));
+  const scope = dirtyKeys(state.config);
 
   if (scope.length === 0) {
     return { success: true, cleared: [], ...state.config };

@@ -19,7 +19,6 @@ interface ExecutionTableProps {
   activeFilterLabel: string;
   onClearFilters: () => void;
   pendingAbortId: string | null;
-  selectable?: boolean;
   selectedIds?: Set<string>;
   onToggleSelected?: (id: string) => void;
   onToggleAll?: () => void;
@@ -38,7 +37,6 @@ export const ExecutionTable = ({
   activeFilterLabel,
   onClearFilters,
   pendingAbortId,
-  selectable = false,
   selectedIds,
   onToggleSelected,
   onToggleAll,
@@ -82,7 +80,7 @@ export const ExecutionTable = ({
       <table class="w-full table-fixed text-left">
         <caption class="sr-only">Execution history</caption>
         <colgroup>
-          {selectable && <col class="w-[36px]" />}
+          <col class="w-[36px]" />
           <col class="w-[56px]" />
           <col />
           <col class="w-[124px]" />
@@ -94,15 +92,13 @@ export const ExecutionTable = ({
         </colgroup>
         <thead>
           <TableHeadRow>
-            {selectable && (
-              <TH>
-                <Checkbox
-                  ariaLabel="Select all visible tasks"
-                  checked={allSelected}
-                  onChange={onToggleAll}
-                />
-              </TH>
-            )}
+            <TH>
+              <Checkbox
+                ariaLabel="Select all visible tasks"
+                checked={allSelected}
+                onChange={onToggleAll}
+              />
+            </TH>
             <TH>#ID</TH>
             <TH>Task</TH>
             <TH>Status</TH>
@@ -116,10 +112,7 @@ export const ExecutionTable = ({
         <tbody>
           {tasks.length === 0 ? (
             <tr>
-              <td
-                colSpan={selectable ? 9 : 8}
-                class="px-2.5 py-[32px] text-center text-sm text-pine-subtle"
-              >
+              <td colSpan={9} class="px-2.5 py-[32px] text-center text-sm text-pine-subtle">
                 {loadError ? (
                   `Could not load executions: ${loadError}`
                 ) : (
@@ -161,15 +154,13 @@ export const ExecutionTable = ({
                     isActive ? 'bg-pine-overlay/40' : ''
                   }`}
                 >
-                  {selectable && (
-                    <td class={CELL}>
-                      <Checkbox
-                        ariaLabel={`Select task ${task.taskNumber}`}
-                        checked={selectedIds?.has(task.id) ?? false}
-                        onChange={() => onToggleSelected?.(task.id)}
-                      />
-                    </td>
-                  )}
+                  <td class={CELL}>
+                    <Checkbox
+                      ariaLabel={`Select task ${task.taskNumber}`}
+                      checked={selectedIds?.has(task.id) ?? false}
+                      onChange={() => onToggleSelected?.(task.id)}
+                    />
+                  </td>
                   <td class={`${CELL} font-mono text-xs text-pine-muted`}>
                     #{task.taskNumber ?? 0}
                   </td>

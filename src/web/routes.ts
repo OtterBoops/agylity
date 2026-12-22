@@ -105,11 +105,11 @@ export const handleRequest = async (
     // Node drops the body of a HEAD response itself, so only the routing decision needs the GET.
     const method = req.method === 'HEAD' ? 'GET' : (req.method ?? 'GET');
 
-    const resolvedConfig = options.configStore?.resolveConfig();
-    const allowedRanges = resolvedConfig?.allowedIpRanges ?? [];
-    const trustedProxies = resolvedConfig?.trustedProxies ?? false;
-    const trustedProxyRanges = resolvedConfig?.trustedProxyRanges ?? [];
-    const trustedProxyHeader = resolvedConfig?.trustedProxyHeader ?? 'xff';
+    const resolved = options.configStore.resolveConfig();
+    const allowedRanges = resolved.allowedIpRanges;
+    const trustedProxies = resolved.trustedProxies;
+    const trustedProxyRanges = resolved.trustedProxyRanges;
+    const trustedProxyHeader = resolved.trustedProxyHeader;
 
     const clientIp = extractClientIp(req, trustedProxies, trustedProxyRanges, trustedProxyHeader);
 
@@ -120,11 +120,11 @@ export const handleRequest = async (
       return sendJson(res, 403, { error: 'Forbidden: IP not in allowlist', clientIp });
     }
 
-    const expectedToken = resolveWebUiAuthToken(resolvedConfig);
+    const expectedToken = resolveWebUiAuthToken(resolved);
     const peerIp = normalizeIp(req.socket?.remoteAddress ?? '');
     const isLocalhost =
       isLoopbackIp(clientIp) && isLoopbackIp(peerIp) && isLoopbackHost(req.headers.host);
-    const exemptLocalhost = resolvedConfig?.webUiAuthExemptLocalhost ?? true;
+    const exemptLocalhost = resolved.webUiAuthExemptLocalhost;
     const authRequired = Boolean(expectedToken) && !(isLocalhost && exemptLocalhost);
 
     if (method !== 'GET' && method !== 'HEAD' && isCrossSiteWrite(req)) {

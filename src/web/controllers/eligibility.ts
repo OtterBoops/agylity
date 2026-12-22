@@ -69,9 +69,6 @@ export const handleDispatchEligibility = (
   method: string
 ): void => {
   if (method !== 'GET') return methodNotAllowed(res);
-  if (!options.coordinator && !options.configStore) {
-    return sendJson(res, 503, { error: 'Coordinator is unavailable' });
-  }
 
   const params = url.searchParams;
   const requestedModel = params.get('model')?.trim() || undefined;

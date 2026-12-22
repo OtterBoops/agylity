@@ -25,10 +25,9 @@ const buildRepositorySelect = (
   options: { customId: string; placeholder: string; selectedRepoId?: string }
 ): StringSelectMenuBuilder => {
   const select = new StringSelectMenuBuilder().setCustomId(options.customId);
-  const list = repositories ?? [];
 
   // Discord rejects a select with zero options, so the empty registry gets a disabled placeholder.
-  if (list.length === 0) {
+  if (repositories.length === 0) {
     return select
       .setDisabled(true)
       .setPlaceholder('No repositories configured')
@@ -38,10 +37,12 @@ const buildRepositorySelect = (
   const wanted = (options.selectedRepoId ?? '').trim();
   return select
     .setPlaceholder(
-      list.length > 25 ? `Select repository (showing 25 of ${list.length})...` : options.placeholder
+      repositories.length > 25
+        ? `Select repository (showing 25 of ${repositories.length})...`
+        : options.placeholder
     )
     .addOptions(
-      list.slice(0, 25).map((repo) => {
+      repositories.slice(0, 25).map((repo) => {
         const option: { label: string; value: string; description?: string; default?: boolean } = {
           label: (repo.name || repo.id).slice(0, 100),
           value: repo.id.slice(0, 100),

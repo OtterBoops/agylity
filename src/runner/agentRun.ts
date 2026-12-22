@@ -183,7 +183,7 @@ export const runAgentWithCascade = async (
         },
         deps
       );
-      lastStdout = streamed.stdout || '';
+      lastStdout = streamed.stdout;
       output = combineOutput(streamed.text || streamed.stdout, streamed.stderr);
       attemptTelemetry.push(parseAgyTelemetry(lastStdout));
       failure = null;

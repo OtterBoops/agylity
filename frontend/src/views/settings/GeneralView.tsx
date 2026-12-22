@@ -14,10 +14,9 @@ import { useStore } from '../../state/store';
 interface GeneralViewProps {
   config: ConfigData;
   onChanged: () => void;
-  searchQuery?: string;
 }
 
-export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps) => {
+export const GeneralView = ({ config, onChanged }: GeneralViewProps) => {
   const { drafts } = useStore(configStore);
   const isCoordinatorEnabled = Boolean(
     drafts.coordinatorEnabled ?? config.resolved?.coordinatorEnabled
@@ -30,7 +29,6 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
         fields={INSTANCE_FIELDS}
         config={config}
         onSaved={onChanged}
-        searchQuery={searchQuery}
       />
 
       <GeneralSettingsCard />
@@ -67,7 +65,6 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
         fields={SENTRY_GENERAL_FIELDS}
         config={config}
         onSaved={onChanged}
-        searchQuery={searchQuery}
       />
 
       <PoolGroupPoliciesCard config={config} />

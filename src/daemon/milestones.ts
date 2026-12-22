@@ -49,7 +49,7 @@ export const deliverQuotaAlert = async (
 ): Promise<DeliveryOutcome> => {
   try {
     const outcome = await notifier.notifyQuotaAlert(alert);
-    return outcome ?? { delivered: true, results: {} };
+    return outcome;
   } catch (err: any) {
     logger.warn(
       'Quota alert delivery failed for %s: %s',

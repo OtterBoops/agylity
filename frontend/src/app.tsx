@@ -444,7 +444,6 @@ export const App = () => {
                 {SETTINGS_PATHS.map((path) => (
                   <UnifiedSettingsView
                     key={path}
-                    path={path}
                     section={SECTION_BY_PATH[path] ?? 'general'}
                     config={config}
                     onChanged={fetchAll}
@@ -496,7 +495,6 @@ export const App = () => {
               name: repo.name,
             }))}
             defaultModel={config.resolved?.defaultDispatchModel || DEFAULT_DISPATCH_MODEL}
-            headroomPercent={null}
             submitting={composerBusy}
             error={composerError}
             onSubmit={submitComposer}

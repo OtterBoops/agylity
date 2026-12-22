@@ -193,7 +193,6 @@ export const useTasksData = (showNotification: ShowNotification) => {
   useEffect(() => {
     if (appliedSearchTerm.current === searchTerm && appliedBucket.current === bucket) return;
     appliedSearchTerm.current = searchTerm;
-    setBucket(bucket);
     loadedTasksLimit.current = TASK_PAGE_SIZE;
     loadExecutions();
   }, [searchTerm, bucket, loadExecutions]);

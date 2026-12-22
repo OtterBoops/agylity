@@ -15,7 +15,7 @@ import type { SwarmTask, TaskQueue } from './queue.js';
 export const BACKLOG_QUEUE_TTL_MS = 2 * 60 * 60 * 1000;
 export const AUTONOMY_QUENCH_MS = 2 * 60 * 60 * 1000;
 
-// A live row stacks another run behind it; the claim path runs one at a time per origin.
+// A live row stacks another run behind it; the claim path runs one at a time per origin and repository.
 export const BACKLOG_DISPATCHABLE_STATUSES: ReadonlySet<string> = new Set<string>([
   'pending',
   'failed',

@@ -185,7 +185,6 @@ export const ExecutionsPanel = ({
               activeFilterLabel={filter.activeFilterLabel}
               onClearFilters={filter.onClear}
               pendingAbortId={pendingAbortId}
-              selectable
               selectedIds={bulk.selectedIds}
               onToggleSelected={bulk.onToggleSelected}
               onToggleAll={bulk.onToggleAll}
@@ -206,7 +205,6 @@ export const ExecutionsPanel = ({
                 onOpen={onOpen}
                 onAbort={requestAbort}
                 onRetry={onRetry}
-                selectable
                 selectedIds={bulk.selectedIds}
                 onToggleSelected={bulk.onToggleSelected}
               />

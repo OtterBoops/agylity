@@ -123,19 +123,14 @@ export const routineSpawnTargets = (rt: RoutineTaskRecord): RoutineSpawnSelectio
 
   switch (rt.repoStrategy) {
     case 'round_robin': {
-      const selected = ids[cursor % ids.length];
-      return selected === undefined
-        ? { repositoryIds: [], nextCursor: cursor }
-        : { repositoryIds: [selected], nextCursor: cursor + 1 };
+      const selected = ids[cursor % ids.length]!;
+      return { repositoryIds: [selected], nextCursor: cursor + 1 };
     }
     case 'parallel':
       return { repositoryIds: ids, nextCursor: cursor };
     case 'first_only':
     default: {
-      const first = ids[0];
-      return first === undefined
-        ? { repositoryIds: [], nextCursor: cursor }
-        : { repositoryIds: [first], nextCursor: cursor };
+      return { repositoryIds: [ids[0]!], nextCursor: cursor };
     }
   }
 };
@@ -231,10 +226,8 @@ export const computeRoutineEligibility = (
     const poolLabel = pool.displayName || pool.poolId;
 
     if (rt.triggerMode === 'on_reset') {
-      const cycleStamp = routineCycleStamp(pool, 'on_reset') ?? ROUTINE_UNOPENED_CYCLE;
-      if (
-        !routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup || poolGroup, cycleStamp, deps)
-      ) {
+      const cycleStamp = routineCycleStamp(pool, 'on_reset')!;
+      if (!routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup, cycleStamp, deps)) {
         const previous = cycleRun(rt, poolGroup, deps);
         if (cycleStamp === ROUTINE_UNOPENED_CYCLE) {
           const detail = `Waiting for ${poolLabel} reset window to appear after opening run.`;
@@ -277,18 +270,15 @@ export const computeRoutineEligibility = (
       };
     }
 
-    const hoursUntilReset = poolHoursUntilReset(pool, Date.now());
+    const hoursUntilReset = poolHoursUntilReset(pool, Date.now())!;
 
-    if (!pool.resetTime || hoursUntilReset === null || hoursUntilReset <= 0) {
+    if (!pool.resetTime || hoursUntilReset <= 0) {
       noDeadline ??= `${poolLabel} has no pending reset deadline; waiting for the next probe cycle.`;
       continue;
     }
 
-    const cycleStamp = routineCycleStamp(pool);
-    if (
-      cycleStamp &&
-      !routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup || poolGroup, cycleStamp, deps)
-    ) {
+    const cycleStamp = routineCycleStamp(pool)!;
+    if (!routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup, cycleStamp, deps)) {
       const previous = cycleRun(rt, poolGroup, deps);
 
       const detail =

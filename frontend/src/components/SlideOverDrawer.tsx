@@ -18,7 +18,6 @@ interface SlideOverDrawerProps {
   width?: 'composer' | 'inspector';
   dirty?: boolean;
   api?: { current: SlideOverDrawerHandle | null };
-  footer?: ComponentChildren;
   onClosed: () => void;
   children: ComponentChildren;
 }
@@ -33,7 +32,6 @@ export const SlideOverDrawer = ({
   width = 'inspector',
   dirty = false,
   api,
-  footer,
   onClosed,
   children,
 }: SlideOverDrawerProps) => {
@@ -174,12 +172,9 @@ export const SlideOverDrawer = ({
           <div class="flex min-w-0 flex-1 flex-col gap-4 p-4">{children}</div>
         </div>
 
-        {(footer || discardArmed) && (
+        {discardArmed && (
           <footer class="flex shrink-0 flex-col gap-2 border-t border-pine-highlight bg-pine-surface px-4 py-3">
-            {footer}
-            {discardArmed && (
-              <DiscardStrip onConfirm={close} onCancel={() => setDiscardArmed(false)} />
-            )}
+            <DiscardStrip onConfirm={close} onCancel={() => setDiscardArmed(false)} />
           </footer>
         )}
       </div>

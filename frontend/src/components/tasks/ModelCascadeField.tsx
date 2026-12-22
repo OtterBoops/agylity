@@ -15,7 +15,6 @@ interface ModelCascadeFieldProps {
   value: CascadeHop[];
   onChange: (next: CascadeHop[]) => void;
   label?: string;
-  hint?: string;
   id?: string;
 }
 
@@ -115,7 +114,6 @@ export const ModelCascadeField = ({
   value,
   onChange,
   label = 'Model Cascade',
-  hint = DEFAULT_HINT,
   id = 'modelCascadeInput',
 }: ModelCascadeFieldProps) => {
   const catalog = useModelCatalog();
@@ -232,7 +230,7 @@ export const ModelCascadeField = ({
         </div>
       )}
 
-      <p class="text-xs text-pine-subtle">{hint}</p>
+      <p class="text-xs text-pine-subtle">{DEFAULT_HINT}</p>
     </div>
   );
 };

@@ -222,13 +222,11 @@ export const reportTaskStatus = async (
   if (isTerminalTaskStatus(updated.status)) {
     const deliverables = [updated.prUrl, ...(updated.issueUrls ?? [])].filter(Boolean);
     core.log.info(
-      'Task %s settled as %s on %s in %s%s',
+      'Task %s settled as %s on %s in %ds%s',
       updated.id,
       updated.status,
       updated.repositoryName,
-      updated.durationMs !== undefined
-        ? `${Math.round(updated.durationMs / 1000)}s`
-        : 'unknown time',
+      Math.round(updated.durationMs / 1000),
       deliverables.length > 0 ? ` (${deliverables.join(' ')})` : ''
     );
   }

@@ -34,8 +34,7 @@ export const setBoundWebHost = (options: WebServerOptions, host: string): void =
 const boundWebHost = (options: WebServerOptions): string =>
   (options as BoundHostOptions)[BOUND_HOST] ??
   options.host ??
-  options.configStore.resolveConfig().webUiHost ??
-  '0.0.0.0';
+  options.configStore.resolveConfig().webUiHost;
 
 const isLoopbackBindHost = (host: string): boolean => {
   const normalized = host
@@ -149,7 +148,7 @@ const configView = (options: WebServerOptions) => {
   return {
     resolved: sanitizeConfigForClient(resolved),
     overrides: sanitizeConfigForClient(options.configStore.getAllOverrides()),
-    sources: options.configStore.getSources?.() ?? {},
+    sources: options.configStore.getSources(),
     secretsMeta: getSecretsMeta(resolved),
     destinationsMeta: getDestinationsMeta(resolved),
   };
@@ -295,7 +294,7 @@ export const handleConfigEndpoint = async (
     const handleSet = (key: string, value: unknown) => {
       if (isSecretKey(key)) {
         if (isSecretMask(value)) {
-          return; // preserve existing secret, do not overwrite with mask
+          return;
         }
         if (value === null || value === '') {
           handleClear(key);

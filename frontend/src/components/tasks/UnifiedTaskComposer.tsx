@@ -25,7 +25,6 @@ interface UnifiedTaskComposerProps {
   initial?: ComposerInitial;
   repositories: Array<{ id: string; name: string }>;
   defaultModel: string;
-  headroomPercent?: number | null;
   submitting: boolean;
   error: string | null;
   onSubmit: (payload: ComposerPayload) => void;
@@ -38,7 +37,6 @@ export const UnifiedTaskComposer = ({
   initial,
   repositories,
   defaultModel,
-  headroomPercent,
   submitting,
   error,
   onSubmit,
@@ -122,12 +120,6 @@ export const UnifiedTaskComposer = ({
         {isLocked && (
           <span class={hintClass}>Tier: {MODE_LABELS[mode]} — fixed for an existing record.</span>
         )}
-        {!isLocked &&
-          mode === 'run' &&
-          headroomPercent !== null &&
-          headroomPercent !== undefined && (
-            <span class={`ml-auto font-mono ${hintClass}`}>Pool headroom {headroomPercent}%</span>
-          )}
       </div>
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">

@@ -422,7 +422,7 @@ export const runStreamedCommand = async (
     );
 
     child.once('error', (err: Error) => {
-      settle(commandError(`Failed to run ${file}: ${err?.message ?? err}`));
+      settle(commandError(`Failed to run ${file}: ${err.message}`));
     });
 
     child.once('close', (code: number | null, closeSignal: NodeJS.Signals | null) => {
