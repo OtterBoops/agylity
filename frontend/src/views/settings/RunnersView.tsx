@@ -90,7 +90,7 @@ export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps
   if (!isCoordinatorEnabled) {
     return (
       <SettingsLayout>
-        <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+        <Card class="p-6">
           <div class="mb-1 flex flex-wrap items-center gap-2">
             <Icon icon={faNetworkWired} class="size-5 text-pine-subtle" />
             <h2 class="text-lg font-semibold text-pine-text">Runners</h2>
@@ -112,7 +112,7 @@ export const RunnersView = ({ config, onChanged, searchQuery }: RunnersViewProps
             </Link>{' '}
             to accept runners.
           </p>
-        </div>
+        </Card>
       </SettingsLayout>
     );
   }

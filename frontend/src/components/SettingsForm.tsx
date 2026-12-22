@@ -11,6 +11,7 @@ import { deleteConfigOverride } from '../api';
 import { clearDraft, configStore, setDraft } from '../state/configStore';
 import { pushErrorToast } from '../state/toastStore';
 import { useStore } from '../state/store';
+import { Card } from './Card';
 import { ProvenanceBadge } from './settings/ProvenanceBadge';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -116,10 +117,7 @@ export const SettingsForm = ({
 
   // Preact types `autoComplete` on <form> only, so the spread is the one way to keep the attribute on a section.
   return (
-    <section
-      {...{ autoComplete: 'off' }}
-      class="flex flex-col gap-5 rounded-xl border border-pine-highlight bg-pine-surface p-6"
-    >
+    <Card as="section" {...{ autoComplete: 'off' }} class="flex flex-col gap-5 p-6">
       <div>
         <h2 class="text-lg font-semibold text-pine-text">{title}</h2>
         {description && <p class="mt-0.5 text-xs text-pine-subtle">{description}</p>}
@@ -254,6 +252,6 @@ export const SettingsForm = ({
           );
         })}
       </div>
-    </section>
+    </Card>
   );
 };

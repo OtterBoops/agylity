@@ -1,5 +1,6 @@
 import { faNetworkWired } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData } from '../../types';
+import { Card } from '../../components/Card';
 import { Icon } from '../../components/Icon';
 import { ToggleSwitch } from '../../components/ToggleSwitch';
 import { GeneralSettingsCard } from '../../components/GeneralSettingsCard';
@@ -34,7 +35,7 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
 
       <GeneralSettingsCard />
 
-      <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+      <Card class="p-6">
         <div class="flex items-center justify-between gap-4">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
@@ -59,7 +60,7 @@ export const GeneralView = ({ config, onChanged, searchQuery }: GeneralViewProps
             />
           </div>
         </div>
-      </div>
+      </Card>
 
       <SettingsForm
         title="Quota Sentry &amp; Alerting"

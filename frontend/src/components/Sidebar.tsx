@@ -24,6 +24,7 @@ import {
   type IconDefinition,
 } from '@fortawesome/free-solid-svg-icons';
 import { Icon } from './Icon';
+import { Card } from './Card';
 import { checkHealth } from '../api';
 import { describeProbe } from '../utils/probe';
 import {
@@ -561,7 +562,7 @@ export const Sidebar = ({
             </div>
           )}
 
-          <div class="mt-auto flex shrink-0 flex-col gap-2 rounded-xl border border-pine-highlight bg-pine-surface p-3 text-xs">
+          <Card class="mt-auto flex shrink-0 flex-col gap-2 p-3 text-xs">
             <button
               type="button"
               onClick={() => setInspectorOpen(true)}
@@ -613,7 +614,7 @@ export const Sidebar = ({
                 <span class="text-xs text-pine-muted/70">Up to date</span>
               )}
             </div>
-          </div>
+          </Card>
         </div>
       </dialog>
 
@@ -676,8 +677,8 @@ export const Sidebar = ({
           <div
             class={`flex flex-col p-2 xl:p-3 ${railActive ? 'items-center' : 'xl:w-60 2xl:w-64'}`}
           >
-            <div
-              class={`flex flex-col overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface transition-[width,padding,border-color] duration-200 ease-out hover:border-pine-iris/60 ${
+            <Card
+              class={`flex flex-col overflow-hidden transition-[width,padding,border-color] duration-200 ease-out hover:border-pine-iris/60 ${
                 railActive ? 'w-10 p-1' : 'w-full p-3'
               }`}
             >
@@ -776,7 +777,7 @@ export const Sidebar = ({
                   </div>
                 </div>
               </div>
-            </div>
+            </Card>
           </div>
         </aside>
 

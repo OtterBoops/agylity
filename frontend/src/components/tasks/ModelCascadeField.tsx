@@ -1,4 +1,3 @@
-import { faArrowDown, faArrowUp, faXmark } from '@fortawesome/free-solid-svg-icons';
 import {
   EFFORT_CODES,
   EFFORT_OPTIONS,
@@ -8,7 +7,7 @@ import {
 import { useModelCatalog } from '../../state/modelCatalogStore';
 import type { CascadeHop, ModelCatalogEntry, ReasoningEffort } from '../../types';
 import { modelSupportsEffort } from '../../../../src/shared/models.ts';
-import { Icon } from '../Icon';
+import { OrderedItemList, OrderedItemRow, moveOrderedItem } from './OrderedItemList';
 
 const DEFAULT_HINT = 'Evaluated in order; the first pool above the floor wins.';
 
@@ -52,9 +51,6 @@ interface CascadeOption {
   label: string;
   headroom: number | null;
 }
-
-const chipButtonClass =
-  'inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-pine-muted transition-colors hover:bg-pine-highlight/40 hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-30';
 
 const addChipClass =
   'min-h-8 cursor-pointer rounded-md border border-dashed border-pine-highlight px-2 text-xs font-medium whitespace-nowrap text-pine-subtle transition-colors hover:border-pine-iris/60 hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden';
@@ -139,14 +135,7 @@ export const ModelCascadeField = ({
   const inChain = new Set(value.map((hop) => hop.model));
   const remaining = options.filter((option) => !inChain.has(option.id));
 
-  const move = (index: number, delta: number) => {
-    const target = index + delta;
-    if (target < 0 || target >= value.length) return;
-    const next = [...value];
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
-    onChange(next);
-  };
+  const move = (index: number, delta: number) => onChange(moveOrderedItem(value, index, delta));
 
   const remove = (index: number) => onChange(value.filter((_, i) => i !== index));
 
@@ -166,9 +155,9 @@ export const ModelCascadeField = ({
       </span>
 
       {value.length > 0 ? (
-        <ol
-          aria-labelledby={`${id}-label`}
-          class="flex flex-col gap-1 rounded-lg border border-pine-highlight bg-pine-base/40 p-1"
+        <OrderedItemList
+          labelledBy={`${id}-label`}
+          class="rounded-lg border border-pine-highlight bg-pine-base/40 p-1"
         >
           {value.map((hop, index) => {
             const name = labelOf(hop.model);
@@ -177,65 +166,45 @@ export const ModelCascadeField = ({
             const fixed = efforts.length === 1;
             const hasChoices = efforts.length > 1;
             return (
-              <li
+              <OrderedItemRow
                 key={`${hop.model}-${index}`}
-                class="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-pine-overlay px-2 py-1"
-              >
-                <span class="w-4 shrink-0 font-mono text-xs text-pine-subtle">{index + 1}.</span>
-                <span class="min-w-0 flex-1 truncate text-xs font-medium text-pine-text">
-                  {name}
-                </span>
-                {headroom !== null && (
-                  <span class="shrink-0 font-mono text-xs whitespace-nowrap text-pine-subtle">
-                    {headroom}%
+                index={index}
+                count={value.length}
+                indexLabel={`${index + 1}.`}
+                indexClass="w-4"
+                name={name}
+                details={
+                  headroom !== null && (
+                    <span class="shrink-0 font-mono text-xs whitespace-nowrap text-pine-subtle">
+                      {headroom}%
+                    </span>
+                  )
+                }
+                trailing={(controls) => (
+                  <span class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
+                    {fixed ? (
+                      <EffortFixed effort={efforts[0]} />
+                    ) : (
+                      hasChoices && (
+                        <EffortPills
+                          name={name}
+                          efforts={efforts}
+                          value={hop.effort}
+                          onChange={(effort) => setEffort(index, effort)}
+                        />
+                      )
+                    )}
+                    {controls}
                   </span>
                 )}
-                <span class="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
-                  {fixed ? (
-                    <EffortFixed effort={efforts[0]} />
-                  ) : (
-                    hasChoices && (
-                      <EffortPills
-                        name={name}
-                        efforts={efforts}
-                        value={hop.effort}
-                        onChange={(effort) => setEffort(index, effort)}
-                      />
-                    )
-                  )}
-                  <span class="ml-auto flex items-center sm:ml-0">
-                    <button
-                      type="button"
-                      class={chipButtonClass}
-                      onClick={() => move(index, -1)}
-                      disabled={index === 0}
-                      aria-label={`Move ${name} up`}
-                    >
-                      <Icon icon={faArrowUp} class="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      class={chipButtonClass}
-                      onClick={() => move(index, 1)}
-                      disabled={index === value.length - 1}
-                      aria-label={`Move ${name} down`}
-                    >
-                      <Icon icon={faArrowDown} class="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      class={chipButtonClass}
-                      onClick={() => remove(index)}
-                      aria-label={`Remove ${name} from the chain`}
-                    >
-                      <Icon icon={faXmark} class="size-3" />
-                    </button>
-                  </span>
-                </span>
-              </li>
+                controlsClass="ml-auto flex items-center sm:ml-0"
+                onMove={(delta) => move(index, delta)}
+                onRemove={() => remove(index)}
+                removeLabel={`Remove ${name} from the chain`}
+              />
             );
           })}
-        </ol>
+        </OrderedItemList>
       ) : (
         <p class="text-xs text-pine-subtle">
           No models in the chain yet — dispatch uses the default model.

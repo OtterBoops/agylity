@@ -5,11 +5,12 @@ import {
   faTimes,
   faWifi,
 } from '@fortawesome/free-solid-svg-icons';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { Icon } from './Icon';
+import { KeyValueList } from './KeyValueList';
+import { ModalDialog } from './ModalDialog';
 import { checkHealth, getRunners } from '../api';
 import type { NotificationDestination } from '../types';
-import { dialogBackdropClickHandler, useDialogScrollLock } from '../utils/dialog';
 import { describeProbe } from '../utils/probe';
 import { APP_VERSION, fetchLatestRelease, isNewerVersion } from '../utils/version';
 import { formatTime, useTimeFormat } from '../utils/time';
@@ -47,7 +48,6 @@ export const ConnectionInspectorModal = ({
     latestVersion: null,
     releaseUrl: null,
   });
-  const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -98,20 +98,6 @@ export const ConnectionInspectorModal = ({
       mounted = false;
     };
   }, [isOpen, coordinatorEnabled]);
-
-  useDialogScrollLock(isOpen);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (isOpen) {
-      if (!dialog.open) dialog.showModal();
-    } else {
-      if (dialog.open) dialog.close();
-    }
-  }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const { label: probeStatus, color: probeColor } = describeProbe(lastProbeSource);
 
@@ -169,17 +155,12 @@ export const ConnectionInspectorModal = ({
     }
   };
 
-  const handleDialogClick = dialogBackdropClickHandler(dialogRef, onClose);
-
   return (
-    <dialog
-      id="connection-inspector-dialog"
-      aria-labelledby="connection-inspector-title"
-      aria-modal="true"
-      ref={dialogRef}
+    <ModalDialog
+      isOpen={isOpen}
       onClose={onClose}
-      onCancel={onClose}
-      onClick={handleDialogClick}
+      id="connection-inspector-dialog"
+      ariaLabelledby="connection-inspector-title"
       class="fixed inset-0 m-auto flex max-h-[85vh] w-[calc(100%-2rem)] max-w-lg flex-col overflow-y-auto overscroll-contain rounded-xl border border-pine-highlight bg-pine-surface p-4 text-pine-text backdrop:bg-black/60 backdrop:backdrop-blur-xs sm:p-6"
     >
       <div class="flex items-center justify-between gap-3 border-b border-pine-highlight pb-4">
@@ -201,91 +182,89 @@ export const ConnectionInspectorModal = ({
         </button>
       </div>
 
-      <dl class="mt-4 flex shrink-0 flex-col divide-y divide-pine-highlight/40 overflow-hidden rounded-xl border border-pine-highlight bg-pine-overlay/20 text-xs">
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">Telemetry Probe Source</dt>
-          <dd class="flex items-center gap-2 font-mono text-pine-text">
-            <span class={`size-2 shrink-0 rounded-full ${probeColor}`}></span>
-            <span>{probeStatus}</span>
-          </dd>
-        </div>
-
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">Last Telemetry Probe</dt>
-          <dd class="font-mono text-pine-text">
-            {lastProbeAt
+      <KeyValueList
+        class="mt-4"
+        items={[
+          {
+            label: 'Telemetry Probe Source',
+            value: (
+              <>
+                <span class={`size-2 shrink-0 rounded-full ${probeColor}`}></span>
+                <span>{probeStatus}</span>
+              </>
+            ),
+            valueClass: 'flex items-center gap-2',
+          },
+          {
+            label: 'Last Telemetry Probe',
+            value: lastProbeAt
               ? formatTime(lastProbeAt, { includeSeconds: true, timeFormat })
-              : 'Pending'}
-          </dd>
-        </div>
-
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">Probe Interval</dt>
-          <dd class="font-mono text-pine-text">{probeIntervalLabel}</dd>
-        </div>
-
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">Notification Channels</dt>
-          <dd class="font-mono text-pine-text">{channelsLabel}</dd>
-        </div>
-
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">Safety Floor Guard</dt>
-          <dd class="font-mono text-pine-text">{minHeadroomPercent}%</dd>
-        </div>
-
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">Autonomous Coordinator</dt>
-          <dd class="font-mono text-pine-text">{coordinatorEnabled ? 'Enabled' : 'Disabled'}</dd>
-        </div>
-
-        {coordinatorEnabled && (
-          <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-            <dt class="text-pine-subtle">Connected Runners</dt>
-            <dd class="font-mono text-pine-text">{runnersLabel}</dd>
-          </div>
-        )}
-
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">GitHub Token</dt>
-          <dd class="font-mono text-pine-text">
-            {githubTokenConfigured ? 'Configured' : 'Not set'}
-          </dd>
-        </div>
-
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">Software Release</dt>
-          <dd class="flex flex-wrap items-center gap-2 font-mono text-pine-text">
-            <span>v{APP_VERSION}</span>
-            {updateInfo.hasUpdate ? (
-              <a
-                href={
-                  updateInfo.releaseUrl || 'https://github.com/OtterBoops/agylity/releases/latest'
-                }
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 rounded-sm bg-pine-iris/20 px-1.5 py-0.5 text-xs font-semibold text-pine-iris hover:bg-pine-iris/30"
-              >
-                <span>Update v{updateInfo.latestVersion}</span>
-                <Icon icon={faArrowUpRightFromSquare} class="size-2.5" />
-              </a>
-            ) : (
-              <span class="font-sans text-xs text-pine-subtle">Up to date</span>
-            )}
-          </dd>
-        </div>
-
-        <div class="flex flex-col gap-0.5 px-3 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-          <dt class="text-pine-subtle">Antigravity CLI</dt>
-          <dd class="font-mono text-pine-text">
-            {agyVersion === null
-              ? 'Unknown'
-              : /^\d/.test(agyVersion)
-                ? `v${agyVersion}`
-                : agyVersion}
-          </dd>
-        </div>
-      </dl>
+              : 'Pending',
+          },
+          {
+            label: 'Probe Interval',
+            value: probeIntervalLabel,
+          },
+          {
+            label: 'Notification Channels',
+            value: channelsLabel,
+          },
+          {
+            label: 'Safety Floor Guard',
+            value: `${minHeadroomPercent}%`,
+          },
+          {
+            label: 'Autonomous Coordinator',
+            value: coordinatorEnabled ? 'Enabled' : 'Disabled',
+          },
+          ...(coordinatorEnabled
+            ? [
+                {
+                  label: 'Connected Runners',
+                  value: runnersLabel,
+                },
+              ]
+            : []),
+          {
+            label: 'GitHub Token',
+            value: githubTokenConfigured ? 'Configured' : 'Not set',
+          },
+          {
+            label: 'Software Release',
+            value: (
+              <>
+                <span>v{APP_VERSION}</span>
+                {updateInfo.hasUpdate ? (
+                  <a
+                    href={
+                      updateInfo.releaseUrl ||
+                      'https://github.com/OtterBoops/agylity/releases/latest'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 rounded-sm bg-pine-iris/20 px-1.5 py-0.5 text-xs font-semibold text-pine-iris hover:bg-pine-iris/30"
+                  >
+                    <span>Update v{updateInfo.latestVersion}</span>
+                    <Icon icon={faArrowUpRightFromSquare} class="size-2.5" />
+                  </a>
+                ) : (
+                  <span class="font-sans text-xs text-pine-subtle">Up to date</span>
+                )}
+              </>
+            ),
+            valueClass: 'flex flex-wrap items-center gap-2',
+          },
+          {
+            label: 'Antigravity CLI',
+            value:
+              agyVersion === null
+                ? 'Unknown'
+                : /^\d/.test(agyVersion)
+                  ? `v${agyVersion}`
+                  : agyVersion,
+          },
+        ]}
+      />
 
       <div class="mt-5 flex items-center border-t border-pine-highlight pt-4">
         <button
@@ -297,6 +276,6 @@ export const ConnectionInspectorModal = ({
           <span>{copied ? 'Copied' : 'Copy Diagnostics'}</span>
         </button>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 };

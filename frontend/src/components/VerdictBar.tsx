@@ -9,6 +9,7 @@ import {
   writeUiCache,
 } from '../state/quotaStore';
 import { Icon } from './Icon';
+import { Card } from './Card';
 
 const FORECAST_POLL_MS = 15_000;
 
@@ -128,7 +129,7 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
   );
 
   return (
-    <div class="flex w-full flex-col gap-2 rounded-xl border border-pine-highlight bg-pine-surface px-4 py-2 text-xs md:py-1.5">
+    <Card class="flex w-full flex-col gap-2 px-4 py-2 text-xs md:py-1.5">
       <div class="flex flex-col gap-2 md:min-h-9 md:flex-row md:items-center md:gap-3">
         <div class="flex min-w-0 flex-1 items-center gap-2">
           <span class={`size-[6px] shrink-0 rounded-full ${TONE_DOT[tone]}`} aria-hidden="true" />
@@ -220,6 +221,6 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
           )}
         </div>
       )}
-    </div>
+    </Card>
   );
 };

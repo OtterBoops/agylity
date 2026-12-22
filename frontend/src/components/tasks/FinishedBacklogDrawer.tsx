@@ -5,6 +5,7 @@ import { type BacklogPage, deleteBacklogTask, getBacklogPage, getBacklogTask } f
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { toneBadgeClass } from '../../utils/status';
 import { pushErrorToast } from '../../state/toastStore';
+import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { SlideOverDrawer } from '../SlideOverDrawer';
 import { STATUS_PILL_CLASS } from './badges';
@@ -162,9 +163,9 @@ export const FinishedBacklogDrawer = ({
       {loading ? (
         <p class="text-xs text-pine-subtle">Loading finished items...</p>
       ) : rows.length === 0 ? (
-        <p class="rounded-xl border border-pine-highlight bg-pine-surface p-6 text-center text-xs text-pine-subtle">
+        <Card as="p" class="p-6 text-center text-xs text-pine-subtle">
           {error ? `Could not load finished backlog: ${error}` : 'No finished backlog items.'}
-        </p>
+        </Card>
       ) : (
         <>
           <ul class="flex flex-col gap-2">

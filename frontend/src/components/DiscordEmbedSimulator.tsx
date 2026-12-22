@@ -1,4 +1,5 @@
 import { faEye } from '@fortawesome/free-solid-svg-icons';
+import { Card } from './Card';
 import { Icon } from './Icon';
 import {
   buildDispatchStatusEmbed,
@@ -249,7 +250,7 @@ export const DiscordEmbedSimulator = ({
   const fields = embed.fields ?? [];
 
   return (
-    <div class="flex flex-col gap-3 rounded-xl border border-pine-highlight bg-pine-surface p-6">
+    <Card class="flex flex-col gap-3 p-6">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <Icon icon={faEye} class="size-4.5 text-pine-iris" />
@@ -326,6 +327,6 @@ export const DiscordEmbedSimulator = ({
           </div>
         </div>
       </div>
-    </div>
+    </Card>
   );
 };

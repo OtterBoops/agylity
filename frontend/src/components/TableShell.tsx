@@ -1,4 +1,5 @@
 import type { ComponentChildren, JSX } from 'preact';
+import { Card } from './Card';
 
 const cx = (...parts: Array<string | false | null | undefined>): string =>
   parts.filter(Boolean).join(' ');
@@ -11,11 +12,9 @@ interface TableShellProps {
 }
 
 export const TableShell = ({ children, class: className }: TableShellProps) => (
-  <div
-    class={cx('overflow-hidden rounded-xl border border-pine-highlight bg-pine-surface', className)}
-  >
+  <Card class={cx('overflow-hidden', className)}>
     <div class="overflow-x-auto">{children}</div>
-  </div>
+  </Card>
 );
 
 interface TableHeadRowProps {

@@ -16,9 +16,9 @@ export const isActiveTaskStatus = (status: string): boolean => ACTIVE_TASK_STATU
 export const isLiveTaskStatus = (status: string): boolean =>
   status === 'claimed' || status === 'executing';
 
-/** Card shell shared by the backlog, routine and active-run cards; `highlighted` is the jump flash. */
+/** Extra classes shared by the backlog, routine and active-run cards; `highlighted` is the jump flash. */
 export const taskCardClass = (highlighted = false): string =>
-  `flex cursor-pointer flex-col gap-2.5 rounded-xl border border-pine-highlight bg-pine-surface p-4 transition-colors hover:border-pine-iris/50 ${
+  `flex cursor-pointer flex-col gap-2.5 p-4 transition-colors hover:border-pine-iris/50 ${
     highlighted ? 'ring-2 ring-pine-iris/60 ring-inset' : ''
   }`;
 

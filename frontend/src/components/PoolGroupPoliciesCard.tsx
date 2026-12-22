@@ -3,6 +3,7 @@ import type { ConfigData } from '../types';
 import { POOL_GROUP_LABELS, type PoolGroup } from '../../../src/shared/models.ts';
 import { configStore, setDraft } from '../state/configStore';
 import { useStore } from '../state/store';
+import { Card } from './Card';
 import { Icon } from './Icon';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -68,7 +69,7 @@ export const PoolGroupPoliciesCard = ({ config }: PoolGroupPoliciesCardProps) =>
     });
 
   return (
-    <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+    <Card class="p-6">
       <div class="mb-5 flex items-center gap-2">
         <Icon icon={faSliders} class="size-4.5 text-pine-iris" />
         <h2 class="text-lg font-semibold text-pine-text">Per-Pool Policy Toggles</h2>
@@ -118,6 +119,6 @@ export const PoolGroupPoliciesCard = ({ config }: PoolGroupPoliciesCardProps) =>
           );
         })}
       </div>
-    </div>
+    </Card>
   );
 };

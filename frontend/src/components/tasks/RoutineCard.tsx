@@ -1,6 +1,7 @@
 import { faCodeBranch } from '@fortawesome/free-solid-svg-icons';
 import type { RoutineTaskRecord, SwarmTask } from '../../types';
 import { formatDateTime, useTimeFormat } from '../../utils/time';
+import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { ToggleSwitch } from '../ToggleSwitch';
 import {
@@ -60,7 +61,12 @@ export const RoutineCard = ({
   const showStrategy = repositoryLabels.length > 1 || routine.repoStrategy !== 'first_only';
 
   return (
-    <article id={`task-row-${routine.id}`} onClick={onEdit} class={taskCardClass(highlighted)}>
+    <Card
+      as="article"
+      id={`task-row-${routine.id}`}
+      onClick={onEdit}
+      class={taskCardClass(highlighted)}
+    >
       <div class="flex items-start justify-between gap-2">
         <div class="flex min-w-0 items-center gap-2">
           <span class="shrink-0 rounded-sm bg-pine-overlay px-1.5 py-0.5 font-mono text-xs font-bold whitespace-nowrap text-pine-iris">
@@ -178,6 +184,6 @@ export const RoutineCard = ({
           onCancelDelete={onCancelDelete}
         />
       </div>
-    </article>
+    </Card>
   );
 };

@@ -27,6 +27,7 @@ import {
   updateRoutine,
 } from '../api';
 import { BulkActionBar } from './BulkActionBar';
+import { Card } from './Card';
 import { Icon } from './Icon';
 import { configStore, useStore } from '../state';
 import { pushErrorToast, pushToast, type ToastTone } from '../state/toastStore';
@@ -119,9 +120,7 @@ const SectionHeader = ({
 );
 
 const EmptyCard = ({ children }: { children: ComponentChildren }) => (
-  <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6 text-center text-sm text-pine-subtle">
-    {children}
-  </div>
+  <Card class="p-6 text-center text-sm text-pine-subtle">{children}</Card>
 );
 
 const initialStatusBucket = (): StatusBucketId => {
@@ -1289,7 +1288,7 @@ export const TasksView = ({
                 ))}
 
                 {visibleTasks.length === 0 && (
-                  <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6 text-center text-xs text-pine-subtle">
+                  <Card class="p-6 text-center text-xs text-pine-subtle">
                     <p>
                       {executionsError
                         ? `Could not load executions: ${executionsError}`
@@ -1304,7 +1303,7 @@ export const TasksView = ({
                         Clear filters
                       </button>
                     )}
-                  </div>
+                  </Card>
                 )}
               </div>
             )}

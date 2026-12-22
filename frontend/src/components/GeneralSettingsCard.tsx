@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { faClock, faGear } from '@fortawesome/free-solid-svg-icons';
+import { Card } from './Card';
 import { Icon } from './Icon';
 import { formatTime, useTimeFormat } from '../utils/time';
 
@@ -13,7 +14,7 @@ export const GeneralSettingsCard = () => {
   }, []);
 
   return (
-    <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+    <Card class="p-6">
       <div class="mb-5 flex items-center gap-2">
         <Icon icon={faGear} class="size-4.5 text-pine-iris" />
         <h2 class="text-lg font-semibold text-pine-text">General Settings</h2>
@@ -65,6 +66,6 @@ export const GeneralSettingsCard = () => {
           </div>
         </div>
       </div>
-    </div>
+    </Card>
   );
 };

@@ -2,6 +2,7 @@ import type { SwarmTask } from '../../types';
 import { resolveTaskTitle } from '../../../../src/shared/titles.ts';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { formatDuration, useTimeFormat } from '../../utils/time';
+import { Card } from '../Card';
 import { Checkbox } from '../Checkbox';
 import { ACTIVE_TASK_STATUSES } from './badges';
 import { formatCompactDateTime, githubPrLabel, summarizeIssueLinks } from './executionRow';
@@ -37,10 +38,7 @@ export const MobileTaskCard = ({
   const issues = summarizeIssueLinks(task.issueUrls);
 
   return (
-    <article
-      id={`task-row-card-${task.id}`}
-      class="rounded-xl border border-pine-highlight bg-pine-surface p-3"
-    >
+    <Card as="article" id={`task-row-card-${task.id}`} class="p-3">
       <button
         type="button"
         onClick={() => onOpen(task)}
@@ -147,6 +145,6 @@ export const MobileTaskCard = ({
           </button>
         )}
       </div>
-    </article>
+    </Card>
   );
 };

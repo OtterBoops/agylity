@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { QuotaBurnProjection, QuotaSnapshot } from '../types';
 import { useModelCatalog } from '../state/modelCatalogStore';
+import { Card } from './Card';
 import {
   CANONICAL_AGY_MODELS,
   POOL_GROUP_SHORT_LABELS,
@@ -128,9 +129,9 @@ export const QuotaGrid = ({
     }
     return (
       <div id="quotaGrid" class="grid grid-cols-1 gap-4 sm:gap-6">
-        <div class="flex flex-col gap-4 rounded-xl border border-pine-highlight bg-pine-surface p-5 sm:p-6">
+        <Card class="flex flex-col gap-4 p-5 sm:p-6">
           <p class="text-sm text-pine-subtle">Probing Antigravity Language Server models...</p>
-        </div>
+        </Card>
       </div>
     );
   }

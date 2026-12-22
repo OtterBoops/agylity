@@ -1,6 +1,7 @@
 import { faArrowRight, faNetworkWired } from '@fortawesome/free-solid-svg-icons';
 import { Link } from 'preact-router/match';
 import type { ConfigData } from '../../types';
+import { Card } from '../../components/Card';
 import { Icon } from '../../components/Icon';
 import { SettingsForm } from '../../components/SettingsForm';
 import { SettingsLayout } from '../../components/SettingsLayout';
@@ -19,7 +20,7 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
   if (!config.resolved?.coordinatorEnabled) {
     return (
       <SettingsLayout>
-        <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+        <Card class="p-6">
           <div class="mb-1 flex flex-wrap items-center gap-2">
             <Icon icon={faNetworkWired} class="size-5 text-pine-subtle" />
             <h2 class="text-lg font-semibold text-pine-text">Task Coordinator</h2>
@@ -43,7 +44,7 @@ export const CoordinatorView = ({ config, onChanged, searchQuery }: CoordinatorV
             </Link>{' '}
             to queue tasks and register runners.
           </p>
-        </div>
+        </Card>
       </SettingsLayout>
     );
   }

@@ -4,6 +4,7 @@ import type { SwarmTask } from '../../types';
 import { modelSupportsEffort } from '../../../../src/shared/models.ts';
 import { formatDateTime, useTimeFormat } from '../../utils/time';
 import { taskStatusBadgeClass } from '../../utils/status';
+import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { STATUS_PILL_CLASS, taskCardClass } from './badges';
 
@@ -31,7 +32,8 @@ export const ActiveRunCard = ({
   const hasDistinctPrompt = cleanTitle !== '' && cleanTitle !== run.prompt.trim();
 
   return (
-    <article
+    <Card
+      as="article"
       id={`active-run-${run.id}`}
       onClick={() => onOpen(run)}
       class={taskCardClass(highlighted)}
@@ -91,6 +93,6 @@ export const ActiveRunCard = ({
           </button>
         </div>
       </div>
-    </article>
+    </Card>
   );
 };

@@ -1,6 +1,7 @@
 import { faArrowRight, faCodeBranch } from '@fortawesome/free-solid-svg-icons';
 import { Link } from 'preact-router/match';
 import type { ConfigData } from '../../types';
+import { Card } from '../../components/Card';
 import { Icon } from '../../components/Icon';
 import { RepoEditor } from '../../components/RepoEditor';
 import { SettingsLayout } from '../../components/SettingsLayout';
@@ -16,7 +17,7 @@ export const RepositoriesView = ({ config, onChanged }: RepositoriesViewProps) =
   return (
     <SettingsLayout>
       {!isCoordinatorEnabled ? (
-        <div class="rounded-xl border border-pine-highlight bg-pine-surface p-6">
+        <Card class="p-6">
           <div class="mb-1 flex flex-wrap items-center gap-2">
             <Icon icon={faCodeBranch} class="size-5 text-pine-subtle" />
             <h2 class="text-lg font-semibold text-pine-text">Repositories</h2>
@@ -39,7 +40,7 @@ export const RepositoriesView = ({ config, onChanged }: RepositoriesViewProps) =
             </Link>{' '}
             to manage repositories.
           </p>
-        </div>
+        </Card>
       ) : (
         <RepoEditor config={config} onSaved={onChanged} />
       )}

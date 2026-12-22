@@ -9,7 +9,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import { getAuthToken, setAuthToken, verifyAuthToken } from '../api';
 import { Icon } from './Icon';
-import { useDialogScrollLock } from '../utils/dialog';
+import { ModalDialog } from './ModalDialog';
 
 interface SessionModalProps {
   isOpen: boolean;
@@ -23,7 +23,6 @@ export const SessionModal = ({ isOpen, onClose, onLock, onTokenUpdated }: Sessio
   const [isUpdating, setIsUpdating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -37,18 +36,6 @@ export const SessionModal = ({ isOpen, onClose, onLock, onTokenUpdated }: Sessio
       setToken(getAuthToken() || '');
       setErrorMessage(null);
       setSuccessMessage(null);
-    }
-  }, [isOpen]);
-
-  useDialogScrollLock(isOpen);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (isOpen) {
-      if (!dialog.open) dialog.showModal();
-    } else {
-      if (dialog.open) dialog.close();
     }
   }, [isOpen]);
 
@@ -86,17 +73,12 @@ export const SessionModal = ({ isOpen, onClose, onLock, onTokenUpdated }: Sessio
   };
 
   return (
-    <dialog
-      id="session-modal"
-      aria-labelledby="session-modal-title"
-      aria-modal="true"
-      ref={dialogRef}
+    <ModalDialog
+      isOpen={isOpen}
       onClose={onClose}
-      onCancel={onClose}
+      id="session-modal"
+      ariaLabelledby="session-modal-title"
       class="m-auto w-[calc(100%-2rem)] max-w-md overscroll-contain rounded-2xl border border-pine-highlight bg-pine-surface p-0 transition-all backdrop:bg-black/60 backdrop:backdrop-blur-xs"
-      onClick={(e) => {
-        if (e.target === dialogRef.current) onClose();
-      }}
     >
       <div class="flex flex-col gap-4 p-5 sm:p-6">
         <div class="flex items-center justify-between border-b border-pine-highlight/60 pb-3">
@@ -197,6 +179,6 @@ export const SessionModal = ({ isOpen, onClose, onLock, onTokenUpdated }: Sessio
           </div>
         </form>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 };

@@ -9,6 +9,7 @@ import {
   faRotate,
 } from '@fortawesome/free-solid-svg-icons';
 import { verifyAuthToken } from '../api';
+import { Card } from './Card';
 import { Icon } from './Icon';
 
 interface ControlPlaneGateProps {
@@ -44,7 +45,7 @@ export const ControlPlaneGate = ({ onAuthenticated }: ControlPlaneGateProps) => 
 
   return (
     <div class="flex size-full min-h-full items-center justify-center bg-pine-base p-4 selection:bg-pine-iris/20 selection:text-pine-iris sm:p-6">
-      <div class="w-full max-w-md rounded-xl border border-pine-highlight bg-pine-surface p-6 sm:p-8">
+      <Card class="w-full max-w-md p-6 sm:p-8">
         <div class="flex items-center gap-2.5 border-b border-pine-highlight pb-4">
           <span class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-pine-iris/30 bg-pine-iris/15 text-pine-iris">
             <Icon icon={faShieldHalved} class="size-4.5" />
@@ -130,7 +131,7 @@ export const ControlPlaneGate = ({ onAuthenticated }: ControlPlaneGateProps) => 
         <p class="mt-6 border-t border-pine-highlight pt-4 text-center font-mono text-xs text-pine-subtle">
           Token is stored strictly client-side in your browser's local storage.
         </p>
-      </div>
+      </Card>
     </div>
   );
 };

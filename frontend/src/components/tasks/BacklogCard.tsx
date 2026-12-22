@@ -3,6 +3,7 @@ import type { BacklogStatus, BacklogTaskRecord } from '../../types';
 import { toneBadgeClass } from '../../utils/status';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { STATUS_PILL_CLASS, taskCardClass } from './badges';
+import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { CardActionButtons } from './CardActionButtons';
 import { useModelCatalog } from '../../state/modelCatalogStore';
@@ -48,7 +49,12 @@ export const BacklogCard = ({
   const dispatchable = item.status === 'pending' || item.status === 'failed' || live;
 
   return (
-    <article id={`task-row-${item.id}`} onClick={onEdit} class={taskCardClass(highlighted)}>
+    <Card
+      as="article"
+      id={`task-row-${item.id}`}
+      onClick={onEdit}
+      class={taskCardClass(highlighted)}
+    >
       <div class="flex items-start justify-between gap-2">
         <div class="flex min-w-0 items-center gap-2">
           <span class="shrink-0 rounded-sm bg-pine-overlay px-1.5 py-0.5 font-mono text-xs font-bold whitespace-nowrap text-pine-iris">
@@ -150,6 +156,6 @@ export const BacklogCard = ({
           />
         </div>
       </div>
-    </article>
+    </Card>
   );
 };

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { route } from 'preact-router';
 import { getBacklogTasks, getRoutines, getTasks } from '../api';
 import type { BacklogTaskRecord, RoutineTaskRecord, SwarmTask } from '../types';
-import { dialogBackdropClickHandler, useDialogScrollLock } from '../utils/dialog';
+import { ModalDialog } from './ModalDialog';
 import {
   faBell,
   faChartPie,
@@ -96,7 +96,6 @@ export const CommandPalette = ({
   const [liveTasks, setLiveTasks] = useState<LiveTasks>(NO_LIVE_TASKS);
   const [executions, setExecutions] = useState<SwarmTask[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const liveRequested = useRef(false);
   const currentExecutionQuery = useRef('');
 
@@ -313,19 +312,11 @@ export const CommandPalette = ({
     ...executionCommands,
   ];
 
-  useDialogScrollLock(isOpen);
-
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (isOpen) {
-      if (!dialog.open) dialog.showModal();
-      setQuery('');
-      setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
-    } else {
-      if (dialog.open) dialog.close();
-    }
+    if (!isOpen) return;
+    setQuery('');
+    setSelectedIndex(0);
+    setTimeout(() => inputRef.current?.focus(), 50);
   }, [isOpen]);
 
   useEffect(() => {
@@ -409,19 +400,12 @@ export const CommandPalette = ({
     return () => window.removeEventListener('keydown', onWindowKey);
   }, [isOpen, filtered, selectedIndex]);
 
-  if (!isOpen) return null;
-
-  const handleDialogClick = dialogBackdropClickHandler(dialogRef, onClose);
-
   return (
-    <dialog
-      id="command-palette-dialog"
-      aria-label="Command palette"
-      aria-modal="true"
-      ref={dialogRef}
+    <ModalDialog
+      isOpen={isOpen}
       onClose={onClose}
-      onCancel={onClose}
-      onClick={handleDialogClick}
+      id="command-palette-dialog"
+      ariaLabel="Command palette"
       class="fixed inset-0 m-auto mt-20 flex w-full max-w-xl flex-col overflow-hidden overscroll-contain rounded-xl border border-pine-highlight bg-pine-surface p-0 text-pine-text backdrop:bg-black/60 backdrop:backdrop-blur-xs"
     >
       <div class="flex items-center gap-3 border-b border-pine-highlight px-4 py-3">
@@ -514,6 +498,6 @@ export const CommandPalette = ({
         </div>
         <span>Agylity Command Palette</span>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 };
