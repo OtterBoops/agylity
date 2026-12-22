@@ -17,16 +17,18 @@ import {
   handleGetModels,
   handleGetTasks,
   handleGetTaskById,
+  handleTaskCancel,
+  handleTaskRetry,
+} from './controllers/dispatchTasks.js';
+import {
   handlePollTasks,
   handleRunnerHeartbeat,
   handleTaskStatus,
-  handleTaskCancel,
-  handleTaskRetry,
   handleGetRunners,
   handleCreateRegistrationToken,
   handleRegisterRunner,
   handleManageRunnerById,
-} from './controllers/dispatch.js';
+} from './controllers/dispatchRunners.js';
 import {
   handleBacklogTasks,
   handleBacklogTaskById,

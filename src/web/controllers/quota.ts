@@ -2,7 +2,7 @@ import type http from 'node:http';
 import { sendJson, methodNotAllowed } from '../http.js';
 import { logger } from '../../logs/logger.js';
 import type { WebServerOptions } from '../types.js';
-import { resolveCoordinator } from './dispatch.js';
+import { resolveCoordinator } from './dispatchShared.js';
 import type { PoolGroup, QuotaSnapshot } from '../../sentry/models.js';
 import { computeBurnProjection, snapshotsFromSentryState } from '../../sentry/models.js';
 import { toPercentFloor } from '../../shared/percent.js';

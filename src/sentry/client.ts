@@ -1,44 +1,22 @@
 import { existsSync } from 'node:fs';
-import ky from 'ky';
 import { logger, type Logger } from '../logs/logger.js';
+import { fetchCliCredits, probeCliUsage, type ExecFileFn } from './cliProbe.js';
 import { defaultExecFileAsync, discoverLocalLanguageServer } from './discovery.js';
 import {
-  aggregateQuotaPools,
-  aggregateUserQuotaSummary,
-  deriveOverageEnabled,
-  GetUserStatusResponseSchema,
+  errorMessage,
+  isCliAuthFailure,
+  LanguageServerError,
+  parseLoopbackPort,
+} from './errors.js';
+import {
   isValidResetTime,
-  LanguageServerResponseSchema,
-  RetrieveUserQuotaSummaryResponseSchema,
   type QuotaClient as IQuotaClient,
   type QuotaSnapshot,
 } from './models.js';
+import { tryConnectRpc as probeConnectRpc } from './rpcProbe.js';
 
-export class LanguageServerError extends Error {
-  public readonly code: string;
-  public readonly cause?: unknown;
-
-  constructor(message: string, code: string = 'LANGUAGE_SERVER_ERROR', cause?: unknown) {
-    super(message);
-    this.name = 'LanguageServerError';
-    this.code = code;
-    this.cause = cause;
-  }
-}
-
-export const extractCliJsonPayload = (stdout: string): unknown => {
-  const trimmed = stdout.trim();
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    const firstBrace = trimmed.indexOf('{');
-    const lastBrace = trimmed.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
-    }
-    throw new SyntaxError('No valid JSON object found in CLI output');
-  }
-};
+export { extractCliJsonPayload, isCliAuthFailure, LanguageServerError } from './errors.js';
+export { QUOTA_SUMMARY_RPC_PATH, USER_STATUS_RPC_PATH } from './rpcProbe.js';
 
 export interface ConnectRpcQuotaClientOptions {
   endpointUrl?: string;
@@ -54,57 +32,8 @@ export interface ConnectRpcQuotaClientOptions {
   minRefreshIntervalMs?: number;
   logger?: Logger;
   fetchFn?: typeof fetch;
-  execFileFn?: (
-    file: string,
-    args: readonly string[],
-    options: Record<string, unknown>
-  ) => Promise<{ stdout: string; stderr: string }>;
+  execFileFn?: ExecFileFn;
 }
-
-const RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetCascadeModelConfigData';
-export const QUOTA_SUMMARY_RPC_PATH =
-  '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
-export const USER_STATUS_RPC_PATH = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
-
-const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
-const streamText = (value: unknown): string => {
-  if (typeof value === 'string') return value;
-  if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
-  return '';
-};
-
-const errorText = (err: unknown): string => {
-  const record = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
-  const message =
-    err instanceof Error ? err.message : streamText(record?.message) || errorMessage(err);
-  return [message, streamText(record?.stderr), streamText(record?.stdout)].join('\n').toLowerCase();
-};
-
-const isConnectionRefused = (err: unknown): boolean => {
-  if (!err) return false;
-  const msg = errorText(err);
-  return (
-    msg.includes('econnrefused') ||
-    msg.includes('ehostunreach') ||
-    msg.includes('enotfound') ||
-    msg.includes('connection refused') ||
-    msg.includes('failed due to a network error')
-  );
-};
-
-export const isCliAuthFailure = (err: unknown): boolean => {
-  if (!err) return false;
-  const msg = errorText(err);
-  return (
-    msg.includes('please sign in') ||
-    msg.includes('launch the cli without arguments to sign in') ||
-    msg.includes('not signed in') ||
-    msg.includes('not logged in') ||
-    msg.includes('unauthenticated') ||
-    msg.includes('auth login')
-  );
-};
 
 const buildCliAuthErrorMessage = (): string => {
   const isContainer =
@@ -120,12 +49,6 @@ const buildCliAuthErrorMessage = (): string => {
   }
 
   return 'Antigravity CLI is not authenticated. Launch `agy` in your terminal to sign in.';
-};
-
-const parseLoopbackPort = (raw: string | undefined): number | undefined => {
-  if (!raw) return undefined;
-  const parsed = Number(raw.trim());
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : undefined;
 };
 
 export class ConnectRpcQuotaClient implements IQuotaClient {
@@ -164,11 +87,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private logger: Logger;
   private cachedRemainingCredits: number | null = null;
   private lastCreditsProbeAt: number = 0;
-  private execFileFn: (
-    file: string,
-    args: readonly string[],
-    options: Record<string, unknown>
-  ) => Promise<{ stdout: string; stderr: string }>;
+  private execFileFn: ExecFileFn;
 
   constructor(options: ConnectRpcQuotaClientOptions = {}) {
     this.logger = options.logger ?? logger.child('sentry');
@@ -516,16 +435,11 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
 
     const startedAt = Date.now();
     try {
-      const res = await this.execFileFn(
-        this.agyBinPath,
-        ['--output-format', 'json', '-p', '/credits'],
-        { timeout: 15000, windowsHide: true }
-      );
-      const stdout = res.stdout;
-
-      const creditsJson = extractCliJsonPayload(stdout) as any;
-      if (typeof creditsJson?.command?.data?.remaining_credits === 'number') {
-        const credits = creditsJson.command.data.remaining_credits;
+      const credits = await fetchCliCredits({
+        execFileFn: this.execFileFn,
+        agyBinPath: this.agyBinPath,
+      });
+      if (credits !== null) {
         this.cachedRemainingCredits = credits;
         this.lastCreditsProbeAt = Date.now();
         if (this.lastKnownSnapshots && this.lastKnownSnapshots.length > 0) {
@@ -597,210 +511,31 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     }
   }
 
-  private async tryConnectRpc(): Promise<QuotaSnapshot[]> {
-    const targetBases: string[] = [];
-
-    if (this.endpointUrl && this.endpointUrl.trim() !== '') {
-      const base = this.endpointUrl.endsWith('/')
-        ? this.endpointUrl.slice(0, -1)
-        : this.endpointUrl;
-      const stripped = base.replace(RPC_PATH, '').replace(QUOTA_SUMMARY_RPC_PATH, '');
-      targetBases.push(stripped);
-    } else {
-      const distinctPorts = Array.from(new Set([this.port, ...this.fallbackPorts]));
-      for (const p of distinctPorts) {
-        targetBases.push(`http://${this.host}:${p}`);
-      }
-    }
-
-    const kyInstance = this.fetchFn ? ky.create({ fetch: this.fetchFn }) : ky;
-    const unreachableBases = new Set<string>();
-
-    for (const base of targetBases) {
-      try {
-        const summaryUrl = `${base}${QUOTA_SUMMARY_RPC_PATH}`;
-        const response = await kyInstance.post(summaryUrl, {
-          headers: {
-            'Content-Type': 'application/json',
-            'Connect-Protocol-Version': '1',
-            'x-codeium-csrf-token': this.csrfToken,
-          },
-          json: {},
-          timeout: this.timeoutMs,
-          retry: {
-            limit: 0,
-          },
-        });
-
-        const rawJson = await response.json();
-        const parsed = RetrieveUserQuotaSummaryResponseSchema.safeParse(rawJson);
-        if (parsed.success && parsed.data.response?.groups?.length > 0) {
-          this.logUnusableResetTimes(
-            parsed.data.response.groups.flatMap((group) =>
-              group.buckets.map((bucket) => ({
-                bucketId: bucket.bucketId,
-                raw: bucket.resetTime,
-              }))
-            )
-          );
-          const remainingCredits = await this.getRemainingCredits();
-          const overageEnabled = await this.probeOverageEnabled(kyInstance, base);
-          const snapshots = aggregateUserQuotaSummary(parsed.data, Date.now(), {
-            remainingCredits,
-            overageEnabled,
-          });
-          this.logQuotaStatus(snapshots);
-          return snapshots;
-        }
-      } catch (err: unknown) {
-        if (isConnectionRefused(err)) {
-          unreachableBases.add(base);
-        }
-        this.logger.debug(
-          'RetrieveUserQuotaSummary probe failed on %s: %s',
-          base,
-          errorMessage(err)
-        );
-      }
-    }
-
-    const reachableBases = targetBases.filter((b) => !unreachableBases.has(b));
-    let lastError: Error | null = null;
-    for (const base of reachableBases) {
-      try {
-        const cascadeUrl = `${base}${RPC_PATH}`;
-        const response = await kyInstance.post(cascadeUrl, {
-          headers: {
-            'Content-Type': 'application/json',
-            'Connect-Protocol-Version': '1',
-            'x-codeium-csrf-token': this.csrfToken,
-          },
-          json: {},
-          timeout: this.timeoutMs,
-          retry: {
-            limit: 0,
-          },
-        });
-
-        const rawJson = await response.json();
-        const parsed = LanguageServerResponseSchema.parse(rawJson);
-        const remainingCredits = await this.getRemainingCredits();
-        const snapshots = aggregateQuotaPools(parsed.clientModelConfigs, Date.now(), {
-          remainingCredits,
-          overageEnabled: this.overageEnabledProvider?.(),
-        });
-        this.logQuotaStatus(snapshots);
-        return snapshots;
-      } catch (err: unknown) {
-        lastError = err instanceof Error ? err : new Error(String(err));
-        this.logger.debug('CascadeModelConfig probe failed on %s: %s', base, lastError.message);
-      }
-    }
-
-    this.logger.debug(
-      'Connect-RPC failed across all target ports: %s',
-      lastError?.message ?? 'Endpoint unreachable'
-    );
-    throw lastError || new LanguageServerError('Failed to connect to Language Server RPC');
+  private tryConnectRpc(): Promise<QuotaSnapshot[]> {
+    return probeConnectRpc({
+      endpointUrl: this.endpointUrl,
+      host: this.host,
+      port: this.port,
+      fallbackPorts: this.fallbackPorts,
+      csrfToken: this.csrfToken,
+      timeoutMs: this.timeoutMs,
+      fetchFn: this.fetchFn,
+      logger: this.logger,
+      overageEnabledProvider: this.overageEnabledProvider,
+      getRemainingCredits: () => this.getRemainingCredits(),
+      logQuotaStatus: (snapshots) => this.logQuotaStatus(snapshots),
+      logUnusableResetTimes: (entries) => this.logUnusableResetTimes(entries),
+    });
   }
 
-  // Returns undefined (not false) when no signal is available, so "unknown" stays distinct from "disabled".
-  private async probeOverageEnabled(
-    kyInstance: typeof ky,
-    base: string
-  ): Promise<boolean | undefined> {
-    try {
-      const response = await kyInstance.post(`${base}${USER_STATUS_RPC_PATH}`, {
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-codeium-csrf-token': this.csrfToken,
-        },
-        json: {},
-        timeout: this.timeoutMs,
-        retry: {
-          limit: 0,
-        },
-      });
-      const rawJson = await response.json();
-      const parsed = GetUserStatusResponseSchema.safeParse(rawJson);
-      if (parsed.success) {
-        return deriveOverageEnabled(parsed.data);
-      }
-    } catch (err: unknown) {
-      this.logger.debug('GetUserStatus probe failed: %s', errorMessage(err));
-    }
-    return undefined;
-  }
-
-  async probeViaCli(): Promise<QuotaSnapshot[]> {
-    const spawnStartedAt = Date.now();
-    let usageStdout: string;
-    try {
-      ({ stdout: usageStdout } = await this.execFileFn(
-        this.agyBinPath,
-        ['--output-format', 'json', '-p', '/usage'],
-        { timeout: 15000, windowsHide: true }
-      ));
-    } catch (err: unknown) {
-      this.logger.debug(
-        'CLI /usage spawn failed after %dms: %s',
-        Date.now() - spawnStartedAt,
-        errorMessage(err)
-      );
-      throw err;
-    }
-    this.logger.debug('CLI /usage spawn succeeded in %dms', Date.now() - spawnStartedAt);
-
-    const usageJson = extractCliJsonPayload(usageStdout) as any;
-    if (usageJson?.command?.name === 'usage' && usageJson?.command?.data?.groups) {
-      const remainingCredits = await this.getRemainingCredits();
-
-      const groups = usageJson.command.data.groups.map((g: any) => ({
-        displayName: g.name,
-        description: g.description,
-        buckets: (g.buckets || []).map((b: any) => ({
-          bucketId: b.id,
-          displayName: b.name,
-          description: b.description,
-          window: b.window,
-          remainingFraction: b.remaining_fraction,
-          resetTime: b.reset_time,
-          disabled: b.disabled,
-        })),
-      }));
-
-      const transformed = {
-        response: {
-          groups,
-          description: usageJson.command.data.description,
-        },
-      };
-
-      this.logUnusableResetTimes(
-        groups.flatMap((group: any) =>
-          (group.buckets ?? []).map((bucket: any) => ({
-            bucketId: bucket.bucketId,
-            raw: bucket.resetTime,
-          }))
-        )
-      );
-
-      const parsed = RetrieveUserQuotaSummaryResponseSchema.safeParse(transformed);
-      if (parsed.success) {
-        const snapshots = aggregateUserQuotaSummary(parsed.data, Date.now(), {
-          remainingCredits,
-        });
-        if (snapshots.length > 0) {
-          this.logQuotaStatus(snapshots);
-          return snapshots;
-        }
-      }
-    }
-
-    throw new LanguageServerError(
-      'Antigravity CLI /usage returned no quota pools',
-      'CLI_USAGE_ERROR'
-    );
+  public probeViaCli(): Promise<QuotaSnapshot[]> {
+    return probeCliUsage({
+      execFileFn: this.execFileFn,
+      agyBinPath: this.agyBinPath,
+      logger: this.logger,
+      getRemainingCredits: () => this.getRemainingCredits(),
+      logUnusableResetTimes: (entries) => this.logUnusableResetTimes(entries),
+      logQuotaStatus: (snapshots) => this.logQuotaStatus(snapshots),
+    });
   }
 }

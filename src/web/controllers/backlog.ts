@@ -8,7 +8,7 @@ import {
   dispatchRefusalStatus,
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
-import { cascadeFromBody, configuredCascade, resolveCoordinator } from './dispatch.js';
+import { cascadeFromBody, configuredCascade, resolveCoordinator } from './dispatchShared.js';
 import { defaultExecFileAsync } from '../../sentry/discovery.js';
 import { describeError, listIssueRelations, listOpenIssues } from '../githubIssues.js';
 import {

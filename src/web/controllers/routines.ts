@@ -8,7 +8,7 @@ import {
   dispatchRefusalStatus,
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
-import { cascadeFromBody, resolveCoordinator } from './dispatch.js';
+import { cascadeFromBody, resolveCoordinator } from './dispatchShared.js';
 import { PrPolicyEnum } from '../../config/env.js';
 import {
   type PrPolicy,

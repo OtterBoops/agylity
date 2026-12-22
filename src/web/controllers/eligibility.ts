@@ -1,7 +1,7 @@
 import type http from 'node:http';
 import { sendJson, methodNotAllowed } from '../http.js';
 import type { WebServerOptions } from '../types.js';
-import { resolveCoordinator } from './dispatch.js';
+import { resolveCoordinator } from './dispatchShared.js';
 import type { QuotaSnapshot } from '../../sentry/models.js';
 import { calculateHoursUntilReset } from '../../sentry/models.js';
 import { toPercentFloor } from '../../shared/percent.js';

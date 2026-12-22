@@ -2,81 +2,26 @@ import http from 'node:http';
 import { ConfigStore } from '../config/store.js';
 import { AppDatabase } from '../storage/db.js';
 import { type ResolvedConfig } from '../config/types.js';
-import { ConnectRpcQuotaClient } from '../sentry/client.js';
 import { SentryStateManager, type EarlyResetPool } from '../sentry/state.js';
 import { QuotaEvaluator } from '../sentry/evaluator.js';
-import {
-  type QuotaAlert,
-  type QuotaSnapshot,
-  type QuotaClient as IQuotaClient,
-  calculateHoursUntilReset,
-} from '../sentry/models.js';
-import { createDaemonNotifier } from '../notify/factory.js';
-import { isValidResetTime, normalizeResetTime } from '../shared/resetTime.js';
-import { type DeliveryOutcome, type InfoNotice, type Notifier } from '../notify/types.js';
-import { notificationKindEnabled } from '../shared/notificationKinds.js';
+import { type QuotaAlert, type QuotaClient as IQuotaClient } from '../sentry/models.js';
+import { type Notifier } from '../notify/types.js';
 import { LogBuffer } from '../logs/buffer.js';
 import { logger, DefaultLogger, type Logger, type LogLevel } from '../logs/logger.js';
 import { Coordinator } from '../coordinator/index.js';
-import { poolGroupOfPoolId } from '../coordinator/models.js';
 import { DynamicModelCatalog } from '../coordinator/catalog.js';
 import { sharedAgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
+import {
+  enqueueConfigSync,
+  quotaRefreshWindowMs,
+  type ConfigChangeEvent,
+  type ConfigSyncDeps,
+} from './configSync.js';
+import { buildDaemonRuntime } from './runtime.js';
+import { announceEarlyResetPools, runProbeCycle, type SentryWarnState } from './sentryCycle.js';
+import { settleInFlight, settleWithin } from './settle.js';
 
-interface MilestonePlan {
-  alerts: QuotaAlert[];
-  superseded?: Map<string, number[]> | Record<string, number[]>;
-  earlyResets?: EarlyResetPool[];
-  retiredPools?: string[];
-  confirmedSnapshots?: QuotaSnapshot[];
-}
-
-const formatPercent = (fraction: number): string => `${Math.round(fraction * 100)}%`;
-
-const formatWindow = (hours: number): string => {
-  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`;
-  if (hours < 24) return `${Math.round(hours)}h`;
-  return `${Math.floor(hours / 24)}d ${Math.round(hours % 24)}h`;
-};
-
-const buildEarlyResetNotice = (pools: EarlyResetPool[], detectedAt: string): InfoNotice => {
-  const detectedMs = Date.parse(detectedAt);
-  const lines = pools.map((pool) => {
-    const name = pool.displayName || pool.poolId;
-    const remaining = `${formatPercent(pool.previousRemainingFraction)} -> ${formatPercent(
-      pool.remainingFraction
-    )} remaining`;
-    // An unset prior clock means the pool had no deadline to beat.
-    if (!isValidResetTime(pool.previousResetTime)) {
-      return `${name}: ${remaining}, with no scheduled reset.`;
-    }
-    const window = formatWindow(calculateHoursUntilReset(pool.previousResetTime, detectedMs));
-    return `${name}: ${remaining}, ${window} before its scheduled reset.`;
-  });
-
-  const single = pools.length === 1 ? pools[0] : null;
-  const singleResetTime = single ? normalizeResetTime(single.resetTime) : '';
-  const notice: InfoNotice = {
-    kind: 'early_reset',
-    title: 'Quota reset early',
-    message: `${lines.join(' ')} Upstream replenished ${
-      pools.length === 1 ? 'this pool' : 'these pools'
-    } ahead of schedule.`,
-    path: '/overview',
-    poolGroup: single?.poolId,
-    poolName: single?.displayName,
-    timestamp: detectedAt,
-  };
-  if (singleResetTime) {
-    notice.resetTime = singleResetTime;
-    notice.hoursUntilReset = calculateHoursUntilReset(singleResetTime, detectedMs);
-  }
-  return notice;
-};
-
-// Two seconds inside the tick, so a timer that fires a millisecond early still finds its own probe
-// in the cache instead of spawning a second `agy` for the same window.
-export const quotaRefreshWindowMs = (intervalSeconds: number | undefined): number =>
-  Math.max(3000, Math.max(15, intervalSeconds ?? 60) * 1000 - 2000);
+export { quotaRefreshWindowMs };
 
 export interface AgylityDaemonOptions {
   configStore?: ConfigStore;
@@ -126,10 +71,12 @@ export class AgylityDaemon {
   private startPromise?: Promise<void>;
   private shutdownRequested = false;
   private readonly autoCheckOnStart: boolean;
-  private readonly warnedLowQuotaPools = new Map<string, string>();
-  private readonly poolsWithoutResetWindow = new Set<string>();
-  private readonly warnedAgyDrift = new Set<string>();
-  private warnedAuthRequired = false;
+  private readonly warnState: SentryWarnState = {
+    warnedLowQuotaPools: new Map<string, string>(),
+    poolsWithoutResetWindow: new Set<string>(),
+    warnedAgyDrift: new Set<string>(),
+    warnedAuthRequired: false,
+  };
 
   constructor(
     configStore: ConfigStore,
@@ -171,206 +118,42 @@ export class AgylityDaemon {
       this.applyLogLevel(initialConfig.logLevel);
     }
 
-    this.configStore.on('change', ({ key, resolvedConfig }) => {
+    this.configStore.on('change', (event: ConfigChangeEvent) => {
       if (this.shutdownRequested) return;
       // Rapid saves must not interleave, so each sync runs after the previous one settles.
-      this.configSyncChain = this.configSyncChain
-        .then(async () => {
-          this.logger.info('Configuration update detected, syncing active components...');
-          if (resolvedConfig.logLevel) {
-            this.applyLogLevel(resolvedConfig.logLevel);
-          }
-          await this.syncComponent('notification adapter', () =>
-            this.notifier.updateConfig?.(resolvedConfig)
-          );
-          await this.syncComponent('quota client', () =>
-            this.quotaClient.updateConfig?.({
-              ...resolvedConfig,
-              minRefreshIntervalMs: quotaRefreshWindowMs(resolvedConfig.quotaCheckIntervalSeconds),
-            })
-          );
-          await this.syncComponent('sentry evaluator', () =>
-            this.sentryEvaluator.updateConfig?.({
-              milestoneHours: resolvedConfig.quotaMilestoneHours,
-              alertThresholdPercent: resolvedConfig.quotaAlertThresholdPercent,
-            })
-          );
-          await this.syncComponent('sentry timer', () => {
-            if (
-              this.timer &&
-              resolvedConfig.quotaCheckIntervalSeconds &&
-              (key === 'quotaCheckIntervalSeconds' || key === '*')
-            ) {
-              const newIntervalSeconds = Math.max(15, resolvedConfig.quotaCheckIntervalSeconds);
-              this.logger.info(
-                'Rescheduling quota sentry timer to %ds interval',
-                newIntervalSeconds
-              );
-              this.scheduleSentryTimer(newIntervalSeconds);
-            }
-          });
-          await this.syncComponent('agy update timer', () => {
-            if (key === 'agyUpdateIntervalHours' || key === '*') {
-              this.scheduleAgyUpdateTimer(resolvedConfig.agyUpdateIntervalHours);
-            }
-          });
-        })
-        .catch((err: any) => {
-          this.logger.error('Configuration sync failed: %s', err?.message ?? err);
-        });
+      this.configSyncChain = enqueueConfigSync(this.configSyncDeps(), this.configSyncChain, event);
     });
   }
 
-  private async syncComponent(name: string, step: () => void | Promise<void>): Promise<void> {
-    try {
-      await step();
-    } catch (err: any) {
-      this.logger.error(
-        'Error syncing %s with updated configuration: %s',
-        name,
-        err?.message ?? err
-      );
-    }
+  private configSyncDeps(): ConfigSyncDeps {
+    return {
+      logger: this.logger,
+      applyLogLevel: (level) => this.applyLogLevel(level),
+      notifier: this.notifier,
+      quotaClient: this.quotaClient,
+      sentryEvaluator: this.sentryEvaluator,
+      hasSentryTimer: () => this.timer !== null,
+      scheduleSentryTimer: (intervalSeconds) => this.scheduleSentryTimer(intervalSeconds),
+      scheduleAgyUpdateTimer: (intervalHours) => this.scheduleAgyUpdateTimer(intervalHours),
+    };
   }
 
   public static async create(options: AgylityDaemonOptions = {}): Promise<AgylityDaemon> {
     const dbPath = options.dbPath ?? process.env.DATABASE_PATH ?? 'data/agylity.db';
-    const configStore =
-      options.configStore ?? new ConfigStore(options.database ?? dbPath, options.config);
-
-    const resolved = configStore.resolveConfig();
-
-    // Sentry state shares the coordinator's SQLite transaction, so a delivered alert and its
-    // milestone dedupe row commit together; a pre-SQLite state.json imports once, ledger empty.
     const legacyStatePath =
       options.statePath ?? process.env.QUOTA_STATE_FILE_PATH ?? 'data/state.json';
-    const sentryState =
-      options.sentryState ??
-      new SentryStateManager({
-        db: configStore.getDatabase(),
-        legacyStatePath,
-      });
-
-    const sentryEvaluator =
-      options.sentryEvaluator ??
-      new QuotaEvaluator({
-        milestoneHours: resolved.quotaMilestoneHours,
-        alertThresholdPercent: resolved.quotaAlertThresholdPercent,
-      });
-
-    const quotaClient =
-      options.quotaClient ??
-      new ConnectRpcQuotaClient({
-        endpointUrl: resolved.antigravityEndpointUrl,
-        csrfToken: resolved.antigravityCsrfToken,
-        minRefreshIntervalMs: quotaRefreshWindowMs(resolved.quotaCheckIntervalSeconds),
-        logger: options.logger ? options.logger.child('sentry') : logger.child('sentry'),
-        overageEnabledProvider: () => configStore.resolveConfig().allowOverage,
-      });
-
-    const coordinator =
-      options.coordinator ??
-      new Coordinator({
-        configStore,
-        sentryState,
-        logger: options.logger ? options.logger.child('coordinator') : logger.child('coordinator'),
-      });
-
-    const notifier =
-      options.notifier ??
-      (await createDaemonNotifier(
-        resolved,
-        {
-          onQuotaRequested: async (): Promise<QuotaSnapshot[]> => {
-            return await quotaClient.fetchQuota();
-          },
-          onOwnerDiscovered: (ownerId: string): void => {
-            const currentConfig = configStore.resolveConfig();
-            if (!currentConfig.discordOwnerUserId) {
-              configStore.setOverride('discordOwnerUserId', ownerId);
-            }
-          },
-          onDispatchRequested: async (req) => {
-            const startedAt = Date.now();
-            const disp = await coordinator.dispatch({
-              repositoryId: req.repositoryId,
-              repositoryName: req.repositoryName,
-              repositoryPath: req.repositoryPath,
-              cloneUrl: req.cloneUrl,
-              prompt: req.prompt,
-              requestedBy: req.requestedBy,
-              requestedByUserId: req.requestedByUserId,
-              cascade: req.cascade,
-              requiredLabels: req.requiredLabels,
-              allowOverage: req.allowOverage,
-              pushBranch: req.pushBranch,
-            });
-            return {
-              success: disp.success,
-              taskId: disp.taskId,
-              branchName: disp.branchName,
-              output: disp.output,
-              error: disp.error,
-              status: disp.status,
-              scheduleMode: disp.scheduleMode,
-              code: disp.code,
-              durationMs: disp.durationMs ?? Date.now() - startedAt,
-            };
-          },
-          onContinueRequested: async (req) => {
-            const startedAt = Date.now();
-            const disp = await coordinator.dispatchContinuation({
-              taskId: req.taskId,
-              branchName: req.branchName,
-              prompt: req.prompt,
-              requestedBy: req.requestedBy,
-              requestedByUserId: req.requestedByUserId,
-              cascade: req.cascade,
-              repositoryName: req.repositoryName,
-              repositoryId: req.repositoryId,
-            });
-            return {
-              success: disp.success,
-              taskId: disp.taskId,
-              branchName: disp.branchName,
-              output: disp.output,
-              error: disp.error,
-              status: disp.status,
-              scheduleMode: disp.scheduleMode,
-              code: disp.code,
-              durationMs: disp.durationMs ?? Date.now() - startedAt,
-            };
-          },
-        },
-        configStore.getDatabase().getMasterKey()
-      ));
-
-    // One warning per boot: a ping that can never render is a silent misconfiguration otherwise.
-    const pingsPossible =
-      resolved.notificationPingsEnabled !== false && resolved.notificationPingEvents.length > 0;
-    const unresolvedPing =
-      pingsPossible &&
-      resolved.destinations.some((destination) => destination.enabled && destination.pingOwner);
-    if (unresolvedPing && !resolved.discordOwnerUserId) {
-      (options.logger ? options.logger.child('notify') : logger.child('notify')).warn(
-        'A notification destination pings the owner but DISCORD_OWNER_USER_ID is unset; mentions are skipped until it is configured.'
-      );
-    }
-
-    coordinator.setNotifier(notifier);
-
-    const autoCheckOnStart = options.autoCheckOnStart ?? true;
+    const runtime = await buildDaemonRuntime(options, { dbPath, legacyStatePath });
 
     const daemon = new AgylityDaemon(
-      configStore,
-      quotaClient,
-      sentryState,
-      sentryEvaluator,
-      notifier,
-      autoCheckOnStart,
+      runtime.configStore,
+      runtime.quotaClient,
+      runtime.sentryState,
+      runtime.sentryEvaluator,
+      runtime.notifier,
+      options.autoCheckOnStart ?? true,
       options.logBuffer,
       options.logger,
-      coordinator
+      runtime.coordinator
     );
     if (options.agyUpdater) {
       daemon.agyUpdater = options.agyUpdater;
@@ -507,170 +290,18 @@ export class AgylityDaemon {
   }
 
   private async probeQuota(): Promise<QuotaAlert[]> {
-    let reaped = false;
-    try {
-      this.logger.debug('Running scheduled quota evaluation...');
-      const snapshots = await this.quotaClient.fetchQuota();
-      const probeSource =
-        typeof this.quotaClient.getLastProbeSource === 'function'
-          ? this.quotaClient.getLastProbeSource()
-          : 'connect_rpc';
-      const plan = this.evaluateMilestonePlan(snapshots);
-      const policies = this.configStore.resolveConfig().poolGroupPolicies;
-      const alerts = plan.alerts.filter(
-        (alert) => policies[alert.pool.poolGroup]?.alertsEnabled !== false
-      );
-      for (const alert of plan.alerts) {
-        if (policies[alert.pool.poolGroup]?.alertsEnabled !== false) continue;
-        this.logger.debug(
-          'Skipping milestone alert for %s (%sh): pool alerts disabled by policy',
-          alert.pool.poolId,
-          alert.milestoneHours
-        );
-        this.sentryState.recordMilestoneFired(
-          alert.pool.poolId,
-          alert.milestoneHours,
-          alert.triggeredAt
-        );
-        this.recordSupersededMilestones(plan, alert.pool.poolId);
-      }
-      // A refill still unconfirmed leaves the pool on its old cycle, so dispatch reads that.
-      const confirmed = plan.confirmedSnapshots ?? snapshots;
-      if (plan.earlyResets && plan.earlyResets.length > 0) {
-        this.coordinator.onEarlyQuotaReset(plan.earlyResets);
-      }
-      if (plan.retiredPools && plan.retiredPools.length > 0) {
-        this.logger.info(
-          'Probe no longer reports %s; dropped from pool state and offline fallbacks',
-          plan.retiredPools.join(', ')
-        );
-      }
-      this.warnOnAgyDrift();
-      this.coordinator.onQuotaUpdated(confirmed);
-      reaped = true;
-
-      for (const s of confirmed) {
-        const poolKey = s.poolId || s.poolGroup;
-        if (!s.resetTime) {
-          if (!this.poolsWithoutResetWindow.has(poolKey)) {
-            this.poolsWithoutResetWindow.add(poolKey);
-            this.logger.info(
-              '%s reports no reset time at %d%% remaining; milestones, pre-reset scheduling and burn kicks stay idle until its window opens',
-              s.displayName || s.poolGroup,
-              Math.round(s.remainingFraction * 100)
-            );
-          }
-        } else if (this.poolsWithoutResetWindow.delete(poolKey)) {
-          this.logger.info(
-            '%s window open: resets %s (%s%% remaining)',
-            s.displayName || s.poolGroup,
-            s.resetTime,
-            Math.round(s.remainingFraction * 100)
-          );
-        }
-
-        const pct = Math.round(s.remainingFraction * 100);
-        if (pct <= 10) {
-          const resetKey = s.resetTime || 'no-reset';
-          if (this.warnedLowQuotaPools.get(poolKey) !== resetKey) {
-            this.warnedLowQuotaPools.set(poolKey, resetKey);
-            if (pct === 0) {
-              this.logger.info(
-                '%s quota exhausted (0%% remaining); model pool is currently unusable until reset',
-                s.displayName || s.poolGroup
-              );
-            } else {
-              this.logger.info(
-                '%s approaching minimum headroom floor (%d%% remaining)',
-                s.displayName || s.poolGroup,
-                pct
-              );
-            }
-          }
-        }
-      }
-
-      for (const alert of alerts) {
-        this.logger.warn(
-          'Milestone warning: %s reached %sh milestone with %d%% quota remaining',
-          alert.pool.displayName || alert.pool.poolId,
-          alert.milestoneHours,
-          alert.remainingPercentage
-        );
-        const outcome = await this.deliverQuotaAlert(alert);
-        if (outcome.delivered || outcome.suppressed) {
-          this.recordDeliveredMilestones(plan, alert, outcome);
-        } else {
-          this.logger.warn(
-            'Quota alert for %s (%sh milestone) could not be delivered; leaving milestone unrecorded for retry',
-            alert.pool.displayName || alert.pool.poolId,
-            alert.milestoneHours
-          );
-        }
-      }
-
-      if (plan.earlyResets && plan.earlyResets.length > 0) {
-        const enabledEarlyResets: EarlyResetPool[] = [];
-        for (const pool of plan.earlyResets) {
-          const group = poolGroupOfPoolId(pool.poolId) as keyof typeof policies;
-          if (policies[group]?.alertsEnabled === false) {
-            this.logger.debug(
-              'Skipping early-reset notice for %s: pool alerts disabled by policy',
-              pool.poolId
-            );
-            // Keep the per-cycle dedupe marker without a notice, banner or alert history row.
-            this.sentryState.recordCycleAlert({
-              poolId: pool.poolId,
-              resetTime: pool.previousResetTime,
-              kind: 'early_reset',
-              suppressed: true,
-            });
-            continue;
-          }
-          enabledEarlyResets.push(pool);
-        }
-        if (enabledEarlyResets.length > 0) {
-          await this.announceEarlyReset(enabledEarlyResets);
-        }
-      }
-
-      this.sentryState.updateProbe(probeSource);
-      this.warnedAuthRequired = false;
-      await this.sentryState.save();
-      return alerts;
-    } catch (err: any) {
-      if (err?.code === 'AUTH_REQUIRED') {
-        if (!this.warnedAuthRequired) {
-          this.warnedAuthRequired = true;
-          this.logger.warn('[Notice] Quota probe paused: %s', err.message);
-          await this.notifyAuthRequired(err);
-        }
-        this.sentryState.updateProbe('auth_required', undefined, {
-          authRequired: true,
-          authErrorMessage: err?.message,
-        });
-      } else {
-        this.logger.warn('Quota probe failed; sentry marked unreachable: %s', err?.message ?? err);
-        this.sentryState.updateProbe('unreachable');
-      }
-      try {
-        await this.sentryState.save();
-      } catch (saveErr: any) {
-        this.logger.warn(
-          'Could not persist sentry state after probe failure: %s',
-          saveErr?.message ?? saveErr
-        );
-      }
-      return [];
-    } finally {
-      try {
-        if (!reaped) {
-          this.coordinator.reapStaleClaims();
-        }
-      } catch (reapErr: any) {
-        this.logger.warn('Stale claim reaper failed: %s', reapErr?.message ?? reapErr);
-      }
-    }
+    return await runProbeCycle({
+      quotaClient: this.quotaClient,
+      sentryState: this.sentryState,
+      sentryEvaluator: this.sentryEvaluator,
+      coordinator: this.coordinator,
+      configStore: this.configStore,
+      notifier: this.notifier,
+      logger: this.logger,
+      agyUpdater: this.agyUpdater,
+      warnings: this.warnState,
+      announceEarlyReset: (pools) => this.announceEarlyReset(pools),
+    });
   }
 
   private applyLogLevel(level: LogLevel): void {
@@ -738,185 +369,11 @@ export class AgylityDaemon {
     }
   }
 
-  /** A runner on a different agy build can accept a different id set; say so once per mismatch. */
-  private warnOnAgyDrift(): void {
-    const ours = this.agyUpdater.getCachedVersion();
-    if (!ours) return;
-    for (const runner of this.coordinator.listRunners()) {
-      const theirs = runner.systemInfo?.agyVersion;
-      if (!theirs || theirs === ours) continue;
-      const key = `${runner.runnerId}@${theirs}`;
-      if (this.warnedAgyDrift.has(key)) continue;
-      this.warnedAgyDrift.add(key);
-      this.logger.warn(
-        'Runner %s reports agy %s while this coordinator runs %s; model availability can differ until they match',
-        runner.name || runner.runnerId,
-        theirs,
-        ours
-      );
-    }
-  }
-
-  private evaluateMilestonePlan(snapshots: QuotaSnapshot[]): MilestonePlan {
-    const evaluator = this.sentryEvaluator as unknown as {
-      evaluateWithPlan?: (
-        snapshots: QuotaSnapshot[],
-        state: SentryStateManager
-      ) => {
-        alerts?: QuotaAlert[];
-        supersededMilestones?: Map<string, number[]>;
-        earlyResets?: EarlyResetPool[];
-        retiredPools?: string[];
-        confirmedSnapshots?: QuotaSnapshot[];
-      };
-    };
-    if (typeof evaluator.evaluateWithPlan === 'function') {
-      const plan = evaluator.evaluateWithPlan(snapshots, this.sentryState);
-      return {
-        alerts: plan.alerts ?? [],
-        superseded: plan.supersededMilestones,
-        earlyResets: plan.earlyResets ?? [],
-        retiredPools: plan.retiredPools ?? [],
-        confirmedSnapshots: plan.confirmedSnapshots ?? snapshots,
-      };
-    }
-    return { alerts: this.sentryEvaluator.evaluate(snapshots, this.sentryState) };
-  }
-
   private async announceEarlyReset(pools: EarlyResetPool[]): Promise<void> {
-    const detectedAt = new Date().toISOString();
-    const fresh: EarlyResetPool[] = [];
-    for (const pool of pools) {
-      if (this.sentryState.hasEarlyResetAlert(pool.poolId, pool.previousResetTime)) {
-        this.logger.debug(
-          '%s already announced an early reset for the %s cycle; skipping the notice',
-          pool.displayName || pool.poolId,
-          pool.previousResetTime
-        );
-        continue;
-      }
-      fresh.push(pool);
-      this.logger.info(
-        '%s reset ahead of schedule: %s -> %s remaining before the %s deadline',
-        pool.displayName || pool.poolId,
-        formatPercent(pool.previousRemainingFraction),
-        formatPercent(pool.remainingFraction),
-        pool.previousResetTime
-      );
-    }
-    if (fresh.length === 0) return;
-
-    const notice = this.sentryState.recordEarlyResetNotice(fresh, detectedAt);
-    let outcome: DeliveryOutcome = { delivered: false, results: {} };
-    try {
-      outcome = (await this.notifier.notifyInfo(
-        buildEarlyResetNotice(fresh, notice.detectedAt)
-      )) ?? { delivered: true, results: {} };
-    } catch (err: any) {
-      this.logger.warn('Early reset notice delivery failed: %s', err?.message ?? err);
-    }
-
-    const suppressedOnly = outcome.suppressed === true && !outcome.delivered;
-    for (const pool of fresh) {
-      if (outcome.delivered || outcome.suppressed) {
-        this.sentryState.recordCycleAlert({
-          poolId: pool.poolId,
-          resetTime: pool.previousResetTime,
-          kind: 'early_reset',
-          headroomPercent: Math.round(pool.remainingFraction * 1000) / 10,
-          channels: outcome.results,
-          firedAt: notice.detectedAt,
-          ...(suppressedOnly ? { suppressed: true } : {}),
-        });
-      } else {
-        this.logger.warn(
-          'Early reset notice for %s could not be delivered; leaving cycle alert unrecorded for retry',
-          pool.displayName || pool.poolId
-        );
-      }
-    }
-  }
-
-  // The latch behind warnedAuthRequired makes this one-shot: a probe that succeeds clears it.
-  private async notifyAuthRequired(err: any): Promise<void> {
-    const kinds = this.configStore.resolveConfig().notificationTypes;
-    if (!notificationKindEnabled(kinds, 'auth_required')) return;
-    try {
-      await this.notifier.notifyInfo({
-        kind: 'auth_required',
-        title: 'Antigravity CLI authentication required',
-        message: err?.message ?? String(err),
-      });
-    } catch (notifyErr: any) {
-      this.logger.warn('Auth-required notice delivery failed: %s', notifyErr?.message ?? notifyErr);
-    }
-  }
-
-  private async deliverQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome> {
-    try {
-      const outcome = await this.notifier.notifyQuotaAlert(alert);
-      return outcome ?? { delivered: true, results: {} };
-    } catch (err: any) {
-      this.logger.warn(
-        'Quota alert delivery failed for %s: %s',
-        alert.pool.displayName || alert.pool.poolId,
-        err?.message ?? err
-      );
-      return { delivered: false, results: {} };
-    }
-  }
-
-  private recordSupersededMilestones(plan: MilestonePlan, poolId: string): void {
-    const superseded = plan.superseded;
-    if (!superseded) return;
-    const list =
-      superseded instanceof Map
-        ? superseded.get(poolId)
-        : (superseded as Record<string, number[] | undefined>)[poolId];
-    if (list && list.length > 0) {
-      this.sentryState.recordSupersededMilestones(poolId, list);
-    }
-  }
-
-  private recordDeliveredMilestones(
-    plan: MilestonePlan,
-    alert: QuotaAlert,
-    outcome: DeliveryOutcome
-  ): void {
-    const poolId = alert.pool.poolId;
-    this.sentryState.recordDeliveredAlert({
-      poolId,
-      resetTime: alert.pool.resetTime,
-      milestoneHours: alert.milestoneHours,
-      headroomPercent: alert.remainingPercentage,
-      channels: outcome.results,
-      firedAt: alert.triggeredAt,
-    });
-    this.recordSupersededMilestones(plan, poolId);
-  }
-
-  /** A wait that must never outlive the shutdown budget. */
-  private async settleWithin(promise: Promise<unknown>): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, 5000);
-      timer.unref?.();
-    });
-    try {
-      await Promise.race([promise.catch(() => undefined), deadline]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  /** A probe writing to SQLite must finish before the connection closes; the wait is bounded. */
-  private async settleInFlight(): Promise<void> {
-    const pending: Promise<unknown>[] = [];
-    if (this.probeInFlightPromise) pending.push(this.probeInFlightPromise);
-    if (this.agyUpdateInFlightPromise) pending.push(this.agyUpdateInFlightPromise);
-    if (pending.length === 0) return;
-
-    await this.settleWithin(Promise.all(pending.map((promise) => promise.catch(() => undefined))));
+    await announceEarlyResetPools(
+      { logger: this.logger, sentryState: this.sentryState, notifier: this.notifier },
+      pools
+    );
   }
 
   public shutdown(): Promise<void> {
@@ -944,10 +401,10 @@ export class AgylityDaemon {
     this.isSentryStopped = true;
 
     // A queued config sync may still append work, so it drains under the shutdown deadline.
-    await this.settleWithin(this.configSyncChain);
+    await settleWithin(this.configSyncChain);
 
     // An in-flight probe still writes through the live connection.
-    await this.settleInFlight();
+    await settleInFlight([this.probeInFlightPromise, this.agyUpdateInFlightPromise]);
 
     if (this.notifier && !this.isNotifierShutdown) {
       try {
