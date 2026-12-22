@@ -1,0 +1,93 @@
+import type { RoutineTriggerMode } from '../../../types';
+import { ComposerSelect } from './ComposerSelect';
+import { fieldClass, hintClass, labelClass, TRIGGER_MODE_OPTIONS } from './composerFields';
+
+interface ComposerRoutineScheduleProps {
+  triggerMode: RoutineTriggerMode;
+  triggerHours: string;
+  triggerHoursValue: number | null;
+  minHeadroom: string;
+  minHeadroomValue: number | null;
+  routineBoundsValid: boolean;
+  onTriggerModeChange: (value: RoutineTriggerMode) => void;
+  onTriggerHoursChange: (value: string) => void;
+  onMinHeadroomChange: (value: string) => void;
+}
+
+export const ComposerRoutineSchedule = ({
+  triggerMode,
+  triggerHours,
+  triggerHoursValue,
+  minHeadroom,
+  minHeadroomValue,
+  routineBoundsValid,
+  onTriggerModeChange,
+  onTriggerHoursChange,
+  onMinHeadroomChange,
+}: ComposerRoutineScheduleProps) => (
+  <>
+    <div class="flex flex-col gap-1.5">
+      <label for="composer-trigger-mode" class={labelClass}>
+        Trigger
+      </label>
+      <ComposerSelect
+        id="composer-trigger-mode"
+        name="triggerMode"
+        value={triggerMode}
+        onChange={(value) => onTriggerModeChange(value as RoutineTriggerMode)}
+      >
+        {TRIGGER_MODE_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </ComposerSelect>
+      <p class={hintClass}>
+        {TRIGGER_MODE_OPTIONS.find((option) => option.value === triggerMode)?.hint}
+      </p>
+    </div>
+    {triggerMode === 'pre_reset' && (
+      <div class="flex flex-col gap-1.5">
+        <label for="composer-trigger-hours" class={labelClass}>
+          Trigger Before Reset (hours)
+        </label>
+        <input
+          id="composer-trigger-hours"
+          name="triggerBeforeResetHours"
+          type="number"
+          min={1}
+          max={24}
+          step={1}
+          class={`font-mono ${fieldClass}`}
+          value={triggerHours}
+          aria-invalid={triggerHoursValue === null}
+          onInput={(event) => onTriggerHoursChange((event.target as HTMLInputElement).value)}
+        />
+      </div>
+    )}
+    <div class="flex flex-col gap-1.5">
+      <label for="composer-min-headroom" class={labelClass}>
+        Min Headroom Floor (%)
+      </label>
+      <input
+        id="composer-min-headroom"
+        name="minHeadroomPercent"
+        type="number"
+        min={1}
+        max={90}
+        step={1}
+        class={`font-mono ${fieldClass}`}
+        value={minHeadroom}
+        aria-invalid={minHeadroomValue === null}
+        onInput={(event) => onMinHeadroomChange((event.target as HTMLInputElement).value)}
+      />
+      {!routineBoundsValid && (
+        <p class="text-xs text-pine-love">
+          {triggerMode === 'on_reset'
+            ? 'Floor is 1-90%.'
+            : 'Trigger window is 1-24h and the floor is 1-90%.'}
+        </p>
+      )}
+    </div>
+  </>
+);

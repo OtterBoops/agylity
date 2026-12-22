@@ -371,10 +371,11 @@ export const getRoutines = (): Promise<RoutineTaskRecord[]> =>
   api.get('routines').json<RoutineTaskRecord[]>();
 
 export const createRoutine = (
-  input: Partial<RoutineTaskRecord> & {
+  input: Partial<Omit<RoutineTaskRecord, 'prPolicy'>> & {
     title: string;
     prompt: string;
     repositoryId: string;
+    prPolicy?: RoutineTaskRecord['prPolicy'] | null;
     cascade?: CascadeHop[];
   }
 ): Promise<RoutineTaskRecord> => api.post('routines', { json: input }).json<RoutineTaskRecord>();

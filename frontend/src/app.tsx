@@ -316,7 +316,7 @@ export const App = () => {
           minHeadroomPercent: payload.minHeadroomPercent,
         };
         if (payload.id) await updateRoutine(payload.id, body);
-        else await createRoutine(body as any);
+        else await createRoutine(body);
       }
       setComposerDirty(false);
       setComposer(null);

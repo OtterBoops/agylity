@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 /*
  * The dashboard is compiled with bundler module resolution, so its sources cannot join this
@@ -26,9 +26,24 @@ const FORECAST_CACHE_KEY = quotaStore.FORECAST_CACHE_KEY as string;
 const frontendSource = (path: string): string =>
   readFileSync(new URL(`../../frontend/src/${path}`, import.meta.url), 'utf8');
 
-const tasksViewSource = frontendSource('components/TasksView.tsx');
+const frontendSourceDir = (dir: string): string =>
+  readdirSync(new URL(`../../frontend/src/${dir}`, import.meta.url))
+    .filter((entry) => /\.(ts|tsx)$/.test(entry))
+    .sort()
+    .map((entry) =>
+      readFileSync(new URL(`../../frontend/src/${dir}/${entry}`, import.meta.url), 'utf8')
+    )
+    .join('\n');
+
+const tasksViewSource = [
+  frontendSource('components/TasksView.tsx'),
+  frontendSourceDir('components/tasks/view'),
+].join('\n');
 const verdictBarSource = frontendSource('components/VerdictBar.tsx');
-const sidebarSource = frontendSource('components/Sidebar.tsx');
+const sidebarSource = [
+  frontendSource('components/Sidebar.tsx'),
+  frontendSourceDir('components/sidebar'),
+].join('\n');
 
 describe('Frontend hardening: forecast cache normalization', () => {
   it('rejects non-object cache payloads', () => {

@@ -1,0 +1,51 @@
+import type { ComponentChildren } from 'preact';
+import type { SwarmRunnerRecord, SwarmTask } from '../../../types';
+import { SlideOverDrawer } from '../../SlideOverDrawer';
+import { ExecutionInspectorContent } from '../ExecutionInspectorModal';
+import { runnerCoversRepo } from '../runners';
+
+interface TaskInspectorDrawerProps {
+  task: SwarmTask;
+  requestAbort: (taskId: string) => void;
+  handleRetryTask: (taskId: string) => void;
+  requestDeleteTask: (taskId: string) => void;
+  pendingAbortId: string | null;
+  pendingDeleteTaskId: string | null;
+  actionLoading: Set<string>;
+  runners: SwarmRunnerRecord[];
+  renderOrigin: (task: SwarmTask) => ComponentChildren;
+  onClosed: () => void;
+}
+
+export const TaskInspectorDrawer = ({
+  task,
+  requestAbort,
+  handleRetryTask,
+  requestDeleteTask,
+  pendingAbortId,
+  pendingDeleteTaskId,
+  actionLoading,
+  runners,
+  renderOrigin,
+  onClosed,
+}: TaskInspectorDrawerProps) => (
+  <SlideOverDrawer
+    token={task.id}
+    label="Execution"
+    ariaLabel={task.title || `Task #${task.taskNumber ?? 0} execution details`}
+    width="inspector"
+    onClosed={onClosed}
+  >
+    <ExecutionInspectorContent
+      task={task}
+      onAbort={requestAbort}
+      abortArmed={pendingAbortId === task.id}
+      onRetry={handleRetryTask}
+      onDelete={requestDeleteTask}
+      deleteArmed={pendingDeleteTaskId === task.id}
+      actionLoading={actionLoading.has(task.id)}
+      noRunnerOnline={!runnerCoversRepo(runners, task.repositoryId)}
+      renderOrigin={renderOrigin}
+    />
+  </SlideOverDrawer>
+);

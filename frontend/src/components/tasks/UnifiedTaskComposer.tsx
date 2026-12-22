@@ -1,70 +1,25 @@
 import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
-import { useEffect, useState } from 'preact/hooks';
 import { PR_POLICY_HINTS } from '../../../../src/shared/policies.ts';
-import { PR_POLICY_OPTIONS, resolveModelEffort } from '../../config/fields';
-import { useModelCatalog } from '../../state/modelCatalogStore';
-import type {
-  BacklogTaskRecord,
-  CascadeHop,
-  PrPolicy,
-  RoutineRepoStrategy,
-  RoutineTaskRecord,
-  RoutineTriggerMode,
-  SwarmTask,
-} from '../../types';
+import { PR_POLICY_OPTIONS } from '../../config/fields';
+import type { PrPolicy } from '../../types';
 import { Icon } from '../Icon';
-import { AddMenu } from '../AddMenu';
 import { ModelCascadeField } from './ModelCascadeField';
-import { OrderedItemList, OrderedItemRow, moveOrderedItem } from './OrderedItemList';
+import { ComposerRepositoryField } from './composer/ComposerRepositoryField';
+import { ComposerRoutineSchedule } from './composer/ComposerRoutineSchedule';
+import { ComposerRoutineTargets } from './composer/ComposerRoutineTargets';
+import {
+  fieldClass,
+  hintClass,
+  INHERIT_PR_POLICY_HINT,
+  labelClass,
+  MODE_LABELS,
+  MODES,
+  parseBounded,
+} from './composer/composerFields';
+import { useComposerForm } from './composer/useComposerForm';
+import type { ComposerInitial, ComposerPayload } from './composer/useComposerForm';
 
-type ComposerMode = 'run' | 'backlog' | 'routine';
-
-const INHERIT_PR_POLICY_HINT = 'inherit — the PR policy in Settings applies at dispatch time';
-
-export type ComposerPayload =
-  | {
-      mode: 'run';
-      repositoryId: string;
-      repositoryName: string;
-      title: string;
-      prompt: string;
-      cascade: CascadeHop[];
-      prPolicy: PrPolicy;
-      autoCreatePr: boolean;
-      scheduleMode: 'immediate';
-    }
-  | {
-      mode: 'backlog';
-      id?: string;
-      repositoryId: string;
-      title: string;
-      prompt: string;
-      cascade: CascadeHop[];
-      autoCreatePr: boolean;
-      priorityOrder: number;
-    }
-  | {
-      mode: 'routine';
-      id?: string;
-      repositoryId: string;
-      repositoryIds: string[];
-      repoStrategy: RoutineRepoStrategy;
-      title: string;
-      prompt: string;
-      cascade: CascadeHop[];
-      prPolicy: PrPolicy | null;
-      autoCreatePr: boolean;
-      triggerMode: RoutineTriggerMode;
-      triggerBeforeResetHours: number | null;
-      minHeadroomPercent: number;
-    };
-
-interface ComposerInitial {
-  mode: ComposerMode;
-  task?: SwarmTask;
-  backlog?: BacklogTaskRecord;
-  routine?: RoutineTaskRecord;
-}
+export type { ComposerPayload } from './composer/useComposerForm';
 
 interface UnifiedTaskComposerProps {
   initial?: ComposerInitial;
@@ -79,46 +34,6 @@ interface UnifiedTaskComposerProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-const MODE_LABELS: Record<ComposerMode, string> = {
-  run: 'Run Now',
-  backlog: 'Backlog',
-  routine: 'Routine',
-};
-
-const MODES: ComposerMode[] = ['run', 'backlog', 'routine'];
-
-const REPO_STRATEGY_OPTIONS: Array<{ value: RoutineRepoStrategy; label: string; hint: string }> = [
-  { value: 'first_only', label: 'First only', hint: 'Every run targets the first repository.' },
-  { value: 'round_robin', label: 'Round robin', hint: 'Each run advances to the next repository.' },
-  { value: 'parallel', label: 'Parallel', hint: 'One run per repository, all at once.' },
-];
-
-const TRIGGER_MODE_OPTIONS: Array<{ value: RoutineTriggerMode; label: string; hint: string }> = [
-  {
-    value: 'pre_reset',
-    label: 'Before reset',
-    hint: 'Fires once the pool enters the trigger window before its weekly reset.',
-  },
-  {
-    value: 'on_reset',
-    label: 'On reset',
-    hint: 'Fires once on a fresh pool (unopened or after the weekly reset).',
-  },
-];
-
-const fieldClass =
-  'w-full rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text transition-colors outline-none focus:border-pine-iris';
-const labelClass = 'text-xs font-medium text-pine-subtle';
-const hintClass = 'text-xs text-pine-subtle';
-
-const parseBounded = (raw: string, min: number, max: number): number | null => {
-  const trimmed = raw.trim();
-  if (trimmed === '') return null;
-  const value = Number(trimmed);
-  if (!Number.isFinite(value) || value < min || value > max) return null;
-  return value;
-};
-
 export const UnifiedTaskComposer = ({
   initial,
   repositories,
@@ -130,226 +45,54 @@ export const UnifiedTaskComposer = ({
   onCancel,
   onDirtyChange,
 }: UnifiedTaskComposerProps) => {
-  const catalog = useModelCatalog();
-  // Both the seeded draft and an emptied cascade fall back to the configured default model.
-  const defaultChain = (): CascadeHop[] => [
-    { model: defaultModel, effort: resolveModelEffort(catalog.models, defaultModel).defaultEffort },
-  ];
-  const { task, backlog, routine } = initial ?? {};
-  const lockedMode: ComposerMode | null = backlog
-    ? 'backlog'
-    : routine
-      ? 'routine'
-      : task
-        ? 'run'
-        : null;
-
-  const singleRepoId = repositories.length === 1 ? repositories[0].id : '';
-  const seedCascade: CascadeHop[] = backlog?.cascade?.length
-    ? backlog.cascade
-    : routine?.cascade?.length
-      ? routine.cascade
-      : task?.cascade?.length
-        ? task.cascade
-        : task?.model
-          ? [{ model: task.model, effort: task.effort }]
-          : defaultChain();
-  const startMode: ComposerMode = lockedMode ?? initial?.mode ?? 'run';
-  // A backlog row has no PR policy column: its stored autoCreatePr is the whole intent, and a new
-  // routine starts on inherit so it follows the Settings policy at dispatch time.
-  const seedPrPolicy: PrPolicy | null = routine
-    ? (routine.prPolicy ?? null)
-    : (task?.prPolicy ??
-      (backlog
-        ? backlog.autoCreatePr === false
-          ? 'none'
-          : 'docs_only'
-        : startMode === 'routine'
-          ? null
-          : 'docs_only'));
-  const seedPriority = backlog?.priorityOrder ?? 0;
-  const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? task?.repositoryId ?? '';
-  // Checkbox order is the target order, so the array is seeded whole rather than filtered later.
-  const seedRepositoryIds: string[] = routine?.repositoryIds?.length
-    ? [...routine.repositoryIds]
-    : routine?.repositoryId
-      ? [routine.repositoryId]
-      : singleRepoId
-        ? [singleRepoId]
-        : [];
-  const seedRepoStrategy: RoutineRepoStrategy = routine?.repoStrategy ?? 'first_only';
-  const seedTriggerMode: RoutineTriggerMode = routine?.triggerMode ?? 'pre_reset';
-  const seedTitle = backlog?.title ?? routine?.title ?? task?.title ?? '';
-  const seedPrompt = backlog?.prompt ?? routine?.prompt ?? task?.prompt ?? '';
-  const seedTriggerHours = String(routine?.triggerBeforeResetHours ?? 4);
-  const seedMinHeadroom = String(routine?.minHeadroomPercent ?? 10);
-
-  const [mode, setMode] = useState<ComposerMode>(startMode);
-  const [repositoryId, setRepositoryId] = useState(seedRepo || singleRepoId);
-  const [repositoryIds, setRepositoryIds] = useState<string[]>(seedRepositoryIds);
-  const [repoStrategy, setRepoStrategy] = useState<RoutineRepoStrategy>(seedRepoStrategy);
-  const [triggerMode, setTriggerMode] = useState<RoutineTriggerMode>(seedTriggerMode);
-  const [title, setTitle] = useState(seedTitle);
-  const [prompt, setPrompt] = useState(seedPrompt);
-  const [cascade, setCascade] = useState<CascadeHop[]>(seedCascade);
-  const [prPolicy, setPrPolicy] = useState<PrPolicy | null>(seedPrPolicy);
-  const [priority, setPriority] = useState(String(seedPriority));
-  const [triggerHours, setTriggerHours] = useState(seedTriggerHours);
-  const [minHeadroom, setMinHeadroom] = useState(seedMinHeadroom);
-  const [advancedOpen, setAdvancedOpen] = useState(Boolean(initial && seedPriority !== 0));
-
-  const isLocked = lockedMode !== null;
-  const isEditing = Boolean(backlog || routine);
-
-  // Compared as a fingerprint so a re-created cascade array does not read as an edit.
-  const draftFingerprint = JSON.stringify([
+  const {
+    mode,
+    selectMode,
+    isLocked,
     repositoryId,
-    repositoryIds,
+    setRepositoryId,
+    repoOptions,
     repoStrategy,
+    setRepoStrategy,
+    repositoryIds,
+    routineRepoOptions,
+    unaddedRepositories,
+    addRepository,
+    addAllRepositories,
+    removeRepository,
+    moveRepository,
     triggerMode,
-    title,
-    prompt,
-    cascade,
-    prPolicy,
-    priority,
+    setTriggerMode,
     triggerHours,
+    setTriggerHours,
+    triggerHoursValue,
     minHeadroom,
-  ]);
-  // Frozen on mount: draft state is seeded once, so late catalog/repo arrival is not an edit.
-  const [seedFingerprint] = useState(() =>
-    JSON.stringify([
-      seedRepo || singleRepoId,
-      seedRepositoryIds,
-      seedRepoStrategy,
-      seedTriggerMode,
-      seedTitle,
-      seedPrompt,
-      seedCascade,
-      seedPrPolicy,
-      String(seedPriority),
-      seedTriggerHours,
-      seedMinHeadroom,
-    ])
-  );
-  const draftDirty = draftFingerprint !== seedFingerprint;
-
-  useEffect(() => {
-    onDirtyChange?.(draftDirty);
-  }, [draftDirty, onDirtyChange]);
-  const repoOptions =
-    repositoryId === '' || repositories.some((repo) => repo.id === repositoryId)
-      ? repositories
-      : [...repositories, { id: repositoryId, name: `${repositoryId} (not in config)` }];
-  // A remembered target that has since left the config must stay checkable, or saving silently drops it.
-  const routineRepoOptions = [
-    ...repositories,
-    ...repositoryIds
-      .filter((id) => !repositories.some((repo) => repo.id === id))
-      .map((id) => ({ id, name: `${id} (not in config)` })),
-  ];
-
-  const triggerHoursValue = parseBounded(triggerHours, 1, 24);
-  const minHeadroomValue = parseBounded(minHeadroom, 1, 90);
-  const triggerHoursValid = triggerMode === 'on_reset' || triggerHoursValue !== null;
-  const routineBoundsValid = triggerHoursValid && minHeadroomValue !== null;
-  const primaryRepoId = repositoryIds[0] ?? '';
-  const unaddedRepositories = routineRepoOptions.filter((repo) => !repositoryIds.includes(repo.id));
-  const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
-  const ready = repositorySelected && title.trim() !== '' && prompt.trim() !== '';
-  const priorityValid = parseBounded(priority, 0, 9999) !== null;
-  const submitDisabled =
-    submitting ||
-    !ready ||
-    (mode === 'routine' && !routineBoundsValid) ||
-    (mode === 'backlog' && !priorityValid);
-
-  const removeRepository = (id: string) =>
-    setRepositoryIds((current) => current.filter((entry) => entry !== id));
-
-  const addRepository = (id: string) =>
-    setRepositoryIds((current) => (current.includes(id) ? current : [...current, id]));
-
-  const addAllRepositories = () => {
-    setRepositoryIds((current) => {
-      const next = [...current];
-      for (const repo of routineRepoOptions) {
-        if (!next.includes(repo.id)) next.push(repo.id);
-      }
-      return next;
-    });
-  };
-
-  const moveRepository = (index: number, delta: number) => {
-    setRepositoryIds((current) => moveOrderedItem(current, index, delta));
-  };
-
-  const submitLabel = submitting
-    ? 'Saving...'
-    : isEditing
-      ? 'Save Changes'
-      : mode === 'run'
-        ? 'Run Task'
-        : mode === 'backlog'
-          ? 'Add to Backlog'
-          : 'Create Routine';
-
-  const handleSubmit = (event: Event) => {
-    event.preventDefault();
-    if (submitDisabled) return;
-    const cleanTitle = title.trim();
-    const cleanPrompt = prompt.trim();
-    const chain: CascadeHop[] = cascade.length > 0 ? cascade : defaultChain();
-    const repositoryName =
-      repoOptions.find((repo) => repo.id === repositoryId)?.name ?? repositoryId;
-
-    if (mode === 'run') {
-      onSubmit({
-        mode: 'run',
-        repositoryId,
-        repositoryName,
-        title: cleanTitle,
-        prompt: cleanPrompt,
-        cascade: chain,
-        prPolicy: prPolicy ?? 'docs_only',
-        autoCreatePr: prPolicy !== 'none',
-        scheduleMode: 'immediate',
-      });
-      return;
-    }
-
-    if (mode === 'backlog') {
-      onSubmit({
-        mode: 'backlog',
-        id: backlog?.id,
-        repositoryId,
-        title: cleanTitle,
-        prompt: cleanPrompt,
-        cascade: chain,
-        autoCreatePr: prPolicy !== 'none',
-        priorityOrder: parseBounded(priority, 0, 9999) ?? 0,
-      });
-      return;
-    }
-
-    onSubmit({
-      mode: 'routine',
-      id: routine?.id,
-      repositoryId: primaryRepoId,
-      repositoryIds,
-      repoStrategy,
-      title: cleanTitle,
-      prompt: cleanPrompt,
-      cascade: chain,
-      prPolicy,
-      autoCreatePr: prPolicy !== 'none',
-      triggerMode,
-      triggerBeforeResetHours:
-        triggerMode === 'on_reset'
-          ? (routine?.triggerBeforeResetHours ?? null)
-          : (triggerHoursValue ?? 4),
-      minHeadroomPercent: minHeadroomValue ?? 10,
-    });
-  };
+    setMinHeadroom,
+    minHeadroomValue,
+    routineBoundsValid,
+    title,
+    setTitle,
+    prompt,
+    setPrompt,
+    cascade,
+    setCascade,
+    prPolicy,
+    setPrPolicy,
+    priority,
+    setPriority,
+    advancedOpen,
+    setAdvancedOpen,
+    submitLabel,
+    submitDisabled,
+    handleSubmit,
+  } = useComposerForm({
+    initial,
+    repositories,
+    defaultModel,
+    submitting,
+    onSubmit,
+    onDirtyChange,
+  });
 
   return (
     <form class="flex min-h-full flex-col gap-4" onSubmit={handleSubmit}>
@@ -365,12 +108,7 @@ export const UnifiedTaskComposer = ({
               type="button"
               aria-pressed={mode === option}
               disabled={isLocked}
-              onClick={() => {
-                setMode(option);
-                if (option !== 'routine') {
-                  setPrPolicy((current) => current ?? 'docs_only');
-                }
-              }}
+              onClick={() => selectMode(option)}
               class={`flex-1 cursor-pointer rounded-md px-3 py-1.5 text-xs font-bold whitespace-nowrap uppercase transition-colors disabled:cursor-not-allowed ${
                 mode === option
                   ? 'bg-pine-iris text-pine-base'
@@ -393,64 +131,14 @@ export const UnifiedTaskComposer = ({
       </div>
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {mode === 'routine' ? (
-          <div class="flex flex-col gap-1.5">
-            <label for="composer-repo-strategy" class={labelClass}>
-              Repository Strategy
-            </label>
-            <div class="relative">
-              <select
-                id="composer-repo-strategy"
-                name="repoStrategy"
-                class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
-                value={repoStrategy}
-                onChange={(event) =>
-                  setRepoStrategy((event.target as HTMLSelectElement).value as RoutineRepoStrategy)
-                }
-              >
-                {REPO_STRATEGY_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              <Icon
-                icon={faChevronDown}
-                class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
-              />
-            </div>
-            <p class={hintClass}>
-              {REPO_STRATEGY_OPTIONS.find((option) => option.value === repoStrategy)?.hint}
-            </p>
-          </div>
-        ) : (
-          <div class="flex flex-col gap-1.5">
-            <label for="composer-repository" class={labelClass}>
-              Repository
-            </label>
-            <div class="relative">
-              <select
-                id="composer-repository"
-                name="repositoryId"
-                class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
-                value={repositoryId}
-                onChange={(event) => setRepositoryId((event.target as HTMLSelectElement).value)}
-                required
-              >
-                <option value="">Select a repository</option>
-                {repoOptions.map((repo) => (
-                  <option key={repo.id} value={repo.id}>
-                    {repo.name}
-                  </option>
-                ))}
-              </select>
-              <Icon
-                icon={faChevronDown}
-                class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
-              />
-            </div>
-          </div>
-        )}
+        <ComposerRepositoryField
+          mode={mode}
+          repositoryId={repositoryId}
+          repoOptions={repoOptions}
+          repoStrategy={repoStrategy}
+          onRepositoryChange={setRepositoryId}
+          onRepoStrategyChange={setRepoStrategy}
+        />
 
         <div class="flex flex-col gap-1.5">
           <label for="composer-title" class={labelClass}>
@@ -470,69 +158,15 @@ export const UnifiedTaskComposer = ({
         </div>
 
         {mode === 'routine' && (
-          <fieldset class="flex flex-col gap-1.5 md:col-span-2">
-            <legend class={labelClass}>Target Repositories</legend>
-            <div class="flex flex-col gap-1 rounded-lg border border-pine-highlight bg-pine-base/40 p-1">
-              {repositoryIds.length === 0 ? (
-                <p class="p-2 text-xs text-pine-subtle">
-                  No target repositories yet. Add at least one repository.
-                </p>
-              ) : (
-                <OrderedItemList>
-                  {repositoryIds.map((id, index) => {
-                    const name = routineRepoOptions.find((repo) => repo.id === id)?.name ?? id;
-                    return (
-                      <OrderedItemRow
-                        key={id}
-                        index={index}
-                        count={repositoryIds.length}
-                        indexLabel={`#${index + 1}`}
-                        name={name}
-                        onMove={(delta) => moveRepository(index, delta)}
-                        onRemove={() => removeRepository(id)}
-                        removeLabel={`Remove ${name} from the targets`}
-                      />
-                    );
-                  })}
-                </OrderedItemList>
-              )}
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2">
-              <AddMenu
-                label="Add repository"
-                align="left"
-                width="md"
-                density="comfortable"
-                disabled={unaddedRepositories.length === 0}
-                title={
-                  unaddedRepositories.length === 0
-                    ? 'All configured repositories are already added'
-                    : undefined
-                }
-                bulkAction={
-                  unaddedRepositories.length > 1
-                    ? {
-                        label: `Add all (${unaddedRepositories.length})`,
-                        onSelect: addAllRepositories,
-                      }
-                    : undefined
-                }
-                actions={unaddedRepositories.map((repo) => ({
-                  id: repo.id,
-                  label: repo.name,
-                  onSelect: () => addRepository(repo.id),
-                }))}
-              />
-              {routineRepoOptions.length === 0 ? (
-                <span class={hintClass}>No repositories configured.</span>
-              ) : (
-                unaddedRepositories.length === 0 && (
-                  <span class={hintClass}>All repositories added.</span>
-                )
-              )}
-            </div>
-          </fieldset>
+          <ComposerRoutineTargets
+            repositoryIds={repositoryIds}
+            routineRepoOptions={routineRepoOptions}
+            unaddedRepositories={unaddedRepositories}
+            onAddRepository={addRepository}
+            onAddAllRepositories={addAllRepositories}
+            onRemoveRepository={removeRepository}
+            onMoveRepository={moveRepository}
+          />
         )}
 
         <div class="md:col-span-2">
@@ -575,80 +209,17 @@ export const UnifiedTaskComposer = ({
         </div>
 
         {mode === 'routine' && (
-          <>
-            <div class="flex flex-col gap-1.5">
-              <label for="composer-trigger-mode" class={labelClass}>
-                Trigger
-              </label>
-              <div class="relative">
-                <select
-                  id="composer-trigger-mode"
-                  name="triggerMode"
-                  class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
-                  value={triggerMode}
-                  onChange={(event) =>
-                    setTriggerMode((event.target as HTMLSelectElement).value as RoutineTriggerMode)
-                  }
-                >
-                  {TRIGGER_MODE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <Icon
-                  icon={faChevronDown}
-                  class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
-                />
-              </div>
-              <p class={hintClass}>
-                {TRIGGER_MODE_OPTIONS.find((option) => option.value === triggerMode)?.hint}
-              </p>
-            </div>
-            {triggerMode === 'pre_reset' && (
-              <div class="flex flex-col gap-1.5">
-                <label for="composer-trigger-hours" class={labelClass}>
-                  Trigger Before Reset (hours)
-                </label>
-                <input
-                  id="composer-trigger-hours"
-                  name="triggerBeforeResetHours"
-                  type="number"
-                  min={1}
-                  max={24}
-                  step={1}
-                  class={`font-mono ${fieldClass}`}
-                  value={triggerHours}
-                  aria-invalid={triggerHoursValue === null}
-                  onInput={(event) => setTriggerHours((event.target as HTMLInputElement).value)}
-                />
-              </div>
-            )}
-            <div class="flex flex-col gap-1.5">
-              <label for="composer-min-headroom" class={labelClass}>
-                Min Headroom Floor (%)
-              </label>
-              <input
-                id="composer-min-headroom"
-                name="minHeadroomPercent"
-                type="number"
-                min={1}
-                max={90}
-                step={1}
-                class={`font-mono ${fieldClass}`}
-                value={minHeadroom}
-                aria-invalid={minHeadroomValue === null}
-                onInput={(event) => setMinHeadroom((event.target as HTMLInputElement).value)}
-              />
-              {!routineBoundsValid && (
-                <p class="text-xs text-pine-love">
-                  {triggerMode === 'on_reset'
-                    ? 'Floor is 1-90%.'
-                    : 'Trigger window is 1-24h and the floor is 1-90%.'}
-                </p>
-              )}
-            </div>
-          </>
+          <ComposerRoutineSchedule
+            triggerMode={triggerMode}
+            triggerHours={triggerHours}
+            triggerHoursValue={triggerHoursValue}
+            minHeadroom={minHeadroom}
+            minHeadroomValue={minHeadroomValue}
+            routineBoundsValid={routineBoundsValid}
+            onTriggerModeChange={setTriggerMode}
+            onTriggerHoursChange={setTriggerHours}
+            onMinHeadroomChange={setMinHeadroom}
+          />
         )}
       </div>
 

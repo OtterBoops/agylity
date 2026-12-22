@@ -1,0 +1,349 @@
+import { useEffect, useState } from 'preact/hooks';
+import { resolveModelEffort } from '../../../config/fields';
+import { useModelCatalog } from '../../../state/modelCatalogStore';
+import type {
+  BacklogTaskRecord,
+  CascadeHop,
+  PrPolicy,
+  RoutineRepoStrategy,
+  RoutineTaskRecord,
+  RoutineTriggerMode,
+  SwarmTask,
+} from '../../../types';
+import { moveOrderedItem } from '../OrderedItemList';
+import { parseBounded, type ComposerMode } from './composerFields';
+
+export type { ComposerMode } from './composerFields';
+
+export type ComposerPayload =
+  | {
+      mode: 'run';
+      repositoryId: string;
+      repositoryName: string;
+      title: string;
+      prompt: string;
+      cascade: CascadeHop[];
+      prPolicy: PrPolicy;
+      autoCreatePr: boolean;
+      scheduleMode: 'immediate';
+    }
+  | {
+      mode: 'backlog';
+      id?: string;
+      repositoryId: string;
+      title: string;
+      prompt: string;
+      cascade: CascadeHop[];
+      autoCreatePr: boolean;
+      priorityOrder: number;
+    }
+  | {
+      mode: 'routine';
+      id?: string;
+      repositoryId: string;
+      repositoryIds: string[];
+      repoStrategy: RoutineRepoStrategy;
+      title: string;
+      prompt: string;
+      cascade: CascadeHop[];
+      prPolicy: PrPolicy | null;
+      autoCreatePr: boolean;
+      triggerMode: RoutineTriggerMode;
+      triggerBeforeResetHours: number | null;
+      minHeadroomPercent: number;
+    };
+
+export interface ComposerInitial {
+  mode: ComposerMode;
+  task?: SwarmTask;
+  backlog?: BacklogTaskRecord;
+  routine?: RoutineTaskRecord;
+}
+
+interface UseComposerFormArgs {
+  initial?: ComposerInitial;
+  repositories: Array<{ id: string; name: string }>;
+  defaultModel: string;
+  submitting: boolean;
+  onSubmit: (payload: ComposerPayload) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}
+
+export const useComposerForm = ({
+  initial,
+  repositories,
+  defaultModel,
+  submitting,
+  onSubmit,
+  onDirtyChange,
+}: UseComposerFormArgs) => {
+  const catalog = useModelCatalog();
+  // Both the seeded draft and an emptied cascade fall back to the configured default model.
+  const defaultChain = (): CascadeHop[] => [
+    { model: defaultModel, effort: resolveModelEffort(catalog.models, defaultModel).defaultEffort },
+  ];
+  const { task, backlog, routine } = initial ?? {};
+  const lockedMode: ComposerMode | null = backlog
+    ? 'backlog'
+    : routine
+      ? 'routine'
+      : task
+        ? 'run'
+        : null;
+
+  const singleRepoId = repositories.length === 1 ? repositories[0].id : '';
+  const seedCascade: CascadeHop[] = backlog?.cascade?.length
+    ? backlog.cascade
+    : routine?.cascade?.length
+      ? routine.cascade
+      : task?.cascade?.length
+        ? task.cascade
+        : task?.model
+          ? [{ model: task.model, effort: task.effort }]
+          : defaultChain();
+  const startMode: ComposerMode = lockedMode ?? initial?.mode ?? 'run';
+  // A backlog row has no PR policy column: its stored autoCreatePr is the whole intent, and a new
+  // routine starts on inherit so it follows the Settings policy at dispatch time.
+  const seedPrPolicy: PrPolicy | null = routine
+    ? (routine.prPolicy ?? null)
+    : (task?.prPolicy ??
+      (backlog
+        ? backlog.autoCreatePr === false
+          ? 'none'
+          : 'docs_only'
+        : startMode === 'routine'
+          ? null
+          : 'docs_only'));
+  const seedPriority = backlog?.priorityOrder ?? 0;
+  const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? task?.repositoryId ?? '';
+  // Checkbox order is the target order, so the array is seeded whole rather than filtered later.
+  const seedRepositoryIds: string[] = routine?.repositoryIds?.length
+    ? [...routine.repositoryIds]
+    : routine?.repositoryId
+      ? [routine.repositoryId]
+      : singleRepoId
+        ? [singleRepoId]
+        : [];
+  const seedRepoStrategy: RoutineRepoStrategy = routine?.repoStrategy ?? 'first_only';
+  const seedTriggerMode: RoutineTriggerMode = routine?.triggerMode ?? 'pre_reset';
+  const seedTitle = backlog?.title ?? routine?.title ?? task?.title ?? '';
+  const seedPrompt = backlog?.prompt ?? routine?.prompt ?? task?.prompt ?? '';
+  const seedTriggerHours = String(routine?.triggerBeforeResetHours ?? 4);
+  const seedMinHeadroom = String(routine?.minHeadroomPercent ?? 10);
+
+  const [mode, setMode] = useState<ComposerMode>(startMode);
+  const [repositoryId, setRepositoryId] = useState(seedRepo || singleRepoId);
+  const [repositoryIds, setRepositoryIds] = useState<string[]>(seedRepositoryIds);
+  const [repoStrategy, setRepoStrategy] = useState<RoutineRepoStrategy>(seedRepoStrategy);
+  const [triggerMode, setTriggerMode] = useState<RoutineTriggerMode>(seedTriggerMode);
+  const [title, setTitle] = useState(seedTitle);
+  const [prompt, setPrompt] = useState(seedPrompt);
+  const [cascade, setCascade] = useState<CascadeHop[]>(seedCascade);
+  const [prPolicy, setPrPolicy] = useState<PrPolicy | null>(seedPrPolicy);
+  const [priority, setPriority] = useState(String(seedPriority));
+  const [triggerHours, setTriggerHours] = useState(seedTriggerHours);
+  const [minHeadroom, setMinHeadroom] = useState(seedMinHeadroom);
+  const [advancedOpen, setAdvancedOpen] = useState(Boolean(initial && seedPriority !== 0));
+
+  const isLocked = lockedMode !== null;
+  const isEditing = Boolean(backlog || routine);
+
+  // Compared as a fingerprint so a re-created cascade array does not read as an edit.
+  const draftFingerprint = JSON.stringify([
+    repositoryId,
+    repositoryIds,
+    repoStrategy,
+    triggerMode,
+    title,
+    prompt,
+    cascade,
+    prPolicy,
+    priority,
+    triggerHours,
+    minHeadroom,
+  ]);
+  // Frozen on mount: draft state is seeded once, so late catalog/repo arrival is not an edit.
+  const [seedFingerprint] = useState(() =>
+    JSON.stringify([
+      seedRepo || singleRepoId,
+      seedRepositoryIds,
+      seedRepoStrategy,
+      seedTriggerMode,
+      seedTitle,
+      seedPrompt,
+      seedCascade,
+      seedPrPolicy,
+      String(seedPriority),
+      seedTriggerHours,
+      seedMinHeadroom,
+    ])
+  );
+  const draftDirty = draftFingerprint !== seedFingerprint;
+
+  useEffect(() => {
+    onDirtyChange?.(draftDirty);
+  }, [draftDirty, onDirtyChange]);
+  const repoOptions =
+    repositoryId === '' || repositories.some((repo) => repo.id === repositoryId)
+      ? repositories
+      : [...repositories, { id: repositoryId, name: `${repositoryId} (not in config)` }];
+  // A remembered target that has since left the config must stay checkable, or saving silently drops it.
+  const routineRepoOptions = [
+    ...repositories,
+    ...repositoryIds
+      .filter((id) => !repositories.some((repo) => repo.id === id))
+      .map((id) => ({ id, name: `${id} (not in config)` })),
+  ];
+
+  const triggerHoursValue = parseBounded(triggerHours, 1, 24);
+  const minHeadroomValue = parseBounded(minHeadroom, 1, 90);
+  const triggerHoursValid = triggerMode === 'on_reset' || triggerHoursValue !== null;
+  const routineBoundsValid = triggerHoursValid && minHeadroomValue !== null;
+  const primaryRepoId = repositoryIds[0] ?? '';
+  const unaddedRepositories = routineRepoOptions.filter((repo) => !repositoryIds.includes(repo.id));
+  const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
+  const ready = repositorySelected && title.trim() !== '' && prompt.trim() !== '';
+  const priorityValid = parseBounded(priority, 0, 9999) !== null;
+  const submitDisabled =
+    submitting ||
+    !ready ||
+    (mode === 'routine' && !routineBoundsValid) ||
+    (mode === 'backlog' && !priorityValid);
+
+  const selectMode = (option: ComposerMode) => {
+    setMode(option);
+    if (option !== 'routine') {
+      setPrPolicy((current) => current ?? 'docs_only');
+    }
+  };
+
+  const removeRepository = (id: string) =>
+    setRepositoryIds((current) => current.filter((entry) => entry !== id));
+
+  const addRepository = (id: string) =>
+    setRepositoryIds((current) => (current.includes(id) ? current : [...current, id]));
+
+  const addAllRepositories = () => {
+    setRepositoryIds((current) => {
+      const next = [...current];
+      for (const repo of routineRepoOptions) {
+        if (!next.includes(repo.id)) next.push(repo.id);
+      }
+      return next;
+    });
+  };
+
+  const moveRepository = (index: number, delta: number) => {
+    setRepositoryIds((current) => moveOrderedItem(current, index, delta));
+  };
+
+  const submitLabel = submitting
+    ? 'Saving...'
+    : isEditing
+      ? 'Save Changes'
+      : mode === 'run'
+        ? 'Run Task'
+        : mode === 'backlog'
+          ? 'Add to Backlog'
+          : 'Create Routine';
+
+  const handleSubmit = (event: Event) => {
+    event.preventDefault();
+    if (submitDisabled) return;
+    const cleanTitle = title.trim();
+    const cleanPrompt = prompt.trim();
+    const chain: CascadeHop[] = cascade.length > 0 ? cascade : defaultChain();
+    const repositoryName =
+      repoOptions.find((repo) => repo.id === repositoryId)?.name ?? repositoryId;
+
+    if (mode === 'run') {
+      onSubmit({
+        mode: 'run',
+        repositoryId,
+        repositoryName,
+        title: cleanTitle,
+        prompt: cleanPrompt,
+        cascade: chain,
+        prPolicy: prPolicy ?? 'docs_only',
+        autoCreatePr: prPolicy !== 'none',
+        scheduleMode: 'immediate',
+      });
+      return;
+    }
+
+    if (mode === 'backlog') {
+      onSubmit({
+        mode: 'backlog',
+        id: backlog?.id,
+        repositoryId,
+        title: cleanTitle,
+        prompt: cleanPrompt,
+        cascade: chain,
+        autoCreatePr: prPolicy !== 'none',
+        priorityOrder: parseBounded(priority, 0, 9999) ?? 0,
+      });
+      return;
+    }
+
+    onSubmit({
+      mode: 'routine',
+      id: routine?.id,
+      repositoryId: primaryRepoId,
+      repositoryIds,
+      repoStrategy,
+      title: cleanTitle,
+      prompt: cleanPrompt,
+      cascade: chain,
+      prPolicy,
+      autoCreatePr: prPolicy !== 'none',
+      triggerMode,
+      triggerBeforeResetHours:
+        triggerMode === 'on_reset'
+          ? (routine?.triggerBeforeResetHours ?? null)
+          : (triggerHoursValue ?? 4),
+      minHeadroomPercent: minHeadroomValue ?? 10,
+    });
+  };
+
+  return {
+    mode,
+    selectMode,
+    isLocked,
+    repositoryId,
+    setRepositoryId,
+    repoOptions,
+    repoStrategy,
+    setRepoStrategy,
+    repositoryIds,
+    routineRepoOptions,
+    unaddedRepositories,
+    addRepository,
+    addAllRepositories,
+    removeRepository,
+    moveRepository,
+    triggerMode,
+    setTriggerMode,
+    triggerHours,
+    setTriggerHours,
+    triggerHoursValue,
+    minHeadroom,
+    setMinHeadroom,
+    minHeadroomValue,
+    routineBoundsValid,
+    title,
+    setTitle,
+    prompt,
+    setPrompt,
+    cascade,
+    setCascade,
+    prPolicy,
+    setPrPolicy,
+    priority,
+    setPriority,
+    advancedOpen,
+    setAdvancedOpen,
+    submitLabel,
+    submitDisabled,
+    handleSubmit,
+  };
+};
