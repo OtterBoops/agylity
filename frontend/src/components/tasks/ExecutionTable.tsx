@@ -84,7 +84,7 @@ export const ExecutionTable = ({
           <col class="w-[56px]" />
           <col />
           <col class="w-[124px]" />
-          <col class="w-[120px]" />
+          <col class="w-[144px]" />
           <col class="w-[140px]" />
           <col class="w-[165px]" />
           <col class="w-[72px]" />
@@ -194,7 +194,7 @@ export const ExecutionTable = ({
                       </span>
                     </span>
                   </td>
-                  <td class={`${CELL} font-mono text-xs text-pine-subtle tabular-nums`}>
+                  <td class="px-2.5 align-middle font-mono text-xs whitespace-nowrap text-pine-subtle tabular-nums">
                     {formatCompactDateTime(task.createdAt, timeFormat)}
                   </td>
                   <td class={`${CELL} font-mono text-xs text-pine-subtle`}>

@@ -7,6 +7,8 @@ import { RepositoriesView } from './RepositoriesView';
 import { RunnersView } from './RunnersView';
 
 interface UnifiedSettingsViewProps {
+  /** Read by preact-router directly from the VNode. */
+  path?: string;
   config: ConfigData;
   onChanged: () => void;
   section?: SettingsSectionId;

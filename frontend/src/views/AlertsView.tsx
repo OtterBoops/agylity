@@ -217,6 +217,8 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
 
           {pools.length > 1 && (
             <select
+              id="alerts-pool-filter"
+              name="poolFilter"
               aria-label="Filter alerts by pool"
               value={poolFilter}
               onChange={(event) => setPoolFilter((event.target as HTMLSelectElement).value)}

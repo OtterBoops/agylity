@@ -399,7 +399,7 @@ export const App = () => {
 
         <div
           ref={scrollContainerRef}
-          class="flex min-h-0 min-w-0 flex-1 scrollbar-gutter-stable flex-col p-4 sm:p-6 md:overflow-y-auto md:p-6 2xl:p-8"
+          class="flex min-h-0 min-w-0 flex-1 scrollbar-gutter-stable flex-col p-4 max-md:pb-20 sm:p-6 md:overflow-y-auto md:p-6 2xl:p-8"
         >
           <div class="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col 2xl:max-w-none">
             <main key={currentUrl} class="flex min-h-0 flex-1 flex-col">
@@ -444,6 +444,7 @@ export const App = () => {
                 {SETTINGS_PATHS.map((path) => (
                   <UnifiedSettingsView
                     key={path}
+                    path={path}
                     section={SECTION_BY_PATH[path] ?? 'general'}
                     config={config}
                     onChanged={fetchAll}

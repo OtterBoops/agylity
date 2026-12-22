@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
 import {
   autocompleteForType,
   normalizeModelId,
@@ -12,11 +13,13 @@ import { clearDraft, configStore, setDraft } from '../state/configStore';
 import { pushErrorToast } from '../state/toastStore';
 import { useStore } from '../state/store';
 import { Card } from './Card';
+import { Icon } from './Icon';
 import { ProvenanceBadge } from './settings/ProvenanceBadge';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface SettingsFormProps {
   title: string;
+  icon?: IconDefinition;
   fields: FieldDef[];
   config: ConfigData;
   onSaved: () => void;
@@ -37,6 +40,7 @@ const autocompleteFor = (field: FieldDef): string =>
 
 export const SettingsForm = ({
   title,
+  icon,
   fields,
   config,
   onSaved,
@@ -96,12 +100,13 @@ export const SettingsForm = ({
 
   // Preact types `autoComplete` on <form> only, so the spread is the one way to keep the attribute on a section.
   return (
-    <Card as="section" {...{ autoComplete: 'off' }} class="flex flex-col gap-5 p-6">
-      <div>
+    <Card as="section" {...{ autoComplete: 'off' }} class="p-6">
+      <div class="mb-5 flex items-center gap-2">
+        {icon && <Icon icon={icon} class="size-4.5 text-pine-iris" />}
         <h2 class="text-lg font-semibold text-pine-text">{title}</h2>
       </div>
 
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div class="grid grid-cols-1 gap-4 border-t border-pine-highlight/40 pt-4 md:grid-cols-2">
         {fields.map((f) => {
           const isSecret = f.type === 'password';
           const isConfigured = Boolean(config.secretsMeta?.[f.key]?.isSet || resolved[f.key]);

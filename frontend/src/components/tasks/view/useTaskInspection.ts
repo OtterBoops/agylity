@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { BacklogTaskRecord, RoutineTaskRecord, SwarmTask } from '../../../types';
-import { getBacklogTask, getTask } from '../../../api';
+import { getBacklogTask, getTask, getTasks } from '../../../api';
 import type { ToastTone } from '../../../state/toastStore';
 import { STATUS_BUCKETS, type StatusBucketId } from '../statusLabels';
 import { clearSearchId, HIGHLIGHT_MS, taskCardElement } from './constants';
@@ -157,7 +157,13 @@ export const useTaskInspection = ({
     if (handledSearchId.current === searchId) return;
     if (!executionsInitialLoaded || !routinesInitialLoaded || !backlogInitialLoaded) return;
 
-    const task = tasks.find((t) => t.id === searchId || t.originId === searchId);
+    const numericId = /^\d+$/.test(searchId) ? Number(searchId) : null;
+    const task = tasks.find(
+      (t) =>
+        t.id === searchId ||
+        t.originId === searchId ||
+        (numericId !== null && t.taskNumber === numericId)
+    );
     if (task) {
       handledSearchId.current = searchId;
       setSelectedTask(task);
@@ -165,13 +171,29 @@ export const useTaskInspection = ({
       return;
     }
 
-    // A dispatched row hands its card to ACTIVE RUNS, so that run card is what the link names.
-    const linkedBacklog = backlogTasks.find((item) => item.id === searchId);
-    const run = linkedBacklog ? linkedRunFor(linkedBacklog, activeRunsFrom(tasks)) : undefined;
-    if (run) {
+    const routine = routines.find(
+      (r) => r.id === searchId || (numericId !== null && r.taskNumber === numericId)
+    );
+    if (routine) {
       handledSearchId.current = searchId;
       clearSearchId(searchId);
-      focusTaskCard(run.id);
+      onOpenComposer?.({ routine });
+      return;
+    }
+
+    // A dispatched row hands its card to ACTIVE RUNS, so that run card is what the link names.
+    const linkedBacklog = backlogTasks.find(
+      (item) => item.id === searchId || (numericId !== null && item.taskNumber === numericId)
+    );
+    if (linkedBacklog) {
+      handledSearchId.current = searchId;
+      clearSearchId(searchId);
+      const run = linkedRunFor(linkedBacklog, activeRunsFrom(tasks));
+      if (run) {
+        focusTaskCard(run.id);
+      } else if (!focusTaskCard(linkedBacklog.id)) {
+        onOpenComposer?.({ backlog: linkedBacklog });
+      }
       return;
     }
 
@@ -185,38 +207,59 @@ export const useTaskInspection = ({
     const targetId = searchId;
     let cancelled = false;
     // A row past the loaded page is still inspectable through /api/tasks/:id.
-    void getTask(targetId)
-      .then(({ task: fresh }) => {
-        if (cancelled) return;
-        setSelectedTask(fresh);
-        clearSearchId(targetId);
-      })
-      .catch((err: any) => {
-        if (cancelled) return;
-        // A finished row is not on screen by default: the finished drawer is the only place it renders.
-        void getBacklogTask(targetId)
-          .then((row) => {
-            if (cancelled) return;
-            if (row.status === 'completed' || row.status === 'canceled') {
-              setFinishedFocusId(targetId);
-              setFinishedDrawerOpen(true);
+    const resolveRemoteTask = () => {
+      void getTask(targetId)
+        .then(({ task: fresh }) => {
+          if (cancelled) return;
+          setSelectedTask(fresh);
+          clearSearchId(targetId);
+        })
+        .catch((err: any) => {
+          if (cancelled) return;
+          // A finished row is not on screen by default: the finished drawer is the only place it renders.
+          void getBacklogTask(targetId)
+            .then((row) => {
+              if (cancelled) return;
+              if (row.status === 'completed' || row.status === 'canceled') {
+                setFinishedFocusId(targetId);
+                setFinishedDrawerOpen(true);
+                clearSearchId(targetId);
+                return;
+              }
               clearSearchId(targetId);
-              return;
-            }
+              onOpenComposer?.({ backlog: row });
+            })
+            .catch(() => {
+              if (cancelled) return;
+              clearSearchId(targetId);
+              showNotification(
+                'error',
+                err?.response?.status === 404
+                  ? 'The requested task or schedule was deleted or not found.'
+                  : `Could not load the requested task: ${err?.message || String(err)}`
+              );
+            });
+        });
+    };
+    if (numericId !== null) {
+      void getTasks({ taskNumber: numericId, limit: 1 })
+        .then((page) => {
+          if (cancelled) return;
+          const match = page.tasks[0];
+          if (match) {
+            setSelectedTask(match);
             clearSearchId(targetId);
-            showNotification('error', 'The requested task or schedule was deleted or not found.');
-          })
-          .catch(() => {
-            if (cancelled) return;
-            clearSearchId(targetId);
-            showNotification(
-              'error',
-              err?.response?.status === 404
-                ? 'The requested task or schedule was deleted or not found.'
-                : `Could not load the requested task: ${err?.message || String(err)}`
-            );
-          });
-      });
+            return;
+          }
+          resolveRemoteTask();
+        })
+        .catch(() => {
+          if (cancelled) return;
+          resolveRemoteTask();
+        });
+    } else {
+      resolveRemoteTask();
+    }
     return () => {
       cancelled = true;
     };
@@ -224,10 +267,12 @@ export const useTaskInspection = ({
     routeUrl,
     tasks,
     backlogTasks,
+    routines,
     executionsInitialLoaded,
     routinesInitialLoaded,
     backlogInitialLoaded,
     focusTaskCard,
+    onOpenComposer,
     showNotification,
   ]);
 

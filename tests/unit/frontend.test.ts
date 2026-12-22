@@ -20,6 +20,32 @@ const statusLabels = await importClient('../../frontend/src/components/tasks/sta
 const executionRow = await importClient('../../frontend/src/components/tasks/executionRow.ts');
 const quota = await importClient('../../frontend/src/utils/quota.ts');
 const time = await importClient('../../frontend/src/utils/time.ts');
+const dialogUtils = await importClient('../../frontend/src/utils/dialog.ts');
+
+interface Bounds {
+  top: number;
+  left: number;
+  height: number;
+  width: number;
+}
+
+interface FakeDialog {
+  getBoundingClientRect: () => Bounds;
+}
+
+interface ClickEventLike {
+  target: unknown;
+  clientX: number;
+  clientY: number;
+  detail?: number;
+}
+
+type BackdropClickHandler = (
+  ref: { current: FakeDialog | null },
+  onOutside: () => void
+) => (event: ClickEventLike) => void;
+
+const dialogBackdropClickHandler = dialogUtils.dialogBackdropClickHandler as BackdropClickHandler;
 
 interface DisplayInput {
   status: string;
@@ -596,5 +622,178 @@ describe('Frontend hardening: TasksView source contracts', () => {
       tasksViewSource,
       /closeInspector\(\);\n\s*showNotification\('success', `Task re-queued`\)/
     );
+  });
+});
+
+describe('Frontend hardening: ModalDialog source contracts', () => {
+  const modalDialogSource = frontendSource('components/ModalDialog.tsx');
+
+  it('unmounts content while closed and closes an open dialog in effect cleanup', () => {
+    assert.match(modalDialogSource, /if \(!isOpen\) return null;/);
+    assert.match(modalDialogSource, /if \(!dialog\.open\) dialog\.showModal\(\);/);
+    assert.match(
+      modalDialogSource,
+      /return \(\) => \{\s*if \(dialog\.open\) dialog\.close\(\);\s*\};/
+    );
+    assert.match(modalDialogSource, /onClick=\{dialogBackdropClickHandler\(dialogRef, onClose\)\}/);
+  });
+});
+
+describe('Frontend hardening: dialog backdrop clicks', () => {
+  const makeDialog = (): FakeDialog => ({
+    getBoundingClientRect: () => ({ top: 100, left: 100, height: 200, width: 300 }),
+  });
+  const click = (
+    target: unknown,
+    clientX: number,
+    clientY: number,
+    detail = 1
+  ): ClickEventLike => ({ target, clientX, clientY, detail });
+
+  it('ignores clicks inside the dialog rect and closes on backdrop clicks', () => {
+    let outside = 0;
+    const dialog = makeDialog();
+    const handler = dialogBackdropClickHandler({ current: dialog }, () => {
+      outside += 1;
+    });
+
+    handler(click(dialog, 200, 200));
+    assert.equal(outside, 0);
+
+    handler(click(dialog, 50, 50));
+    assert.equal(outside, 1);
+  });
+
+  it('ignores clicks bubbling from content inside the dialog', () => {
+    let outside = 0;
+    const dialog = makeDialog();
+    const child = { tagName: 'BUTTON' };
+    const handler = dialogBackdropClickHandler({ current: dialog }, () => {
+      outside += 1;
+    });
+
+    handler(click(child, 50, 50));
+    assert.equal(outside, 0);
+  });
+
+  it('treats a missing dialog ref as a no-op', () => {
+    let outside = 0;
+    const handler = dialogBackdropClickHandler({ current: null }, () => {
+      outside += 1;
+    });
+
+    handler(click({}, 50, 50));
+    assert.equal(outside, 0);
+  });
+
+  it('closes on a keyboard-dispatched click targeting the dialog itself', () => {
+    let outside = 0;
+    const dialog = makeDialog();
+    const handler = dialogBackdropClickHandler({ current: dialog }, () => {
+      outside += 1;
+    });
+
+    handler(click(dialog, 50, 50, 0));
+    assert.equal(outside, 1);
+  });
+});
+
+describe('Frontend hardening: Router children and settings path prop', () => {
+  const appSource = frontendSource('app.tsx');
+  const routerStart = appSource.indexOf('<Router');
+  const routerEnd = appSource.indexOf('</Router>');
+  const routerBlock =
+    routerStart >= 0 && routerEnd > routerStart ? appSource.slice(routerStart, routerEnd) : '';
+  const childTags = [...routerBlock.matchAll(/<([A-Z][A-Za-z0-9]*)\b([\s\S]*?)\/>/g)];
+
+  it('gives every Router child a path or the default route', () => {
+    assert.equal(childTags.length >= 1, true);
+    for (const [, name, attrs] of childTags) {
+      assert.match(
+        attrs ?? '',
+        /(^|\s)path\s*=|(^|\s)default(\s|=|\/|$)/,
+        `${name ?? 'component'} must declare path or default`
+      );
+    }
+  });
+
+  it('passes path={path} to UnifiedSettingsView and keeps NotFoundView as default', () => {
+    const unified = childTags.find(([, name]) => name === 'UnifiedSettingsView');
+    assert.ok(unified);
+    assert.match(unified[2] ?? '', /path=\{path\}/);
+
+    const notFound = childTags.find(([, name]) => name === 'NotFoundView');
+    assert.ok(notFound);
+    assert.match(notFound[2] ?? '', /(^|\s)default(\s|=|\/|$)/);
+  });
+
+  it('declares the path prop on UnifiedSettingsView', () => {
+    assert.match(frontendSource('views/settings/UnifiedSettingsView.tsx'), /path\?: string;/);
+  });
+});
+
+describe('Frontend hardening: bulk action selection pruning', () => {
+  it('keeps only visible ids and clears when nothing is visible', async () => {
+    const selection = await importClient('../../frontend/src/components/tasks/view/selection.ts');
+    const pruneSelection = selection.pruneSelection as (
+      prev: Set<string>,
+      visibleIds: Set<string>
+    ) => Set<string>;
+
+    const kept = pruneSelection(new Set(['a', 'b']), new Set(['b', 'c']));
+    assert.deepEqual([...kept].sort(), ['b']);
+    assert.equal(pruneSelection(new Set(['a']), new Set()).size, 0);
+  });
+
+  it('prunes hidden selections and keeps the toolbar out of the tree when empty', () => {
+    assert.match(tasksViewSource, /pruneSelection\(prev, visibleIds\)/);
+    assert.match(tasksViewSource, /lastPruneSearch\.current !== searchTerm/);
+    const bulkActionBarSource = frontendSource('components/BulkActionBar.tsx');
+    assert.match(bulkActionBarSource, /if \(selectedCount <= 0\) return null;/);
+    assert.doesNotMatch(bulkActionBarSource, /inert=\{!open\}/);
+  });
+});
+
+describe('Frontend hardening: task deep-link timing and numeric ids', () => {
+  const inspectionSource = frontendSource('components/tasks/view/useTaskInspection.ts');
+  const initialLoadGuard =
+    'if (!executionsInitialLoaded || !routinesInitialLoaded || !backlogInitialLoaded) return;';
+  const searchReadIndex = inspectionSource.indexOf(
+    "new URLSearchParams(window.location.search).get('id')"
+  );
+  const guardIndex = inspectionSource.indexOf(initialLoadGuard, Math.max(0, searchReadIndex));
+  const getTaskIndex = inspectionSource.indexOf('void getTask(targetId)', Math.max(0, guardIndex));
+  const errorToastIndex = inspectionSource.indexOf(
+    "'The requested task or schedule was deleted or not found.'",
+    Math.max(0, guardIndex)
+  );
+
+  it('waits for every initial list before resolving ?id and fails only after fetching', () => {
+    assert.match(
+      inspectionSource,
+      /if \(!executionsInitialLoaded \|\| !routinesInitialLoaded \|\| !backlogInitialLoaded\) return;/
+    );
+    assert.ok(searchReadIndex >= 0);
+    assert.ok(guardIndex > searchReadIndex);
+    assert.ok(getTaskIndex > guardIndex);
+    assert.ok(errorToastIndex > guardIndex);
+  });
+
+  it('matches numeric task numbers and resolves routines and backlog through the composer', () => {
+    assert.match(inspectionSource, /numericId/);
+    assert.match(inspectionSource, /taskNumber === numericId/);
+    assert.match(inspectionSource, /getTasks\(\{ taskNumber: numericId, limit: 1 \}\)/);
+
+    const routineComposerIndex = inspectionSource.indexOf(
+      'onOpenComposer?.({ routine',
+      Math.max(0, guardIndex)
+    );
+    const backlogComposerIndex = inspectionSource.indexOf(
+      'onOpenComposer?.({ backlog',
+      Math.max(0, guardIndex)
+    );
+    assert.ok(guardIndex >= 0);
+    assert.ok(routineComposerIndex > guardIndex && routineComposerIndex < getTaskIndex);
+    assert.ok(backlogComposerIndex > guardIndex && backlogComposerIndex < getTaskIndex);
   });
 });

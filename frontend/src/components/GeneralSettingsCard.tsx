@@ -20,7 +20,7 @@ export const GeneralSettingsCard = () => {
         <h2 class="text-lg font-semibold text-pine-text">General Settings</h2>
       </div>
 
-      <div class="flex flex-col gap-4 border-t border-pine-highlight pt-4">
+      <div class="flex flex-col gap-4 border-t border-pine-highlight/40 pt-4">
         <div class="flex flex-wrap items-center justify-between gap-4 py-1">
           <div class="flex min-w-0 items-center gap-3">
             <div class="flex size-8 shrink-0 items-center justify-center rounded-md border border-pine-highlight bg-pine-overlay/60 text-pine-foam">

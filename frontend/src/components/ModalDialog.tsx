@@ -33,7 +33,12 @@ export const ModalDialog = ({
     } else if (dialog.open) {
       dialog.close();
     }
+    return () => {
+      if (dialog.open) dialog.close();
+    };
   }, [isOpen]);
+
+  if (!isOpen) return null;
 
   return (
     <dialog

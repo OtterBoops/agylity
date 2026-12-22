@@ -16,6 +16,7 @@ import { pushErrorToast, pushToast, type ToastTone } from '../../../state/toastS
 import { ACTIVE_TASK_STATUSES } from '../badges';
 import type { StatusBucketId } from '../statusLabels';
 import { ABORT_CONFIRM_WINDOW_MS, BULK_PAUSE_CHUNK, clearSearchId } from './constants';
+import { pruneSelection } from './selection';
 
 interface TaskActionsOptions {
   tasks: SwarmTask[];
@@ -89,10 +90,8 @@ export const useTaskActions = ({
     const visibleIds = new Set(visibleTasks.map((task) => task.id));
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (!searchChanged && visibleIds.has(id)) next.add(id);
-      }
+      if (searchChanged) return new Set();
+      const next = pruneSelection(prev, visibleIds);
       return next.size === prev.size ? prev : next;
     });
   }, [visibleTasks, bucket, searchTerm]);

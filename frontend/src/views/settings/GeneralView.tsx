@@ -1,4 +1,4 @@
-import { faNetworkWired } from '@fortawesome/free-solid-svg-icons';
+import { faBell, faIdCard, faNetworkWired } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData } from '../../types';
 import { Card } from '../../components/Card';
 import { Icon } from '../../components/Icon';
@@ -26,6 +26,7 @@ export const GeneralView = ({ config, onChanged }: GeneralViewProps) => {
     <SettingsLayout>
       <SettingsForm
         title="Instance identity"
+        icon={faIdCard}
         fields={INSTANCE_FIELDS}
         config={config}
         onSaved={onChanged}
@@ -34,34 +35,31 @@ export const GeneralView = ({ config, onChanged }: GeneralViewProps) => {
       <GeneralSettingsCard />
 
       <Card class="p-6">
-        <div class="flex items-center justify-between gap-4">
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <Icon icon={faNetworkWired} class="size-4.5 text-pine-iris" />
-              <h2 class="text-lg font-semibold text-pine-text">Task Coordinator</h2>
-              {!isCoordinatorEnabled && (
-                <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
-                  Disabled
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div class="flex shrink-0 items-center gap-3">
-            <span class="text-xs text-pine-subtle">
-              {isCoordinatorEnabled ? 'Autonomous execution enabled' : 'Quota Sentry only'}
+        <div class="mb-5 flex flex-wrap items-center gap-2">
+          <Icon icon={faNetworkWired} class="size-4.5 text-pine-iris" />
+          <h2 class="text-lg font-semibold text-pine-text">Task Coordinator</h2>
+          {!isCoordinatorEnabled && (
+            <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
+              Disabled
             </span>
-            <ToggleSwitch
-              checked={isCoordinatorEnabled}
-              onChange={(next) => setDraft('coordinatorEnabled', next)}
-              label="Task Coordinator"
-            />
-          </div>
+          )}
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-4 border-t border-pine-highlight/40 pt-4">
+          <span class="text-xs text-pine-subtle">
+            {isCoordinatorEnabled ? 'Autonomous execution enabled' : 'Quota Sentry only'}
+          </span>
+          <ToggleSwitch
+            checked={isCoordinatorEnabled}
+            onChange={(next) => setDraft('coordinatorEnabled', next)}
+            label="Task Coordinator"
+          />
         </div>
       </Card>
 
       <SettingsForm
         title="Quota Sentry &amp; Alerting"
+        icon={faBell}
         fields={SENTRY_GENERAL_FIELDS}
         config={config}
         onSaved={onChanged}

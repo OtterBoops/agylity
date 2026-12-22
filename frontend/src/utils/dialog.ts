@@ -88,9 +88,10 @@ export const useDialogScrollLock = (open: boolean): void => {
 export const dialogBackdropClickHandler =
   (ref: { current: HTMLDialogElement | null }, onOutside: () => void) =>
   (e: MouseEvent): void => {
-    if (!ref.current) return;
-    if (e.detail === 0) return;
-    const rect = ref.current.getBoundingClientRect();
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (e.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
     const isInDialog =
       rect.top <= e.clientY &&
       e.clientY <= rect.top + rect.height &&

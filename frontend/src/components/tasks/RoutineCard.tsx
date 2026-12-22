@@ -111,9 +111,12 @@ export const RoutineCard = ({
 
       <p class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-pine-subtle">
         {showStrategy && (
-          <span class="whitespace-nowrap">
-            {REPO_STRATEGY_LABELS[routine.repoStrategy] ?? routine.repoStrategy}
-          </span>
+          <>
+            <span class="whitespace-nowrap">
+              {REPO_STRATEGY_LABELS[routine.repoStrategy] ?? routine.repoStrategy}
+            </span>
+            <span aria-hidden="true">·</span>
+          </>
         )}
         <span class="whitespace-nowrap text-pine-iris">{modelChainLabel(routine.cascade)}</span>
         {retiredModels.length > 0 && (
@@ -124,14 +127,18 @@ export const RoutineCard = ({
             Model retired
           </span>
         )}
-        {routine.triggerMode === 'on_reset' ? (
-          <span class="rounded-sm border border-pine-iris/40 bg-pine-iris/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-iris">
-            On reset
-          </span>
-        ) : (
-          <span class="whitespace-nowrap">&le;{routine.triggerBeforeResetHours}h</span>
-        )}
-        <span class="whitespace-nowrap">&ge;{routine.minHeadroomPercent}%</span>
+        <span aria-hidden="true">·</span>
+        <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+          {routine.triggerMode === 'on_reset' ? (
+            <span class="rounded-sm border border-pine-iris/40 bg-pine-iris/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-iris">
+              On reset
+            </span>
+          ) : (
+            <span>&le;{routine.triggerBeforeResetHours}h</span>
+          )}
+          <span aria-hidden="true">·</span>
+          <span>&ge;{routine.minHeadroomPercent}%</span>
+        </span>
       </p>
 
       <div class="mt-auto flex items-center justify-between gap-2 border-t border-pine-highlight/40 pt-2.5">

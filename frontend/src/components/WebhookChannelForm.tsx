@@ -155,8 +155,8 @@ export const WebhookChannelForm = ({
           </span>
         ) : (
           <span class="text-pine-gold">
-            No owner id is configured, so ping owner sends no mention. Set one under Settings &gt;
-            General.
+            No owner id is configured, so ping owner sends no mention. Set one in the Owner card
+            under Settings &gt; Notifications.
           </span>
         )}
       </div>

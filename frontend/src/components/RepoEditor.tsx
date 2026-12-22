@@ -213,6 +213,7 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
         <form onSubmit={handleAddRepo} class="flex flex-col gap-2 sm:flex-row">
           <input
             id="repo-input"
+            name="repositoryInput"
             aria-label="Repository name or Git clone URL"
             type="text"
             class={`flex-1 ${inputClass}`}
@@ -246,6 +247,8 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                 >
                   <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <input
+                      id={`repo-edit-${r.id}-name`}
+                      name="repositoryName"
                       aria-label="Repository name"
                       type="text"
                       class={`${inputClass} font-mono`}
@@ -254,6 +257,8 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                       onInput={(e) => updateDraft({ name: (e.target as HTMLInputElement).value })}
                     />
                     <input
+                      id={`repo-edit-${r.id}-path`}
+                      name="repositoryPath"
                       aria-label="Repository path"
                       type="text"
                       class={`${inputClass} font-mono`}
@@ -262,6 +267,8 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                       onInput={(e) => updateDraft({ path: (e.target as HTMLInputElement).value })}
                     />
                     <input
+                      id={`repo-edit-${r.id}-branch`}
+                      name="defaultBranch"
                       aria-label="Default branch"
                       type="text"
                       class={`${inputClass} font-mono`}
@@ -272,6 +279,8 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                       }
                     />
                     <input
+                      id={`repo-edit-${r.id}-clone-url`}
+                      name="cloneUrl"
                       aria-label="Git clone URL"
                       type="text"
                       class={`${inputClass} font-mono`}
