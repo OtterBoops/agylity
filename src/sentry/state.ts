@@ -98,6 +98,12 @@ const detectEarlyReset = (
   };
 };
 
+const clonePool = (pool: SentryPoolState): SentryPoolState => ({
+  ...pool,
+  firedMilestones: [...pool.firedMilestones],
+  ...(pool.samples ? { samples: pool.samples.map((sample) => ({ ...sample })) } : {}),
+});
+
 const appendSample = (
   samples: BurnSample[] | undefined,
   remainingFraction: number,
@@ -245,8 +251,9 @@ export class SentryStateManager {
   }
 
   setState(newState: SentryAlertState): void {
-    this.state = JSON.parse(JSON.stringify(newState));
-    this.replaceStore(this.state);
+    const draft: SentryAlertState = JSON.parse(JSON.stringify(newState));
+    this.replaceStore(draft);
+    this.state = draft;
   }
 
   /** The stored shape is the in-memory one: one projection, so a write cannot drop a probe field. */
@@ -327,23 +334,37 @@ export class SentryStateManager {
     at: string = new Date().toISOString(),
     authInfo?: { authRequired?: boolean; authErrorMessage?: string }
   ): void {
-    this.state.lastProbeAt = at;
-    this.state.lastProbeSource = source;
+    const succeeded = source === 'connect_rpc' || source === 'cli';
+    let authRequired = this.state.authRequired;
+    let authErrorMessage = this.state.authErrorMessage;
     if (authInfo) {
-      this.state.authRequired = authInfo.authRequired;
-      this.state.authErrorMessage = authInfo.authErrorMessage;
+      authRequired = authInfo.authRequired;
+      authErrorMessage = authInfo.authErrorMessage;
     } else if (source === 'auth_required') {
-      this.state.authRequired = true;
-    } else if (source === 'connect_rpc' || source === 'cli') {
-      this.state.authRequired = false;
-      this.state.authErrorMessage = undefined;
+      authRequired = true;
+    } else if (succeeded) {
+      authRequired = false;
+      authErrorMessage = undefined;
     }
+
+    const nextState: SentryAlertState = {
+      ...this.state,
+      // A failed probe must not move the last successful probe clock forward.
+      lastProbeAt: succeeded ? at : this.state.lastProbeAt,
+      lastProbeSource: source,
+    };
+    if (authRequired === undefined) delete nextState.authRequired;
+    else nextState.authRequired = authRequired;
+    if (authErrorMessage === undefined) delete nextState.authErrorMessage;
+    else nextState.authErrorMessage = authErrorMessage;
+
     this.store.writeProbe({
-      lastProbeAt: this.state.lastProbeAt,
-      lastProbeSource: this.state.lastProbeSource,
-      authRequired: this.state.authRequired,
-      authErrorMessage: this.state.authErrorMessage,
+      lastProbeAt: nextState.lastProbeAt,
+      lastProbeSource: nextState.lastProbeSource,
+      authRequired: nextState.authRequired,
+      authErrorMessage: nextState.authErrorMessage,
     });
+    this.state = nextState;
   }
 
   updatePoolQuota(
@@ -356,24 +377,26 @@ export class SentryStateManager {
     const nextResetTime = normalizeResetTime(resetTime);
     const existing = this.state.pools[poolId];
     if (!existing) {
-      this.state.pools[poolId] = {
+      const pool: SentryPoolState = {
         resetTime: nextResetTime,
         remainingFraction,
         firedMilestones: [],
         lastAlertSentAt: null,
         samples: appendSample(undefined, remainingFraction, nextResetTime, nowMs),
       };
-      this.store.writePool(poolId, this.state.pools[poolId]);
+      this.store.writePool(poolId, pool);
+      this.state.pools[poolId] = pool;
       return { cycleRolled: true, earlyReset: null };
     }
 
     const priorResetTime = normalizeResetTime(existing.resetTime);
-    existing.resetTime = priorResetTime;
+    const pool = clonePool(existing);
+    pool.resetTime = priorResetTime;
     // The cycle identity is the instant, not its spelling: two renderings of one deadline are one cycle.
     const nextResetMs = resetTimeMs(nextResetTime);
     const priorResetMs = resetTimeMs(priorResetTime);
     const effectiveResetTime = nextResetTime || priorResetTime;
-    const detected = detectEarlyReset(poolId, existing, remainingFraction, nextResetTime, nowMs);
+    const detected = detectEarlyReset(poolId, pool, remainingFraction, nextResetTime, nowMs);
     // Upstream can refill, drain and refill again inside one cycle; the ledger key
     // (pool, cycle, kind) is the invariant, so a repeat refill is not a second early reset.
     const earlyReset =
@@ -385,10 +408,15 @@ export class SentryStateManager {
       return {
         cycleRolled: false,
         earlyReset: null,
-        heldState: { remainingFraction: existing.remainingFraction, resetTime: existing.resetTime },
+        heldState: { remainingFraction: pool.remainingFraction, resetTime: pool.resetTime },
       };
     }
-    this.earlyResetCandidates.delete(poolId);
+
+    const commitPool = (): void => {
+      this.store.writePool(poolId, pool);
+      this.state.pools[poolId] = pool;
+      this.earlyResetCandidates.delete(poolId);
+    };
 
     // Normal reset (or idle recovery) into an unused pool with no active window: upstream reports
     // epoch-zero (normalized to '') once the old cycle finishes and the pool sits at 100%.
@@ -399,14 +427,25 @@ export class SentryStateManager {
       priorResetMs !== null &&
       remainingFraction >= EARLY_RESET_UNUSED_FRACTION &&
       (nowMs >= priorResetMs - EARLY_RESET_GUARD_MS ||
-        existing.remainingFraction >= EARLY_RESET_UNUSED_FRACTION)
+        pool.remainingFraction >= EARLY_RESET_UNUSED_FRACTION)
     ) {
-      existing.resetTime = '';
-      existing.remainingFraction = remainingFraction;
-      existing.firedMilestones = [];
-      existing.lastAlertSentAt = null;
-      existing.samples = appendSample(undefined, remainingFraction, '', nowMs);
-      this.store.writePool(poolId, existing);
+      pool.resetTime = '';
+      pool.remainingFraction = remainingFraction;
+      pool.firedMilestones = [];
+      pool.lastAlertSentAt = null;
+      pool.samples = appendSample(undefined, remainingFraction, '', nowMs);
+      commitPool();
+      return { cycleRolled: true, earlyReset: null };
+    }
+
+    // A pool that had no active window is starting its first cycle; stale milestones belong to no window.
+    if (priorResetMs === null && nextResetMs !== null) {
+      pool.resetTime = nextResetTime;
+      pool.remainingFraction = remainingFraction;
+      pool.firedMilestones = [];
+      pool.lastAlertSentAt = null;
+      pool.samples = appendSample(undefined, remainingFraction, nextResetTime, nowMs);
+      commitPool();
       return { cycleRolled: true, earlyReset: null };
     }
 
@@ -416,23 +455,23 @@ export class SentryStateManager {
       nextResetMs !== priorResetMs &&
       (nextResetMs < priorResetMs || nowMs >= priorResetMs)
     ) {
-      existing.resetTime = nextResetTime;
-      existing.remainingFraction = remainingFraction;
-      existing.firedMilestones = [];
-      existing.lastAlertSentAt = null;
-      existing.samples = appendSample(undefined, remainingFraction, nextResetTime, nowMs);
-      this.store.writePool(poolId, existing);
+      pool.resetTime = nextResetTime;
+      pool.remainingFraction = remainingFraction;
+      pool.firedMilestones = [];
+      pool.lastAlertSentAt = null;
+      pool.samples = appendSample(undefined, remainingFraction, nextResetTime, nowMs);
+      commitPool();
       return { cycleRolled: true, earlyReset };
     }
 
     if (nextResetMs !== null) {
-      if (existing.samples && nextResetTime !== priorResetTime) {
-        existing.samples = existing.samples.map((sample) => ({
+      if (pool.samples && nextResetTime !== priorResetTime) {
+        pool.samples = pool.samples.map((sample) => ({
           ...sample,
           resetTime: nextResetTime,
         }));
       }
-      existing.resetTime = nextResetTime;
+      pool.resetTime = nextResetTime;
     }
 
     const advancedDeadline =
@@ -443,21 +482,21 @@ export class SentryStateManager {
     // and keeping the dead cycle would stamp its samples with the next cycle's deadline.
     if (detected) {
       if (!nextResetTime) {
-        existing.resetTime = '';
+        pool.resetTime = '';
       }
       if (!nextResetTime || advancedDeadline) {
-        existing.firedMilestones = [];
-        existing.lastAlertSentAt = null;
+        pool.firedMilestones = [];
+        pool.lastAlertSentAt = null;
       }
-      existing.remainingFraction = remainingFraction;
-      existing.samples = appendSample(undefined, remainingFraction, existing.resetTime, nowMs);
-      this.store.writePool(poolId, existing);
+      pool.remainingFraction = remainingFraction;
+      pool.samples = appendSample(undefined, remainingFraction, pool.resetTime, nowMs);
+      commitPool();
       return { cycleRolled: false, earlyReset };
     }
 
-    existing.remainingFraction = remainingFraction;
-    existing.samples = appendSample(existing.samples, remainingFraction, effectiveResetTime, nowMs);
-    this.store.writePool(poolId, existing);
+    pool.remainingFraction = remainingFraction;
+    pool.samples = appendSample(pool.samples, remainingFraction, effectiveResetTime, nowMs);
+    commitPool();
     return { cycleRolled: false, earlyReset };
   }
 
@@ -466,7 +505,6 @@ export class SentryStateManager {
     const pending = this.earlyResetCandidates.get(poolId);
     const count = pending?.previousResetTime === previousResetTime ? pending.count + 1 : 1;
     if (count >= EARLY_RESET_CONFIRMATIONS) {
-      this.earlyResetCandidates.delete(poolId);
       return false;
     }
     this.earlyResetCandidates.set(poolId, { previousResetTime, count });
@@ -480,26 +518,31 @@ export class SentryStateManager {
     for (const poolId of activePoolIds) active.add(upgradePoolGroupId(poolId));
     if (active.size === 0) return [];
 
+    const counts = new Map(this.missingProbeCounts);
     const removed: string[] = [];
     for (const poolId of Object.keys(this.state.pools)) {
       if (active.has(poolId)) {
-        this.missingProbeCounts.delete(poolId);
+        counts.delete(poolId);
         continue;
       }
       // One short probe must not retire a pool: deleting it also wipes the milestone ledger,
       // and the next full probe would fire an already-delivered milestone all over again.
-      const misses = (this.missingProbeCounts.get(poolId) ?? 0) + 1;
+      const misses = (counts.get(poolId) ?? 0) + 1;
       if (misses < POOL_RETIREMENT_MISSES) {
-        this.missingProbeCounts.set(poolId, misses);
+        counts.set(poolId, misses);
         continue;
       }
-      this.missingProbeCounts.delete(poolId);
-      this.earlyResetCandidates.delete(poolId);
-      delete this.state.pools[poolId];
-      this.store.deletePool(poolId);
+      counts.delete(poolId);
       removed.push(poolId);
     }
 
+    let nextPools: Record<string, PoolState> | null = null;
+    if (removed.length > 0) {
+      nextPools = { ...this.state.pools };
+      for (const poolId of removed) delete nextPools[poolId];
+    }
+
+    let nextNotice: EarlyResetNotice | null | undefined;
     const notice = this.state.earlyResetNotice;
     if (removed.length > 0 && notice) {
       const retired = new Set(removed);
@@ -507,10 +550,18 @@ export class SentryStateManager {
       if (pools.length !== notice.pools.length) {
         // A notice naming only retired pools has nothing left to show; clear it instead of
         // persisting an empty shell.
-        this.state.earlyResetNotice = pools.length > 0 ? { ...notice, pools } : null;
-        this.store.writeEarlyResetNotice(this.state.earlyResetNotice);
+        nextNotice = pools.length > 0 ? { ...notice, pools } : null;
       }
     }
+
+    for (const poolId of removed) this.store.deletePool(poolId);
+    if (nextNotice !== undefined) this.store.writeEarlyResetNotice(nextNotice);
+
+    this.missingProbeCounts.clear();
+    for (const [poolId, misses] of counts) this.missingProbeCounts.set(poolId, misses);
+    for (const poolId of removed) this.earlyResetCandidates.delete(poolId);
+    if (nextPools) this.state.pools = nextPools;
+    if (nextNotice !== undefined) this.state.earlyResetNotice = nextNotice;
 
     return removed;
   }
@@ -520,8 +571,8 @@ export class SentryStateManager {
     detectedAt: string = new Date().toISOString()
   ): EarlyResetNotice {
     const notice: EarlyResetNotice = { detectedAt, pools };
-    this.state.earlyResetNotice = notice;
     this.store.writeEarlyResetNotice(notice);
+    this.state.earlyResetNotice = notice;
     return JSON.parse(JSON.stringify(notice));
   }
 
@@ -531,8 +582,8 @@ export class SentryStateManager {
 
   dismissEarlyResetNotice(): boolean {
     if (!this.state.earlyResetNotice) return false;
-    this.state.earlyResetNotice = null;
     this.store.writeEarlyResetNotice(null);
+    this.state.earlyResetNotice = null;
     return true;
   }
 
@@ -557,18 +608,23 @@ export class SentryStateManager {
     pool.lastAlertSentAt = alertTime;
     this.store.insertMilestone(poolId, pool.resetTime, key, alertTime);
     this.store.setLastAlertSentAt(poolId, alertTime);
+    this.state.pools[poolId] = pool;
   }
 
   recordSupersededMilestones(poolId: string, milestones: (number | string)[]): void {
-    const pool = this.state.pools[poolId];
-    if (!pool) return;
+    const existing = this.state.pools[poolId];
+    if (!existing) return;
+    const pool = clonePool(existing);
+    let changed = false;
     for (const m of milestones) {
       const key = normalizeMilestoneKey(m);
       if (!pool.firedMilestones.includes(key)) {
         pool.firedMilestones.push(key);
         this.store.insertMilestone(poolId, pool.resetTime, key);
+        changed = true;
       }
     }
+    if (changed) this.state.pools[poolId] = pool;
   }
 
   recordDeliveredAlert(input: {
@@ -595,6 +651,7 @@ export class SentryStateManager {
 
     if (!pool.firedMilestones.includes(key)) pool.firedMilestones.push(key);
     pool.lastAlertSentAt = firedAt;
+    this.state.pools[input.poolId] = pool;
   }
 
   recordCycleAlert(input: {
@@ -636,16 +693,16 @@ export class SentryStateManager {
     return this.state.pools[poolId];
   }
 
+  /** Returns a detached draft; callers commit it to state only after their store writes succeed. */
   private ensurePool(poolId: string, resetTime?: string): SentryPoolState {
     const existing = this.state.pools[poolId];
-    if (existing) return existing;
+    if (existing) return clonePool(existing);
     const pool: SentryPoolState = {
       resetTime: resetTime ?? new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
       remainingFraction: 1,
       firedMilestones: [],
       lastAlertSentAt: null,
     };
-    this.state.pools[poolId] = pool;
     this.store.ensurePoolRow(poolId, pool.resetTime, pool.remainingFraction);
     return pool;
   }

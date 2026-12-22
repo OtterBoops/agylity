@@ -161,6 +161,43 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
       await daemon.shutdown();
       cleanup();
     });
+
+    it('re-resolves quotaCheckIntervalSeconds after the startup quota check', async () => {
+      const { dir, cleanup } = makeTempDir('daemon_start_interval_');
+      let checks = 0;
+      const refs: { daemon?: Awaited<ReturnType<typeof createDaemon>> } = {};
+      const quotaClient = {
+        async fetchQuota(): Promise<QuotaSnapshot[]> {
+          checks += 1;
+          refs.daemon!.configStore.setOverride('quotaCheckIntervalSeconds', 45);
+          return [];
+        },
+      };
+
+      const daemon = await createDaemon({
+        dbPath: path.join(dir, 'test.db'),
+        statePath: path.join(dir, 'state.json'),
+        quotaClient,
+        notifier: new NotifierStub(),
+        autoCheckOnStart: true,
+        logger: quietAgyLogger(),
+        config: {
+          webUiEnabled: false,
+          quotaCheckIntervalSeconds: 120,
+          agyUpdateIntervalHours: 0,
+        },
+      });
+      refs.daemon = daemon;
+
+      try {
+        await daemon.start();
+        assert.equal(checks, 1);
+        assert.equal((daemon as any).timer._idleTimeout, 45_000);
+      } finally {
+        await daemon.shutdown();
+        cleanup();
+      }
+    });
   });
 
   it('applies the configured logLevel to the root logger so unrelated namespaces inherit it', async () => {
@@ -493,6 +530,7 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const notice = daemon.sentryState.getState().earlyResetNotice;
         assert.ok(notice);
+        assert.equal(daemon.sentryState.listAlertEvents().events.length, 1);
         assert.equal(notice.pools.length, 1);
         assert.equal(notice.pools[0]?.poolId, 'claude');
         assert.equal(notice.pools[0]?.displayName, 'Claude Pool');
@@ -2319,6 +2357,123 @@ describe('Daemon: pools with no reset window', () => {
       assert.equal(lines('window open').length, 1, 'the deadline appearing must be reported');
       await daemon.checkQuota();
       assert.equal(lines('window open').length, 1, 'an unchanged window must not re-log');
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+});
+
+describe('Daemon: early-reset delivery outcomes', () => {
+  const earlyResetPool = (): EarlyResetPool => {
+    const now = Date.now();
+    return {
+      poolId: 'claude',
+      displayName: 'Claude Pool',
+      previousRemainingFraction: 0.4,
+      remainingFraction: 1,
+      previousResetTime: new Date(now + 40 * 3600 * 1000).toISOString(),
+      resetTime: new Date(now + 100 * 3600 * 1000).toISOString(),
+    };
+  };
+
+  it('leaves a failed early-reset delivery unrecorded and retries on the next announce', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_early_reset_failed_');
+    const sink = createMemorySink();
+    const testLogger = createLogger({
+      namespace: 'daemon-test',
+      minLevel: 'debug',
+      sinks: [sink.sink],
+    });
+    let attempts = 0;
+    const notices: InfoNotice[] = [];
+    class FlakyNotifier extends NotifierStub {
+      override async notifyInfo(notice: InfoNotice): Promise<DeliveryOutcome> {
+        attempts += 1;
+        notices.push(notice);
+        return attempts === 1
+          ? { delivered: false, results: { console: { success: false, error: 'down' } } }
+          : { delivered: true, results: { console: { success: true } } };
+      }
+    }
+
+    const daemon = await createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      notifier: new FlakyNotifier(),
+      autoCheckOnStart: false,
+      logger: testLogger,
+      config: { webUiEnabled: false },
+    });
+    const pool = earlyResetPool();
+    const announce = (daemon as any).announceEarlyReset as (
+      pools: EarlyResetPool[]
+    ) => Promise<void>;
+
+    try {
+      await announce.call(daemon, [pool]);
+      assert.equal(notices.length, 1);
+      assert.equal(
+        daemon.sentryState.hasEarlyResetAlert(pool.poolId, pool.previousResetTime),
+        false
+      );
+      assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
+      const warns = sink.records.filter((r) => r.level === 'warn').map((r) => r.formatted);
+      assert.ok(
+        warns.some((m) => m.includes('leaving cycle alert unrecorded for retry')),
+        'a failed delivery must log a warning\n' + warns.join('\n')
+      );
+
+      await announce.call(daemon, [pool]);
+      assert.equal(notices.length, 2);
+      assert.equal(
+        daemon.sentryState.hasEarlyResetAlert(pool.poolId, pool.previousResetTime),
+        true
+      );
+      assert.equal(daemon.sentryState.listAlertEvents().events.length, 1);
+    } finally {
+      await daemon.shutdown();
+      cleanup();
+    }
+  });
+
+  it('records a suppressed early-reset dedupe marker without an alert history row', async () => {
+    const { dir, cleanup } = makeTempDir('daemon_early_reset_suppressed_');
+    const notices: InfoNotice[] = [];
+    class SuppressedNotifier extends NotifierStub {
+      override async notifyInfo(notice: InfoNotice): Promise<DeliveryOutcome> {
+        notices.push(notice);
+        return {
+          delivered: false,
+          suppressed: true,
+          results: { none: { success: false, suppressed: true } },
+        };
+      }
+    }
+
+    const daemon = await createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      statePath: path.join(dir, 'state.json'),
+      notifier: new SuppressedNotifier(),
+      autoCheckOnStart: false,
+      config: { webUiEnabled: false },
+    });
+    const pool = earlyResetPool();
+    const announce = (daemon as any).announceEarlyReset as (
+      pools: EarlyResetPool[]
+    ) => Promise<void>;
+
+    try {
+      await announce.call(daemon, [pool]);
+      assert.equal(notices.length, 1);
+      assert.equal(
+        daemon.sentryState.hasEarlyResetAlert(pool.poolId, pool.previousResetTime),
+        true
+      );
+      assert.equal(daemon.sentryState.listAlertEvents().events.length, 0);
+
+      await announce.call(daemon, [pool]);
+      assert.equal(notices.length, 1, 'the dedupe marker must skip a repeated announcement');
     } finally {
       await daemon.shutdown();
       cleanup();

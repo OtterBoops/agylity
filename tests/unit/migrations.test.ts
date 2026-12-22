@@ -35,6 +35,14 @@ const columnsOf = (raw: DatabaseSync, table: string) =>
     dflt_value: string | null;
   }>;
 
+const routineNumberIndex = (raw: DatabaseSync) =>
+  (
+    raw.prepare('PRAGMA index_list(routine_tasks)').all() as Array<{
+      name?: string;
+      unique?: number;
+    }>
+  ).find((index) => index.name === 'idx_routine_tasks_number');
+
 test('migration v11 seeds repository_ids_json from the legacy repository_id and defaults the strategy', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'schema_v11_routine_multi_repo_'));
   const raw = new DatabaseSync(path.join(dir, 'legacy.db'));
@@ -85,7 +93,7 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
         version: number;
       }>
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 
     const columns = new Map(columnsOf(raw, 'routine_tasks').map((column) => [column.name, column]));
     assert.ok(columns.has('repository_ids_json'), 'routine_tasks.repository_ids_json must exist');
@@ -122,6 +130,71 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
       rows.map((row) => JSON.parse(row.repository_ids_json)),
       [['agylity'], ['OtterBoops/other']]
     );
+  } finally {
+    raw.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('migration v12 restores the unique routine task number index after the legacy table rebuild', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'schema_v12_routine_index_'));
+  const raw = new DatabaseSync(path.join(dir, 'legacy.db'));
+  try {
+    raw.exec(LEGACY_ROUTINE_TASKS);
+    raw.exec(`
+      CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      )
+    `);
+    const record = raw.prepare(
+      'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)'
+    );
+    for (let version = 1; version <= 10; version += 1) {
+      record.run(version, `legacy_${version}`, '2026-01-01T00:00:00.000Z');
+    }
+    // Record 13 and 14 so the v12 rebuild is the only migration that can create the index here.
+    record.run(13, 'legacy_13', '2026-01-01T00:00:00.000Z');
+    record.run(14, 'legacy_14', '2026-01-01T00:00:00.000Z');
+    raw
+      .prepare(
+        `INSERT INTO routine_tasks (id, task_number, title, prompt, repository_id, created_at, updated_at)
+         VALUES ('rt-legacy', 1, 'Legacy', 'Run', 'agylity', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
+      )
+      .run();
+    assert.equal(routineNumberIndex(raw), undefined, 'the legacy fixture starts without the index');
+
+    applyMigrations(raw);
+
+    const index = routineNumberIndex(raw);
+    assert.ok(index, 'v12 must recreate idx_routine_tasks_number after dropping the old table');
+    assert.equal(Number(index.unique), 1);
+  } finally {
+    raw.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('migration v14 restores a missing routine task number index on a head database and is idempotent', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'schema_v14_routine_index_'));
+  const raw = new DatabaseSync(path.join(dir, 'head.db'));
+  try {
+    applyMigrations(raw);
+    assert.ok(routineNumberIndex(raw), 'a head database must carry the routine task number index');
+
+    raw.exec('DROP INDEX idx_routine_tasks_number');
+    raw.prepare('DELETE FROM schema_migrations WHERE version = 14').run();
+    assert.equal(routineNumberIndex(raw), undefined);
+
+    applyMigrations(raw);
+    const restored = routineNumberIndex(raw);
+    assert.ok(restored, 'v14 must recreate a missing routine task number index');
+    assert.equal(Number(restored.unique), 1);
+
+    raw.prepare('DELETE FROM schema_migrations WHERE version = 14').run();
+    assert.doesNotThrow(() => applyMigrations(raw));
+    assert.ok(routineNumberIndex(raw), 'replaying v14 over an existing index must stay idempotent');
   } finally {
     raw.close();
     rmSync(dir, { recursive: true, force: true });

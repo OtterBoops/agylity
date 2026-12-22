@@ -37,6 +37,7 @@ import {
   LanguageServerError,
   QUOTA_SUMMARY_RPC_PATH,
   USER_STATUS_RPC_PATH,
+  isCliAuthFailure,
 } from '../../src/sentry/client.js';
 import {
   discoverWindowsLanguageServer,
@@ -67,6 +68,53 @@ const confirmRefill = (
   }
   return update;
 };
+
+const cliUsageEnvelope = (remainingFraction: number): string =>
+  JSON.stringify({
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Claude and GPT models',
+            description: '',
+            buckets: [
+              {
+                id: '3p-weekly',
+                name: 'Weekly Limit Remaining',
+                window: 'weekly',
+                remaining_fraction: remainingFraction,
+                reset_time: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+const creditsEnvelopeFor = (credits: number): string =>
+  JSON.stringify({ command: { data: { remaining_credits: credits } } });
+
+// Local discovery differs by platform command name, so every probe returns this one payload.
+const conflictingDiscoveryExec =
+  (port: number, csrfToken: string): ExecFileAsyncFn =>
+  async (_file: string, args: readonly string[]) => {
+    if (args.includes('/credits')) {
+      return { stdout: creditsEnvelopeFor(5), stderr: '' };
+    }
+    const pid = '4242';
+    return {
+      stdout: [
+        `"language_server.exe","${pid}","Console","1","123,456 K"`,
+        `  TCP    127.0.0.1:${port}        0.0.0.0:0              LISTENING       ${pid}`,
+        `${pid} language_server --csrf_token ${csrfToken} --https_server_port ${port - 1}`,
+        `PORTS:${port}`,
+      ].join('\n'),
+      stderr: '',
+    };
+  };
 
 // ==========================================
 // Test Fixtures: 13 Antigravity Models
@@ -1177,7 +1225,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
 
       const lost = manager.updatePoolQuota('claude', 0.5, '');
       assert.equal(lost.cycleRolled, false);
-      assert.equal(manager.getPoolState('claude')?.resetTime, '2026-11-20T22:00:00Z');
+      assert.equal(manager.getPoolState('claude')?.resetTime, '2026-11-20T22:00:00.000Z');
       assert.equal(manager.isMilestoneFired('claude', 24), true);
     });
 
@@ -3167,7 +3215,7 @@ describe('Epoch-zero reset windows', () => {
     assert.equal(normalizeResetTime(EPOCH_ZERO), '');
     assert.equal(normalizeResetTime(''), '');
     assert.equal(normalizeResetTime(null), '');
-    assert.equal(normalizeResetTime('2026-11-20T22:00:00Z'), '2026-11-20T22:00:00Z');
+    assert.equal(normalizeResetTime('2026-11-20T22:00:00Z'), '2026-11-20T22:00:00.000Z');
   });
 
   it('reports no hours to reset for the epoch placeholder', () => {
@@ -3376,11 +3424,18 @@ describe('Reset-time shape validation', () => {
     assert.equal(resetTimeMs('2026-05-01'), null);
   });
 
-  it('accepts a padded ISO instant and stores it without the padding', () => {
+  it('canonicalizes a padded ISO instant to a UTC ISO timestamp', () => {
     assert.equal(resetTimeMs(' 2026-05-01T00:00:00Z '), Date.parse('2026-05-01T00:00:00Z'));
     assert.equal(isValidResetTime(' 2026-05-01T00:00:00Z '), true);
-    assert.equal(normalizeResetTime(' 2026-05-01T00:00:00Z '), '2026-05-01T00:00:00Z');
+    assert.equal(normalizeResetTime(' 2026-05-01T00:00:00Z '), '2026-05-01T00:00:00.000Z');
     assert.equal(normalizeResetTime(' 1970-01-01T00:00:00Z '), '');
+  });
+
+  it('canonicalizes offset timestamps and preserves explicit fractional seconds', () => {
+    assert.equal(normalizeResetTime('2026-05-01T02:00:00+02:00'), '2026-05-01T00:00:00.000Z');
+    assert.equal(normalizeResetTime('2026-11-20T22:00:00.123Z'), '2026-11-20T22:00:00.123Z');
+    assert.equal(normalizeResetTime('2026-05-01T00:00:00Z'), '2026-05-01T00:00:00.000Z');
+    assert.equal(normalizeResetTime(null), '');
   });
 });
 
@@ -3603,5 +3658,475 @@ describe('Sentry diagnostic logging', () => {
       db.close();
       cleanup();
     }
+  });
+});
+
+describe('Sentry state: probe clock and transaction safety', () => {
+  const openManager = (prefix: string) => {
+    const { dir, cleanup } = makeTempDir(prefix);
+    const manager = new SentryStateManager(join(dir, 'state.json'));
+    const store = (manager as any).store as SentryStore;
+    return {
+      manager,
+      store,
+      close: () => {
+        manager.close();
+        cleanup();
+      },
+    };
+  };
+
+  it('keeps lastProbeAt at the last successful probe while failed probes update source and auth', async () => {
+    const { dir, cleanup } = makeTempDir('sentry_probe_clock_');
+    const statePath = join(dir, 'state.json');
+    const manager = new SentryStateManager(statePath);
+
+    try {
+      manager.updateProbe('connect_rpc', '2026-11-14T00:00:00.000Z');
+      manager.updateProbe('unreachable', '2026-11-14T00:01:00.000Z');
+      assert.equal(manager.getState().lastProbeAt, '2026-11-14T00:00:00.000Z');
+      assert.equal(manager.getState().lastProbeSource, 'unreachable');
+
+      manager.updateProbe('auth_required', '2026-11-14T00:02:00.000Z', {
+        authRequired: true,
+        authErrorMessage: 'Antigravity CLI is not authenticated.',
+      });
+      const failed = manager.getState();
+      assert.equal(failed.lastProbeAt, '2026-11-14T00:00:00.000Z');
+      assert.equal(failed.lastProbeSource, 'auth_required');
+      assert.equal(failed.authRequired, true);
+      assert.equal(failed.authErrorMessage, 'Antigravity CLI is not authenticated.');
+
+      manager.updateProbe('cli', '2026-11-14T00:03:00.000Z');
+      const recovered = manager.getState();
+      assert.equal(recovered.lastProbeAt, '2026-11-14T00:03:00.000Z');
+      assert.equal(recovered.lastProbeSource, 'cli');
+      assert.equal(recovered.authRequired, false);
+
+      const reloaded = new SentryStateManager(statePath);
+      try {
+        const stored = await reloaded.load();
+        assert.equal(stored.lastProbeAt, '2026-11-14T00:03:00.000Z');
+        assert.equal(stored.lastProbeSource, 'cli');
+        assert.equal(stored.authRequired, false);
+
+        reloaded.updateProbe('auth_required', '2026-11-14T00:04:00.000Z');
+        const afterFailure = await reloaded.load();
+        assert.equal(afterFailure.lastProbeAt, '2026-11-14T00:03:00.000Z');
+        assert.equal(afterFailure.lastProbeSource, 'auth_required');
+      } finally {
+        reloaded.close();
+      }
+    } finally {
+      manager.close();
+      cleanup();
+    }
+  });
+
+  it('rolls a fresh cycle when a pool with no reset window reports its first deadline', () => {
+    const { manager, close } = openManager('sentry_first_window_');
+    const nowMs = Date.parse('2026-11-14T12:00:00Z');
+    const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+
+    try {
+      manager.updatePoolQuota('claude', 0.4, '', nowMs);
+      manager.recordMilestoneFired('claude', 24, new Date(nowMs).toISOString());
+      assert.deepEqual(manager.getState().pools.claude?.firedMilestones, ['24h']);
+
+      const update = manager.updatePoolQuota('claude', 0.5, resetTime, nowMs + 60_000);
+
+      assert.equal(update.cycleRolled, true);
+      assert.equal(update.earlyReset, null);
+      const pool = manager.getPoolState('claude');
+      assert.equal(pool?.resetTime, resetTime);
+      assert.deepEqual(pool?.firedMilestones, []);
+      assert.equal(pool?.lastAlertSentAt, null);
+      assert.equal(pool?.remainingFraction, 0.5);
+      assert.equal(pool?.samples?.length, 1);
+      assert.equal(pool?.samples?.[0]?.resetTime, resetTime);
+    } finally {
+      close();
+    }
+  });
+
+  it('leaves probe, notice, and full-state memory unchanged when their writes throw', () => {
+    const { manager, store, close } = openManager('sentry_tx_state_');
+    try {
+      manager.setState({
+        version: 1,
+        lastProbeAt: '2026-11-14T00:00:00.000Z',
+        lastProbeSource: 'connect_rpc',
+        pools: {
+          claude: {
+            resetTime: '2026-11-20T22:00:00.000Z',
+            remainingFraction: 0.5,
+            firedMilestones: ['24h'],
+            lastAlertSentAt: null,
+          },
+        },
+      });
+      const baseline = manager.getState();
+
+      store.writeProbe = () => {
+        throw new Error('probe write failed');
+      };
+      assert.throws(
+        () => manager.updateProbe('unreachable', '2026-11-14T01:00:00.000Z'),
+        /probe write failed/
+      );
+      assert.deepEqual(manager.getState(), baseline);
+
+      store.writeEarlyResetNotice = () => {
+        throw new Error('notice write failed');
+      };
+      assert.throws(
+        () =>
+          manager.recordEarlyResetNotice(
+            [
+              {
+                poolId: 'claude',
+                previousRemainingFraction: 0.4,
+                remainingFraction: 1,
+                previousResetTime: '2026-11-15T00:00:00.000Z',
+                resetTime: '2026-11-16T00:00:00.000Z',
+              },
+            ],
+            '2026-11-14T00:00:00.000Z'
+          ),
+        /notice write failed/
+      );
+      assert.deepEqual(manager.getState(), baseline);
+
+      store.replaceAll = () => {
+        throw new Error('replace failed');
+      };
+      assert.throws(
+        () => manager.setState({ ...baseline, lastProbeSource: 'cli' }),
+        /replace failed/
+      );
+      assert.deepEqual(manager.getState(), baseline);
+    } finally {
+      close();
+    }
+  });
+
+  it('leaves pool state unchanged when quota, reconciliation, milestone, or notice writes throw', () => {
+    const { manager, store, close } = openManager('sentry_tx_pools_');
+    const nowMs = Date.parse('2026-11-14T12:00:00Z');
+    const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
+
+    try {
+      manager.updatePoolQuota('claude', 0.4, resetTime, nowMs);
+      manager.updatePoolQuota('gemini', 0.9, resetTime, nowMs);
+      manager.recordEarlyResetNotice(
+        [
+          {
+            poolId: 'claude',
+            previousRemainingFraction: 0.4,
+            remainingFraction: 1,
+            previousResetTime: '2026-11-15T00:00:00.000Z',
+            resetTime: '2026-11-16T00:00:00.000Z',
+          },
+          {
+            poolId: 'gemini',
+            previousRemainingFraction: 0.4,
+            remainingFraction: 1,
+            previousResetTime: '2026-11-15T00:00:00.000Z',
+            resetTime: '2026-11-16T00:00:00.000Z',
+          },
+        ],
+        '2026-11-14T12:00:00.000Z'
+      );
+      const baseline = manager.getState();
+
+      store.writePool = () => {
+        throw new Error('pool write failed');
+      };
+      assert.throws(
+        () => manager.updatePoolQuota('claude', 0.3, resetTime, nowMs + 60_000),
+        /pool write failed/
+      );
+      assert.deepEqual(manager.getState(), baseline);
+
+      store.deletePool = () => {
+        throw new Error('delete failed');
+      };
+      assert.deepEqual(manager.reconcilePools(['gemini']), []);
+      assert.deepEqual(manager.reconcilePools(['gemini']), []);
+      assert.throws(() => manager.reconcilePools(['gemini']), /delete failed/);
+      assert.deepEqual(manager.getState(), baseline);
+
+      store.insertMilestone = () => {
+        throw new Error('milestone write failed');
+      };
+      assert.throws(
+        () => manager.recordMilestoneFired('claude', 24, new Date(nowMs).toISOString()),
+        /milestone write failed/
+      );
+      assert.deepEqual(manager.getState(), baseline);
+      assert.throws(
+        () => manager.recordSupersededMilestones('claude', [12]),
+        /milestone write failed/
+      );
+      assert.deepEqual(manager.getState(), baseline);
+
+      store.recordDeliveredAlert = () => {
+        throw new Error('alert write failed');
+      };
+      assert.throws(
+        () =>
+          manager.recordDeliveredAlert({
+            poolId: 'claude',
+            resetTime,
+            milestoneHours: 24,
+            headroomPercent: 40,
+            firedAt: new Date(nowMs).toISOString(),
+          }),
+        /alert write failed/
+      );
+      assert.deepEqual(manager.getState(), baseline);
+
+      store.writeEarlyResetNotice = () => {
+        throw new Error('dismiss failed');
+      };
+      assert.throws(() => manager.dismissEarlyResetNotice(), /dismiss failed/);
+      assert.deepEqual(manager.getState(), baseline);
+
+      store.ensurePoolRow = () => {
+        throw new Error('row failed');
+      };
+      assert.throws(
+        () => manager.recordMilestoneFired('new-pool', 24, new Date(nowMs).toISOString()),
+        /row failed/
+      );
+      assert.deepEqual(manager.getState(), baseline);
+    } finally {
+      close();
+    }
+  });
+});
+
+describe('CLI auth failure detection via process streams', () => {
+  it('detects auth failures in stderr or stdout, including Buffers and plain objects', () => {
+    const stderrOnly = Object.assign(new Error('Command failed: agy /usage'), {
+      stderr: 'Error: not logged in yet',
+    });
+    assert.equal(isCliAuthFailure(stderrOnly), true);
+
+    const stdoutOnlyPlain = {
+      message: 'spawn failed',
+      stdout: Buffer.from('Please sign in to continue'),
+    };
+    assert.equal(isCliAuthFailure(stdoutOnlyPlain), true);
+
+    const stderrBuffer = Object.assign(new Error('exit 1'), {
+      stdout: '{"status":"ERROR"}',
+      stderr: Buffer.from('Error: Unauthenticated request'),
+    });
+    assert.equal(isCliAuthFailure(stderrBuffer), true);
+
+    assert.equal(isCliAuthFailure(new Error('Launch the CLI without arguments to sign in.')), true);
+  });
+
+  it('returns false for non-auth errors with populated streams', () => {
+    const nonAuth = Object.assign(new Error('Command failed: agy /usage'), {
+      stdout: '{"status":"SUCCESS"}',
+      stderr: 'Error: transient network timeout',
+    });
+    assert.equal(isCliAuthFailure(nonAuth), false);
+    assert.equal(
+      isCliAuthFailure({ message: 'spawn ENOENT', stderr: Buffer.from('command not found') }),
+      false
+    );
+    assert.equal(isCliAuthFailure(null), false);
+  });
+});
+
+describe('Connect-RPC client: explicit target precedence and probe scheduling', () => {
+  it('keeps explicit port, fallback ports, and CSRF token when discovery reports conflicts', async () => {
+    let lastHeaders: Record<string, string | string[] | undefined> = {};
+    const server = createServer((req, res) => {
+      lastHeaders = req.headers;
+      req.resume();
+      req.on('end', () => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end();
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify(
+            req.url?.includes('RetrieveUserQuotaSummary') ? {} : createMock13ModelsResponse()
+          )
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    let discoveryCalls = 0;
+    const baseExec = conflictingDiscoveryExec(9999, 'discovered-token');
+    const execFileFn: ExecFileAsyncFn = async (file, args, options) => {
+      discoveryCalls += 1;
+      return baseExec(file, args, options);
+    };
+
+    const client = new ConnectRpcQuotaClient({
+      port,
+      csrfToken: 'explicit-token',
+      enableCli: false,
+      enableProcessDiscovery: true,
+      timeoutMs: 500,
+      execFileFn,
+    });
+
+    try {
+      const snapshots = await client.fetchQuota();
+      assert.equal(snapshots.length, 2);
+      assert.ok(discoveryCalls > 0, 'discovery must have been attempted');
+      assert.equal((client as any).port, port);
+      assert.equal((client as any).fallbackPorts.includes(9999), false);
+      assert.equal((client as any).csrfToken, 'explicit-token');
+      assert.equal(lastHeaders['x-codeium-csrf-token'], 'explicit-token');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('keeps an updated endpoint and CSRF token when discovery reports conflicts', async () => {
+    let allowSuccess = false;
+    const seenTokens: string[] = [];
+    let requestCount = 0;
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        requestCount += 1;
+        seenTokens.push(String(req.headers['x-codeium-csrf-token'] ?? ''));
+        if (!allowSuccess) {
+          res.statusCode = 503;
+          res.end('unavailable');
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify(
+            req.url?.includes('RetrieveUserQuotaSummary') ? {} : createMock13ModelsResponse()
+          )
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    const endpoint = `http://127.0.0.1:${port}`;
+    const baseExec = conflictingDiscoveryExec(9999, 'discovered-token');
+    const execFileFn: ExecFileAsyncFn = async (file, args, options) => {
+      allowSuccess = true;
+      return baseExec(file, args, options);
+    };
+
+    const client = new ConnectRpcQuotaClient({
+      enableCli: false,
+      enableProcessDiscovery: true,
+      timeoutMs: 500,
+      execFileFn,
+    });
+    client.updateConfig({
+      antigravityEndpointUrl: endpoint,
+      antigravityCsrfToken: 'updated-token',
+    });
+
+    try {
+      const snapshots = await client.fetchQuota();
+      assert.equal(snapshots.length, 2);
+      assert.equal((client as any).endpointUrl, endpoint);
+      assert.equal((client as any).csrfToken, 'updated-token');
+      assert.ok(requestCount >= 2, 'discovery retry must still use the configured endpoint');
+      assert.deepEqual(
+        seenTokens,
+        Array.from({ length: requestCount }, () => 'updated-token')
+      );
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('does not run /usage twice when the RPC-cooldown CLI probe fails non-auth', async () => {
+    let usageCalls = 0;
+    let failUsage = false;
+    const execFileFn: ExecFileAsyncFn = async (_file, args) => {
+      if (!args.includes('/usage')) {
+        return { stdout: creditsEnvelopeFor(1), stderr: '' };
+      }
+      usageCalls += 1;
+      if (failUsage) throw new Error('transient /usage timeout');
+      return { stdout: cliUsageEnvelope(0.73), stderr: '' };
+    };
+
+    const client = new ConnectRpcQuotaClient({
+      port: 59997,
+      fallbackPorts: [59997],
+      csrfToken: 'test-token',
+      timeoutMs: 150,
+      minRefreshIntervalMs: 0,
+      enableCli: true,
+      enableProcessDiscovery: false,
+      execFileFn,
+    });
+
+    const first = await client.fetchQuota();
+    assert.equal(first.length, 1);
+    assert.equal(client.getLastProbeSource(), 'cli');
+
+    usageCalls = 0;
+    failUsage = true;
+    await assert.rejects(
+      () => client.fetchQuota(),
+      (err: any) => err?.code === 'LANGUAGE_SERVER_UNAVAILABLE'
+    );
+    assert.equal(usageCalls, 1, 'the cooldown path must probe the CLI only once per fetch');
+  });
+
+  it('runs a fresh probe for a forced fetch instead of coalescing onto a stale probe', async () => {
+    let usageCalls = 0;
+    let firstStartedResolve!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      firstStartedResolve = resolve;
+    });
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const execFileFn: ExecFileAsyncFn = async (_file, args) => {
+      if (!args.includes('/usage')) {
+        return { stdout: creditsEnvelopeFor(2), stderr: '' };
+      }
+      usageCalls += 1;
+      if (usageCalls === 1) {
+        firstStartedResolve();
+        await firstGate;
+        return { stdout: cliUsageEnvelope(0.5), stderr: '' };
+      }
+      return { stdout: cliUsageEnvelope(0.9), stderr: '' };
+    };
+
+    const client = new ConnectRpcQuotaClient({
+      enableCli: true,
+      enableProcessDiscovery: false,
+      minRefreshIntervalMs: 0,
+      execFileFn,
+    });
+
+    const first = client.fetchQuota();
+    await firstStarted;
+    const forced = client.fetchQuota(true);
+    assert.equal(usageCalls, 1, 'the forced call must wait for the in-flight probe');
+    releaseFirst();
+
+    const [firstSnapshots, forcedSnapshots] = await Promise.all([first, forced]);
+    assert.equal(usageCalls, 2);
+    assert.equal(firstSnapshots[0]?.remainingFraction, 0.5);
+    assert.equal(forcedSnapshots[0]?.remainingFraction, 0.9);
+    assert.equal((client as any).inFlightFetch, null);
   });
 });

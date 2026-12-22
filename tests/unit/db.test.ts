@@ -352,7 +352,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
 
     try {
       const raw = db.getRawDb();
-      assert.deepEqual(appliedVersions(raw), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+      assert.deepEqual(appliedVersions(raw), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 
       const column = issueColumn(raw);
       assert.ok(column, 'swarm_tasks.issue_urls_json must exist at head');
@@ -387,7 +387,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       assert.doesNotThrow(() => applyMigrations(raw));
 
       assert.deepEqual(appliedVersions(raw), before);
-      assert.equal(Math.max(...appliedVersions(raw)), 13);
+      assert.equal(Math.max(...appliedVersions(raw)), 14);
       assert.ok(issueColumn(raw), 'the re-run must leave the column in place');
     } finally {
       db.close();
@@ -410,7 +410,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       // and rewind v7 with it so the next apply runs the whole v6..v7 tail.
       raw.exec('ALTER TABLE swarm_tasks DROP COLUMN issue_urls_json');
       raw
-        .prepare('DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13)')
+        .prepare('DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14)')
         .run();
       assert.equal(issueColumn(raw), undefined);
       assert.deepEqual(appliedVersions(raw), [1, 2, 3, 4, 5]);
@@ -420,7 +420,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       const column = issueColumn(raw);
       assert.ok(column, 'the v6 migration must restore the column');
       assert.equal(column.dflt_value, "'[]'");
-      assert.deepEqual(appliedVersions(raw), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+      assert.deepEqual(appliedVersions(raw), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 
       const row = raw
         .prepare('SELECT issue_urls_json FROM swarm_tasks WHERE id = ?')
@@ -538,6 +538,30 @@ describe('Secret encryption failure surfacing (AES-256-GCM)', () => {
         `INSERT INTO settings (key, value) VALUES ('badSecret', '"enc:v1:aa:bb:cc"');`
       );
       assert.throws(() => db.get('badSecret'), SecretDecryptionError);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns a non-secret value that looks like ciphertext raw instead of decrypting it', () => {
+    const db = new AppDatabase(':memory:');
+    try {
+      db.getRawDb().exec(
+        `INSERT INTO settings (key, value) VALUES ('plainLooksEncrypted', '"enc:v1:not-valid"');`
+      );
+      db.set('webhookSecret', 'real-secret');
+
+      assert.equal(db.get('plainLooksEncrypted'), 'enc:v1:not-valid');
+      assert.equal(db.getAll().plainLooksEncrypted, 'enc:v1:not-valid');
+      assert.equal(db.get('webhookSecret'), 'real-secret');
+      assert.equal(db.getAll().webhookSecret, 'real-secret');
+
+      const foreign = encryptSecret('web-ui-token', Buffer.alloc(32, 9));
+      db.getRawDb().exec(
+        `INSERT INTO settings (key, value) VALUES ('webUiAuthToken', '"${foreign}"');`
+      );
+      assert.throws(() => db.get('webUiAuthToken'), SecretDecryptionError);
+      assert.throws(() => db.getAll(), SecretDecryptionError);
     } finally {
       db.close();
     }

@@ -270,6 +270,8 @@ export class Coordinator {
     }
     const state = this.sentryState?.getState();
     if (!state) return [];
+    if (state.authRequired === true) return [];
+    if (state.lastProbeSource !== 'connect_rpc' && state.lastProbeSource !== 'cli') return [];
     const probedAt = Date.parse(state.lastProbeAt ?? '');
     if (!Number.isFinite(probedAt) || Date.now() - probedAt > maxAgeMs) return [];
     return snapshotsFromSentryState(state);
@@ -660,7 +662,10 @@ export class Coordinator {
             break;
           }
 
-          const repoKey = nextBacklog.repositoryId.toLowerCase();
+          const canonicalRepositoryId =
+            this.findConfiguredRepository(resolved, nextBacklog.repositoryId)?.id ??
+            nextBacklog.repositoryId;
+          const repoKey = canonicalRepositoryId.toLowerCase();
           if (concurrencyMode === 'per_repo' && activeRepos.has(repoKey)) {
             this.log.debug(
               'Skipping backlog task #%d: %s already has an active backlog task',
@@ -694,7 +699,7 @@ export class Coordinator {
 
           let target;
           try {
-            target = this.repositoryTarget(resolved, nextBacklog.repositoryId);
+            target = this.repositoryTarget(resolved, canonicalRepositoryId);
           } catch (targetErr) {
             this.log.warn(
               'Skipping backlog task #%d: %s',
@@ -708,7 +713,7 @@ export class Coordinator {
           // claimable by an idle runner and must not wait for a reset window it was never gated on.
           const created = this.queue.spawnBacklogTask(
             {
-              repositoryId: nextBacklog.repositoryId,
+              repositoryId: canonicalRepositoryId,
               ...target,
               prompt: nextBacklog.prompt,
               title: nextBacklog.title,
@@ -929,7 +934,6 @@ export class Coordinator {
         if (cascade.some((hop) => hop.model === candidate.hop.model)) continue;
         cascade.push(candidate.hop);
       }
-      dispatchedPools.add(choice.poolGroup);
 
       const headroomPercent = calculateEffectiveHeadroomPercent(targetPool) ?? 0;
       if (rt.triggerMode === 'on_reset') {
@@ -1007,6 +1011,7 @@ export class Coordinator {
 
       const firstTask = tasks[0];
       if (firstTask === undefined) continue;
+      dispatchedPools.add(choice.poolGroup);
 
       const burnedPoolKey = targetPool.poolId || targetPool.poolGroup;
       const cycleStamp = routineCycleStamp(targetPool, rt.triggerMode) ?? targetPool.resetTime;
@@ -1058,6 +1063,7 @@ export class Coordinator {
 
     const results: DispatchTaskResponse[] = [];
     for (const repositoryId of repositories) {
+      if (this.queue.hasActiveTaskForOriginRepo(rt.id, repositoryId)) continue;
       results.push(
         await this.dispatch({
           repositoryId,
@@ -1666,18 +1672,29 @@ export class Coordinator {
               allowOverage: candidate.allowOverage,
             });
           const primary = evaluate(candidate.model);
-          if (primary.allowed) {
-            return { allowed: true, resolvedModel: primary.resolvedModel };
-          }
+          const allowedHops: CascadeHop[] = [];
+          const seenModels = new Set<string>();
+          const consider = (hop: CascadeHop): void => {
+            const evaluation = evaluate(hop.model);
+            if (!evaluation.allowed) return;
+            if (seenModels.has(evaluation.resolvedModel)) return;
+            seenModels.add(evaluation.resolvedModel);
+            allowedHops.push({
+              model: evaluation.resolvedModel,
+              effort: resolveReasoningEffortForModel(evaluation.resolvedModel, hop.effort),
+            });
+          };
+          consider({ model: candidate.model, effort: candidate.effort });
           // A blocked primary hop must not park a task whose later hops are dispatchable.
           for (const hop of candidate.cascade) {
             if (hop.model === candidate.model) continue;
-            const fallback = evaluate(hop.model);
-            if (fallback.allowed) {
-              return { allowed: true, resolvedModel: fallback.resolvedModel };
-            }
+            consider(hop);
           }
-          if (!candidate.expiresAt && primary.code === 'QUOTA_BURN_CONDITIONS_NOT_MET') {
+          if (
+            allowedHops.length === 0 &&
+            !candidate.expiresAt &&
+            primary.code === 'QUOTA_BURN_CONDITIONS_NOT_MET'
+          ) {
             const key = `${candidate.id}:${primary.reason ?? ''}`;
             if (!this.wedgedQueuedClaims.has(key)) {
               this.wedgedQueuedClaims.add(key);
@@ -1688,7 +1705,11 @@ export class Coordinator {
               );
             }
           }
-          return { allowed: false, resolvedModel: primary.resolvedModel };
+          return {
+            allowed: allowedHops.length > 0,
+            resolvedModel: allowedHops[0]?.model ?? primary.resolvedModel,
+            cascade: allowedHops,
+          };
         },
       });
       if (claimed) {

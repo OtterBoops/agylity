@@ -207,6 +207,102 @@ describe('Queue and runner registry regressions', () => {
     });
   });
 
+  it('reconciles dispatched backlog rows on repository rename and removal', () => {
+    withQueue('queue_reconcile_dispatched_', (queue) => {
+      const renamed = queue.createBacklogTask({
+        title: 'Renamed target',
+        prompt: 'Run on the renamed repository',
+        repositoryId: 'old-id',
+        cascade: [...cascade],
+      });
+      const removed = queue.createBacklogTask({
+        title: 'Removed target',
+        prompt: 'Run on the removed repository',
+        repositoryId: 'gone-id',
+        cascade: [...cascade],
+      });
+      queue.updateBacklogTask(renamed.id, { status: 'dispatched', swarmTaskId: 'task-renamed' });
+      queue.updateBacklogTask(removed.id, { status: 'dispatched', swarmTaskId: 'task-removed' });
+
+      const result = queue.reconcileRepositoryReferences({
+        renames: [{ from: 'old-id', to: 'new-id' }],
+        removed: ['gone-id'],
+      });
+
+      assert.equal(result.backlogUpdated, 1);
+      assert.equal(result.backlogCanceled.length, 1);
+      assert.equal(result.backlogCanceled[0]?.id, removed.id);
+      assert.equal(queue.getBacklogTask(renamed.id)?.repositoryId, 'new-id');
+      assert.equal(queue.getBacklogTask(renamed.id)?.status, 'dispatched');
+      const canceled = queue.getBacklogTask(removed.id);
+      assert.equal(canceled?.status, 'canceled');
+      assert.match(canceled?.lastError ?? '', /was removed from configuration/);
+    });
+  });
+
+  it('clears a dangling backlog swarm_task_id when a claimed backlog task is deleted', () => {
+    withQueue('queue_delete_claimed_backlog_', (queue) => {
+      const origin = queue.createBacklogTask({
+        title: 'Claimed delete',
+        prompt: 'Ship it',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+        maxAttempts: 2,
+      });
+      const task = queue.spawnBacklogTask(
+        {
+          repositoryName: 'agylity',
+          prompt: 'Ship it',
+          tier: 'backlog',
+          originId: origin.id,
+          cascade: [...cascade],
+        },
+        { id: origin.id, attemptCount: 1 }
+      );
+      assert.equal(queue.claimNext({ runnerId: 'runner-delete' })?.id, task.id);
+      assert.equal(
+        queue.updateTaskStatus(task.id, { status: 'completed', runnerId: 'runner-delete' })
+          ?.applied,
+        true
+      );
+      assert.equal(queue.getBacklogTask(origin.id)?.swarmTaskId, task.id);
+
+      assert.equal(queue.deleteTask(task.id).deleted, true);
+      assert.equal(queue.getBacklogTask(origin.id)?.swarmTaskId, undefined);
+      assert.deepEqual(
+        queue.listBacklogTasks().filter((row) => row.swarmTaskId === task.id),
+        []
+      );
+    });
+  });
+
+  it('invalidates a bound unconsumed registration token when its runner is revoked', () => {
+    withQueue('registry_token_revoke_', (queue) => {
+      const token = queue.runners.createRegistrationToken({});
+      queue.runners.exchangeRegistrationToken({
+        registrationToken: token.registrationToken,
+        runnerId: 'r1',
+      });
+      assert.equal(queue.runners.revokeRunner('r1'), true);
+
+      assert.throws(
+        () =>
+          queue.runners.exchangeRegistrationToken({
+            registrationToken: token.registrationToken,
+            runnerId: 'r1',
+          }),
+        RegistrationTokenError
+      );
+      assert.throws(
+        () =>
+          queue.runners.exchangeRegistrationToken({
+            registrationToken: token.registrationToken,
+          }),
+        RegistrationTokenError
+      );
+    });
+  });
+
   it('stores only positive integer GitHub issue numbers on backlog tasks', () => {
     withQueue('queue_issue_number_', (queue) => {
       const created = queue.createBacklogTask({

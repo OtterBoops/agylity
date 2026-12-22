@@ -140,7 +140,7 @@ export class AppDatabase {
     } catch {
       parsed = row.value;
     }
-    if (typeof parsed === 'string' && parsed.startsWith(ENCRYPTION_PREFIX)) {
+    if (isSecretKey(key) && typeof parsed === 'string' && parsed.startsWith(ENCRYPTION_PREFIX)) {
       return decodeSecretPayload(decryptSecret(parsed, this.masterKey)) as T;
     }
     return parsed as T;
@@ -183,7 +183,7 @@ export class AppDatabase {
         } catch {
           val = r.value;
         }
-        if (typeof val === 'string' && val.startsWith(ENCRYPTION_PREFIX)) {
+        if (isSecretKey(r.key) && typeof val === 'string' && val.startsWith(ENCRYPTION_PREFIX)) {
           val = decodeSecretPayload(decryptSecret(val, this.masterKey));
         }
         return [r.key, val];

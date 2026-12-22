@@ -91,7 +91,11 @@ interface ClaimTaskOptions {
   labels?: string[];
   repositories?: string[];
   systemInfo?: RunnerSystemInfo;
-  eligibilityCheck?: (task: SwarmTask) => { allowed: boolean; resolvedModel?: string };
+  eligibilityCheck?: (task: SwarmTask) => {
+    allowed: boolean;
+    resolvedModel?: string;
+    cascade?: CascadeHop[];
+  };
 }
 
 export interface TaskStatusPatch {
@@ -471,6 +475,10 @@ export class TaskQueue {
                  SELECT 1 FROM backlog_tasks AS b
                  WHERE b.id = swarm_tasks.origin_id AND b.status = 'dispatched'
                )
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM routine_tasks AS r
+               WHERE r.last_task_id = swarm_tasks.id
              )`
         )
         .run(keepTerminalCount);
@@ -687,6 +695,9 @@ export class TaskQueue {
       this.rawDb
         .prepare('UPDATE routine_tasks SET last_task_id = NULL WHERE last_task_id = ?')
         .run(id);
+      this.rawDb
+        .prepare('UPDATE backlog_tasks SET swarm_task_id = NULL WHERE swarm_task_id = ?')
+        .run(id);
       return { deleted: true };
     });
   }
@@ -798,22 +809,34 @@ export class TaskQueue {
 
         let updatedModel = task.model;
         let updatedEffort = task.effort;
+        let claimCascade: CascadeHop[];
         if (options.eligibilityCheck) {
           const check = options.eligibilityCheck(task);
           if (!check.allowed) {
             continue;
           }
-          if (check.resolvedModel) {
-            updatedModel = check.resolvedModel;
-            const hop = task.cascade.find((candidate) => candidate.model === updatedModel);
-            updatedEffort =
-              hop?.effort ?? resolveReasoningEffortForModel(updatedModel, task.effort);
+          if (check.cascade !== undefined && check.cascade.length > 0) {
+            claimCascade = check.cascade.map((hop) => ({ model: hop.model, effort: hop.effort }));
+            updatedModel = claimCascade[0]!.model;
+            updatedEffort = claimCascade[0]!.effort;
+          } else {
+            if (check.resolvedModel) {
+              updatedModel = check.resolvedModel;
+              const hop = task.cascade.find((candidate) => candidate.model === updatedModel);
+              updatedEffort =
+                hop?.effort ?? resolveReasoningEffortForModel(updatedModel, task.effort);
+            }
+            claimCascade = [
+              { model: updatedModel, effort: updatedEffort },
+              ...task.cascade.filter((candidate) => candidate.model !== updatedModel),
+            ];
           }
+        } else {
+          claimCascade = [
+            { model: updatedModel, effort: updatedEffort },
+            ...task.cascade.filter((candidate) => candidate.model !== updatedModel),
+          ];
         }
-        const claimCascade: CascadeHop[] = [
-          { model: updatedModel, effort: updatedEffort },
-          ...task.cascade.filter((candidate) => candidate.model !== updatedModel),
-        ];
 
         const updateResult = this.rawDb
           .prepare(
@@ -863,6 +886,8 @@ export class TaskQueue {
 
     const refused = { task: existing, applied: false };
 
+    if (patch.runnerId !== undefined && patch.runnerId.trim() === '') return refused;
+
     const existingTerminal = isTerminalTaskStatus(existing.status);
     if (existingTerminal) {
       return refused;
@@ -873,12 +898,12 @@ export class TaskQueue {
       return refused;
     }
     // A runner may not put its own task back in the claim pool.
-    if (patch.runnerId && (patch.status === 'queued' || patch.status === 'claimed')) {
+    if (patch.runnerId !== undefined && (patch.status === 'queued' || patch.status === 'claimed')) {
       return refused;
     }
 
     // An external report claims ownership: a runner may only touch the task it was given.
-    if (patch.runnerId && existing.runnerId !== patch.runnerId) return refused;
+    if (patch.runnerId !== undefined && existing.runnerId !== patch.runnerId) return refused;
 
     const now = new Date().toISOString();
     const isTerminal = isTerminalTaskStatus(patch.status);
@@ -924,8 +949,8 @@ export class TaskQueue {
 
     // Internal settlement (cancel, reaper) carries no runner id and may settle any task; a runner
     // report must match runner_id, so a queued task is only ever settled by the coordinator itself.
-    const ownershipClause = patch.runnerId ? 'AND runner_id = ?' : '';
-    const ownershipParams = patch.runnerId ? [patch.runnerId] : [];
+    const ownershipClause = patch.runnerId !== undefined ? 'AND runner_id = ?' : '';
+    const ownershipParams = patch.runnerId !== undefined ? [patch.runnerId] : [];
 
     // Ownership and the queued->active guard sit in the predicate so the check and write are atomic.
     const updateResult = this.rawDb
@@ -1777,7 +1802,7 @@ export class TaskQueue {
 
       const backlogRows = this.rawDb
         .prepare(
-          "SELECT id, task_number, title, repository_id FROM backlog_tasks WHERE status IN ('pending', 'paused')"
+          "SELECT id, task_number, title, repository_id FROM backlog_tasks WHERE status IN ('pending', 'paused', 'dispatched')"
         )
         .all() as Array<Record<string, any>>;
       for (const row of backlogRows) {

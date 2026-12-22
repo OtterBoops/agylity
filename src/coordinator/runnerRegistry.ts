@@ -307,6 +307,14 @@ export class RunnerRegistry {
         )
         .run(now, runnerId);
 
+      this.rawDb
+        .prepare(
+          `UPDATE swarm_runner_registrations
+           SET consumed_at = ?
+           WHERE consumed_by_runner_id = ? AND consumed_at IS NULL`
+        )
+        .run(now, runnerId);
+
       this.rawDb.prepare('DELETE FROM swarm_runners WHERE runner_id = ?').run(runnerId);
       return true;
     });

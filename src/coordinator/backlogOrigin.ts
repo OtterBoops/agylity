@@ -47,8 +47,8 @@ export const settleBacklogOrigin = (
 
   // A later run of the same origin is still live: the row closes on the last one. A cancelled run
   // hands its refundable attempt to that survivor instead of losing it.
-  if (outcome.taskId && store.hasActiveTaskForOrigin(outcome.originId, outcome.taskId)) {
-    if (outcome.status === 'aborted') {
+  if (store.hasActiveTaskForOrigin(outcome.originId, outcome.taskId)) {
+    if (outcome.taskId && outcome.status === 'aborted') {
       store.transferSpawnSpentAttempt(outcome.taskId, outcome.originId);
     }
     return;

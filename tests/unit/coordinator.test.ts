@@ -986,6 +986,47 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         cleanup();
       }
     });
+
+    it('protects a terminal task referenced by a routine last_task_id from pruning', () => {
+      const { dir, cleanup } = makeTempDir('orch_prune_routine_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const routine = queue.createRoutineTask({
+          title: 'Routine',
+          prompt: 'Do routine work',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+        });
+        const referenced = queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Referenced routine run',
+          tier: 'routine',
+          originId: routine.id,
+          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+        });
+        queue.updateRoutineTask(routine.id, { lastTaskId: referenced.id });
+        const unreferenced = queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Unreferenced routine run',
+          tier: 'routine',
+          originId: routine.id,
+          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+        });
+
+        queue.updateTaskStatus(referenced.id, { status: 'completed', durationMs: 10 });
+        queue.updateTaskStatus(unreferenced.id, { status: 'completed', durationMs: 10 });
+        queue.pruneOldTasks(0);
+
+        assert.ok(queue.getTask(referenced.id), 'last_task_id must never dangle');
+        assert.equal(queue.getTask(unreferenced.id), undefined);
+        assert.equal(queue.getRoutineTask(routine.id)?.lastTaskId, referenced.id);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
   });
 
   describe('3. Git Branch Isolation & Official agy CLI TaskExecutor', () => {
@@ -1756,6 +1797,116 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
+    it('stores only eligibility-passed hops in the cascade of a claimed task', async () => {
+      const { dir, cleanup } = makeTempDir('orch_poll_cascade_filter_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+      try {
+        const configStore = new ConfigStore(db, {
+          coordinatorEnabled: false,
+          defaultDispatchModel: 'claude-sonnet-5-5',
+          poolGroupPolicies: {
+            claude: { alertsEnabled: true, dispatchEnabled: false },
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+          },
+          repositories: [
+            { id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' },
+          ],
+        });
+        const coordinator = new Coordinator({ configStore });
+        coordinator.onQuotaUpdated([
+          {
+            poolId: 'gemini',
+            poolGroup: 'gemini',
+            displayName: 'Gemini Argon',
+            remainingFraction: 0.8,
+            resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
+            hoursUntilReset: 6,
+            models: ['Gemini 4 Argon'],
+          },
+        ]);
+
+        const task = coordinator.queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Rejected hops must not ride in the failover chain',
+          cascade: [
+            { model: 'claude-sonnet-5-5', effort: 'high' },
+            { model: 'gemini-4-argon', effort: 'medium' },
+            { model: 'claude-opus-5-5', effort: 'high' },
+          ],
+        });
+
+        const claimed = await coordinator.pollForTask({
+          runnerId: 'runner-cascade-filter',
+          timeoutMs: 0,
+        });
+        assert.equal(claimed?.id, task.id);
+        assert.equal(claimed?.model, 'gemini-4-argon');
+        assert.equal(claimed?.effort, 'medium');
+        assert.deepEqual(claimed?.cascade, [{ model: 'gemini-4-argon', effort: 'medium' }]);
+
+        const row = db
+          .getRawDb()
+          .prepare('SELECT candidate_models_json FROM swarm_tasks WHERE id = ?')
+          .get(task.id) as { candidate_models_json?: string } | undefined;
+        assert.deepEqual(JSON.parse(row?.candidate_models_json ?? '[]'), [
+          { model: 'gemini-4-argon', effort: 'medium' },
+        ]);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('keeps an ineligible fallback hop out of the cascade when the primary is allowed', async () => {
+      const { dir, cleanup } = makeTempDir('orch_poll_cascade_primary_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+      try {
+        const configStore = new ConfigStore(db, {
+          coordinatorEnabled: false,
+          defaultDispatchModel: 'claude-sonnet-5-5',
+          poolGroupPolicies: {
+            claude: { alertsEnabled: true, dispatchEnabled: true },
+            gemini: { alertsEnabled: true, dispatchEnabled: false },
+          },
+          repositories: [
+            { id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' },
+          ],
+        });
+        const coordinator = new Coordinator({ configStore });
+        coordinator.onQuotaUpdated([
+          {
+            poolId: 'claude',
+            poolGroup: 'claude',
+            displayName: 'Claude Sonnet',
+            remainingFraction: 0.8,
+            resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
+            hoursUntilReset: 6,
+            models: ['Claude Sonnet'],
+          },
+        ]);
+
+        const task = coordinator.queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Primary is dispatchable; the fallback pool is disabled',
+          cascade: [
+            { model: 'claude-sonnet-5-5', effort: 'high' },
+            { model: 'gemini-4-argon', effort: 'high' },
+          ],
+        });
+
+        const claimed = await coordinator.pollForTask({
+          runnerId: 'runner-cascade-primary',
+          timeoutMs: 0,
+        });
+        assert.equal(claimed?.id, task.id);
+        assert.equal(claimed?.model, 'claude-sonnet-5-5');
+        assert.deepEqual(claimed?.cascade, [{ model: 'claude-sonnet-5-5', effort: 'high' }]);
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
     it('parses worker-cli flags and environment variables accurately', () => {
       const opts = parseRunnerCliArgs(
         [
@@ -2427,6 +2578,57 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
+    it('rejects fresh persisted snapshots whose probe was unreachable, auth-gated or auth-required', () => {
+      const { dir, cleanup } = makeTempDir('coord_probe_health_');
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        quotaCheckIntervalSeconds: 60,
+      });
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      type AlertState = Parameters<SentryStateManager['setState']>[0];
+
+      try {
+        const coordinator = new Coordinator({ configStore: store, sentryState });
+        const base: AlertState = {
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
+          },
+        };
+
+        const rejected: AlertState[] = [
+          { ...base, lastProbeSource: 'unreachable' },
+          { ...base, lastProbeSource: 'auth_required' },
+          { ...base, lastProbeSource: 'connect_rpc', authRequired: true },
+        ];
+        for (const state of rejected) {
+          sentryState.setState(state);
+          assert.equal(
+            coordinator.getActivePools().length,
+            0,
+            `${state.lastProbeSource} cannot authorise dispatch`
+          );
+        }
+
+        for (const source of ['connect_rpc', 'cli'] as const) {
+          sentryState.setState({ ...base, lastProbeSource: source });
+          assert.ok(
+            coordinator.getActivePools().length > 0,
+            `${source} must authorise dispatch when fresh`
+          );
+        }
+      } finally {
+        store.close();
+        cleanup();
+      }
+    });
+
     it('sanitises a repository name containing a colon or at-sign into the derived repository id', async () => {
       const { dir, cleanup } = makeTempDir('coord_repo_id_');
       const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
@@ -2900,6 +3102,45 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(owned?.applied, true);
         assert.equal(owned?.task.status, 'executing');
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('rejects a blank runnerId without wiping ownership or bypassing queued guards', () => {
+      const { dir, cleanup } = makeTempDir('orch_blank_runner_id_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const queue = new TaskQueue(db);
+        const owned = queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Owned task',
+          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+        });
+        assert.equal(queue.claimNext({ runnerId: 'runner-owner' })?.status, 'claimed');
+
+        const refusedCompletion = queue.updateTaskStatus(owned.id, {
+          status: 'completed',
+          runnerId: '',
+        });
+        assert.equal(refusedCompletion?.applied, false);
+        assert.equal(queue.getTask(owned.id)?.status, 'claimed');
+        assert.equal(queue.getTask(owned.id)?.runnerId, 'runner-owner');
+
+        const queued = queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Queued task',
+          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+        });
+        const refusedTakeover = queue.updateTaskStatus(queued.id, {
+          status: 'executing',
+          runnerId: '',
+        });
+        assert.equal(refusedTakeover?.applied, false);
+        assert.equal(queue.getTask(queued.id)?.status, 'queued');
+        assert.equal(queue.getTask(queued.id)?.runnerId, undefined);
       } finally {
         db.close();
         cleanup();
@@ -6360,6 +6601,42 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       }
     });
 
+    it('stores the canonical repository id when an autonomous backlog item targets a repo by name', async () => {
+      const { dir, cleanup } = makeTempDir('coord_auto_canonical_repo_');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+
+      try {
+        const configStore = new ConfigStore(db, {
+          ...backlogConfig(dir),
+          repositories: [
+            {
+              id: 'canonical-id',
+              name: 'Owner/Repo',
+              path: dir,
+              cloneUrl: 'https://example.invalid/owner-repo.git',
+              defaultBranch: 'main',
+            },
+          ],
+        });
+        const coordinator = new Coordinator({ configStore });
+        const backlog = coordinator.queue.createBacklogTask({
+          title: 'Canonical repo target',
+          prompt: 'Run on the repo named by its configured alias',
+          repositoryId: 'Owner/Repo',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        });
+
+        const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
+        assert.equal(spawned.length, 1);
+        assert.equal(spawned[0]?.originId, backlog.id);
+        assert.equal(spawned[0]?.repositoryId, 'canonical-id');
+        assert.equal(spawned[0]?.repositoryName, 'Owner/Repo');
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
     it('rejects dot-only unconfigured repositoryId in dispatch and autonomous backlog targeting', async () => {
       const { dir, cleanup } = makeTempDir('coord_dot_repo_id_');
       const db = new AppDatabase(path.join(dir, 'test.db'));
@@ -6714,6 +6991,86 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         assert.equal(coordinator.queue.claimNext({ runnerId: 'runner-3' }), null);
         assert.equal(coordinator.queue.getTask(stacked.id)?.status, 'queued');
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('re-checks the target repository immediately before each manual routine dispatch', async () => {
+      const { db, cleanup, coordinator } = multiRepoFixture();
+      try {
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'Manual Multi Repo',
+          prompt: 'Run across both repositories',
+          repositoryIds: ['repo-a', 'repo-b'],
+          repoStrategy: 'parallel',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+          triggerBeforeResetHours: 12,
+          enabled: false,
+        });
+        coordinator.onQuotaUpdated([liveSnapshot(liveResetTime())]);
+
+        const originalDispatch = coordinator.dispatch.bind(coordinator);
+        const dispatchedRepos: string[] = [];
+        coordinator.dispatch = async (req) => {
+          dispatchedRepos.push(req.repositoryId);
+          const result = await originalDispatch(req);
+          if (req.repositoryId === 'repo-a') {
+            coordinator.queue.enqueue({
+              repositoryId: 'repo-b',
+              repositoryName: 'OtterBoops/repo-b',
+              tier: 'routine',
+              originId: rt.id,
+              prompt: 'Became active during the first dispatch',
+              scheduleMode: 'immediate',
+              cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            });
+          }
+          return result;
+        };
+
+        const response = await coordinator.triggerRoutineRun(rt);
+        assert.equal(response.success, true);
+        assert.deepEqual(dispatchedRepos, ['repo-a']);
+        const repoBTasks = coordinator.queue
+          .listTasks({ limit: 20 })
+          .filter((task) => task.originId === rt.id && task.repositoryId === 'repo-b');
+        assert.equal(
+          repoBTasks.length,
+          1,
+          'the repo that became active during the first dispatch must be skipped'
+        );
+      } finally {
+        db.close();
+        cleanup();
+      }
+    });
+
+    it('keeps a pool available to later routines when an earlier routine enqueues nothing', async () => {
+      const { db, cleanup, coordinator } = multiRepoFixture();
+      try {
+        const blocked = coordinator.queue.createRoutineTask({
+          title: 'Cannot Enqueue',
+          prompt: 'Invalid repository target',
+          repositoryId: '...',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+          triggerBeforeResetHours: 12,
+          sortOrder: 0,
+        });
+        const runnable = coordinator.queue.createRoutineTask({
+          title: 'Can Enqueue',
+          prompt: 'Sweep repo-a',
+          repositoryId: 'repo-a',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+          triggerBeforeResetHours: 12,
+          sortOrder: 1,
+        });
+
+        const spawned = await coordinator.triggerEligibleRoutines([liveSnapshot(liveResetTime())]);
+        assert.equal(spawned.length, 1);
+        assert.equal(spawned[0]?.originId, runnable.id);
+        assert.equal(coordinator.queue.getRoutineTask(blocked.id)?.lastTaskId, undefined);
       } finally {
         db.close();
         cleanup();

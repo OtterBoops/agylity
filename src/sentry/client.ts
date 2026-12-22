@@ -68,9 +68,22 @@ export const USER_STATUS_RPC_PATH = '/exa.language_server_pb.LanguageServerServi
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
+const streamText = (value: unknown): string => {
+  if (typeof value === 'string') return value;
+  if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
+  return '';
+};
+
+const errorText = (err: unknown): string => {
+  const record = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const message =
+    err instanceof Error ? err.message : streamText(record?.message) || errorMessage(err);
+  return [message, streamText(record?.stderr), streamText(record?.stdout)].join('\n').toLowerCase();
+};
+
 const isConnectionRefused = (err: unknown): boolean => {
   if (!err) return false;
-  const msg = errorMessage(err).toLowerCase();
+  const msg = errorText(err);
   return (
     msg.includes('econnrefused') ||
     msg.includes('ehostunreach') ||
@@ -82,7 +95,7 @@ const isConnectionRefused = (err: unknown): boolean => {
 
 export const isCliAuthFailure = (err: unknown): boolean => {
   if (!err) return false;
-  const msg = errorMessage(err).toLowerCase();
+  const msg = errorText(err);
   return (
     msg.includes('please sign in') ||
     msg.includes('launch the cli without arguments to sign in') ||
@@ -129,6 +142,9 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private enableCli: boolean;
   private enableProcessDiscovery: boolean;
   private hasExplicitRpcTarget: boolean;
+  private hasExplicitEndpointUrl: boolean;
+  private hasExplicitPort: boolean;
+  private hasExplicitCsrfToken: boolean;
   private isCreditsProbing: boolean = false;
   private overageEnabledProvider?: () => boolean;
   private lastKnownSnapshots: QuotaSnapshot[] = [];
@@ -172,11 +188,10 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       options.agyBinPath ?? process.env.REMOTE_AGY_BIN_PATH ?? process.env.AGY_BIN_PATH ?? 'agy';
     this.enableCli = options.enableCli ?? true;
     this.enableProcessDiscovery = options.enableProcessDiscovery ?? true;
-    this.hasExplicitRpcTarget = Boolean(
-      (this.endpointUrl && this.endpointUrl.trim() !== '') ||
-      options.port !== undefined ||
-      parsedEnvPort !== undefined
-    );
+    this.hasExplicitEndpointUrl = Boolean(this.endpointUrl && this.endpointUrl.trim() !== '');
+    this.hasExplicitPort = options.port !== undefined || parsedEnvPort !== undefined;
+    this.hasExplicitCsrfToken = Boolean(this.csrfToken && this.csrfToken.trim() !== '');
+    this.hasExplicitRpcTarget = this.hasExplicitEndpointUrl || this.hasExplicitPort;
     this.overageEnabledProvider = options.overageEnabledProvider;
     this.minRefreshIntervalMs = options.minRefreshIntervalMs ?? 3000;
     this.fetchFn = options.fetchFn;
@@ -199,10 +214,16 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     }
 
     // Everyone who arrives while a probe is running rides that one, so a burst of HTTP, Discord and
-    // timer callers cannot spawn a parallel `agy` process each.
+    // timer callers cannot spawn a parallel `agy` process each. A forced call still needs its own
+    // fresh probe, so it waits for the in-flight one to settle instead of returning stale data.
     if (this.inFlightFetch) {
-      this.logger.debug('Quota probe already in flight; coalescing onto the shared probe');
-      return this.inFlightFetch;
+      if (!force) {
+        this.logger.debug('Quota probe already in flight; coalescing onto the shared probe');
+        return this.inFlightFetch;
+      }
+      try {
+        await this.inFlightFetch;
+      } catch {}
     }
 
     const probe = this.probeQuota(force);
@@ -245,8 +266,10 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private async probeQuota(force: boolean): Promise<QuotaSnapshot[]> {
     const preferCliPrimary = this.enableCli && !this.hasExplicitRpcTarget;
     let primaryCliError: Error | null = null;
+    let cliProbeAttempted = false;
 
     if (preferCliPrimary) {
+      cliProbeAttempted = true;
       try {
         const cliSnapshots = await this.probeViaCli();
         if (cliSnapshots && cliSnapshots.length > 0) {
@@ -275,6 +298,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       Date.now() >= this.nextRpcProbeAt;
 
     if (!shouldProbeRpc && this.enableCli) {
+      cliProbeAttempted = true;
       try {
         const cliSnapshots = await this.probeViaCli();
         if (cliSnapshots && cliSnapshots.length > 0) {
@@ -294,7 +318,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
 
     if (
       this.enableProcessDiscovery &&
-      !this.endpointUrl &&
+      !this.hasExplicitEndpointUrl &&
       (!this.lastFetchedAt || this.port === 60643)
     ) {
       try {
@@ -330,7 +354,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       } catch {}
     }
 
-    if (this.enableCli && !preferCliPrimary) {
+    if (this.enableCli && !preferCliPrimary && !cliProbeAttempted) {
       this.logger.info('Querying Antigravity CLI (/usage) via %s...', this.agyBinPath);
       try {
         const cliSnapshots = await this.probeViaCli();
@@ -404,29 +428,30 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   }
 
   private applyDiscoveredCredentials(discovered: any): boolean {
-    if (
-      discovered?.csrfToken ||
-      (discovered?.ports && discovered.ports.length > 0) ||
-      discovered?.port
-    ) {
-      if (discovered.csrfToken) {
-        this.csrfToken = discovered.csrfToken;
-      }
-      if (discovered.ports && discovered.ports.length > 0) {
+    let applied = false;
+    if (!this.hasExplicitCsrfToken && discovered?.csrfToken) {
+      this.csrfToken = discovered.csrfToken;
+      applied = true;
+    }
+    if (!this.hasExplicitPort) {
+      if (discovered?.ports && discovered.ports.length > 0) {
         this.port = Math.max(...discovered.ports);
         this.fallbackPorts = Array.from(new Set([...discovered.ports, ...this.fallbackPorts]));
-      } else if (discovered.port && discovered.port > 1) {
+        applied = true;
+      } else if (discovered?.port && discovered.port > 1) {
         this.port = discovered.port;
         this.fallbackPorts = Array.from(new Set([discovered.port, ...this.fallbackPorts]));
+        applied = true;
       }
+    }
+    if (applied) {
       this.logger.info(
         'Discovered local language_server (port: %d, csrf: %s)',
         this.port,
         this.csrfToken ? 'configured' : 'none'
       );
-      return true;
     }
-    return false;
+    return applied;
   }
 
   public getLastProbeSource(): 'connect_rpc' | 'cli' {
@@ -447,10 +472,12 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     }
     if (config.antigravityEndpointUrl !== undefined) {
       this.endpointUrl = config.antigravityEndpointUrl;
-      this.hasExplicitRpcTarget = Boolean(this.endpointUrl && this.endpointUrl.trim() !== '');
+      this.hasExplicitEndpointUrl = Boolean(this.endpointUrl && this.endpointUrl.trim() !== '');
+      this.hasExplicitRpcTarget = this.hasExplicitEndpointUrl || this.hasExplicitPort;
     }
     if (config.antigravityCsrfToken !== undefined) {
       this.csrfToken = config.antigravityCsrfToken;
+      this.hasExplicitCsrfToken = Boolean(this.csrfToken && this.csrfToken.trim() !== '');
     }
     this.lastFetchedAt = 0;
     this.activeProvider = 'unknown';

@@ -14,5 +14,7 @@ export const resetTimeMs = (value?: string | null): number | null => {
 export const isValidResetTime = (value?: string | null): boolean => resetTimeMs(value) !== null;
 
 /** The one spelling of "unset": an empty string, so a stored pool never holds an epoch placeholder. */
-export const normalizeResetTime = (value?: string | null): string =>
-  isValidResetTime(value) ? (value ?? '').trim() : '';
+export const normalizeResetTime = (value?: string | null): string => {
+  const ms = resetTimeMs(value);
+  return ms === null ? '' : new Date(ms).toISOString();
+};

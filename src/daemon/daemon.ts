@@ -478,7 +478,8 @@ export class AgylityDaemon {
     if (this.shutdownRequested) {
       return;
     }
-    const intervalSeconds = Math.max(15, resolved.quotaCheckIntervalSeconds ?? 60);
+    const startupConfig = this.configStore.resolveConfig();
+    const intervalSeconds = Math.max(15, startupConfig.quotaCheckIntervalSeconds ?? 60);
     this.logger.info('Sentry recurring check scheduled every %d seconds.', intervalSeconds);
     this.scheduleSentryTimer(intervalSeconds);
 
@@ -815,15 +816,24 @@ export class AgylityDaemon {
       this.logger.warn('Early reset notice delivery failed: %s', err?.message ?? err);
     }
 
+    const suppressedOnly = outcome.suppressed === true && !outcome.delivered;
     for (const pool of fresh) {
-      this.sentryState.recordCycleAlert({
-        poolId: pool.poolId,
-        resetTime: pool.previousResetTime,
-        kind: 'early_reset',
-        headroomPercent: Math.round(pool.remainingFraction * 1000) / 10,
-        channels: outcome.results,
-        firedAt: notice.detectedAt,
-      });
+      if (outcome.delivered || outcome.suppressed) {
+        this.sentryState.recordCycleAlert({
+          poolId: pool.poolId,
+          resetTime: pool.previousResetTime,
+          kind: 'early_reset',
+          headroomPercent: Math.round(pool.remainingFraction * 1000) / 10,
+          channels: outcome.results,
+          firedAt: notice.detectedAt,
+          ...(suppressedOnly ? { suppressed: true } : {}),
+        });
+      } else {
+        this.logger.warn(
+          'Early reset notice for %s could not be delivered; leaving cycle alert unrecorded for retry',
+          pool.displayName || pool.poolId
+        );
+      }
     }
   }
 

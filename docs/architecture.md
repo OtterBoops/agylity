@@ -554,7 +554,7 @@ directory, so a run never adopts a parent repository or a stale non-repo directo
 
 The whole persistent schema — `settings`, the coordinator tables and the sentry tables — is declared as
 column specs and applied through one forward-only registry in `src/storage/migrations.ts`, recorded in
-`schema_migrations` (current head: `v13_routine_trigger_mode`). One version per release: a schema change
+`schema_migrations` (current head: `v14_routine_task_number_index`). One version per release: a schema change
 made while the head version is still unreleased folds into that head, and a new version is minted only
 once the head has shipped — a released migration is never edited, because every live database has
 already recorded it and would skip the change. `AppDatabase` owns it: opening the database creates
@@ -618,12 +618,16 @@ mirroring `repository_ids_json[0]`.
 
 Migration v12 (`v12_nullable_routine_overrides`) rebuilds `routine_tasks` when either override still
 carries `NOT NULL`, making `trigger_before_reset_hours` and `min_headroom_percent` nullable so a routine
-can inherit the global defaults. It preserves every row and is guarded so a table already nullable is
-left untouched.
+can inherit the global defaults. It preserves every row, recreates the `idx_routine_tasks_number` unique
+index lost with the dropped table, and is guarded so a table already nullable is left untouched.
 
 Migration v13 (`v13_routine_trigger_mode`) adds
 `routine_tasks.trigger_mode TEXT NOT NULL DEFAULT 'pre_reset'`, guarded by `tableHasColumn`, so
 existing routines keep the `pre_reset` loop and `on_reset` is an explicit opt-in.
+
+Migration v14 (`v14_routine_task_number_index`) idempotently ensures
+`CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_tasks_number ON routine_tasks (task_number)`, healing
+databases whose v12 rebuild dropped the index before v12 recreated it.
 
 | Table                        | Columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

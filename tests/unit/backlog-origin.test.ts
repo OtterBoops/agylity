@@ -113,6 +113,17 @@ describe('Backlog origin settlement', () => {
     assert.deepEqual(recorder.transferred, ['task-1']);
   });
 
+  it('leaves the origin alone when an active run has no taskId to exclude or transfer', () => {
+    const recorder = makeStore(origin(), { active: true });
+    settleBacklogOrigin(recorder.store, {
+      originId: 'backlog-1',
+      status: 'aborted',
+      claimed: false,
+    });
+    assert.deepEqual(recorder.patches, []);
+    assert.deepEqual(recorder.transferred, []);
+  });
+
   it('fails the origin when a claimed run exhausts its attempts', () => {
     const recorder = makeStore(origin({ attemptCount: 2, maxAttempts: 2 }));
     settleBacklogOrigin(recorder.store, {

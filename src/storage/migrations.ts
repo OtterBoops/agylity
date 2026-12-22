@@ -766,6 +766,9 @@ const MIGRATIONS: readonly Migration[] = [
       db.exec(`INSERT INTO routine_tasks_next (${colNames}) SELECT ${colNames} FROM routine_tasks`);
       db.exec('DROP TABLE routine_tasks');
       db.exec('ALTER TABLE routine_tasks_next RENAME TO routine_tasks');
+      db.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_tasks_number ON routine_tasks (task_number)'
+      );
     },
   },
   {
@@ -776,6 +779,16 @@ const MIGRATIONS: readonly Migration[] = [
       if (tableHasColumn(db, 'routine_tasks', 'trigger_mode')) return;
       db.exec(
         "ALTER TABLE routine_tasks ADD COLUMN trigger_mode TEXT NOT NULL DEFAULT 'pre_reset'"
+      );
+    },
+  },
+  {
+    version: 14,
+    name: 'v14_routine_task_number_index',
+    up: (db) => {
+      if (!tableExists(db, 'routine_tasks')) return;
+      db.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_routine_tasks_number ON routine_tasks (task_number)'
       );
     },
   },
