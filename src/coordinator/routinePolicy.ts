@@ -7,6 +7,7 @@ import type {
 import type { PoolGroup, QuotaSnapshot } from '../sentry/models.js';
 import type { ResolvedConfig } from '../config/types.js';
 import { DEFAULT_QUOTA_BURN_MAX_HOURS } from '../shared/defaults.js';
+import { normalizeResetTime } from '../shared/resetTime.js';
 import {
   ROUTINE_CYCLE_REARM_STATUSES,
   calculateEffectiveHeadroomPercent,
@@ -73,6 +74,12 @@ export const routineCycleStamp = (
   return pool.shortTerm?.resetTime || pool.resetTime;
 };
 
+const normalizeCycleStamp = (stamp: string | undefined): string => {
+  if (!stamp) return '';
+  if (stamp === ROUTINE_UNOPENED_CYCLE) return ROUTINE_UNOPENED_CYCLE;
+  return normalizeResetTime(stamp) || stamp.trim();
+};
+
 export const routineMayTriggerAgain = (
   rt: RoutineTaskRecord,
   poolKey: string,
@@ -80,16 +87,17 @@ export const routineMayTriggerAgain = (
   deps: RoutinePolicyDeps
 ): boolean => {
   const cycles = rt.lastTriggeredCycles ?? {};
+  const normalizedTarget = normalizeCycleStamp(resetTime);
   if (rt.triggerMode === 'on_reset') {
     const stamped = Object.hasOwn(cycles, poolKey)
       ? cycles[poolKey]
       : Object.keys(cycles).length === 0
         ? rt.lastTriggeredResetTime
         : undefined;
-    return stamped !== resetTime;
+    return normalizeCycleStamp(stamped) !== normalizedTarget;
   }
   const stamped = Object.keys(cycles).length > 0 ? cycles[poolKey] : rt.lastTriggeredResetTime;
-  if (!stamped || stamped !== resetTime) {
+  if (!stamped || normalizeCycleStamp(stamped) !== normalizedTarget) {
     return true;
   }
 

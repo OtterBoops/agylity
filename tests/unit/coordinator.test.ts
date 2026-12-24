@@ -7619,6 +7619,35 @@ describe('Routine on_reset trigger mode', () => {
     assert.notEqual(forecast.headline, 'Holding · No dispatchable pool');
     assert.match(forecast.headline, /Routine ready/);
   });
+
+  it('treats equivalent ISO reset timestamps with and without milliseconds as the same cycle', async () => {
+    return withTempDir('routine_cycle_iso_norm_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir, {
+        defaultDispatchModel: 'claude-sonnet-5-5',
+      });
+      try {
+        const legacyStamp = '2026-12-27T00:47:03Z';
+        const normalizedStamp = '2026-12-27T00:47:03.000Z';
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'Open Claude pool',
+          prompt: 'ping',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'low' }],
+          triggerMode: 'on_reset',
+        });
+        coordinator.queue.updateRoutineTask(rt.id, {
+          lastTriggeredResetTime: legacyStamp,
+          lastTriggeredCycles: { claude: legacyStamp },
+        });
+        const spawned = await coordinator.triggerEligibleAutonomousTasks([
+          openPool('claude', normalizedStamp),
+        ]);
+        assert.equal(spawned.length, 0);
+      } finally {
+        db.close();
+      }
+    });
+  });
 });
 
 describe('Routine trigger mode HTTP contract and seeding', () => {
