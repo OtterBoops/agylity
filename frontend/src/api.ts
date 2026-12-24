@@ -294,7 +294,6 @@ export const getModels = (): Promise<ModelsResponse> =>
       models: [],
     }));
 
-// A failed poll must reach the caller: an empty list is a real answer, not an error stand-in.
 export interface SummaryMetrics {
   geminiPercent: number | null;
   claudePercent: number | null;
@@ -319,6 +318,7 @@ export interface SummaryMetrics {
 
 export const getSummary = (): Promise<SummaryMetrics> => api.get('summary').json<SummaryMetrics>();
 
+// A failed poll must reach the caller: an empty list is a real answer, not an error stand-in.
 export const getRunners = (): Promise<RunnersResponse> =>
   api.get('runners').json<RunnersResponse>();
 

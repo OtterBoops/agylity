@@ -111,7 +111,7 @@ export const encryptSecret = (plaintext: string, customKey?: Buffer): string => 
   if (!plaintext || typeof plaintext !== 'string') return plaintext;
 
   const key = customKey ?? resolveMasterKey();
-  const iv = randomBytes(12); // Standard 96-bit IV for AES-GCM
+  const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
 
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);

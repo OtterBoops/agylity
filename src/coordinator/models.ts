@@ -115,7 +115,7 @@ export const resolvePoolGroupForModelOrNull = (modelOrPoolGroup?: string): PoolG
   return resolved?.poolGroup ?? null;
 };
 
-// Display/bookkeeping default only — never use this to authorise a dispatch.
+// Display/bookkeeping default only: never use this to authorise a dispatch.
 export const resolvePoolGroupForModel = (modelOrPoolGroup?: string): PoolGroup =>
   resolvePoolGroupForModelOrNull(modelOrPoolGroup) ?? 'gemini';
 

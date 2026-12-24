@@ -27,7 +27,7 @@ const labelFor = (effort: ReasoningEffort): string => EFFORT_LABELS.get(effort) 
 export const modelChainLabel = (cascade: CascadeHop[]): string => {
   const primary = cascade[0];
   if (!primary) return 'no model';
-  // Effort is still stored for effortless models, but the runner never passes it — don't print it.
+  // Effort is still stored for effortless models, but the runner never passes it, so omit it.
   const effort = modelSupportsEffort(primary.model)
     ? ` · ${EFFORT_CODES[primary.effort] ?? primary.effort}`
     : '';

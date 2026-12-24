@@ -259,7 +259,7 @@ export const openPullRequest = async (
 };
 
 /**
- * Applies the PR policy to a finished branch. Every tier is policed — a human dispatch is a request
+ * Applies the PR policy to a finished branch. Every tier is policed: a human dispatch is a request
  * for this work, not permission to bypass the configured policy.
  *
  * `none`/`issues_only` reach the executor's short-circuit before a commit exists, so this gate only

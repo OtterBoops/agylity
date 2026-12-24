@@ -352,8 +352,8 @@ export const poolGroupForModelConfig = (config: {
   // A `-disabled` id is a listing placeholder with no quota; it belongs to no pool.
   if (mid.endsWith('-disabled')) return null;
 
-  // Every Gemini pool is one group now, so the brand alone attributes a model — including one the
-  // live listing reports that this build never bundled. agy still rejects an id it does not serve.
+  // Every Gemini pool is one group now, so the brand alone attributes a model (including one the
+  // live listing reports that this build never bundled). agy still rejects an id it does not serve.
   if (
     mid.includes('gemini') ||
     lbl.includes('gemini') ||

@@ -166,7 +166,7 @@ const handleDispatchCommand = async (
     }
   };
 
-  // showModal has to land before any deferReply — an interaction can only be acknowledged once.
+  // showModal has to land before any deferReply; an interaction can only be acknowledged once.
   if (!prompt.trim()) {
     const repositories = deps.config.repositories ?? [];
     if (repositories.length === 0) {

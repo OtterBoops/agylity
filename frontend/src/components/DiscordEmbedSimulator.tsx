@@ -151,7 +151,6 @@ const buildPreview = (preview: SimulatorPreview): StandardEmbed => {
   );
 };
 
-/** Discord markdown, in the two flavours the builders emit: bold/italic/code inline, `-#` subtext. */
 const stampText = (token: string): string => {
   const match = /^<t:(\d+):([RTFtdf])>$/.exec(token);
   if (!match) return token;
@@ -166,6 +165,7 @@ const stampText = (token: string): string => {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 
+/** Discord markdown, in the two flavours the builders emit: bold/italic/code inline, `-#` subtext. */
 const renderInline = (text: string) => {
   const nodes: (string | preact.JSX.Element)[] = [];
   const pattern = /(<t:\d+:[RTFtdf]>|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;

@@ -1,7 +1,7 @@
 import { faSliders } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData } from '../types';
 import { POOL_GROUP_LABELS, type PoolGroup } from '../../../src/shared/models.ts';
-import { configStore, setDraft } from '../state/configStore';
+import { configStore, POOL_POLICY_DEFAULTS, setDraft, type PoolPolicy } from '../state/configStore';
 import { useStore } from '../state/store';
 import { Card } from './Card';
 import { Icon } from './Icon';
@@ -9,11 +9,6 @@ import { ToggleSwitch } from './ToggleSwitch';
 
 interface PoolGroupPoliciesCardProps {
   config: ConfigData;
-}
-
-interface PoolPolicy {
-  alertsEnabled: boolean;
-  dispatchEnabled: boolean;
 }
 
 interface PoolDef {
@@ -37,12 +32,6 @@ const POOLS: PoolDef[] = [
   },
 ];
 
-// Gemini ships on out of the box; the Claude bucket stays off so it cannot drain credits unattended.
-const POLICY_DEFAULTS: Record<PoolGroup, PoolPolicy> = {
-  gemini: { alertsEnabled: true, dispatchEnabled: true },
-  claude: { alertsEnabled: false, dispatchEnabled: false },
-};
-
 const resolvePolicy = (raw: Partial<PoolPolicy> | undefined, defaults: PoolPolicy): PoolPolicy => ({
   alertsEnabled: raw?.alertsEnabled ?? defaults.alertsEnabled,
   dispatchEnabled: raw?.dispatchEnabled ?? defaults.dispatchEnabled,
@@ -55,8 +44,8 @@ export const PoolGroupPoliciesCard = ({ config }: PoolGroupPoliciesCardProps) =>
     config.resolved?.poolGroupPolicies ??
     {}) as Partial<Record<PoolGroup, Partial<PoolPolicy>>>;
   const currentPolicies: Record<PoolGroup, PoolPolicy> = {
-    gemini: resolvePolicy(rawPolicies.gemini, POLICY_DEFAULTS.gemini),
-    claude: resolvePolicy(rawPolicies.claude, POLICY_DEFAULTS.claude),
+    gemini: resolvePolicy(rawPolicies.gemini, POOL_POLICY_DEFAULTS.gemini),
+    claude: resolvePolicy(rawPolicies.claude, POOL_POLICY_DEFAULTS.claude),
   };
 
   const togglePolicy = (poolKey: PoolGroup, field: keyof PoolPolicy) =>

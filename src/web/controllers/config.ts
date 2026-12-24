@@ -233,7 +233,7 @@ export const handleConfigEndpoint = async (
     }
 
     // An allowlist that parses to nothing denies every client, loopback included, and the override
-    // outranks the env — so an unparseable entry is rejected instead of locking the operator out.
+    // outranks the env, so an unparseable entry is rejected instead of locking the operator out.
     for (const key of ['allowedIpRanges', 'trustedProxyRanges'] as const) {
       const rawRanges = keysToValidate[key];
       if (!Array.isArray(rawRanges)) continue;

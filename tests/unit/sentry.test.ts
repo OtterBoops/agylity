@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { existsSync, readdirSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
@@ -531,7 +531,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(claudePool.poolId, 'claude');
       assert.equal(claudePool.displayName, 'Claude and GPT models');
       assert.equal(claudePool.remainingFraction, 0.4944);
-      assert.equal(claudePool.models.length, 7); // 3 sonnet + 3 opus + 1 gpt-oss
+      assert.equal(claudePool.models.length, 7);
 
       assert.equal(geminiPool.poolGroup, 'gemini');
       assert.equal(geminiPool.poolId, 'gemini');
@@ -539,7 +539,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       // Argon (0.1699) drains the merged group harder than Flash (0.8084); the soonest deadline wins.
       assert.equal(geminiPool.remainingFraction, 0.1699);
       assert.equal(geminiPool.resetTime, SAMPLE_RESET_TIME_FLASH);
-      assert.equal(geminiPool.models.length, 6); // 3 argon + 3 flash variants
+      assert.equal(geminiPool.models.length, 6);
     });
 
     it('calculates hours until reset and formats human readable time', () => {
@@ -1479,7 +1479,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         poolGroup: 'claude' as const,
         displayName: 'Claude 5.5 / Opus',
         remainingFraction,
-        resetTime: new Date(now + 23 * 3600 * 1000).toISOString(), // inside the 24h milestone
+        resetTime: new Date(now + 23 * 3600 * 1000).toISOString(),
         hoursUntilReset: 23,
         models: ['Claude Sonnet 5.5'],
       });
@@ -1533,7 +1533,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         poolGroup: 'claude' as const,
         displayName: 'Claude 5.5 / Opus',
         remainingFraction: 0.5,
-        resetTime: new Date(now - 1000).toISOString(), // Past
+        resetTime: new Date(now - 1000).toISOString(),
         hoursUntilReset: 0,
         models: ['Claude Sonnet 5.5'],
       };
@@ -1985,10 +1985,9 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         const snapshots = await client.fetchQuota();
         assert.equal(snapshots.length, 3);
 
-        // Claude: weekly is 0.49, 5h is 1.0
         const claude = snapshots.find((s) => s.poolGroup === 'claude');
         assert.ok(claude);
-        assert.equal(claude.remainingFraction, 0.49); // Weekly is the primary eval target
+        assert.equal(claude.remainingFraction, 0.49);
         assert.equal(claude.weekly?.remainingFraction, 0.49);
         assert.equal(claude.shortTerm?.remainingFraction, 1.0);
         assert.equal(claude.shortTerm?.window, '5h');
@@ -2006,7 +2005,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         assert.ok(argon);
         assert.equal(argon.poolGroup, 'gemini');
         assert.equal(argon.displayName, 'Gemini 4 Argon');
-        assert.equal(argon.remainingFraction, 0.28); // Weekly is the primary eval target
+        assert.equal(argon.remainingFraction, 0.28);
         assert.equal(argon.shortTerm, undefined);
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -3054,22 +3053,51 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
 
 describe('Process execution (defaultExecFileAsync)', () => {
   it('kills a command that overruns its timeout instead of leaving it running', async () => {
-    const marker = join(
-      tmpdir(),
-      `agylity-kill-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    );
+    const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const pidFile = join(tmpdir(), `agylity-kill-pid-${token}`);
+    const marker = join(tmpdir(), `agylity-kill-${token}`);
     const script =
-      `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), 1200);` +
+      `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));` +
+      `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), 500);` +
       `setTimeout(() => {}, 6000);`;
 
-    await assert.rejects(
-      defaultExecFileAsync(process.execPath, ['-e', script], { timeout: 250 }),
-      (err: any) => err?.killed === true && err?.code === 'ETIMEDOUT'
-    );
+    try {
+      await assert.rejects(
+        defaultExecFileAsync(process.execPath, ['-e', script], { timeout: 250 }),
+        (err: any) => err?.killed === true && err?.code === 'ETIMEDOUT'
+      );
 
-    // The child is gone, so the write it had scheduled for later never happens. The wait has to outlast the kill's own latency (a spawned taskkill on Windows) while still ending before a survivor's write, or a slow kill reads as a survivor.
-    await new Promise((resolve) => setTimeout(resolve, 1600));
-    assert.equal(existsSync(marker), false);
+      // Verify the timed-out child actually exited (taskkill on Windows can settle slightly after reject).
+      if (existsSync(pidFile)) {
+        const pid = Number(readFileSync(pidFile, 'utf8').trim());
+        const deadline = Date.now() + 1500;
+        let alive = true;
+        while (Date.now() < deadline) {
+          try {
+            process.kill(pid, 0);
+          } catch {
+            alive = false;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        assert.equal(alive, false, `timed-out child pid ${pid} survived`);
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      assert.equal(existsSync(marker), false);
+    } finally {
+      if (existsSync(pidFile)) {
+        const pid = Number(readFileSync(pidFile, 'utf8').trim());
+        if (Number.isInteger(pid) && pid > 0) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {}
+        }
+      }
+      rmSync(pidFile, { force: true });
+      rmSync(marker, { force: true });
+    }
   });
 
   it('applies the output cap to stderr as well as stdout', async () => {

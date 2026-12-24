@@ -18,6 +18,18 @@ export const makeTempDir = (prefix = 'agylity_test_'): { dir: string; cleanup: (
   };
 };
 
+export const withTempDir = async <T>(
+  prefix: string,
+  fn: (dir: string) => Promise<T> | T
+): Promise<T> => {
+  const { dir, cleanup } = makeTempDir(prefix);
+  try {
+    return await fn(dir);
+  } finally {
+    cleanup();
+  }
+};
+
 export const createBufferSink =
   (buffer: LogBuffer): LogSink =>
   (record: LogRecord) => {

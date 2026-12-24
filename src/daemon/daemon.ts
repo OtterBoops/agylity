@@ -20,6 +20,7 @@ import {
 import { buildDaemonRuntime } from './runtime.js';
 import { announceEarlyResetPools, runProbeCycle, type SentryWarnState } from './sentryCycle.js';
 import { settleInFlight, settleWithin } from './settle.js';
+import { clampTimerDelayMs } from '../shared/timers.js';
 
 export { quotaRefreshWindowMs };
 
@@ -314,8 +315,7 @@ export class AgylityDaemon {
     // Shutdown clears timers early, so a scheduling call after the request must never re-arm one.
     if (this.shutdownRequested) return;
     if (this.timer) clearInterval(this.timer);
-    // setInterval overflows above 2^31-1 ms and fires immediately, so the delay is clamped.
-    const intervalMs = Math.min(intervalSeconds * 1000, 2_147_483_647);
+    const intervalMs = clampTimerDelayMs(intervalSeconds * 1000);
     this.timer = setInterval(() => {
       void this.checkQuota().catch((err) => {
         this.logger.warn('Scheduled quota evaluation warning: %s', err?.message ?? err);
@@ -334,8 +334,7 @@ export class AgylityDaemon {
       this.logger.info('Periodic agy update disabled (agyUpdateIntervalHours=0)');
       return;
     }
-    // setInterval overflows above 2^31-1 ms and fires immediately, so the delay is clamped.
-    const intervalMs = Math.min(intervalHours * 3600 * 1000, 2_147_483_647);
+    const intervalMs = clampTimerDelayMs(intervalHours * 3600 * 1000);
     this.agyUpdateTimer = setInterval(() => {
       void this.runScheduledAgyUpdate();
     }, intervalMs);

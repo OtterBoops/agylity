@@ -1,11 +1,8 @@
 import { useState } from 'preact/hooks';
+import { editableSecretValue } from '../state/configStore';
 
 const INPUT_CLASS =
   'rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text placeholder-pine-subtle transition-colors outline-none focus:border-pine-iris';
-
-/** A stored secret arrives as the mask; the input stays empty and the placeholder says so. */
-const MASKED = new Set(['••••••••', '********']);
-const editable = (value: string): string => (MASKED.has(value.trim()) ? '' : value);
 
 interface WebhookChannelFormProps {
   destinationId: string;
@@ -62,7 +59,7 @@ export const WebhookChannelForm = ({
               ? '•••••••• (stored — enter a new URL to replace)'
               : 'https://discord.com/api/webhooks/... or https://example.com/api/alert'
           }
-          value={editable(url)}
+          value={editableSecretValue(url)}
           onInput={(e) => onUrlChange((e.target as HTMLInputElement).value)}
         />
         <span class="text-xs text-pine-subtle">
@@ -96,7 +93,7 @@ export const WebhookChannelForm = ({
                 ? '•••••••• (stored — enter a new secret to replace)'
                 : 'Optional secret for x-agylity-signature header'
             }
-            value={editable(secret)}
+            value={editableSecretValue(secret)}
             onInput={(e) => onSecretChange((e.target as HTMLInputElement).value)}
           />
           <button
@@ -138,7 +135,7 @@ export const WebhookChannelForm = ({
               ? '•••••••• (stored — enter new JSON to replace)'
               : '{"Authorization":"Bearer token"}'
           }
-          value={editable(customHeaders)}
+          value={editableSecretValue(customHeaders)}
           onInput={(e) => onCustomHeadersChange((e.target as HTMLTextAreaElement).value)}
         />
         <span class="text-xs text-pine-subtle">

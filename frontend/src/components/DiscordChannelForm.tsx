@@ -1,13 +1,10 @@
 import { faArrowUpRightFromSquare } from '@fortawesome/free-solid-svg-icons';
 import { useState } from 'preact/hooks';
 import { Icon } from './Icon';
+import { editableSecretValue } from '../state/configStore';
 
 const INPUT_CLASS =
   'rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text placeholder-pine-subtle transition-colors outline-none focus:border-pine-iris';
-
-/** A stored secret arrives as the mask; the input stays empty and the placeholder says so. */
-const MASKED = new Set(['••••••••', '********']);
-const editable = (value: string): string => (MASKED.has(value.trim()) ? '' : value);
 
 interface DiscordChannelFormProps {
   destinationId: string;
@@ -60,7 +57,7 @@ export const DiscordChannelForm = ({
               data-lpignore="true"
               class={`flex-1 ${INPUT_CLASS}`}
               placeholder={isTokenSet ? 'Enter new token to replace...' : 'Paste Discord bot token'}
-              value={editable(token)}
+              value={editableSecretValue(token)}
               onInput={(e) => onTokenChange((e.target as HTMLInputElement).value)}
             />
             <button

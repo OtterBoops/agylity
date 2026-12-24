@@ -40,7 +40,7 @@ import {
   createRepoSelectMenu,
 } from '../../src/notify/adapters/discord.js';
 import { startWebServer, closeWebServer } from '../../src/web/server.js';
-import { makeTempDir, createMemorySink } from '../e2e/harness/index.js';
+import { makeTempDir, withTempDir, createMemorySink } from '../e2e/harness/index.js';
 import { DEFAULT_NOTIFICATION_TYPES } from '../../src/shared/notificationKinds.js';
 
 const bareGitArgs = (args: readonly string[]): string[] => {
@@ -48,6 +48,51 @@ const bareGitArgs = (args: readonly string[]): string[] => {
   while (args[index] === '-c' && index + 1 < args.length) index += 2;
   return args.slice(index);
 };
+
+const withQueue = <T>(
+  prefix: string,
+  fn: (ctx: { dir: string; dbPath: string; db: AppDatabase; queue: TaskQueue }) => Promise<T> | T
+): Promise<T> =>
+  withTempDir(prefix, async (dir) => {
+    const dbPath = path.join(dir, 'test.db');
+    const db = new AppDatabase(dbPath);
+    const queue = new TaskQueue(db);
+    try {
+      return await fn({ dir, dbPath, db, queue });
+    } finally {
+      try {
+        db.close();
+      } catch {}
+    }
+  });
+
+const withCoordinator = <T>(
+  prefix: string,
+  config:
+    | ConstructorParameters<typeof ConfigStore>[1]
+    | ((dir: string) => ConstructorParameters<typeof ConfigStore>[1]),
+  fn: (ctx: {
+    dir: string;
+    dbPath: string;
+    db: AppDatabase;
+    store: ConfigStore;
+    coordinator: Coordinator;
+  }) => Promise<T> | T
+): Promise<T> =>
+  withTempDir(prefix, async (dir) => {
+    const dbPath = path.join(dir, 'test.db');
+    const db = new AppDatabase(dbPath);
+    const resolvedConfig = typeof config === 'function' ? config(dir) : config;
+    const store = new ConfigStore(db, resolvedConfig);
+    const coordinator = new Coordinator({ configStore: store });
+    try {
+      return await fn({ dir, dbPath, db, store, coordinator });
+    } finally {
+      try {
+        db.close();
+      } catch {}
+    }
+  });
 
 describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runner Swarm', () => {
   describe('1. Explicit Model Selection & Pool-Targeted Quota Math', () => {
@@ -106,7 +151,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         shortTerm: {
           bucketId: '3p-5h',
           displayName: '5-Hour',
-          remainingFraction: 0.06, // 6% left in 5h window!
+          remainingFraction: 0.06,
           resetTime: new Date(Date.now() + 3600000).toISOString(),
           hoursUntilReset: 1,
         },
@@ -121,7 +166,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           poolId: 'claude',
           poolGroup: 'claude',
           displayName: 'Claude 5.5',
-          remainingFraction: 0.04, // 4% remaining (below 10% floor)
+          remainingFraction: 0.04,
           resetTime: new Date(Date.now() + 14400000).toISOString(),
           hoursUntilReset: 4,
           models: ['Claude Opus 5.5'],
@@ -130,7 +175,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           poolId: 'gemini',
           poolGroup: 'gemini',
           displayName: 'Gemini 4 Argon',
-          remainingFraction: 0.85, // 85% remaining (healthy)
+          remainingFraction: 0.85,
           resetTime: new Date(Date.now() + 86400000).toISOString(),
           hoursUntilReset: 24,
           models: ['Gemini 4 Argon'],
@@ -200,12 +245,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
   describe('2. SQLite Task Queue Routing & Lease Reaping', () => {
     it('enqueues and claims tasks in FIFO order and updates status cleanly', () => {
-      const { dir, cleanup } = makeTempDir('orch_queue_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
-
+      return withQueue('orch_queue_', ({ queue }) => {
         const t1 = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'First task',
@@ -250,19 +290,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const workers = queue.runners.listRunners();
         assert.equal(workers.length, 1);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('serializes stacked runs of the same originId across runners while allowing other origins on the same repo', () => {
-      const { dir, cleanup } = makeTempDir('orch_origin_serial_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
-
+      return withQueue('orch_origin_serial_', ({ queue }) => {
         const hunt1 = queue.enqueue({
           repositoryId: 'agylity',
           repositoryName: 'agylity',
@@ -309,18 +341,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const claimed3 = queue.claimNext({ runnerId: 'runner-3' });
         assert.equal(claimed3?.id, hunt2.id);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('refuses to push a claimed or executing task back to queued or claimed through a runner report', () => {
-      const { dir, cleanup } = makeTempDir('orch_no_pushback_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_no_pushback_', ({ queue }) => {
         const task = queue.enqueue({
           repositoryId: 'agylity',
           repositoryName: 'agylity',
@@ -351,18 +376,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(settled?.applied, true);
         assert.equal(queue.getTask(task.id)?.status, 'completed');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('keeps the stored identity of an unrestricted registered runner across a claim', () => {
-      const { dir, cleanup } = makeTempDir('orch_runner_identity_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_runner_identity_', ({ queue }) => {
         queue.runners.registerRunnerHeartbeat({
           runnerId: 'runner-open',
           labels: [],
@@ -378,18 +396,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const runner = queue.runners.getRunner('runner-open');
         assert.deepEqual(runner?.labels, []);
         assert.deepEqual(runner?.repositories, []);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('floors a fractional listTasks limit and falls back to the default on NaN', () => {
-      const { dir, cleanup } = makeTempDir('orch_list_limit_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_list_limit_', ({ queue }) => {
         for (const prompt of ['First', 'Second', 'Third']) {
           queue.enqueue({
             repositoryName: 'agylity',
@@ -405,18 +416,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         // NaN must not reach SQL either: it falls back to the default page size.
         const fallback = queue.listTasks({ limit: Number.NaN });
         assert.equal(fallback.length, 3);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('drops a link a runner could not have opened', () => {
-      const { dir, cleanup } = makeTempDir('orch_link_scheme_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_link_scheme_', ({ queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'report links',
@@ -454,18 +458,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           queue.getTask(second.id)?.prUrl,
           'https://github.com/OtterBoops/agylity/pull/7'
         );
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('bounds the attempt bookkeeping no matter what a caller writes', () => {
-      const { dir, cleanup } = makeTempDir('orch_attempt_bounds_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_attempt_bounds_', ({ queue }) => {
         const row = queue.createBacklogTask({
           title: 'Bounds',
           prompt: 'P',
@@ -494,18 +491,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             `${JSON.stringify(patch)} left ${updated.maxAttempts}`
           );
         }
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('holds its status-transition invariants across every from/to/runner combination', () => {
-      const { dir, cleanup } = makeTempDir('orch_status_matrix_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_status_matrix_', ({ db, queue }) => {
         const statuses = [
           'queued',
           'claimed',
@@ -550,18 +540,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             }
           }
         }
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('searches title, repository, origin title and model, and treats % as a literal', () => {
-      const { dir, cleanup } = makeTempDir('orch_list_search_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_list_search_', ({ queue }) => {
         const migrated = queue.enqueue({
           repositoryName: 'agylity',
           title: 'Quarterly migration',
@@ -629,18 +612,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(queue.countTasks({ taskNumber: migrated.taskNumber }), 1);
         // A non-finite number is ignored rather than coerced to a task_number of 0.
         assert.equal(queue.listTasks({ taskNumber: Number.NaN }).length, 4);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('pages with offset while countTasks keeps the full match count', () => {
-      const { dir, cleanup } = makeTempDir('orch_list_offset_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_list_offset_', ({ queue }) => {
         const created: string[] = [];
         for (const title of ['Alpha', 'Bravo', 'Charlie', 'Delta']) {
           created.push(
@@ -673,18 +649,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         );
         // An offset past the end is an empty page, not an error.
         assert.equal(queue.listTasks({ q: 'Searchable', offset: 99 }).length, 0);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('splits backlog rows into active and finished scopes and counts each side', () => {
-      const { dir, cleanup } = makeTempDir('orch_backlog_scope_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_backlog_scope_', ({ queue }) => {
         const pending = queue.createBacklogTask({
           title: 'Pending work',
           prompt: 'ship the parser',
@@ -728,18 +697,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(queue.countBacklogTasks({ scope: 'finished' }), 2);
         assert.equal(queue.countBacklogTasks({ status: 'canceled' }), 1);
         assert.equal(queue.countBacklogTasks({ scope: 'active', status: 'completed' }), 0);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('searches backlog title, prompt and repository with literal wildcards', () => {
-      const { dir, cleanup } = makeTempDir('orch_backlog_search_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_backlog_search_', ({ queue }) => {
         const byTitle = queue.createBacklogTask({
           title: 'Refactor parser',
           prompt: 'move tokens',
@@ -776,18 +738,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         // `_` is the other LIKE wildcard and stays literal here too.
         assert.equal(queue.listBacklogTasks({ q: '_' }).length, 0);
         assert.equal(queue.countBacklogTasks({ q: 'nightly' }), 1);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('pages backlog rows by limit and offset while the count stays whole', () => {
-      const { dir, cleanup } = makeTempDir('orch_backlog_offset_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_backlog_offset_', ({ queue }) => {
         const created: string[] = [];
         for (const title of ['Alpha', 'Bravo', 'Charlie', 'Delta']) {
           const row = queue.createBacklogTask({
@@ -815,18 +770,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         );
         assert.equal(queue.listBacklogTasks({ scope: 'finished', offset: 99 }).length, 0);
         assert.equal(queue.countBacklogTasks({ scope: 'finished' }), 4);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('clears every finished backlog row and leaves active work alone', () => {
-      const { dir, cleanup } = makeTempDir('orch_backlog_clear_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_backlog_clear_', ({ queue }) => {
         const active = queue.createBacklogTask({
           title: 'Active',
           prompt: 'P',
@@ -851,18 +799,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           [active.id]
         );
         assert.equal(queue.clearFinishedBacklogTasks(), 0);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('derives the queue title from the prompt when no title is supplied', () => {
-      const { dir, cleanup } = makeTempDir('orch_title_enqueue_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_title_enqueue_', ({ queue }) => {
         const cascade = [{ model: 'gemini-4-argon', effort: 'high' }] as const;
 
         // The dashboard row and the branch/commit/PR surfaces share one title, so a dispatch prompt written as a Markdown heading must land as the readable title, markers stripped.
@@ -887,18 +828,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           cascade,
         });
         assert.equal(blank.title, 'Untitled task');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('maps a legacy blank-title row through the shared title helper', () => {
-      const { dir, cleanup } = makeTempDir('orch_title_legacy_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_title_legacy_', ({ db, queue }) => {
         const cascade = [{ model: 'gemini-4-argon', effort: 'high' }] as const;
         const markdown = queue.enqueue({
           repositoryName: 'agylity',
@@ -920,20 +854,13 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         assert.equal(queue.getTask(markdown.id)?.title, 'Fix the parser');
         assert.equal(queue.getTask(empty.id)?.title, 'Untitled task');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
   });
 
   describe('2b. Pruning keeps the proof a backlog origin settled', () => {
     it('does not prune a terminal task whose backlog origin is still dispatched', () => {
-      const { dir, cleanup } = makeTempDir('orch_prune_origin_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_prune_origin_', ({ queue }) => {
         const origin = queue.createBacklogTask({
           title: 'Sync docs',
           prompt: 'Do the thing',
@@ -964,18 +891,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         // The origin is still 'dispatched', so its terminal row is the reconciler's only evidence.
         assert.ok(queue.getTask(linked.id));
         assert.equal(queue.getTask(loose.id), undefined);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('protects a terminal task referenced by a routine last_task_id from pruning', () => {
-      const { dir, cleanup } = makeTempDir('orch_prune_routine_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_prune_routine_', ({ queue }) => {
         const routine = queue.createRoutineTask({
           title: 'Routine',
           prompt: 'Do routine work',
@@ -1005,20 +925,13 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.ok(queue.getTask(referenced.id), 'last_task_id must never dangle');
         assert.equal(queue.getTask(unreferenced.id), undefined);
         assert.equal(queue.getRoutineTask(routine.id)?.lastTaskId, referenced.id);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
   });
 
   describe('3. Git Branch Isolation & Official agy CLI TaskExecutor', () => {
     it('checks out isolated continuation branch and invokes official agy binary with explicit --model and --effort', async () => {
-      const { dir, cleanup } = makeTempDir('orch_exec_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_exec_', async ({ dir, queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           repositoryPath: dir,
@@ -1117,18 +1030,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             (inv) => inv.file === 'git' && inv.args[0] === 'push' && inv.args.includes(branchName)
           )
         );
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('refuses to execute if branchName is main or master (Zero-Main-Mutation Guardrail)', async () => {
-      const { dir, cleanup } = makeTempDir('orch_guard_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_guard_', async ({ dir, queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           repositoryPath: dir,
@@ -1143,68 +1049,57 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const res = await executor.execute(task);
         assert.equal(res.success, false);
         assert.ok(res.error?.includes('Branch isolation invariant violation'));
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('refuses a repository id that would run outside the repos root', async () => {
-      const { dir, cleanup } = makeTempDir('orch_repo_id_traversal_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_repo_id_traversal_',
+        (dir) => ({
           coordinatorEnabled: true,
           repositories: [
             { id: 'agylity', name: 'agylity', path: path.join(dir, 'repo'), defaultBranch: 'main' },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
-        coordinator.onQuotaUpdated([
-          {
-            poolId: 'gemini',
-            poolGroup: 'gemini',
-            displayName: 'Gemini Flash',
-            remainingFraction: 0.8,
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            hoursUntilReset: 1,
-            models: ['gemini-4-hydrogen'],
-          },
-        ]);
+        }),
+        async ({ coordinator }) => {
+          coordinator.onQuotaUpdated([
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini Flash',
+              remainingFraction: 0.8,
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              hoursUntilReset: 1,
+              models: ['gemini-4-hydrogen'],
+            },
+          ]);
 
-        for (const repositoryId of ['../../etc', '..', '/etc', '.hidden', 'a/b', 'a\\b']) {
-          const res = await coordinator.dispatch({
-            repositoryId,
-            prompt: 'probe',
-            requestedBy: 'probe',
-            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          });
-          assert.equal(res.success, false, `accepted ${repositoryId}`);
-          assert.match(String(res.error), /must be a configured repository or a plain slug/);
-        }
+          for (const repositoryId of ['../../etc', '..', '/etc', '.hidden', 'a/b', 'a\\b']) {
+            const res = await coordinator.dispatch({
+              repositoryId,
+              prompt: 'probe',
+              requestedBy: 'probe',
+              cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            });
+            assert.equal(res.success, false, `accepted ${repositoryId}`);
+            assert.match(String(res.error), /must be a configured repository or a plain slug/);
+          }
 
-        for (const repositoryId of ['agylity', 'not-configured-yet', 'my:repo@v1']) {
-          const res = await coordinator.dispatch({
-            repositoryId,
-            prompt: 'probe',
-            requestedBy: 'probe',
-            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          });
-          assert.equal(res.success, true, `${repositoryId}: ${res.error}`);
+          for (const repositoryId of ['agylity', 'not-configured-yet', 'my:repo@v1']) {
+            const res = await coordinator.dispatch({
+              repositoryId,
+              prompt: 'probe',
+              requestedBy: 'probe',
+              cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            });
+            assert.equal(res.success, true, `${repositoryId}: ${res.error}`);
+          }
         }
-      } finally {
-        db.close();
-        cleanup();
-      }
+      );
     });
 
     it('refuses a stored branch name that is not a usable ref, before it spends the run', async () => {
-      const { dir, cleanup } = makeTempDir('orch_branch_ref_guard_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_branch_ref_guard_', async ({ dir, queue }) => {
         const executor = new TaskExecutor({
           dirExistsFn: () => true,
           execFileFn: async () => {
@@ -1234,62 +1129,59 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           assert.equal(res.success, false, `accepted ${JSON.stringify(branchName)}`);
           assert.match(String(res.error), /not a usable git branch name/, branchName);
         }
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('passes the leased token via extraheader during clone and redacts it on failure', async () => {
-      const { dir, cleanup } = makeTempDir('orch_clone_guard_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      const leasedToken = 'ghp_secret_dummy_token_99999';
+      return withTempDir('orch_clone_guard_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
+        const leasedToken = 'ghp_secret_dummy_token_99999';
 
-      try {
-        const queue = new TaskQueue(db);
-        const repoPath = path.join(dir, 'agylity');
-        const task = queue.enqueue({
-          repositoryName: 'agylity',
-          repositoryPath: repoPath,
-          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
-          prompt: 'Test remote clone',
-          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
-        });
+        try {
+          const queue = new TaskQueue(db);
+          const repoPath = path.join(dir, 'agylity');
+          const task = queue.enqueue({
+            repositoryName: 'agylity',
+            repositoryPath: repoPath,
+            cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+            prompt: 'Test remote clone',
+            cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+          });
 
-        const invocations: Array<{ file: string; args: readonly string[] }> = [];
-        const executor = new TaskExecutor({
-          dirExistsFn: () => false,
-          execFileFn: async (file, args) => {
-            invocations.push({ file, args });
-            if (file === 'git' && args[0] === '-c') {
-              throw new Error(`fatal: could not read Username for ${leasedToken}@github.com`);
-            }
-            return { stdout: '', stderr: '' };
-          },
-        });
+          const invocations: Array<{ file: string; args: readonly string[] }> = [];
+          const executor = new TaskExecutor({
+            dirExistsFn: () => false,
+            execFileFn: async (file, args) => {
+              invocations.push({ file, args });
+              if (file === 'git' && args[0] === '-c') {
+                throw new Error(`fatal: could not read Username for ${leasedToken}@github.com`);
+              }
+              return { stdout: '', stderr: '' };
+            },
+          });
 
-        const res = await executor.execute(task, { githubToken: leasedToken });
-        assert.equal(res.success, false);
-        assert.equal(invocations[0]?.file, 'git');
-        assert.equal(invocations[0]?.args[0], '-c');
-        assert.equal(
-          invocations[0]?.args[1]?.includes('extraheader=AUTHORIZATION: basic '),
-          true,
-          'the clone must authenticate with the leased token'
-        );
-        const expectedBasic = Buffer.from(`x-access-token:${leasedToken}`, 'utf8').toString(
-          'base64'
-        );
-        assert.equal(invocations[0]?.args[1]?.includes(expectedBasic), true);
-        // The URL must never embed the token.
-        assert.ok(!invocations[0]?.args.some((arg) => arg.includes(`${leasedToken}@`)));
-        // Nor may it survive into the failure the coordinator stores.
-        assert.ok(!res.error?.includes(leasedToken));
-        assert.ok(res.error?.includes('[redacted]'));
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const res = await executor.execute(task, { githubToken: leasedToken });
+          assert.equal(res.success, false);
+          assert.equal(invocations[0]?.file, 'git');
+          assert.equal(invocations[0]?.args[0], '-c');
+          assert.equal(
+            invocations[0]?.args[1]?.includes('extraheader=AUTHORIZATION: basic '),
+            true,
+            'the clone must authenticate with the leased token'
+          );
+          const expectedBasic = Buffer.from(`x-access-token:${leasedToken}`, 'utf8').toString(
+            'base64'
+          );
+          assert.equal(invocations[0]?.args[1]?.includes(expectedBasic), true);
+          // The URL must never embed the token.
+          assert.ok(!invocations[0]?.args.some((arg) => arg.includes(`${leasedToken}@`)));
+          // Nor may it survive into the failure the coordinator stores.
+          assert.ok(!res.error?.includes(leasedToken));
+          assert.ok(res.error?.includes('[redacted]'));
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('builds whole-word continuation branch names that never end on a hyphen', () => {
@@ -1305,11 +1197,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('reports a run that produced no commits as no_changes, not a failure or a success on main', async () => {
-      const { dir, cleanup } = makeTempDir('orch_zerodiff_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_zerodiff_', async ({ dir, queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           repositoryPath: dir,
@@ -1352,384 +1240,383 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(res.noChanges, true);
         assert.equal(res.success, true);
         assert.notEqual(res.branchName, 'main');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
   });
 
   describe('4. Outbound Long-Poll Swarm API & GitHub-Runner Registration Flow', () => {
     it('supports fallback shared-secret long-polling, token auth, and status callbacks', async () => {
-      const { dir, cleanup } = makeTempDir('orch_web_swarm_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'swarm-secret-token-999',
-        repositories: [
-          {
-            id: 'agylity',
-            name: 'Agylity',
-            path: dir,
-            defaultBranch: 'main',
-          },
-        ],
-      });
-
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          gemini: {
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            remainingFraction: 0.8,
-            firedMilestones: [],
-            lastAlertSentAt: null,
-          },
-        },
-      });
-
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const baseUrl = `http://127.0.0.1:${port}`;
-
-        const modelsRes = await ky.get(`${baseUrl}/api/models`).json<any>();
-        assert.equal(modelsRes.defaultModel, 'gemini-helium');
-        assert.equal(modelsRes.models.length, 12);
-        const helium = modelsRes.models.find((m: any) => m.id === 'gemini-helium');
-        assert.ok(helium, 'bundled catalog must offer Gemini Helium offline');
-        assert.equal(helium.poolGroup, 'gemini');
-        assert.ok(helium.supportedEfforts.includes('xhigh'));
-
-        await assert.rejects(
-          async () => {
-            await ky.post(`${baseUrl}/api/tasks/poll`, {
-              json: { runnerId: 'rogue-worker' },
-              retry: 0,
-            });
-          },
-          (err: any) => err.response?.status === 401
-        );
-
-        const dispRes = await ky
-          .post(`${baseUrl}/api/dispatch`, {
-            json: {
-              repositoryId: 'agylity',
-              prompt: 'Refactor Connect-RPC discovery',
-              cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
-              workerMode: 'headless',
+      return withTempDir('orch_web_swarm_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: 'swarm-secret-token-999',
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'Agylity',
+              path: dir,
+              defaultBranch: 'main',
             },
-          })
-          .json<any>();
+          ],
+        });
 
-        assert.equal(dispRes.success, true);
-        assert.equal(dispRes.status, 'queued');
-        assert.equal(dispRes.model, 'gemini-4-hydrogen');
-        assert.ok(dispRes.taskId);
-
-        const executedTasks: string[] = [];
-        let currentBranch = 'main';
-        const mockExecutor = new TaskExecutor({
-          dirExistsFn: () => true,
-          execFileFn: async (file, args) => {
-            const gitArgs = file === 'git' ? bareGitArgs(args) : [...args];
-            if (file === 'agy') executedTasks.push(file);
-            if (file === 'git' && gitArgs[0] === 'status') {
-              return { stdout: ' M src/index.ts\n', stderr: '' };
-            }
-            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
-              return { stdout: 'base-sha\n', stderr: '' };
-            }
-            if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
-              return { stdout: `${currentBranch}\n`, stderr: '' };
-            }
-            if (file === 'git' && gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
-              currentBranch = gitArgs[2] ?? currentBranch;
-              return { stdout: '', stderr: '' };
-            }
-            if (file === 'git' && gitArgs[0] === 'checkout') {
-              currentBranch = gitArgs[1] ?? currentBranch;
-              return { stdout: '', stderr: '' };
-            }
-            if (file === 'git' && gitArgs[0] === 'branch' && gitArgs[1] === '-m') {
-              currentBranch = gitArgs[3] ?? currentBranch;
-              return { stdout: '', stderr: '' };
-            }
-            if (
-              file === 'git' &&
-              gitArgs[0] === 'diff' &&
-              gitArgs[1] === '--cached' &&
-              gitArgs[2] === '--quiet'
-            ) {
-              throw Object.assign(new Error('staged changes'), { code: 1 });
-            }
-            if (file === 'gh' && gitArgs[0] === 'pr') {
-              return { stdout: 'https://github.com/OtterBoops/agylity/pull/4\n', stderr: '' };
-            }
-            return { stdout: '', stderr: '' };
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
           },
         });
 
-        const worker = new RemoteSwarmRunner({
-          coordinatorUrl: baseUrl,
-          runnerId: 'runner-worker-1',
-          sharedSecret: 'swarm-secret-token-999',
-          executor: mockExecutor,
-          execFileFn: async () => ({ stdout: '', stderr: '' }),
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState,
+          host: '127.0.0.1',
+          port: 0,
         });
 
-        const claimedTask = await worker.pollOnce();
-        assert.ok(claimedTask);
-        assert.equal(claimedTask?.id, dispRes.taskId);
-        assert.equal(claimedTask?.model, 'gemini-4-hydrogen');
-        assert.equal(executedTasks.length, 1);
+        try {
+          const baseUrl = `http://127.0.0.1:${port}`;
 
-        const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
-        assert.equal(tasks[0]?.status, 'completed');
-        assert.ok(tasks[0]?.branchName?.startsWith('agy/'));
+          const modelsRes = await ky.get(`${baseUrl}/api/models`).json<any>();
+          assert.equal(modelsRes.defaultModel, 'gemini-helium');
+          assert.equal(modelsRes.models.length, 12);
+          const helium = modelsRes.models.find((m: any) => m.id === 'gemini-helium');
+          assert.ok(helium, 'bundled catalog must offer Gemini Helium offline');
+          assert.equal(helium.poolGroup, 'gemini');
+          assert.ok(helium.supportedEfforts.includes('xhigh'));
 
-        const runnersRes = await ky
-          .get(`${baseUrl}/api/runners`)
-          .json<{ runners: any[]; credentialsAvailable: boolean }>();
-        const workers = runnersRes.runners;
-        assert.equal(runnersRes.credentialsAvailable, false);
-        assert.equal(workers.length, 1);
-        assert.equal(workers[0]?.runnerId, 'runner-worker-1');
-        assert.equal(workers[0]?.status, 'idle');
-        assert.equal(workers[0]?.activeTaskId, undefined);
-        assert.equal(workers[0]?.systemInfo?.nodeVersion, undefined);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          await assert.rejects(
+            async () => {
+              await ky.post(`${baseUrl}/api/tasks/poll`, {
+                json: { runnerId: 'rogue-worker' },
+                retry: 0,
+              });
+            },
+            (err: any) => err.response?.status === 401
+          );
+
+          const dispRes = await ky
+            .post(`${baseUrl}/api/dispatch`, {
+              json: {
+                repositoryId: 'agylity',
+                prompt: 'Refactor Connect-RPC discovery',
+                cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+                workerMode: 'headless',
+              },
+            })
+            .json<any>();
+
+          assert.equal(dispRes.success, true);
+          assert.equal(dispRes.status, 'queued');
+          assert.equal(dispRes.model, 'gemini-4-hydrogen');
+          assert.ok(dispRes.taskId);
+
+          const executedTasks: string[] = [];
+          let currentBranch = 'main';
+          const mockExecutor = new TaskExecutor({
+            dirExistsFn: () => true,
+            execFileFn: async (file, args) => {
+              const gitArgs = file === 'git' ? bareGitArgs(args) : [...args];
+              if (file === 'agy') executedTasks.push(file);
+              if (file === 'git' && gitArgs[0] === 'status') {
+                return { stdout: ' M src/index.ts\n', stderr: '' };
+              }
+              if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--verify') {
+                return { stdout: 'base-sha\n', stderr: '' };
+              }
+              if (file === 'git' && gitArgs[0] === 'rev-parse' && gitArgs[1] === '--abbrev-ref') {
+                return { stdout: `${currentBranch}\n`, stderr: '' };
+              }
+              if (file === 'git' && gitArgs[0] === 'checkout' && gitArgs[1] === '-B') {
+                currentBranch = gitArgs[2] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (file === 'git' && gitArgs[0] === 'checkout') {
+                currentBranch = gitArgs[1] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (file === 'git' && gitArgs[0] === 'branch' && gitArgs[1] === '-m') {
+                currentBranch = gitArgs[3] ?? currentBranch;
+                return { stdout: '', stderr: '' };
+              }
+              if (
+                file === 'git' &&
+                gitArgs[0] === 'diff' &&
+                gitArgs[1] === '--cached' &&
+                gitArgs[2] === '--quiet'
+              ) {
+                throw Object.assign(new Error('staged changes'), { code: 1 });
+              }
+              if (file === 'gh' && gitArgs[0] === 'pr') {
+                return { stdout: 'https://github.com/OtterBoops/agylity/pull/4\n', stderr: '' };
+              }
+              return { stdout: '', stderr: '' };
+            },
+          });
+
+          const worker = new RemoteSwarmRunner({
+            coordinatorUrl: baseUrl,
+            runnerId: 'runner-worker-1',
+            sharedSecret: 'swarm-secret-token-999',
+            executor: mockExecutor,
+            execFileFn: async () => ({ stdout: '', stderr: '' }),
+          });
+
+          const claimedTask = await worker.pollOnce();
+          assert.ok(claimedTask);
+          assert.equal(claimedTask?.id, dispRes.taskId);
+          assert.equal(claimedTask?.model, 'gemini-4-hydrogen');
+          assert.equal(executedTasks.length, 1);
+
+          const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
+          assert.equal(tasks[0]?.status, 'completed');
+          assert.ok(tasks[0]?.branchName?.startsWith('agy/'));
+
+          const runnersRes = await ky
+            .get(`${baseUrl}/api/runners`)
+            .json<{ runners: any[]; credentialsAvailable: boolean }>();
+          const workers = runnersRes.runners;
+          assert.equal(runnersRes.credentialsAvailable, false);
+          assert.equal(workers.length, 1);
+          assert.equal(workers[0]?.runnerId, 'runner-worker-1');
+          assert.equal(workers[0]?.status, 'idle');
+          assert.equal(workers[0]?.activeTaskId, undefined);
+          assert.equal(workers[0]?.systemInfo?.nodeVersion, undefined);
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('completes full GitHub-Runner registration flow (one-time agyr_reg_ exchange -> persistent agyr_run_ state -> label routing -> pause/resume -> revoke requeue)', async () => {
-      const { dir, cleanup } = makeTempDir('orch_gh_runners_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        repositories: [
-          {
-            id: 'agylity',
-            name: 'Agylity',
-            path: dir,
-            defaultBranch: 'main',
+      return withTempDir('orch_gh_runners_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'Agylity',
+              path: dir,
+              defaultBranch: 'main',
+            },
+          ],
+        });
+
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
           },
-        ],
+        });
+
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const baseUrl = `http://127.0.0.1:${port}`;
+          const runner1StatePath = path.join(dir, 'runner1.json');
+          const runner2StatePath = path.join(dir, 'runner2.json');
+
+          const reg1 = await ky
+            .post(`${baseUrl}/api/runners/registration-token`, {
+              json: {
+                nameHint: 'linux-runner-1',
+                labels: ['docker', 'linux'],
+              },
+            })
+            .json<any>();
+          assert.ok(reg1.registrationToken.startsWith('agyr_reg_'));
+
+          const reg2 = await ky
+            .post(`${baseUrl}/api/runners/registration-token`, {
+              json: {
+                nameHint: 'desktop-gpu',
+                labels: ['windows', 'gpu'],
+              },
+            })
+            .json<any>();
+          assert.ok(reg2.registrationToken.startsWith('agyr_reg_'));
+
+          const mockExecutor = new TaskExecutor({
+            dirExistsFn: () => true,
+            execFileFn: async () => ({ stdout: 'done', stderr: '' }),
+          });
+
+          const worker1 = new RemoteSwarmRunner({
+            coordinatorUrl: baseUrl,
+            registrationToken: reg1.registrationToken,
+            runnerStatePath: runner1StatePath,
+            executor: mockExecutor,
+            execFileFn: async () => ({ stdout: '', stderr: '' }),
+          });
+          const regRecord1 = await worker1.registerIfNeeded();
+          assert.ok(regRecord1);
+          assert.equal(regRecord1?.name, 'linux-runner-1');
+          assert.deepEqual(regRecord1?.labels, ['docker', 'linux']);
+          assert.ok(worker1.getRunnerToken()?.startsWith('agyr_run_'));
+
+          await ky.post(`${baseUrl}/api/tasks/poll`, {
+            headers: { Authorization: `Bearer ${worker1.getRunnerToken()}` },
+            json: { timeoutMs: 0 },
+            retry: 0,
+          });
+
+          await assert.rejects(
+            async () => {
+              await ky.post(`${baseUrl}/api/runners/register`, {
+                json: { registrationToken: reg1.registrationToken },
+                retry: 0,
+              });
+            },
+            (err: any) => err.response?.status === 401
+          );
+
+          const worker1Restarted = new RemoteSwarmRunner({
+            coordinatorUrl: baseUrl,
+            runnerStatePath: runner1StatePath,
+            executor: mockExecutor,
+            execFileFn: async () => ({ stdout: '', stderr: '' }),
+          });
+          assert.equal(worker1Restarted.getRunnerId(), worker1.getRunnerId());
+          assert.equal(worker1Restarted.getRunnerToken(), worker1.getRunnerToken());
+
+          const worker2 = new RemoteSwarmRunner({
+            coordinatorUrl: baseUrl,
+            registrationToken: reg2.registrationToken,
+            runnerStatePath: runner2StatePath,
+            executor: mockExecutor,
+            execFileFn: async () => ({ stdout: '', stderr: '' }),
+          });
+          await worker2.registerIfNeeded();
+          assert.ok(worker2.getRunnerToken()?.startsWith('agyr_run_'));
+
+          const gpuDispatch = await ky
+            .post(`${baseUrl}/api/dispatch`, {
+              json: {
+                repositoryId: 'agylity',
+                prompt: 'Run GPU shader compilation benchmark',
+                workerMode: 'visible',
+                requiredLabels: ['gpu'],
+              },
+            })
+            .json<any>();
+          assert.equal(gpuDispatch.success, true);
+
+          const claimAttemptByRunner1 = await worker1Restarted.pollOnce();
+          assert.equal(claimAttemptByRunner1, null);
+
+          const claimedByRunner2 = await worker2.pollOnce();
+          assert.equal(claimedByRunner2?.id, gpuDispatch.taskId);
+
+          const headlessDispatch = await ky
+            .post(`${baseUrl}/api/dispatch`, {
+              json: {
+                repositoryId: 'agylity',
+                prompt: 'Headless container task',
+                workerMode: 'headless',
+                requiredLabels: ['docker'],
+              },
+            })
+            .json<any>();
+
+          const pauseRes = await ky
+            .patch(`${baseUrl}/api/runners/${encodeURIComponent(worker1.getRunnerId())}`, {
+              json: { enabled: false },
+            })
+            .json<any>();
+          assert.equal(pauseRes.runner.enabled, false);
+
+          const claimWhilePaused = await worker1Restarted.pollOnce();
+          assert.equal(claimWhilePaused, null);
+
+          await ky.patch(`${baseUrl}/api/runners/${encodeURIComponent(worker1.getRunnerId())}`, {
+            json: { enabled: true },
+          });
+          const claimAfterResume = await worker1Restarted.pollOnce();
+          assert.equal(claimAfterResume?.id, headlessDispatch.taskId);
+
+          const delRes = await ky
+            .delete(`${baseUrl}/api/runners/${encodeURIComponent(worker1.getRunnerId())}`)
+            .json<any>();
+          assert.equal(delRes.revoked, true);
+
+          await assert.rejects(
+            async () => {
+              await worker1Restarted.pollOnce();
+            },
+            (err: any) => err.response?.status === 401
+          );
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
       });
-
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          gemini: {
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            remainingFraction: 0.8,
-            firedMilestones: [],
-            lastAlertSentAt: null,
-          },
-        },
-      });
-
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const baseUrl = `http://127.0.0.1:${port}`;
-        const runner1StatePath = path.join(dir, 'runner1.json');
-        const runner2StatePath = path.join(dir, 'runner2.json');
-
-        const reg1 = await ky
-          .post(`${baseUrl}/api/runners/registration-token`, {
-            json: {
-              nameHint: 'linux-runner-1',
-              labels: ['docker', 'linux'],
-            },
-          })
-          .json<any>();
-        assert.ok(reg1.registrationToken.startsWith('agyr_reg_'));
-
-        const reg2 = await ky
-          .post(`${baseUrl}/api/runners/registration-token`, {
-            json: {
-              nameHint: 'desktop-gpu',
-              labels: ['windows', 'gpu'],
-            },
-          })
-          .json<any>();
-        assert.ok(reg2.registrationToken.startsWith('agyr_reg_'));
-
-        const mockExecutor = new TaskExecutor({
-          dirExistsFn: () => true,
-          execFileFn: async () => ({ stdout: 'done', stderr: '' }),
-        });
-
-        const worker1 = new RemoteSwarmRunner({
-          coordinatorUrl: baseUrl,
-          registrationToken: reg1.registrationToken,
-          runnerStatePath: runner1StatePath,
-          executor: mockExecutor,
-          execFileFn: async () => ({ stdout: '', stderr: '' }),
-        });
-        const regRecord1 = await worker1.registerIfNeeded();
-        assert.ok(regRecord1);
-        assert.equal(regRecord1?.name, 'linux-runner-1');
-        assert.deepEqual(regRecord1?.labels, ['docker', 'linux']);
-        assert.ok(worker1.getRunnerToken()?.startsWith('agyr_run_'));
-
-        await ky.post(`${baseUrl}/api/tasks/poll`, {
-          headers: { Authorization: `Bearer ${worker1.getRunnerToken()}` },
-          json: { timeoutMs: 0 },
-          retry: 0,
-        });
-
-        await assert.rejects(
-          async () => {
-            await ky.post(`${baseUrl}/api/runners/register`, {
-              json: { registrationToken: reg1.registrationToken },
-              retry: 0,
-            });
-          },
-          (err: any) => err.response?.status === 401
-        );
-
-        const worker1Restarted = new RemoteSwarmRunner({
-          coordinatorUrl: baseUrl,
-          runnerStatePath: runner1StatePath,
-          executor: mockExecutor,
-          execFileFn: async () => ({ stdout: '', stderr: '' }),
-        });
-        assert.equal(worker1Restarted.getRunnerId(), worker1.getRunnerId());
-        assert.equal(worker1Restarted.getRunnerToken(), worker1.getRunnerToken());
-
-        const worker2 = new RemoteSwarmRunner({
-          coordinatorUrl: baseUrl,
-          registrationToken: reg2.registrationToken,
-          runnerStatePath: runner2StatePath,
-          executor: mockExecutor,
-          execFileFn: async () => ({ stdout: '', stderr: '' }),
-        });
-        await worker2.registerIfNeeded();
-        assert.ok(worker2.getRunnerToken()?.startsWith('agyr_run_'));
-
-        const gpuDispatch = await ky
-          .post(`${baseUrl}/api/dispatch`, {
-            json: {
-              repositoryId: 'agylity',
-              prompt: 'Run GPU shader compilation benchmark',
-              workerMode: 'visible',
-              requiredLabels: ['gpu'],
-            },
-          })
-          .json<any>();
-        assert.equal(gpuDispatch.success, true);
-
-        const claimAttemptByRunner1 = await worker1Restarted.pollOnce();
-        assert.equal(claimAttemptByRunner1, null);
-
-        const claimedByRunner2 = await worker2.pollOnce();
-        assert.equal(claimedByRunner2?.id, gpuDispatch.taskId);
-
-        const headlessDispatch = await ky
-          .post(`${baseUrl}/api/dispatch`, {
-            json: {
-              repositoryId: 'agylity',
-              prompt: 'Headless container task',
-              workerMode: 'headless',
-              requiredLabels: ['docker'],
-            },
-          })
-          .json<any>();
-
-        const pauseRes = await ky
-          .patch(`${baseUrl}/api/runners/${encodeURIComponent(worker1.getRunnerId())}`, {
-            json: { enabled: false },
-          })
-          .json<any>();
-        assert.equal(pauseRes.runner.enabled, false);
-
-        const claimWhilePaused = await worker1Restarted.pollOnce();
-        assert.equal(claimWhilePaused, null);
-
-        await ky.patch(`${baseUrl}/api/runners/${encodeURIComponent(worker1.getRunnerId())}`, {
-          json: { enabled: true },
-        });
-        const claimAfterResume = await worker1Restarted.pollOnce();
-        assert.equal(claimAfterResume?.id, headlessDispatch.taskId);
-
-        const delRes = await ky
-          .delete(`${baseUrl}/api/runners/${encodeURIComponent(worker1.getRunnerId())}`)
-          .json<any>();
-        assert.equal(delRes.revoked, true);
-
-        await assert.rejects(
-          async () => {
-            await worker1Restarted.pollOnce();
-          },
-          (err: any) => err.response?.status === 401
-        );
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('never claims a task for a long-poll whose client has already gone', async () => {
-      const { dir, cleanup } = makeTempDir('orch_poll_gone_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          gemini: {
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            remainingFraction: 0.8,
-            firedMilestones: [],
-            lastAlertSentAt: null,
+      return withTempDir('orch_poll_gone_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
           },
-        },
-      });
-
-      try {
-        const coordinator = new Coordinator({ configStore: store, sentryState });
-        const task = coordinator.queue.enqueue({
-          repositoryName: 'agylity',
-          prompt: 'Only a live client may read this',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
         });
 
-        const gone = new AbortController();
-        gone.abort();
-        const stranded = await coordinator.pollForTask(
-          { runnerId: 'runner-gone', timeoutMs: 5000 },
-          gone.signal
-        );
-        assert.equal(stranded, null);
-        assert.equal(coordinator.queue.getTask(task.id)?.status, 'queued');
+        try {
+          const coordinator = new Coordinator({ configStore: store, sentryState });
+          const task = coordinator.queue.enqueue({
+            repositoryName: 'agylity',
+            prompt: 'Only a live client may read this',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+          });
 
-        const live = await coordinator.pollForTask({ runnerId: 'runner-live', timeoutMs: 0 });
-        assert.equal(live?.id, task.id);
-      } finally {
-        store.close();
-        cleanup();
-      }
+          const gone = new AbortController();
+          gone.abort();
+          const stranded = await coordinator.pollForTask(
+            { runnerId: 'runner-gone', timeoutMs: 5000 },
+            gone.signal
+          );
+          assert.equal(stranded, null);
+          assert.equal(coordinator.queue.getTask(task.id)?.status, 'queued');
+
+          const live = await coordinator.pollForTask({ runnerId: 'runner-live', timeoutMs: 0 });
+          assert.equal(live?.id, task.id);
+        } finally {
+          store.close();
+        }
+      });
     });
 
     it('clamps a client-supplied poll timeout into a finite 0..30000 window', () => {
@@ -1743,84 +1630,83 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('returns null at once instead of arming a timer for a NaN poll timeout', async () => {
-      const { dir, cleanup } = makeTempDir('orch_poll_nan_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      try {
-        const coordinator = new Coordinator({ configStore: store, sentryState });
+      return withTempDir('orch_poll_nan_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        try {
+          const coordinator = new Coordinator({ configStore: store, sentryState });
 
-        const startedAt = Date.now();
-        const claimed = await coordinator.pollForTask({
-          runnerId: 'runner-nan',
-          timeoutMs: Number.NaN,
-        });
-        const elapsedMs = Date.now() - startedAt;
+          const startedAt = Date.now();
+          const claimed = await coordinator.pollForTask({
+            runnerId: 'runner-nan',
+            timeoutMs: Number.NaN,
+          });
+          const elapsedMs = Date.now() - startedAt;
 
-        assert.equal(claimed, null);
-        assert.ok(elapsedMs < 1000, `poll returned after ${elapsedMs}ms`);
-      } finally {
-        store.close();
-        cleanup();
-      }
+          assert.equal(claimed, null);
+          assert.ok(elapsedMs < 1000, `poll returned after ${elapsedMs}ms`);
+        } finally {
+          store.close();
+        }
+      });
     });
 
     it('claims on a dispatchable fallback hop when the primary pool is blocked', async () => {
-      const { dir, cleanup } = makeTempDir('orch_poll_cascade_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
-          coordinatorEnabled: false,
-          defaultDispatchModel: 'claude-sonnet-5-5',
-          poolGroupPolicies: {
-            claude: { alertsEnabled: true, dispatchEnabled: false },
-            gemini: { alertsEnabled: true, dispatchEnabled: true },
-          },
-          repositories: [
-            { id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' },
-          ],
-        });
-        const sentryState = new SentryStateManager({ db });
-        const coordinator = new Coordinator({ configStore, sentryState });
+      return withTempDir('orch_poll_cascade_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
+        try {
+          const configStore = new ConfigStore(db, {
+            coordinatorEnabled: false,
+            defaultDispatchModel: 'claude-sonnet-5-5',
+            poolGroupPolicies: {
+              claude: { alertsEnabled: true, dispatchEnabled: false },
+              gemini: { alertsEnabled: true, dispatchEnabled: true },
+            },
+            repositories: [
+              { id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' },
+            ],
+          });
+          const sentryState = new SentryStateManager({ db });
+          const coordinator = new Coordinator({ configStore, sentryState });
 
-        coordinator.onQuotaUpdated([
-          {
-            poolId: 'gemini',
-            poolGroup: 'gemini',
-            displayName: 'Gemini Argon',
-            remainingFraction: 0.8,
-            resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
-            hoursUntilReset: 6,
-            models: ['Gemini 4 Argon'],
-          },
-        ]);
+          coordinator.onQuotaUpdated([
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini Argon',
+              remainingFraction: 0.8,
+              resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
+              hoursUntilReset: 6,
+              models: ['Gemini 4 Argon'],
+            },
+          ]);
 
-        const task = coordinator.queue.enqueue({
-          repositoryName: 'agylity',
-          prompt: 'Primary pool is paused, the fallback is not',
-          cascade: [
-            { model: 'claude-sonnet-5-5', effort: 'high' },
-            { model: 'gemini-4-argon', effort: 'high' },
-          ],
-        });
+          const task = coordinator.queue.enqueue({
+            repositoryName: 'agylity',
+            prompt: 'Primary pool is paused, the fallback is not',
+            cascade: [
+              { model: 'claude-sonnet-5-5', effort: 'high' },
+              { model: 'gemini-4-argon', effort: 'high' },
+            ],
+          });
 
-        const claimed = await coordinator.pollForTask({
-          runnerId: 'runner-cascade',
-          timeoutMs: 0,
-        });
-        assert.equal(claimed?.id, task.id);
-        assert.equal(claimed?.model, 'gemini-4-argon');
-        assert.equal(claimed?.poolGroup, 'gemini');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const claimed = await coordinator.pollForTask({
+            runnerId: 'runner-cascade',
+            timeoutMs: 0,
+          });
+          assert.equal(claimed?.id, task.id);
+          assert.equal(claimed?.model, 'gemini-4-argon');
+          assert.equal(claimed?.poolGroup, 'gemini');
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('stores only eligibility-passed hops in the cascade of a claimed task', async () => {
-      const { dir, cleanup } = makeTempDir('orch_poll_cascade_filter_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_poll_cascade_filter_',
+        (dir) => ({
           coordinatorEnabled: false,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
@@ -1830,57 +1716,54 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           repositories: [
             { id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
-        coordinator.onQuotaUpdated([
-          {
-            poolId: 'gemini',
-            poolGroup: 'gemini',
-            displayName: 'Gemini Argon',
-            remainingFraction: 0.8,
-            resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
-            hoursUntilReset: 6,
-            models: ['Gemini 4 Argon'],
-          },
-        ]);
+        }),
+        async ({ db, coordinator }) => {
+          coordinator.onQuotaUpdated([
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini Argon',
+              remainingFraction: 0.8,
+              resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
+              hoursUntilReset: 6,
+              models: ['Gemini 4 Argon'],
+            },
+          ]);
 
-        const task = coordinator.queue.enqueue({
-          repositoryName: 'agylity',
-          prompt: 'Rejected hops must not ride in the failover chain',
-          cascade: [
-            { model: 'claude-sonnet-5-5', effort: 'high' },
+          const task = coordinator.queue.enqueue({
+            repositoryName: 'agylity',
+            prompt: 'Rejected hops must not ride in the failover chain',
+            cascade: [
+              { model: 'claude-sonnet-5-5', effort: 'high' },
+              { model: 'gemini-4-argon', effort: 'medium' },
+              { model: 'claude-opus-5-5', effort: 'high' },
+            ],
+          });
+
+          const claimed = await coordinator.pollForTask({
+            runnerId: 'runner-cascade-filter',
+            timeoutMs: 0,
+          });
+          assert.equal(claimed?.id, task.id);
+          assert.equal(claimed?.model, 'gemini-4-argon');
+          assert.equal(claimed?.effort, 'medium');
+          assert.deepEqual(claimed?.cascade, [{ model: 'gemini-4-argon', effort: 'medium' }]);
+
+          const row = db
+            .getRawDb()
+            .prepare('SELECT candidate_models_json FROM swarm_tasks WHERE id = ?')
+            .get(task.id) as { candidate_models_json?: string } | undefined;
+          assert.deepEqual(JSON.parse(row?.candidate_models_json ?? '[]'), [
             { model: 'gemini-4-argon', effort: 'medium' },
-            { model: 'claude-opus-5-5', effort: 'high' },
-          ],
-        });
-
-        const claimed = await coordinator.pollForTask({
-          runnerId: 'runner-cascade-filter',
-          timeoutMs: 0,
-        });
-        assert.equal(claimed?.id, task.id);
-        assert.equal(claimed?.model, 'gemini-4-argon');
-        assert.equal(claimed?.effort, 'medium');
-        assert.deepEqual(claimed?.cascade, [{ model: 'gemini-4-argon', effort: 'medium' }]);
-
-        const row = db
-          .getRawDb()
-          .prepare('SELECT candidate_models_json FROM swarm_tasks WHERE id = ?')
-          .get(task.id) as { candidate_models_json?: string } | undefined;
-        assert.deepEqual(JSON.parse(row?.candidate_models_json ?? '[]'), [
-          { model: 'gemini-4-argon', effort: 'medium' },
-        ]);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          ]);
+        }
+      );
     });
 
     it('keeps an ineligible fallback hop out of the cascade when the primary is allowed', async () => {
-      const { dir, cleanup } = makeTempDir('orch_poll_cascade_primary_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_poll_cascade_primary_',
+        (dir) => ({
           coordinatorEnabled: false,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
@@ -1890,40 +1773,38 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           repositories: [
             { id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
-        coordinator.onQuotaUpdated([
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude Sonnet',
-            remainingFraction: 0.8,
-            resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
-            hoursUntilReset: 6,
-            models: ['Claude Sonnet'],
-          },
-        ]);
+        }),
+        async ({ coordinator }) => {
+          coordinator.onQuotaUpdated([
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude Sonnet',
+              remainingFraction: 0.8,
+              resetTime: new Date(Date.now() + 6 * 3600_000).toISOString(),
+              hoursUntilReset: 6,
+              models: ['Claude Sonnet'],
+            },
+          ]);
 
-        const task = coordinator.queue.enqueue({
-          repositoryName: 'agylity',
-          prompt: 'Primary is dispatchable; the fallback pool is disabled',
-          cascade: [
-            { model: 'claude-sonnet-5-5', effort: 'high' },
-            { model: 'gemini-4-argon', effort: 'high' },
-          ],
-        });
+          const task = coordinator.queue.enqueue({
+            repositoryName: 'agylity',
+            prompt: 'Primary is dispatchable; the fallback pool is disabled',
+            cascade: [
+              { model: 'claude-sonnet-5-5', effort: 'high' },
+              { model: 'gemini-4-argon', effort: 'high' },
+            ],
+          });
 
-        const claimed = await coordinator.pollForTask({
-          runnerId: 'runner-cascade-primary',
-          timeoutMs: 0,
-        });
-        assert.equal(claimed?.id, task.id);
-        assert.equal(claimed?.model, 'claude-sonnet-5-5');
-        assert.deepEqual(claimed?.cascade, [{ model: 'claude-sonnet-5-5', effort: 'high' }]);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const claimed = await coordinator.pollForTask({
+            runnerId: 'runner-cascade-primary',
+            timeoutMs: 0,
+          });
+          assert.equal(claimed?.id, task.id);
+          assert.equal(claimed?.model, 'claude-sonnet-5-5');
+          assert.deepEqual(claimed?.cascade, [{ model: 'claude-sonnet-5-5', effort: 'high' }]);
+        }
+      );
     });
 
     it('parses worker-cli flags and environment variables accurately', () => {
@@ -2400,53 +2281,51 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('keeps ineligible cascade hops out of the stored failover chain', async () => {
-      const { dir, cleanup } = makeTempDir('coord_failover_elig_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      const coordinator = new Coordinator({ configStore: store });
-      coordinator.onQuotaUpdated([
-        {
-          poolId: 'gemini',
-          poolGroup: 'gemini',
-          displayName: 'Gemini Flash',
-          remainingFraction: 0.8,
-          resetTime: new Date(Date.now() + 3 * 3600 * 1000).toISOString(),
-          hoursUntilReset: 3,
-          models: ['gemini-4-hydrogen'],
-        },
-      ]);
+      return withCoordinator(
+        'coord_failover_elig_',
+        { coordinatorEnabled: true },
+        async ({ coordinator }) => {
+          coordinator.onQuotaUpdated([
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini Flash',
+              remainingFraction: 0.8,
+              resetTime: new Date(Date.now() + 3 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 3,
+              models: ['gemini-4-hydrogen'],
+            },
+          ]);
 
-      try {
-        // claude is dispatch-disabled by default, so it must not ride along as a failover hop.
-        const refused = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: 'Fail over across pools',
-          cascade: [
-            { model: 'gemini-4-hydrogen', effort: 'high' },
-            { model: 'claude-sonnet-5-5', effort: 'high' },
-          ],
-        });
-        assert.equal(refused.success, true);
-        const refusedTask = coordinator.queue.getTask(refused.taskId!);
-        assert.deepEqual(refusedTask?.cascade, [{ model: 'gemini-4-hydrogen', effort: 'high' }]);
+          // claude is dispatch-disabled by default, so it must not ride along as a failover hop.
+          const refused = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: 'Fail over across pools',
+            cascade: [
+              { model: 'gemini-4-hydrogen', effort: 'high' },
+              { model: 'claude-sonnet-5-5', effort: 'high' },
+            ],
+          });
+          assert.equal(refused.success, true);
+          const refusedTask = coordinator.queue.getTask(refused.taskId!);
+          assert.deepEqual(refusedTask?.cascade, [{ model: 'gemini-4-hydrogen', effort: 'high' }]);
 
-        const eligible = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: 'Fail over within the gemini pool',
-          cascade: [
+          const eligible = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: 'Fail over within the gemini pool',
+            cascade: [
+              { model: 'gemini-4-hydrogen', effort: 'high' },
+              { model: 'gemini-4-argon', effort: 'medium' },
+            ],
+          });
+          assert.equal(eligible.success, true);
+          const eligibleTask = coordinator.queue.getTask(eligible.taskId!);
+          assert.deepEqual(eligibleTask?.cascade, [
             { model: 'gemini-4-hydrogen', effort: 'high' },
             { model: 'gemini-4-argon', effort: 'medium' },
-          ],
-        });
-        assert.equal(eligible.success, true);
-        const eligibleTask = coordinator.queue.getTask(eligible.taskId!);
-        assert.deepEqual(eligibleTask?.cascade, [
-          { model: 'gemini-4-hydrogen', effort: 'high' },
-          { model: 'gemini-4-argon', effort: 'medium' },
-        ]);
-      } finally {
-        store.close();
-        cleanup();
-      }
+          ]);
+        }
+      );
     });
 
     it('fails closed with TELEMETRY_UNAVAILABLE when no quota pools are available', () => {
@@ -2546,86 +2425,86 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('ignores telemetry older than twice the probe interval', () => {
-      const { dir, cleanup } = makeTempDir('coord_stale_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        quotaCheckIntervalSeconds: 60,
-      });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-
-      try {
-        sentryState.setState({
-          version: 1,
-          lastProbeAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-          lastProbeSource: 'connect_rpc',
-          pools: {
-            gemini: {
-              resetTime: new Date(Date.now() + 3600000).toISOString(),
-              remainingFraction: 0.8,
-              firedMilestones: [],
-              lastAlertSentAt: null,
-            },
-          },
+      return withTempDir('coord_stale_', (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          quotaCheckIntervalSeconds: 60,
         });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
 
-        const coordinator = new Coordinator({ configStore: store, sentryState });
+        try {
+          sentryState.setState({
+            version: 1,
+            lastProbeAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+            lastProbeSource: 'connect_rpc',
+            pools: {
+              gemini: {
+                resetTime: new Date(Date.now() + 3600000).toISOString(),
+                remainingFraction: 0.8,
+                firedMilestones: [],
+                lastAlertSentAt: null,
+              },
+            },
+          });
 
-        // A stale 80% is most wrong right after a reset, so it must not authorise dispatch.
-        assert.equal(coordinator.getActivePools().length, 0);
-      } finally {
-        store.close();
-        cleanup();
-      }
+          const coordinator = new Coordinator({ configStore: store, sentryState });
+
+          // A stale 80% is most wrong right after a reset, so it must not authorise dispatch.
+          assert.equal(coordinator.getActivePools().length, 0);
+        } finally {
+          store.close();
+        }
+      });
     });
 
     it('rejects fresh persisted snapshots whose probe was unreachable, auth-gated or auth-required', () => {
-      const { dir, cleanup } = makeTempDir('coord_probe_health_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        quotaCheckIntervalSeconds: 60,
-      });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      type AlertState = Parameters<SentryStateManager['setState']>[0];
+      return withTempDir('coord_probe_health_', (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          quotaCheckIntervalSeconds: 60,
+        });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        type AlertState = Parameters<SentryStateManager['setState']>[0];
 
-      try {
-        const coordinator = new Coordinator({ configStore: store, sentryState });
-        const base: AlertState = {
-          version: 1,
-          lastProbeAt: new Date().toISOString(),
-          lastProbeSource: 'connect_rpc',
-          pools: {
-            gemini: {
-              resetTime: new Date(Date.now() + 3600000).toISOString(),
-              remainingFraction: 0.8,
-              firedMilestones: [],
-              lastAlertSentAt: null,
+        try {
+          const coordinator = new Coordinator({ configStore: store, sentryState });
+          const base: AlertState = {
+            version: 1,
+            lastProbeAt: new Date().toISOString(),
+            lastProbeSource: 'connect_rpc',
+            pools: {
+              gemini: {
+                resetTime: new Date(Date.now() + 3600000).toISOString(),
+                remainingFraction: 0.8,
+                firedMilestones: [],
+                lastAlertSentAt: null,
+              },
             },
-          },
-        };
+          };
 
-        const rejected: AlertState[] = [
-          { ...base, lastProbeSource: 'unreachable' },
-          { ...base, lastProbeSource: 'auth_required' },
-          { ...base, lastProbeSource: 'connect_rpc', authRequired: true },
-        ];
-        for (const state of rejected) {
-          sentryState.setState(state);
-          assert.equal(
-            coordinator.getActivePools().length,
-            0,
-            `${state.lastProbeSource} cannot authorise dispatch`
-          );
-        }
+          const rejected: AlertState[] = [
+            { ...base, lastProbeSource: 'unreachable' },
+            { ...base, lastProbeSource: 'auth_required' },
+            { ...base, lastProbeSource: 'connect_rpc', authRequired: true },
+          ];
+          for (const state of rejected) {
+            sentryState.setState(state);
+            assert.equal(
+              coordinator.getActivePools().length,
+              0,
+              `${state.lastProbeSource} cannot authorise dispatch`
+            );
+          }
 
-        for (const source of ['connect_rpc', 'cli'] as const) {
-          sentryState.setState({ ...base, lastProbeSource: source });
-          assert.ok(
-            coordinator.getActivePools().length > 0,
-            `${source} must authorise dispatch when fresh`
-          );
+          for (const source of ['connect_rpc', 'cli'] as const) {
+            sentryState.setState({ ...base, lastProbeSource: source });
+            assert.ok(
+              coordinator.getActivePools().length > 0,
+              `${source} must authorise dispatch when fresh`
+            );
+          }
+        } finally {
+          store.close();
         }
-      } finally {
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('sanitises a repository name containing a colon or at-sign into the derived repository id', async () => {
@@ -2659,12 +2538,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
   describe('9. Task Queue Ownership Guards, Lease Reaping & Schema Migration', () => {
     it('will not let a poll payload widen a registered worker scope', () => {
-      const { dir, cleanup } = makeTempDir('orch_scope_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
-
+      return withQueue('orch_scope_', ({ queue }) => {
         queue.runners.registerRunnerHeartbeat({
           runnerId: 'runner-scoped',
           name: 'scoped',
@@ -2684,18 +2558,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(claimed, null);
         assert.equal(queue.getTask(task.id)?.status, 'queued');
         assert.deepEqual(queue.runners.getRunner('runner-scoped')?.labels, ['docker']);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('reads an empty registered label or repository list as no restriction', () => {
-      const { dir, cleanup } = makeTempDir('orch_scope_empty_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_scope_empty_', ({ queue }) => {
         queue.runners.registerRunnerHeartbeat({
           runnerId: 'runner-open',
           name: 'open',
@@ -2718,18 +2585,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           repositories: ['agylity'],
         });
         assert.equal(claimed?.id, task.id);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('allocates backlog and routine numbers inside the insert transaction', () => {
-      const { dir, cleanup } = makeTempDir('orch_number_tx_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_number_tx_', ({ db, queue }) => {
         const raw = db.getRawDb() as any;
         const order: string[] = [];
         const originalExec = raw.exec.bind(raw);
@@ -2767,18 +2627,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           'routine-max',
           'commit',
         ]);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('never surfaces a legacy null runner_id as the string "undefined"', () => {
-      const { dir, cleanup } = makeTempDir('orch_runner_legacy_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_runner_legacy_', ({ db, queue }) => {
         db.getRawDb()
           .prepare(
             `INSERT INTO swarm_runners
@@ -2792,10 +2645,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(runner?.runnerId, '');
         assert.notEqual(runner?.runnerId, 'undefined');
         assert.notEqual(runner?.runnerId, 'null');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('clamps an oversized runner agy update interval instead of firing immediately', async () => {
@@ -2825,11 +2675,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('refuses a revoked worker heartbeat so it cannot re-claim a requeued task', () => {
-      const { dir, cleanup } = makeTempDir('orch_owner_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_owner_', ({ queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Ownership guard',
@@ -2851,18 +2697,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(result?.applied, false);
         assert.equal(queue.getTask(task.id)?.status, 'queued');
         assert.equal(queue.getTask(task.id)?.runnerId, undefined);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('treats no_changes as a terminal success: recorded, stamped, then closed to further patches', () => {
-      const { dir, cleanup } = makeTempDir('orch_nochanges_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_nochanges_', ({ queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Review the current discord bot modals',
@@ -2888,79 +2727,75 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(later?.applied, false);
         assert.equal(queue.getTask(task.id)?.status, 'no_changes');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('persists issueUrls on a completed run, forwards them to the notifier, and closes the task to further patches', async () => {
-      const { dir, cleanup } = makeTempDir('orch_issues_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('orch_issues_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const updates: DispatchStatusUpdate[] = [];
-        const coordinator = new Coordinator({
-          configStore: new ConfigStore(db),
-          notifier: {
-            channelName: 'test',
-            initialize: async () => {},
-            notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
-            notifyDispatchStatus: async (update) => {
-              updates.push(update);
+        try {
+          const updates: DispatchStatusUpdate[] = [];
+          const coordinator = new Coordinator({
+            configStore: new ConfigStore(db),
+            notifier: {
+              channelName: 'test',
+              initialize: async () => {},
+              notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+              notifyDispatchStatus: async (update) => {
+                updates.push(update);
+              },
+              notifyInfo: async () => {},
+              shutdown: async () => {},
             },
-            notifyInfo: async () => {},
-            shutdown: async () => {},
-          },
-        });
+          });
 
-        const queue = coordinator.queue;
-        const task = queue.enqueue({
-          repositoryName: 'agylity',
-          prompt: 'Review the discord bot modals and file the follow-up issues',
-          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
-        });
-        queue.claimNext({ runnerId: 'runner-1' });
+          const queue = coordinator.queue;
+          const task = queue.enqueue({
+            repositoryName: 'agylity',
+            prompt: 'Review the discord bot modals and file the follow-up issues',
+            cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+          });
+          queue.claimNext({ runnerId: 'runner-1' });
 
-        const issueUrls = ['https://github.com/o/r/issues/14', 'https://github.com/o/r/issues/15'];
-        const result = await coordinator.reportTaskStatus(task.id, {
-          status: 'completed',
-          runnerId: 'runner-1',
-          issueUrls,
-        });
-        assert.equal(result?.applied, true);
+          const issueUrls = [
+            'https://github.com/o/r/issues/14',
+            'https://github.com/o/r/issues/15',
+          ];
+          const result = await coordinator.reportTaskStatus(task.id, {
+            status: 'completed',
+            runnerId: 'runner-1',
+            issueUrls,
+          });
+          assert.equal(result?.applied, true);
 
-        const stored = queue.getTask(task.id);
-        assert.equal(stored?.status, 'completed');
-        assert.deepEqual(stored?.issueUrls, issueUrls);
-        // Issues are the deliverable of their own: no branch PR accompanies them.
-        assert.equal(stored?.prUrl, undefined);
+          const stored = queue.getTask(task.id);
+          assert.equal(stored?.status, 'completed');
+          assert.deepEqual(stored?.issueUrls, issueUrls);
+          // Issues are the deliverable of their own: no branch PR accompanies them.
+          assert.equal(stored?.prUrl, undefined);
 
-        const completedUpdate = updates.find((update) => update.status === 'completed');
-        assert.ok(completedUpdate, 'the completion notice must reach the notifier');
-        assert.deepEqual(completedUpdate.issueUrls, issueUrls);
+          const completedUpdate = updates.find((update) => update.status === 'completed');
+          assert.ok(completedUpdate, 'the completion notice must reach the notifier');
+          assert.deepEqual(completedUpdate.issueUrls, issueUrls);
 
-        const later = queue.updateTaskStatus(task.id, {
-          status: 'completed',
-          runnerId: 'runner-1',
-        });
-        assert.equal(later?.applied, false);
-        const reread = queue.getTask(task.id);
-        assert.equal(reread?.status, 'completed');
-        assert.deepEqual(reread?.issueUrls, issueUrls);
-        assert.equal(reread?.prUrl, undefined);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const later = queue.updateTaskStatus(task.id, {
+            status: 'completed',
+            runnerId: 'runner-1',
+          });
+          assert.equal(later?.applied, false);
+          const reread = queue.getTask(task.id);
+          assert.equal(reread?.status, 'completed');
+          assert.deepEqual(reread?.issueUrls, issueUrls);
+          assert.equal(reread?.prUrl, undefined);
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('keeps stored issueUrls when a later non-terminal patch omits the field', () => {
-      const { dir, cleanup } = makeTempDir('orch_issues_retain_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_issues_retain_', ({ queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'File the follow-up issues while the run continues',
@@ -2987,18 +2822,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const stored = queue.getTask(task.id);
         assert.equal(stored?.status, 'executing');
         assert.deepEqual(stored?.issueUrls, issueUrls);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('survives an unparsable claimed_at instead of failing the duration_ms NOT NULL constraint', () => {
-      const { dir, cleanup } = makeTempDir('orch_bad_claim_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_bad_claim_', ({ db, queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Corrupt claim stamp',
@@ -3044,18 +2872,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           Number.isFinite(timedStored.durationMs) && timedStored.durationMs > 0,
           `expected a positive derived durationMs, got ${timedStored.durationMs}`
         );
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('rejects cross-worker and queued-to-active status patches from a foreign runner', () => {
-      const { dir, cleanup } = makeTempDir('orch_foreign_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_foreign_', ({ queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Foreign runner guard',
@@ -3091,18 +2912,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         });
         assert.equal(owned?.applied, true);
         assert.equal(owned?.task.status, 'executing');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('rejects a blank runnerId without wiping ownership or bypassing queued guards', () => {
-      const { dir, cleanup } = makeTempDir('orch_blank_runner_id_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_blank_runner_id_', ({ queue }) => {
         const owned = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Owned task',
@@ -3130,18 +2944,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(refusedTakeover?.applied, false);
         assert.equal(queue.getTask(queued.id)?.status, 'queued');
         assert.equal(queue.getTask(queued.id)?.runnerId, undefined);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('refuses a runner report on a task it was never handed, keeping queued settlement internal', () => {
-      const { dir, cleanup } = makeTempDir('orch_queued_settle_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_queued_settle_', ({ queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Never claimed',
@@ -3159,18 +2966,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         assert.equal(queue.updateTaskStatus(task.id, { status: 'aborted' })?.applied, true);
         assert.equal(queue.getTask(task.id)?.status, 'aborted');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('clears a stale active-task pointer so a runner whose last report was lost can claim again', () => {
-      const { dir, cleanup } = makeTempDir('orch_active_stale_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_active_stale_', ({ db, queue }) => {
         const first = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'First run',
@@ -3192,18 +2992,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const claimed = queue.claimNext({ runnerId: 'runner-stuck' });
         assert.equal(claimed?.id, second.id);
         assert.equal(queue.runners.getRunner('runner-stuck')?.activeTaskId, second.id);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('keeps a registration token exchangeable until the runner authenticates with it', () => {
-      const { dir, cleanup } = makeTempDir('orch_reg_reuse_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_reg_reuse_', ({ queue }) => {
         const reg = queue.runners.createRegistrationToken({ nameHint: 'crashy' });
 
         const first = queue.runners.exchangeRegistrationToken({
@@ -3241,18 +3034,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             }),
           /already been used/
         );
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('authenticates fallback shared secret without length-mismatch short-circuit', () => {
-      const { dir, cleanup } = makeTempDir('orch_shared_secret_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_shared_secret_', ({ queue }) => {
         const secret = 'shared-secret-value';
 
         assert.deepEqual(queue.runners.authenticateRunner(`  ${secret}  `, ` ${secret} `), {
@@ -3274,18 +3060,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.deepEqual(queue.runners.authenticateRunner(secret, ''), {
           authenticated: false,
         });
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('refuses to re-register a runner an operator disabled', () => {
-      const { dir, cleanup } = makeTempDir('orch_reg_disabled_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_reg_disabled_', ({ queue }) => {
         const reg = queue.runners.createRegistrationToken({ nameHint: 'paused' });
         queue.runners.exchangeRegistrationToken({
           registrationToken: reg.registrationToken,
@@ -3303,18 +3082,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         );
 
         assert.equal(queue.runners.getRunner('runner-paused')?.enabled, false);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('records real elapsed work time (claimed_at to now) when reaping a stale claim', () => {
-      const { dir, cleanup } = makeTempDir('orch_reap_duration_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_reap_duration_', ({ db, queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Reap duration',
@@ -3350,18 +3122,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const reapedFallback = queue.reapStaleClaims(5_000, nowMs);
         assert.equal(reapedFallback.length, 1);
         assert.equal(reapedFallback[0]!.durationMs, 20_000);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('marks a reaped dead worker offline in the same cycle instead of refreshing its last_seen_at', () => {
-      const { dir, cleanup } = makeTempDir('orch_reap_offline_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_reap_offline_', ({ db, queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Reap offline',
@@ -3382,18 +3147,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const reaped = queue.reapStaleClaims(5_000, nowMs);
         assert.equal(reaped.length, 1);
         assert.equal(queue.runners.getRunner('runner-dead')?.status, 'offline');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('prunes consumed registration tokens so repeated creation stays bounded', () => {
-      const { dir, cleanup } = makeTempDir('orch_reg_prune_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_reg_prune_', ({ queue }) => {
         const total = 60;
         const tokens: string[] = [];
         for (let i = 0; i < total; i++) {
@@ -3419,85 +3177,78 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           runnerId: `worker-${total - 1}`,
         });
         assert.equal(newest.runner.runnerId, `worker-${total - 1}`);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('creates the v1 schema once and applies no migration on a second boot', () => {
-      const { dir, cleanup } = makeTempDir('queue_schema_v1_');
-      const dbPath = path.join(dir, 'test.db');
-      const db = new AppDatabase(dbPath);
-      try {
-        new TaskQueue(db);
-        const raw = db.getRawDb();
-        const columns = new Set(
-          (raw.prepare('PRAGMA table_info(swarm_tasks)').all() as Array<{ name: string }>).map(
-            (column) => column.name
-          )
-        );
-        for (const expected of [
-          'schedule_mode',
-          'auto_create_pr',
-          'pr_url',
-          'expires_at',
-          'num_turns',
-          'total_tokens',
-          'thinking_tokens',
-        ]) {
-          assert.ok(columns.has(expected), `v1 swarm_tasks should have ${expected}`);
-        }
-        const appliedMigrations = () =>
-          (raw.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c;
-        const afterFirstBoot = appliedMigrations();
-        assert.ok(afterFirstBoot > 0, 'opening a fresh database must apply the baseline schema');
-        // v2 carries the sentry ledger, so a delivery and its dedupe row can share one commit.
-        for (const sentryTable of [
-          'pool_state',
-          'pool_milestones',
-          'pool_samples',
-          'probe_state',
-          'early_reset_notice',
-          'alert_events',
-        ]) {
-          assert.ok(
-            (
-              raw
-                .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
-                .get(sentryTable) as { name?: string } | undefined
-            )?.name,
-            `v2 should create ${sentryTable}`
+      return withTempDir('queue_schema_v1_', (dir) => {
+        const dbPath = path.join(dir, 'test.db');
+        const db = new AppDatabase(dbPath);
+        try {
+          new TaskQueue(db);
+          const raw = db.getRawDb();
+          const columns = new Set(
+            (raw.prepare('PRAGMA table_info(swarm_tasks)').all() as Array<{ name: string }>).map(
+              (column) => column.name
+            )
           );
+          for (const expected of [
+            'schedule_mode',
+            'auto_create_pr',
+            'pr_url',
+            'expires_at',
+            'num_turns',
+            'total_tokens',
+            'thinking_tokens',
+          ]) {
+            assert.ok(columns.has(expected), `v1 swarm_tasks should have ${expected}`);
+          }
+          const appliedMigrations = () =>
+            (raw.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c;
+          const afterFirstBoot = appliedMigrations();
+          assert.ok(afterFirstBoot > 0, 'opening a fresh database must apply the baseline schema');
+          // v2 carries the sentry ledger, so a delivery and its dedupe row can share one commit.
+          for (const sentryTable of [
+            'pool_state',
+            'pool_milestones',
+            'pool_samples',
+            'probe_state',
+            'early_reset_notice',
+            'alert_events',
+          ]) {
+            assert.ok(
+              (
+                raw
+                  .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+                  .get(sentryTable) as { name?: string } | undefined
+              )?.name,
+              `v2 should create ${sentryTable}`
+            );
+          }
+
+          const second = new TaskQueue(db);
+          assert.equal(
+            appliedMigrations(),
+            afterFirstBoot,
+            'a second boot must not re-run migrations'
+          );
+
+          const task = second.enqueue({
+            repositoryName: 'agylity',
+            prompt: 'Post-migration enqueue',
+            cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+          });
+          assert.equal(task.status, 'queued');
+          assert.equal(task.taskNumber, 1);
+          assert.equal(second.listTasks({ limit: 5 })[0]?.output, undefined);
+        } finally {
+          db.close();
         }
-
-        const second = new TaskQueue(db);
-        assert.equal(
-          appliedMigrations(),
-          afterFirstBoot,
-          'a second boot must not re-run migrations'
-        );
-
-        const task = second.enqueue({
-          repositoryName: 'agylity',
-          prompt: 'Post-migration enqueue',
-          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
-        });
-        assert.equal(task.status, 'queued');
-        assert.equal(task.taskNumber, 1);
-        assert.equal(second.listTasks({ limit: 5 })[0]?.output, undefined);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('carries a one-line summary for a no_changes row without shipping its transcript', () => {
-      const { dir, cleanup } = makeTempDir('queue_summary_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('queue_summary_', ({ queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           prompt: 'Bug hunt',
@@ -3541,41 +3292,38 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(fencedListed.output, undefined);
         assert.equal(fencedListed.summary, 'Everything in the tree already matches the spec.');
         assert.equal(queue.getTask(fencedTask.id)?.summary, fencedListed.summary);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('migrates a legacy settings table additively through the shared schema helper', () => {
-      const { dir, cleanup } = makeTempDir('orch_settings_migrate_');
-      const dbPath = path.join(dir, 'legacy_settings.db');
+      return withTempDir('orch_settings_migrate_', (dir) => {
+        const dbPath = path.join(dir, 'legacy_settings.db');
 
-      // Seed a settings table that predates updated_at; AppDatabase must upgrade it on open.
-      const seed = new DatabaseSync(dbPath);
-      seed.exec(`
+        // Seed a settings table that predates updated_at; AppDatabase must upgrade it on open.
+        const seed = new DatabaseSync(dbPath);
+        seed.exec(`
         CREATE TABLE settings (
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL
         );
       `);
-      seed.close();
+        seed.close();
 
-      const db = new AppDatabase(dbPath);
-      try {
-        const columns = new Set(
-          (
-            db.getRawDb().prepare('PRAGMA table_info(settings)').all() as Array<{ name: string }>
-          ).map((column) => column.name)
-        );
-        assert.ok(columns.has('updated_at'), 'legacy settings should gain updated_at');
+        const db = new AppDatabase(dbPath);
+        try {
+          const columns = new Set(
+            (
+              db.getRawDb().prepare('PRAGMA table_info(settings)').all() as Array<{ name: string }>
+            ).map((column) => column.name)
+          );
+          assert.ok(columns.has('updated_at'), 'legacy settings should gain updated_at');
 
-        db.set('probe', 'value');
-        assert.equal(db.get('probe'), 'value');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          db.set('probe', 'value');
+          assert.equal(db.get('probe'), 'value');
+        } finally {
+          db.close();
+        }
+      });
     });
   });
   describe('6. Runner GitHub Credential Handoff', () => {
@@ -3642,60 +3390,60 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     };
 
     it('withholds a GitHub-remote task when the coordinator holds no token', async () => {
-      const { dir, cleanup } = makeTempDir('orch_lease_guard_');
-      const { store, coordinator } = liveCoordinator(dir);
+      return withTempDir('orch_lease_guard_', async (dir) => {
+        const { store, coordinator } = liveCoordinator(dir);
 
-      try {
-        const task = coordinator.queue.enqueue({
-          repositoryName: 'OtterBoops/agylity',
-          cloneUrl: 'https://github.com/OtterBoops/agylity.git',
-          prompt: 'Needs a credential to clone',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
-        });
-        const blocks: string[] = [];
+        try {
+          const task = coordinator.queue.enqueue({
+            repositoryName: 'OtterBoops/agylity',
+            cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+            prompt: 'Needs a credential to clone',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+          });
+          const blocks: string[] = [];
 
-        const claimed = await coordinator.pollForTask({
-          runnerId: 'runner-no-token',
-          timeoutMs: 0,
-          leaseGithubTasks: false,
-          onLeaseBlocked: (blocked, reason) => blocks.push(`${blocked.id}:${reason}`),
-        });
+          const claimed = await coordinator.pollForTask({
+            runnerId: 'runner-no-token',
+            timeoutMs: 0,
+            leaseGithubTasks: false,
+            onLeaseBlocked: (blocked, reason) => blocks.push(`${blocked.id}:${reason}`),
+          });
 
-        assert.equal(claimed, null);
-        assert.deepEqual(blocks, [`${task.id}:missing_github_token`]);
-        assert.equal(coordinator.queue.getTask(task.id)?.status, 'queued');
-      } finally {
-        store.close();
-        cleanup();
-      }
+          assert.equal(claimed, null);
+          assert.deepEqual(blocks, [`${task.id}:missing_github_token`]);
+          assert.equal(coordinator.queue.getTask(task.id)?.status, 'queued');
+        } finally {
+          store.close();
+        }
+      });
     });
 
     it('still leases a local checkout when no token is configured', async () => {
-      const { dir, cleanup } = makeTempDir('orch_lease_local_');
-      const { store, coordinator } = liveCoordinator(dir);
+      return withTempDir('orch_lease_local_', async (dir) => {
+        const { store, coordinator } = liveCoordinator(dir);
 
-      try {
-        const task = coordinator.queue.enqueue({
-          repositoryName: 'local-repo',
-          repositoryPath: path.join(dir, 'repo'),
-          prompt: 'Runs against a local checkout',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
-        });
-        const blocks: string[] = [];
+        try {
+          const task = coordinator.queue.enqueue({
+            repositoryName: 'local-repo',
+            repositoryPath: path.join(dir, 'repo'),
+            prompt: 'Runs against a local checkout',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+          });
+          const blocks: string[] = [];
 
-        const claimed = await coordinator.pollForTask({
-          runnerId: 'runner-no-token',
-          timeoutMs: 0,
-          leaseGithubTasks: false,
-          onLeaseBlocked: (blocked, reason) => blocks.push(`${blocked.id}:${reason}`),
-        });
+          const claimed = await coordinator.pollForTask({
+            runnerId: 'runner-no-token',
+            timeoutMs: 0,
+            leaseGithubTasks: false,
+            onLeaseBlocked: (blocked, reason) => blocks.push(`${blocked.id}:${reason}`),
+          });
 
-        assert.equal(claimed?.id, task.id);
-        assert.deepEqual(blocks, []);
-      } finally {
-        store.close();
-        cleanup();
-      }
+          assert.equal(claimed?.id, task.id);
+          assert.deepEqual(blocks, []);
+        } finally {
+          store.close();
+        }
+      });
     });
   });
   describe('7. Runner Identity Stability & List Hygiene', () => {
@@ -3732,10 +3480,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('prunes offline workers past the grace period, keeping live ones', () => {
-      const { dir, cleanup } = makeTempDir('orch_prune_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_prune_', ({ db, queue }) => {
         queue.runners.registerRunnerHeartbeat({
           runnerId: 'live-idle',
           name: 'live-idle',
@@ -3764,17 +3509,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             .sort(),
           ['live-busy', 'live-idle']
         );
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('leaves a just-offline worker visible inside the grace period', () => {
-      const { dir, cleanup } = makeTempDir('orch_prune_grace_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_prune_grace_', ({ queue }) => {
         queue.runners.registerRunnerHeartbeat({
           runnerId: 'dead-now',
           name: 'dead-now',
@@ -3784,179 +3523,174 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         queue.runners.pruneOldRunners();
         assert.equal(queue.runners.listRunners().length, 1);
         assert.equal(queue.runners.listRunners()[0]?.status, 'offline');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('logs the runner a stale claim marks offline and the rows it prunes', () => {
-      const { dir, cleanup } = makeTempDir('orch_reap_offline_log_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      const memory = createMemorySink();
-      const detach = logger.addSink(memory.sink);
+      return withTempDir('orch_reap_offline_log_', (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
+        const memory = createMemorySink();
+        const detach = logger.addSink(memory.sink);
 
-      try {
-        const coordinator = new Coordinator({
-          configStore: new ConfigStore(db, {}),
-          logger: createLogger({ minLevel: 'debug', sinks: [memory.sink] }),
-        });
-        coordinator.queue.runners.registerRunnerHeartbeat({
-          runnerId: 'runner-quiet',
-          name: 'runner-quiet',
-          status: 'busy',
-        });
-        coordinator.queue.runners.registerRunnerHeartbeat({
-          runnerId: 'runner-old',
-          name: 'runner-old',
-          status: 'offline',
-        });
-        const quietSince = new Date(Date.now() - 20 * 60 * 1000).toISOString();
-        const ancient = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-        db.getRawDb()
-          .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
-          .run(quietSince, 'runner-quiet');
-        db.getRawDb()
-          .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
-          .run(ancient, 'runner-old');
+        try {
+          const coordinator = new Coordinator({
+            configStore: new ConfigStore(db, {}),
+            logger: createLogger({ minLevel: 'debug', sinks: [memory.sink] }),
+          });
+          coordinator.queue.runners.registerRunnerHeartbeat({
+            runnerId: 'runner-quiet',
+            name: 'runner-quiet',
+            status: 'busy',
+          });
+          coordinator.queue.runners.registerRunnerHeartbeat({
+            runnerId: 'runner-old',
+            name: 'runner-old',
+            status: 'offline',
+          });
+          const quietSince = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+          const ancient = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+          db.getRawDb()
+            .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
+            .run(quietSince, 'runner-quiet');
+          db.getRawDb()
+            .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
+            .run(ancient, 'runner-old');
 
-        coordinator.reapStaleClaims();
+          coordinator.reapStaleClaims();
 
-        const lines = memory.records.filter((record) => record.level === 'info');
-        assert.ok(
-          lines.some(
-            (record) =>
-              record.formatted.includes('offline after a missed heartbeat') &&
-              record.formatted.includes('runner-quiet')
-          ),
-          'a runner dropped by a stale claim must be named'
-        );
-        assert.ok(
-          lines.some(
-            (record) =>
-              record.formatted.includes('Pruned') &&
-              record.formatted.includes('runner-old') &&
-              record.formatted.includes('runner-quiet')
-          ),
-          'pruning must report the rows it removed'
-        );
-      } finally {
-        detach();
-        db.close();
-        cleanup();
-      }
+          const lines = memory.records.filter((record) => record.level === 'info');
+          assert.ok(
+            lines.some(
+              (record) =>
+                record.formatted.includes('offline after a missed heartbeat') &&
+                record.formatted.includes('runner-quiet')
+            ),
+            'a runner dropped by a stale claim must be named'
+          );
+          assert.ok(
+            lines.some(
+              (record) =>
+                record.formatted.includes('Pruned') &&
+                record.formatted.includes('runner-old') &&
+                record.formatted.includes('runner-quiet')
+            ),
+            'pruning must report the rows it removed'
+          );
+        } finally {
+          detach();
+
+          db.close();
+        }
+      });
     });
 
     it('alerts once when an online runner drops offline, then stays quiet', async () => {
-      const { dir, cleanup } = makeTempDir('orch_runner_health_offline_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('orch_runner_health_offline_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const notices: InfoNotice[] = [];
-        const coordinator = new Coordinator({
-          configStore: new ConfigStore(db, {}),
-          notifier: recordingNotifier(notices),
-        });
-        coordinator.queue.runners.registerRunnerHeartbeat({
-          runnerId: 'runner-quiet',
-          name: 'Runner Quiet',
-          status: 'busy',
-        });
-        db.getRawDb()
-          .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
-          .run(new Date(Date.now() - 20 * 60 * 1000).toISOString(), 'runner-quiet');
+        try {
+          const notices: InfoNotice[] = [];
+          const coordinator = new Coordinator({
+            configStore: new ConfigStore(db, {}),
+            notifier: recordingNotifier(notices),
+          });
+          coordinator.queue.runners.registerRunnerHeartbeat({
+            runnerId: 'runner-quiet',
+            name: 'Runner Quiet',
+            status: 'busy',
+          });
+          db.getRawDb()
+            .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
+            .run(new Date(Date.now() - 20 * 60 * 1000).toISOString(), 'runner-quiet');
 
-        coordinator.reapStaleClaims();
-        await drainNotifier();
+          coordinator.reapStaleClaims();
+          await drainNotifier();
 
-        assert.equal(notices.length, 1);
-        assert.equal(notices[0]!.kind, 'runner_health');
-        assert.equal(notices[0]!.title, 'Runner health');
-        assert.match(notices[0]!.message, /Runner Quiet/);
+          assert.equal(notices.length, 1);
+          assert.equal(notices[0]!.kind, 'runner_health');
+          assert.equal(notices[0]!.title, 'Runner health');
+          assert.match(notices[0]!.message, /Runner Quiet/);
 
-        coordinator.reapStaleClaims();
-        await drainNotifier();
-        assert.equal(notices.length, 1, 'an already-offline runner must not alert again');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          coordinator.reapStaleClaims();
+          await drainNotifier();
+          assert.equal(notices.length, 1, 'an already-offline runner must not alert again');
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('names an expired lease in a runner_health notice', async () => {
-      const { dir, cleanup } = makeTempDir('orch_runner_health_lease_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('orch_runner_health_lease_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const notices: InfoNotice[] = [];
-        const coordinator = new Coordinator({
-          configStore: new ConfigStore(db, {}),
-          notifier: recordingNotifier(notices),
-        });
-        const task = coordinator.queue.enqueue({
-          repositoryName: 'agylity',
-          prompt: 'Expire this lease',
-          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
-        });
-        coordinator.queue.claimNext({ runnerId: 'runner-stalled' });
-        db.getRawDb()
-          .prepare('UPDATE swarm_tasks SET claimed_at = ?, heartbeat_at = ? WHERE id = ?')
-          .run(
-            new Date(Date.now() - 20 * 60 * 1000).toISOString(),
-            new Date(Date.now() - 20 * 60 * 1000).toISOString(),
-            task.id
-          );
+        try {
+          const notices: InfoNotice[] = [];
+          const coordinator = new Coordinator({
+            configStore: new ConfigStore(db, {}),
+            notifier: recordingNotifier(notices),
+          });
+          const task = coordinator.queue.enqueue({
+            repositoryName: 'agylity',
+            prompt: 'Expire this lease',
+            cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+          });
+          coordinator.queue.claimNext({ runnerId: 'runner-stalled' });
+          db.getRawDb()
+            .prepare('UPDATE swarm_tasks SET claimed_at = ?, heartbeat_at = ? WHERE id = ?')
+            .run(
+              new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+              new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+              task.id
+            );
 
-        coordinator.reapStaleClaims();
-        await drainNotifier();
+          coordinator.reapStaleClaims();
+          await drainNotifier();
 
-        const leaseNotices = notices.filter((notice) => notice.kind === 'runner_health');
-        assert.equal(leaseNotices.length, 1);
-        assert.match(leaseNotices[0]!.message, new RegExp(`#${task.id}`));
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const leaseNotices = notices.filter((notice) => notice.kind === 'runner_health');
+          assert.equal(leaseNotices.length, 1);
+          assert.match(leaseNotices[0]!.message, new RegExp(`#${task.id}`));
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('leaves runner_health delivery silent when the kind is switched off', async () => {
-      const { dir, cleanup } = makeTempDir('orch_runner_health_off_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('orch_runner_health_off_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const notices: InfoNotice[] = [];
-        const coordinator = new Coordinator({
-          configStore: new ConfigStore(db, {
-            notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, runner_health: false },
-          }),
-          notifier: recordingNotifier(notices),
-        });
-        coordinator.queue.runners.registerRunnerHeartbeat({
-          runnerId: 'runner-quiet',
-          name: 'Runner Quiet',
-          status: 'idle',
-        });
-        db.getRawDb()
-          .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
-          .run(new Date(Date.now() - 20 * 60 * 1000).toISOString(), 'runner-quiet');
+        try {
+          const notices: InfoNotice[] = [];
+          const coordinator = new Coordinator({
+            configStore: new ConfigStore(db, {
+              notificationTypes: { ...DEFAULT_NOTIFICATION_TYPES, runner_health: false },
+            }),
+            notifier: recordingNotifier(notices),
+          });
+          coordinator.queue.runners.registerRunnerHeartbeat({
+            runnerId: 'runner-quiet',
+            name: 'Runner Quiet',
+            status: 'idle',
+          });
+          db.getRawDb()
+            .prepare('UPDATE swarm_runners SET last_seen_at = ? WHERE runner_id = ?')
+            .run(new Date(Date.now() - 20 * 60 * 1000).toISOString(), 'runner-quiet');
 
-        coordinator.reapStaleClaims();
-        await drainNotifier();
+          coordinator.reapStaleClaims();
+          await drainNotifier();
 
-        assert.equal(notices.length, 0);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          assert.equal(notices.length, 0);
+        } finally {
+          db.close();
+        }
+      });
     });
   });
 
   describe('8. Standing Tasks & Automated Pre-Reset Quota-Burn Scheduler', () => {
     it('performs CRUD operations on routine tasks in TaskQueue', () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_crud_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_routine_crud_', ({ queue }) => {
         assert.deepEqual(queue.listRoutineTasks(), []);
 
         const created = queue.createRoutineTask({
@@ -3990,17 +3724,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const deleted = queue.deleteRoutineTask(created.id);
         assert.equal(deleted, true);
         assert.equal(queue.getRoutineTask(created.id), undefined);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('performs CRUD operations on backlog tasks in TaskQueue', () => {
-      const { dir, cleanup } = makeTempDir('orch_backlog_crud_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_backlog_crud_', ({ queue }) => {
         assert.deepEqual(queue.listBacklogTasks(), []);
 
         const created = queue.createBacklogTask({
@@ -4044,17 +3772,13 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         const deleted = queue.deleteBacklogTask(created.id);
         assert.equal(deleted, true);
         assert.equal(queue.getBacklogTask(created.id), undefined);
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('keeps a paused backlog row paused through an abort and never re-dispatches it', async () => {
-      const { dir, cleanup } = makeTempDir('orch_backlog_paused_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_backlog_paused_',
+        (dir) => ({
           coordinatorEnabled: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
@@ -4070,73 +3794,69 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
               defaultBranch: 'main',
             },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
+        }),
+        async ({ coordinator }) => {
+          const origin = coordinator.queue.createBacklogTask({
+            title: 'Pausable item',
+            prompt: 'Work',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+          });
+          const run = coordinator.queue.enqueue({
+            repositoryId: 'agylity',
+            repositoryName: 'agylity',
+            prompt: 'Work',
+            tier: 'backlog',
+            originId: origin.id,
+            originNumber: origin.taskNumber,
+            originTitle: origin.title,
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            scheduleMode: 'immediate',
+          });
+          coordinator.queue.updateBacklogTask(origin.id, {
+            status: 'dispatched',
+            attemptCount: 1,
+            swarmTaskId: run.id,
+          });
 
-        const origin = coordinator.queue.createBacklogTask({
-          title: 'Pausable item',
-          prompt: 'Work',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-        });
-        const run = coordinator.queue.enqueue({
-          repositoryId: 'agylity',
-          repositoryName: 'agylity',
-          prompt: 'Work',
-          tier: 'backlog',
-          originId: origin.id,
-          originNumber: origin.taskNumber,
-          originTitle: origin.title,
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          scheduleMode: 'immediate',
-        });
-        coordinator.queue.updateBacklogTask(origin.id, {
-          status: 'dispatched',
-          attemptCount: 1,
-          swarmTaskId: run.id,
-        });
+          coordinator.queue.updateBacklogTask(origin.id, { status: 'paused' });
+          await coordinator.cancelTask(run.id);
 
-        coordinator.queue.updateBacklogTask(origin.id, { status: 'paused' });
-        await coordinator.cancelTask(run.id);
+          // A late abort must not hand the row back to the evaluator as a retryable pending row.
+          assert.equal(coordinator.queue.getBacklogTask(origin.id)?.status, 'paused');
+          assert.equal(coordinator.queue.getNextEligibleBacklogTask(), undefined);
 
-        // A late abort must not hand the row back to the evaluator as a retryable pending row.
-        assert.equal(coordinator.queue.getBacklogTask(origin.id)?.status, 'paused');
-        assert.equal(coordinator.queue.getNextEligibleBacklogTask(), undefined);
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.6,
+              resetTime: '2026-11-08T01:30:44Z',
+              hoursUntilReset: 1,
+              models: ['Claude Sonnet'],
+            },
+          ];
 
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.6,
-            resetTime: '2026-11-08T01:30:44Z',
-            hoursUntilReset: 1,
-            models: ['Claude Sonnet'],
-          },
-        ];
+          coordinator.setLastManualDispatchAt(Date.now() - 3 * 3600 * 1000);
+          const whilePaused = await coordinator.triggerEligibleAutonomousTasks(snapshots);
+          assert.equal(whilePaused.length, 0);
+          assert.equal(coordinator.queue.getBacklogTask(origin.id)?.status, 'paused');
 
-        coordinator.setLastManualDispatchAt(Date.now() - 3 * 3600 * 1000);
-        const whilePaused = await coordinator.triggerEligibleAutonomousTasks(snapshots);
-        assert.equal(whilePaused.length, 0);
-        assert.equal(coordinator.queue.getBacklogTask(origin.id)?.status, 'paused');
-
-        coordinator.queue.updateBacklogTask(origin.id, { status: 'pending' });
-        const afterResume = await coordinator.triggerEligibleAutonomousTasks(snapshots);
-        assert.equal(afterResume.length, 1);
-        assert.equal(afterResume[0]?.tier, 'backlog');
-        assert.equal(afterResume[0]?.originId, origin.id);
-        assert.equal(coordinator.queue.getBacklogTask(origin.id)?.status, 'dispatched');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          coordinator.queue.updateBacklogTask(origin.id, { status: 'pending' });
+          const afterResume = await coordinator.triggerEligibleAutonomousTasks(snapshots);
+          assert.equal(afterResume.length, 1);
+          assert.equal(afterResume[0]?.tier, 'backlog');
+          assert.equal(afterResume[0]?.originId, origin.id);
+          assert.equal(coordinator.queue.getBacklogTask(origin.id)?.status, 'dispatched');
+        }
+      );
     });
 
     it('quenches autonomous tasks when manual dispatch occurred within past 2 hours', async () => {
-      const { dir, cleanup } = makeTempDir('orch_quench_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_quench_',
+        (dir) => ({
           coordinatorEnabled: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
@@ -4152,50 +3872,45 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
               defaultBranch: 'main',
             },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
+        }),
+        async ({ coordinator }) => {
+          coordinator.queue.createRoutineTask({
+            title: 'Routine 1',
+            prompt: 'Work',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+          });
 
-        coordinator.queue.createRoutineTask({
-          title: 'Routine 1',
-          prompt: 'Work',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-        });
+          coordinator.setLastManualDispatchAt(Date.now() - 30 * 60 * 1000);
 
-        coordinator.setLastManualDispatchAt(Date.now() - 30 * 60 * 1000);
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime: '2026-11-08T01:30:44Z',
+              hoursUntilReset: 1,
+              models: ['Claude Sonnet'],
+            },
+          ];
 
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime: '2026-11-08T01:30:44Z',
-            hoursUntilReset: 1,
-            models: ['Claude Sonnet'],
-          },
-        ];
+          const spawned = await coordinator.triggerEligibleAutonomousTasks(snapshots);
+          assert.equal(spawned.length, 0);
 
-        const spawned = await coordinator.triggerEligibleAutonomousTasks(snapshots);
-        assert.equal(spawned.length, 0);
-
-        // Move manual dispatch to 2.5 hours ago (>2h quench window)
-        coordinator.setLastManualDispatchAt(Date.now() - 2.5 * 3600 * 1000);
-        const spawnedAfterQuench = await coordinator.triggerEligibleAutonomousTasks(snapshots);
-        assert.equal(spawnedAfterQuench.length, 1);
-        assert.equal(spawnedAfterQuench[0]?.tier, 'routine');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          coordinator.setLastManualDispatchAt(Date.now() - 2.5 * 3600 * 1000);
+          const spawnedAfterQuench = await coordinator.triggerEligibleAutonomousTasks(snapshots);
+          assert.equal(spawnedAfterQuench.length, 1);
+          assert.equal(spawnedAfterQuench[0]?.tier, 'routine');
+        }
+      );
     });
 
     it('auto-triggers eligible routine tasks when pool reset is imminent and dedupes per cycle', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_sched_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_routine_sched_',
+        (dir) => ({
           coordinatorEnabled: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
@@ -4211,72 +3926,68 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
               defaultBranch: 'main',
             },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
+        }),
+        async ({ coordinator }) => {
+          const rt = coordinator.queue.createRoutineTask({
+            title: 'Claude Pre-Reset Burn',
+            prompt: 'Audit code and test',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+            triggerBeforeResetHours: 12,
+          });
 
-        const rt = coordinator.queue.createRoutineTask({
-          title: 'Claude Pre-Reset Burn',
-          prompt: 'Audit code and test',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-          triggerBeforeResetHours: 12,
-        });
+          const resetTime = '2026-11-08T01:30:44Z';
 
-        const resetTime = '2026-11-08T01:30:44Z';
+          const farSnapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime,
+              hoursUntilReset: 15,
+              models: ['Claude Sonnet'],
+            },
+          ];
+          const spawnedFar = await coordinator.triggerEligibleRoutines(farSnapshots);
+          assert.equal(spawnedFar.length, 0);
+          assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTriggeredResetTime, undefined);
 
-        const farSnapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime,
-            hoursUntilReset: 15,
-            models: ['Claude Sonnet'],
-          },
-        ];
-        const spawnedFar = await coordinator.triggerEligibleRoutines(farSnapshots);
-        assert.equal(spawnedFar.length, 0);
-        assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTriggeredResetTime, undefined);
+          const imminentSnapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime,
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet'],
+            },
+          ];
+          const spawned = await coordinator.triggerEligibleRoutines(imminentSnapshots);
+          assert.equal(spawned.length, 1);
+          const task = spawned[0]!;
+          assert.equal(task.tier, 'routine');
+          assert.equal(task.originId, rt.id);
+          assert.equal(task.model, 'claude-sonnet-5-5');
+          // The routine's own window already gated the spawn, so the queue must hand it out at once rather than re-check it against the global pre-reset window at claim time.
+          assert.equal(task.scheduleMode, 'immediate');
+          assert.equal(task.status, 'queued');
 
-        const imminentSnapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime,
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet'],
-          },
-        ];
-        const spawned = await coordinator.triggerEligibleRoutines(imminentSnapshots);
-        assert.equal(spawned.length, 1);
-        const task = spawned[0]!;
-        assert.equal(task.tier, 'routine');
-        assert.equal(task.originId, rt.id);
-        assert.equal(task.model, 'claude-sonnet-5-5');
-        // The routine's own window already gated the spawn, so the queue must hand it out at once rather than re-check it against the global pre-reset window at claim time.
-        assert.equal(task.scheduleMode, 'immediate');
-        assert.equal(task.status, 'queued');
+          const updatedRt = coordinator.queue.getRoutineTask(rt.id);
+          assert.equal(updatedRt?.lastTriggeredResetTime, resetTime);
+          assert.equal(updatedRt?.lastTaskId, task.id);
 
-        const updatedRt = coordinator.queue.getRoutineTask(rt.id);
-        assert.equal(updatedRt?.lastTriggeredResetTime, resetTime);
-        assert.equal(updatedRt?.lastTaskId, task.id);
-
-        const recheck = await coordinator.triggerEligibleRoutines(imminentSnapshots);
-        assert.equal(recheck.length, 0);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const recheck = await coordinator.triggerEligibleRoutines(imminentSnapshots);
+          assert.equal(recheck.length, 0);
+        }
+      );
     });
 
     it('refuses to dispatch a routine whose model maps to no pool instead of failing open to gemini', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_unmapped_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_routine_unmapped_',
+        (dir) => ({
           coordinatorEnabled: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
@@ -4284,123 +3995,118 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             gemini: { alertsEnabled: true, dispatchEnabled: true },
           },
           repositories: [{ id: 'agylity', name: 'agylity', path: dir, defaultBranch: 'main' }],
-        });
-        const coordinator = new Coordinator({ configStore });
+        }),
+        async ({ coordinator }) => {
+          const unmapped = coordinator.queue.createRoutineTask({
+            title: 'Unmapped model',
+            prompt: 'Sweep the repo',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'quantum-9-turbo', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+          });
+          const mapped = coordinator.queue.createRoutineTask({
+            title: 'Mapped model',
+            prompt: 'Sweep the repo',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            triggerBeforeResetHours: 12,
+          });
 
-        const unmapped = coordinator.queue.createRoutineTask({
-          title: 'Unmapped model',
-          prompt: 'Sweep the repo',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'quantum-9-turbo', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-        });
-        const mapped = coordinator.queue.createRoutineTask({
-          title: 'Mapped model',
-          prompt: 'Sweep the repo',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          triggerBeforeResetHours: 12,
-        });
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini 4 Argon',
+              remainingFraction: 0.9,
+              resetTime: new Date(Date.now() + 5 * 3600_000).toISOString(),
+              hoursUntilReset: 5,
+              models: ['Gemini 4 Argon'],
+            },
+          ];
 
-        const snapshots: QuotaSnapshot[] = [
-          {
+          assert.equal(
+            coordinator.computeRoutineEligibility(unmapped, snapshots).state,
+            'pool_disabled'
+          );
+          assert.equal(coordinator.computeRoutineEligibility(mapped, snapshots).state, 'ready');
+
+          const spawned = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(spawned.length, 1);
+          assert.equal(spawned[0]!.originId, mapped.id);
+          assert.equal(coordinator.computeRoutineEligibility(mapped, snapshots).state, 'running');
+        }
+      );
+    });
+
+    it('reads the latest run of the pool a routine cycle is evaluating, not any pool', async () => {
+      return withCoordinator(
+        'orch_routine_pool_key_',
+        (dir) => ({
+          coordinatorEnabled: true,
+          defaultDispatchModel: 'claude-sonnet-5-5',
+          poolGroupPolicies: {
+            claude: { alertsEnabled: true, dispatchEnabled: true },
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+          },
+          repositories: [{ id: 'agylity', name: 'agylity', path: dir, defaultBranch: 'main' }],
+        }),
+        async ({ coordinator }) => {
+          coordinator.queue.createRoutineTask({
+            title: 'Multi-pool routine',
+            prompt: 'Sweep the repo',
+            repositoryId: 'agylity',
+            cascade: [
+              { model: 'claude-sonnet-5-5', effort: 'high' },
+              { model: 'gemini-4-hydrogen', effort: 'medium' },
+            ],
+            triggerBeforeResetHours: 12,
+          });
+
+          const claudeReset = '2026-11-08T01:30:44Z';
+          const geminiReset = '2026-11-09T01:30:44Z';
+          const claudePool = (hoursUntilReset: number): QuotaSnapshot => ({
+            poolId: 'claude:claude-sonnet-5-5',
+            poolGroup: 'claude',
+            displayName: 'Claude (suffixed pool id)',
+            remainingFraction: 0.9,
+            resetTime: claudeReset,
+            hoursUntilReset,
+            models: ['Claude Sonnet 5.5'],
+          });
+          const geminiPool = (hoursUntilReset: number): QuotaSnapshot => ({
             poolId: 'gemini',
             poolGroup: 'gemini',
             displayName: 'Gemini 4 Argon',
             remainingFraction: 0.9,
-            resetTime: new Date(Date.now() + 5 * 3600_000).toISOString(),
-            hoursUntilReset: 5,
+            resetTime: geminiReset,
+            hoursUntilReset,
             models: ['Gemini 4 Argon'],
-          },
-        ];
+          });
 
-        assert.equal(
-          coordinator.computeRoutineEligibility(unmapped, snapshots).state,
-          'pool_disabled'
-        );
-        assert.equal(coordinator.computeRoutineEligibility(mapped, snapshots).state, 'ready');
+          const first = await coordinator.triggerEligibleRoutines([claudePool(5), geminiPool(48)]);
+          assert.equal(first.length, 1);
+          assert.equal(first[0]!.model, 'claude-sonnet-5-5');
+          await coordinator.reportTaskStatus(first[0]!.id, { status: 'failed', error: 'boom' });
 
-        const spawned = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(spawned.length, 1);
-        assert.equal(spawned[0]!.originId, mapped.id);
-        assert.equal(coordinator.computeRoutineEligibility(mapped, snapshots).state, 'running');
-      } finally {
-        db.close();
-        cleanup();
-      }
-    });
+          const second = await coordinator.triggerEligibleRoutines([claudePool(48), geminiPool(5)]);
+          assert.equal(second.length, 1);
+          assert.equal(second[0]!.model, 'gemini-4-hydrogen');
+          await coordinator.reportTaskStatus(second[0]!.id, {
+            status: 'completed',
+            durationMs: 10,
+          });
 
-    it('reads the latest run of the pool a routine cycle is evaluating, not any pool', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_pool_key_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
-          coordinatorEnabled: true,
-          defaultDispatchModel: 'claude-sonnet-5-5',
-          poolGroupPolicies: {
-            claude: { alertsEnabled: true, dispatchEnabled: true },
-            gemini: { alertsEnabled: true, dispatchEnabled: true },
-          },
-          repositories: [{ id: 'agylity', name: 'agylity', path: dir, defaultBranch: 'main' }],
-        });
-        const coordinator = new Coordinator({ configStore });
-
-        coordinator.queue.createRoutineTask({
-          title: 'Multi-pool routine',
-          prompt: 'Sweep the repo',
-          repositoryId: 'agylity',
-          cascade: [
-            { model: 'claude-sonnet-5-5', effort: 'high' },
-            { model: 'gemini-4-hydrogen', effort: 'medium' },
-          ],
-          triggerBeforeResetHours: 12,
-        });
-
-        const claudeReset = '2026-11-08T01:30:44Z';
-        const geminiReset = '2026-11-09T01:30:44Z';
-        const claudePool = (hoursUntilReset: number): QuotaSnapshot => ({
-          poolId: 'claude:claude-sonnet-5-5',
-          poolGroup: 'claude',
-          displayName: 'Claude (suffixed pool id)',
-          remainingFraction: 0.9,
-          resetTime: claudeReset,
-          hoursUntilReset,
-          models: ['Claude Sonnet 5.5'],
-        });
-        const geminiPool = (hoursUntilReset: number): QuotaSnapshot => ({
-          poolId: 'gemini',
-          poolGroup: 'gemini',
-          displayName: 'Gemini 4 Argon',
-          remainingFraction: 0.9,
-          resetTime: geminiReset,
-          hoursUntilReset,
-          models: ['Gemini 4 Argon'],
-        });
-
-        const first = await coordinator.triggerEligibleRoutines([claudePool(5), geminiPool(48)]);
-        assert.equal(first.length, 1);
-        assert.equal(first[0]!.model, 'claude-sonnet-5-5');
-        await coordinator.reportTaskStatus(first[0]!.id, { status: 'failed', error: 'boom' });
-
-        const second = await coordinator.triggerEligibleRoutines([claudePool(48), geminiPool(5)]);
-        assert.equal(second.length, 1);
-        assert.equal(second[0]!.model, 'gemini-4-hydrogen');
-        await coordinator.reportTaskStatus(second[0]!.id, { status: 'completed', durationMs: 10 });
-
-        // Claude's cycle comes back around inside the same reset: it must stay burned because claude's own run failed. The completed gemini run belongs to another pool and must not re-arm claude's cycle.
-        const third = await coordinator.triggerEligibleRoutines([claudePool(5), geminiPool(48)]);
-        assert.equal(third.length, 0);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          // Claude's cycle comes back around inside the same reset: it must stay burned because claude's own run failed. The completed gemini run belongs to another pool and must not re-arm claude's cycle.
+          const third = await coordinator.triggerEligibleRoutines([claudePool(5), geminiPool(48)]);
+          assert.equal(third.length, 0);
+        }
+      );
     });
 
     it('loops a routine sequentially inside one reset cycle after the previous run completed', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_loop_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_routine_loop_',
+        (dir) => ({
           coordinatorEnabled: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
@@ -4415,395 +4121,380 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
               defaultBranch: 'main',
             },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
+        }),
+        async ({ coordinator }) => {
+          const rt = coordinator.queue.createRoutineTask({
+            title: 'Claude Pre-Reset Loop',
+            prompt: 'Keep burning quota',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+            minHeadroomPercent: 10,
+          });
 
-        const rt = coordinator.queue.createRoutineTask({
-          title: 'Claude Pre-Reset Loop',
-          prompt: 'Keep burning quota',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-          minHeadroomPercent: 10,
-        });
+          const resetTime = '2026-11-08T01:30:44Z';
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime,
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet'],
+            },
+          ];
 
-        const resetTime = '2026-11-08T01:30:44Z';
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime,
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet'],
-          },
-        ];
+          const first = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(first.length, 1);
+          const firstTask = first[0]!;
+          assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTriggeredResetTime, resetTime);
 
-        const first = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(first.length, 1);
-        const firstTask = first[0]!;
-        assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTriggeredResetTime, resetTime);
+          assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
 
-        assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
+          await coordinator.reportTaskStatus(firstTask.id, { status: 'completed' });
 
-        await coordinator.reportTaskStatus(firstTask.id, { status: 'completed' });
+          const second = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(second.length, 1);
+          const secondTask = second[0]!;
+          assert.notEqual(secondTask.id, firstTask.id);
+          assert.equal(secondTask.originId, rt.id);
+          assert.equal(secondTask.tier, 'routine');
+          assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTaskId, secondTask.id);
 
-        const second = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(second.length, 1);
-        const secondTask = second[0]!;
-        assert.notEqual(secondTask.id, firstTask.id);
-        assert.equal(secondTask.originId, rt.id);
-        assert.equal(secondTask.tier, 'routine');
-        assert.equal(coordinator.queue.getRoutineTask(rt.id)?.lastTaskId, secondTask.id);
-
-        await coordinator.reportTaskStatus(secondTask.id, { status: 'completed' });
-        const third = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(third.length, 1);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          await coordinator.reportTaskStatus(secondTask.id, { status: 'completed' });
+          const third = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(third.length, 1);
+        }
+      );
     });
 
     it('announces the burn kick once per reset cycle and never pings the owner', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_burn_kick_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
-          coordinatorEnabled: true,
-          defaultDispatchModel: 'claude-sonnet-5-5',
-          poolGroupPolicies: {
-            claude: { alertsEnabled: true, dispatchEnabled: true },
-            gemini: { alertsEnabled: true, dispatchEnabled: true },
-          },
-          repositories: [
+      return withTempDir('orch_routine_burn_kick_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
+        try {
+          const configStore = new ConfigStore(db, {
+            coordinatorEnabled: true,
+            defaultDispatchModel: 'claude-sonnet-5-5',
+            poolGroupPolicies: {
+              claude: { alertsEnabled: true, dispatchEnabled: true },
+              gemini: { alertsEnabled: true, dispatchEnabled: true },
+            },
+            repositories: [
+              {
+                id: 'agylity',
+                name: 'OtterBoops/agylity',
+                path: dir,
+                defaultBranch: 'main',
+              },
+            ],
+          });
+
+          const notices: InfoNotice[] = [];
+          const coordinator = new Coordinator({
+            configStore,
+            notifier: {
+              channelName: 'test',
+              initialize: async () => {},
+              notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+              notifyDispatchStatus: async () => {},
+              notifyInfo: async (notice) => {
+                notices.push(notice);
+              },
+              shutdown: async () => {},
+            },
+          });
+
+          coordinator.queue.createRoutineTask({
+            title: 'Claude Pre-Reset Loop',
+            prompt: 'Keep burning quota',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+            minHeadroomPercent: 10,
+          });
+
+          const resetTime = '2026-11-08T01:30:44Z';
+          const snapshots: QuotaSnapshot[] = [
             {
-              id: 'agylity',
-              name: 'OtterBoops/agylity',
-              path: dir,
-              defaultBranch: 'main',
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime,
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet'],
             },
-          ],
-        });
+          ];
 
-        const notices: InfoNotice[] = [];
-        const coordinator = new Coordinator({
-          configStore,
-          notifier: {
-            channelName: 'test',
-            initialize: async () => {},
-            notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
-            notifyDispatchStatus: async () => {},
-            notifyInfo: async (notice) => {
-              notices.push(notice);
+          const first = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(first.length, 1);
+          assert.equal(notices.length, 1);
+          assert.match(notices[0]!.title, /Pre-reset burn started/);
+          assert.equal(notices[0]!.poolGroup, 'claude');
+          assert.equal(notices[0]!.resetTime, resetTime);
+          assert.match(notices[0]!.message, /Routine #1/);
+
+          await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
+          const second = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(second.length, 1);
+          assert.equal(notices.length, 1);
+
+          await coordinator.reportTaskStatus(second[0]!.id, { status: 'completed' });
+          const nextCycle: QuotaSnapshot[] = [
+            {
+              ...snapshots[0]!,
+              resetTime: '2026-11-09T01:30:44Z',
             },
-            shutdown: async () => {},
-          },
-        });
-
-        coordinator.queue.createRoutineTask({
-          title: 'Claude Pre-Reset Loop',
-          prompt: 'Keep burning quota',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-          minHeadroomPercent: 10,
-        });
-
-        const resetTime = '2026-11-08T01:30:44Z';
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime,
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet'],
-          },
-        ];
-
-        const first = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(first.length, 1);
-        assert.equal(notices.length, 1);
-        assert.match(notices[0]!.title, /Pre-reset burn started/);
-        assert.equal(notices[0]!.poolGroup, 'claude');
-        assert.equal(notices[0]!.resetTime, resetTime);
-        assert.match(notices[0]!.message, /Routine #1/);
-
-        await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
-        const second = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(second.length, 1);
-        assert.equal(notices.length, 1);
-
-        await coordinator.reportTaskStatus(second[0]!.id, { status: 'completed' });
-        const nextCycle: QuotaSnapshot[] = [
-          {
-            ...snapshots[0]!,
-            resetTime: '2026-11-09T01:30:44Z',
-          },
-        ];
-        const third = await coordinator.triggerEligibleRoutines(nextCycle);
-        assert.equal(third.length, 1);
-        assert.equal(notices.length, 2);
-        assert.equal(notices[1]!.resetTime, '2026-11-09T01:30:44Z');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          ];
+          const third = await coordinator.triggerEligibleRoutines(nextCycle);
+          assert.equal(third.length, 1);
+          assert.equal(notices.length, 2);
+          assert.equal(notices[1]!.resetTime, '2026-11-09T01:30:44Z');
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('re-arms the routine and its burn kick when an early reset names a suffixed pool id', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_early_reset_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
-          coordinatorEnabled: true,
-          defaultDispatchModel: 'claude-sonnet-5-5',
-          poolGroupPolicies: {
-            claude: { alertsEnabled: true, dispatchEnabled: true },
-            gemini: { alertsEnabled: true, dispatchEnabled: true },
-          },
-          repositories: [
-            { id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' },
-          ],
-        });
-
-        const notices: InfoNotice[] = [];
-        const coordinator = new Coordinator({
-          configStore,
-          notifier: {
-            channelName: 'test',
-            initialize: async () => {},
-            notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
-            notifyDispatchStatus: async () => {},
-            notifyInfo: async (notice) => {
-              notices.push(notice);
+      return withTempDir('orch_routine_early_reset_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
+        try {
+          const configStore = new ConfigStore(db, {
+            coordinatorEnabled: true,
+            defaultDispatchModel: 'claude-sonnet-5-5',
+            poolGroupPolicies: {
+              claude: { alertsEnabled: true, dispatchEnabled: true },
+              gemini: { alertsEnabled: true, dispatchEnabled: true },
             },
-            shutdown: async () => {},
-          },
-        });
+            repositories: [
+              { id: 'agylity', name: 'OtterBoops/agylity', path: dir, defaultBranch: 'main' },
+            ],
+          });
 
-        coordinator.queue.createRoutineTask({
-          title: 'Claude Pre-Reset Loop',
-          prompt: 'Keep burning quota',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-          minHeadroomPercent: 10,
-        });
+          const notices: InfoNotice[] = [];
+          const coordinator = new Coordinator({
+            configStore,
+            notifier: {
+              channelName: 'test',
+              initialize: async () => {},
+              notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+              notifyDispatchStatus: async () => {},
+              notifyInfo: async (notice) => {
+                notices.push(notice);
+              },
+              shutdown: async () => {},
+            },
+          });
 
-        const resetTime = '2026-11-08T01:30:44Z';
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime,
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet'],
-          },
-        ];
+          coordinator.queue.createRoutineTask({
+            title: 'Claude Pre-Reset Loop',
+            prompt: 'Keep burning quota',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+            minHeadroomPercent: 10,
+          });
 
-        const first = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(first.length, 1);
-        // A failed run burns the cycle, so the pool's stamp is what suppresses a retry.
-        await coordinator.reportTaskStatus(first[0]!.id, { status: 'failed', error: 'boom' });
-        assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
+          const resetTime = '2026-11-08T01:30:44Z';
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime,
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet'],
+            },
+          ];
 
-        coordinator.onEarlyQuotaReset([
-          {
-            poolId: 'claude:claude-sonnet-5-5',
-            previousRemainingFraction: 0.1,
-            remainingFraction: 0.9,
-            previousResetTime: resetTime,
-            resetTime,
-          },
-        ]);
+          const first = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(first.length, 1);
+          // A failed run burns the cycle, so the pool's stamp is what suppresses a retry.
+          await coordinator.reportTaskStatus(first[0]!.id, { status: 'failed', error: 'boom' });
+          assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
 
-        const rearmed = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(rearmed.length, 1);
-        assert.equal(notices.length, 2);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          coordinator.onEarlyQuotaReset([
+            {
+              poolId: 'claude:claude-sonnet-5-5',
+              previousRemainingFraction: 0.1,
+              remainingFraction: 0.9,
+              previousResetTime: resetTime,
+              resetTime,
+            },
+          ]);
+
+          const rearmed = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(rearmed.length, 1);
+          assert.equal(notices.length, 2);
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('holds one active routine task across queued, claimed and executing states', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_single_active_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_routine_single_active_',
+        {
           coordinatorEnabled: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
             gemini: { alertsEnabled: true, dispatchEnabled: true },
           },
-        });
-        const coordinator = new Coordinator({ configStore });
+        },
+        async ({ coordinator }) => {
+          const rt = coordinator.queue.createRoutineTask({
+            title: 'Claude Dedup',
+            prompt: 'Burn quota once at a time',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+          });
 
-        const rt = coordinator.queue.createRoutineTask({
-          title: 'Claude Dedup',
-          prompt: 'Burn quota once at a time',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-        });
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              // A pre_reset dispatch expires with its window, so the fixture deadline must be live.
+              resetTime: new Date(Date.now() + 10 * 3600_000).toISOString(),
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet'],
+            },
+          ];
 
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            // A pre_reset dispatch expires with its window, so the fixture deadline must be live.
-            resetTime: new Date(Date.now() + 10 * 3600_000).toISOString(),
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet'],
-          },
-        ];
+          const spawned = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(spawned.length, 1);
+          const taskId = spawned[0]!.id;
+          assert.equal(spawned[0]!.originId, rt.id);
 
-        const spawned = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(spawned.length, 1);
-        const taskId = spawned[0]!.id;
-        assert.equal(spawned[0]!.originId, rt.id);
+          const claimed = coordinator.queue.claimNext({
+            runnerId: 'runner-test',
+            runnerName: 'test',
+          });
+          assert.equal(claimed?.id, taskId);
+          assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
 
-        const claimed = coordinator.queue.claimNext({
-          runnerId: 'runner-test',
-          runnerName: 'test',
-        });
-        assert.equal(claimed?.id, taskId);
-        assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
-
-        coordinator.queue.updateTaskStatus(taskId, {
-          status: 'executing',
-          runnerId: 'runner-test',
-        });
-        assert.equal(coordinator.queue.getTask(taskId)?.status, 'executing');
-        assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          coordinator.queue.updateTaskStatus(taskId, {
+            status: 'executing',
+            runnerId: 'runner-test',
+          });
+          assert.equal(coordinator.queue.getTask(taskId)?.status, 'executing');
+          assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
+        }
+      );
     });
 
     it('stops looping for the reset cycle once a run fails or is cancelled', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_fail_stop_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_routine_fail_stop_',
+        {
           coordinatorEnabled: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
             gemini: { alertsEnabled: true, dispatchEnabled: true },
           },
-        });
-        const coordinator = new Coordinator({ configStore });
+        },
+        async ({ coordinator }) => {
+          const resetTime = '2026-11-08T01:30:44Z';
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime,
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet'],
+            },
+          ];
 
-        const resetTime = '2026-11-08T01:30:44Z';
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime,
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet'],
-          },
-        ];
+          const failing = coordinator.queue.createRoutineTask({
+            title: 'Claude Fail Stop',
+            prompt: 'Fail once',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+          });
+          const firstRun = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(firstRun.length, 1);
+          await coordinator.reportTaskStatus(firstRun[0]!.id, {
+            status: 'failed',
+            error: 'boom',
+          });
 
-        const failing = coordinator.queue.createRoutineTask({
-          title: 'Claude Fail Stop',
-          prompt: 'Fail once',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-        });
-        const firstRun = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(firstRun.length, 1);
-        await coordinator.reportTaskStatus(firstRun[0]!.id, {
-          status: 'failed',
-          error: 'boom',
-        });
+          assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
+          assert.equal(coordinator.queue.getRoutineTask(failing.id)?.lastTaskId, firstRun[0]!.id);
 
-        assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
-        assert.equal(coordinator.queue.getRoutineTask(failing.id)?.lastTaskId, firstRun[0]!.id);
+          coordinator.queue.updateRoutineTask(failing.id, { enabled: false });
+          const cancelled = coordinator.queue.createRoutineTask({
+            title: 'Claude Cancel Stop',
+            prompt: 'Cancel once',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+          });
+          const cancelRun = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(cancelRun.length, 1);
+          assert.equal(cancelRun[0]!.originId, cancelled.id);
+          await coordinator.cancelTask(cancelRun[0]!.id);
+          assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
 
-        coordinator.queue.updateRoutineTask(failing.id, { enabled: false });
-        const cancelled = coordinator.queue.createRoutineTask({
-          title: 'Claude Cancel Stop',
-          prompt: 'Cancel once',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-        });
-        const cancelRun = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(cancelRun.length, 1);
-        assert.equal(cancelRun[0]!.originId, cancelled.id);
-        await coordinator.cancelTask(cancelRun[0]!.id);
-        assert.equal((await coordinator.triggerEligibleRoutines(snapshots)).length, 0);
-
-        const nextCycle: QuotaSnapshot[] = [
-          {
-            ...snapshots[0]!,
-            resetTime: '2026-11-09T01:30:44Z',
-          },
-        ];
-        const afterReset = await coordinator.triggerEligibleRoutines(nextCycle);
-        assert.equal(afterReset.length, 1);
-        assert.equal(afterReset[0]!.originId, cancelled.id);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const nextCycle: QuotaSnapshot[] = [
+            {
+              ...snapshots[0]!,
+              resetTime: '2026-11-09T01:30:44Z',
+            },
+          ];
+          const afterReset = await coordinator.triggerEligibleRoutines(nextCycle);
+          assert.equal(afterReset.length, 1);
+          assert.equal(afterReset[0]!.originId, cancelled.id);
+        }
+      );
     });
 
     it('skips disabled routine tasks or pools with disabled dispatch', async () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_disabled_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'orch_routine_disabled_',
+        {
           coordinatorEnabled: true,
           poolGroupPolicies: {
             claude: { dispatchEnabled: false, alertsEnabled: true },
             gemini: { dispatchEnabled: true, alertsEnabled: true },
           },
-        });
-        const coordinator = new Coordinator({ configStore });
+        },
+        async ({ coordinator }) => {
+          coordinator.queue.createRoutineTask({
+            title: 'Claude Burn',
+            prompt: 'Audit code',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+            enabled: true,
+          });
 
-        coordinator.queue.createRoutineTask({
-          title: 'Claude Burn',
-          prompt: 'Audit code',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-          enabled: true,
-        });
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime: '2026-11-08T01:30:44Z',
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet'],
+            },
+          ];
 
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime: '2026-11-08T01:30:44Z',
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet'],
-          },
-        ];
-
-        const spawned = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(spawned.length, 0);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const spawned = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(spawned.length, 0);
+        }
+      );
     });
 
     const routineFixture = () => {
@@ -5101,10 +4792,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
   describe('12. Flat Disclosure Footer & Autonomous PR Governance Policy', () => {
     it('always appends flat disclosure footer without agylity[bot] commit authorship', async () => {
-      const { dir, cleanup } = makeTempDir('orch_flat_disclosure_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_flat_disclosure_', async ({ dir, queue }) => {
         const botTask = queue.enqueue({
           repositoryName: 'agylity',
           repositoryPath: dir,
@@ -5197,17 +4885,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             '*Dispatched via Agylity (immediate) with `gemini-4-hydrogen` (low reasoning) — please review carefully.*'
           )
         );
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('blocks autonomous PRs and deletes the branch when an agent run modifies code under prPolicy=docs_only', async () => {
-      const { dir, cleanup } = makeTempDir('orch_bot_docs_only_block_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_bot_docs_only_block_', async ({ dir, queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           repositoryPath: dir,
@@ -5268,17 +4950,11 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.ok(String(res.error).includes('src/auth.ts'));
         assert.ok(!gitInvocations.some((args) => args.includes('push') && !args.includes('stash')));
         assert.ok(gitInvocations.some((args) => args[0] === 'branch' && args[1] === '-D'));
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('allows autonomous PRs when an agent run modifies only documentation under prPolicy=docs_only', async () => {
-      const { dir, cleanup } = makeTempDir('orch_bot_docs_only_allow_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const queue = new TaskQueue(db);
+      return withQueue('orch_bot_docs_only_allow_', async ({ dir, queue }) => {
         const task = queue.enqueue({
           repositoryName: 'agylity',
           repositoryPath: dir,
@@ -5339,10 +5015,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(res.noChanges, undefined);
         assert.equal(res.prUrl, 'https://github.com/OtterBoops/agylity/pull/42');
         assert.ok(gitInvocations.some((args) => args.includes('push') && !args.includes('stash')));
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     // Both terminal policies short-circuit the same guard in the executor; only the message and the issues-only prompt injection differ, so they run as one table.
@@ -5447,11 +5120,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('supports per-routine prPolicy override and clearing back to inherit global', () => {
-      const { dir, cleanup } = makeTempDir('orch_routine_policy_override_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-      try {
-        const queue = new TaskQueue(db);
-
+      return withQueue('orch_routine_policy_override_', ({ queue }) => {
         const routine = queue.createRoutineTask({
           title: 'Hydrogen Triage & Fix',
           prompt: 'Fix issues',
@@ -5466,10 +5135,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
         const restored = queue.updateRoutineTask(routine.id, { prPolicy: 'none' });
         assert.equal(restored?.prPolicy, 'none');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
   });
 
@@ -5503,343 +5169,325 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('retries a failed backlog-tier task and repoints the backlog row at the retried swarm task', async () => {
-      const { dir, cleanup } = makeTempDir('coord_retry_backlog_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), retryConfig(dir));
+      return withCoordinator(
+        'coord_retry_backlog_',
+        (dir) => retryConfig(dir),
+        async ({ coordinator }) => {
+          coordinator.onQuotaUpdated(freshFlashPools());
 
-      try {
-        const coordinator = new Coordinator({ configStore: store });
-        coordinator.onQuotaUpdated(freshFlashPools());
+          const backlog = coordinator.queue.createBacklogTask({
+            title: 'Repoint the backlog origin',
+            prompt: 'A retry must carry the origin row to the new task',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          });
 
-        const backlog = coordinator.queue.createBacklogTask({
-          title: 'Repoint the backlog origin',
-          prompt: 'A retry must carry the origin row to the new task',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        });
+          const first = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: backlog.prompt,
+            title: backlog.title,
+            tier: 'backlog',
+            originId: backlog.id,
+            originNumber: backlog.taskNumber,
+            originTitle: backlog.title,
+            requestedBy: `backlog:${backlog.id}`,
+            scheduleMode: 'immediate',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          });
+          assert.equal(first.success, true);
+          assert.ok(first.taskId, 'the first attempt must enqueue a swarm task');
 
-        const first = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: backlog.prompt,
-          title: backlog.title,
-          tier: 'backlog',
-          originId: backlog.id,
-          originNumber: backlog.taskNumber,
-          originTitle: backlog.title,
-          requestedBy: `backlog:${backlog.id}`,
-          scheduleMode: 'immediate',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        });
-        assert.equal(first.success, true);
-        assert.ok(first.taskId, 'the first attempt must enqueue a swarm task');
+          await coordinator.reportTaskStatus(first.taskId, {
+            status: 'failed',
+            error: 'runner crashed',
+          });
+          const pendingRow = coordinator.queue.getBacklogTask(backlog.id);
+          assert.equal(pendingRow?.status, 'pending');
+          assert.equal(pendingRow?.lastError, 'runner crashed');
 
-        await coordinator.reportTaskStatus(first.taskId, {
-          status: 'failed',
-          error: 'runner crashed',
-        });
-        const pendingRow = coordinator.queue.getBacklogTask(backlog.id);
-        assert.equal(pendingRow?.status, 'pending');
-        assert.equal(pendingRow?.lastError, 'runner crashed');
+          const finished = coordinator.queue.getTask(first.taskId);
+          assert.equal(finished?.status, 'failed');
 
-        const finished = coordinator.queue.getTask(first.taskId);
-        assert.equal(finished?.status, 'failed');
+          const retry = await coordinator.retryTask(finished);
+          assert.equal(retry.success, true);
+          assert.ok(retry.taskId);
+          assert.notEqual(retry.taskId, first.taskId);
 
-        const retry = await coordinator.retryTask(finished);
-        assert.equal(retry.success, true);
-        assert.ok(retry.taskId);
-        assert.notEqual(retry.taskId, first.taskId);
+          const row = coordinator.queue.getBacklogTask(backlog.id);
+          assert.equal(row?.status, 'dispatched');
+          assert.equal(row?.swarmTaskId, retry.taskId);
+          assert.equal(row?.lastError, undefined);
 
-        const row = coordinator.queue.getBacklogTask(backlog.id);
-        assert.equal(row?.status, 'dispatched');
-        assert.equal(row?.swarmTaskId, retry.taskId);
-        assert.equal(row?.lastError, undefined);
-
-        const retriedTask = coordinator.queue.getTask(retry.taskId);
-        assert.equal(retriedTask?.tier, 'backlog');
-        assert.equal(retriedTask?.originId, backlog.id);
-        assert.equal(coordinator.queue.getTask(first.taskId)?.status, 'failed');
-      } finally {
-        store.close();
-        cleanup();
-      }
+          const retriedTask = coordinator.queue.getTask(retry.taskId);
+          assert.equal(retriedTask?.tier, 'backlog');
+          assert.equal(retriedTask?.originId, backlog.id);
+          assert.equal(coordinator.queue.getTask(first.taskId)?.status, 'failed');
+        }
+      );
     });
 
     it('retries a finished routine-tier task and repoints lastTaskId at the retried task', async () => {
-      const { dir, cleanup } = makeTempDir('coord_retry_routine_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), retryConfig(dir));
+      return withCoordinator(
+        'coord_retry_routine_',
+        (dir) => retryConfig(dir),
+        async ({ coordinator }) => {
+          coordinator.onQuotaUpdated(freshFlashPools());
 
-      try {
-        const coordinator = new Coordinator({ configStore: store });
-        coordinator.onQuotaUpdated(freshFlashPools());
+          const routine = coordinator.queue.createRoutineTask({
+            title: 'Nightly retention sweep',
+            prompt: 'A retry must repoint the routine at the new task',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            triggerBeforeResetHours: 12,
+          });
 
-        const routine = coordinator.queue.createRoutineTask({
-          title: 'Nightly retention sweep',
-          prompt: 'A retry must repoint the routine at the new task',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          triggerBeforeResetHours: 12,
-        });
+          const first = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: routine.prompt,
+            title: routine.title,
+            tier: 'routine',
+            originId: routine.id,
+            originNumber: routine.taskNumber,
+            originTitle: routine.title,
+            requestedBy: `routine:${routine.id}`,
+            scheduleMode: 'immediate',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          });
+          assert.equal(first.success, true);
+          assert.ok(first.taskId, 'the first run must enqueue a swarm task');
 
-        const first = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: routine.prompt,
-          title: routine.title,
-          tier: 'routine',
-          originId: routine.id,
-          originNumber: routine.taskNumber,
-          originTitle: routine.title,
-          requestedBy: `routine:${routine.id}`,
-          scheduleMode: 'immediate',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        });
-        assert.equal(first.success, true);
-        assert.ok(first.taskId, 'the first run must enqueue a swarm task');
+          await coordinator.reportTaskStatus(first.taskId, { status: 'completed' });
 
-        await coordinator.reportTaskStatus(first.taskId, { status: 'completed' });
+          const resetTime = '2026-11-09T01:30:44Z';
+          coordinator.queue.updateRoutineTask(routine.id, {
+            lastTaskId: first.taskId,
+            lastTriggeredResetTime: resetTime,
+          });
 
-        const resetTime = '2026-11-09T01:30:44Z';
-        coordinator.queue.updateRoutineTask(routine.id, {
-          lastTaskId: first.taskId,
-          lastTriggeredResetTime: resetTime,
-        });
+          const retry = await coordinator.retryTask(coordinator.queue.getTask(first.taskId)!);
+          assert.equal(retry.success, true);
+          assert.ok(retry.taskId);
+          assert.notEqual(retry.taskId, first.taskId);
 
-        const retry = await coordinator.retryTask(coordinator.queue.getTask(first.taskId)!);
-        assert.equal(retry.success, true);
-        assert.ok(retry.taskId);
-        assert.notEqual(retry.taskId, first.taskId);
+          const row = coordinator.queue.getRoutineTask(routine.id);
+          assert.equal(row?.lastTaskId, retry.taskId);
+          assert.equal(row?.lastTriggeredResetTime, resetTime);
 
-        const row = coordinator.queue.getRoutineTask(routine.id);
-        assert.equal(row?.lastTaskId, retry.taskId);
-        assert.equal(row?.lastTriggeredResetTime, resetTime);
-
-        const retriedTask = coordinator.queue.getTask(retry.taskId);
-        assert.equal(retriedTask?.tier, 'routine');
-        assert.equal(retriedTask?.originId, routine.id);
-      } finally {
-        store.close();
-        cleanup();
-      }
+          const retriedTask = coordinator.queue.getTask(retry.taskId);
+          assert.equal(retriedTask?.tier, 'routine');
+          assert.equal(retriedTask?.originId, routine.id);
+        }
+      );
     });
 
     it('forgets the announced burn kick for a replenished pool without touching other pools', async () => {
-      const { dir, cleanup } = makeTempDir('coord_early_reset_kick_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('coord_early_reset_kick_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const configStore = new ConfigStore(db, {
-          coordinatorEnabled: true,
-          poolGroupPolicies: {
-            claude: { alertsEnabled: true, dispatchEnabled: true },
-            gemini: { alertsEnabled: true, dispatchEnabled: true },
-          },
-          repositories: [{ id: 'agylity', name: 'Agylity', path: dir, defaultBranch: 'main' }],
-        });
-
-        const notices: InfoNotice[] = [];
-        const coordinator = new Coordinator({
-          configStore,
-          notifier: {
-            channelName: 'test',
-            initialize: async () => {},
-            notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
-            notifyDispatchStatus: async () => {},
-            notifyInfo: async (notice) => {
-              notices.push(notice);
+        try {
+          const configStore = new ConfigStore(db, {
+            coordinatorEnabled: true,
+            poolGroupPolicies: {
+              claude: { alertsEnabled: true, dispatchEnabled: true },
+              gemini: { alertsEnabled: true, dispatchEnabled: true },
             },
-            shutdown: async () => {},
-          },
-        });
+            repositories: [{ id: 'agylity', name: 'Agylity', path: dir, defaultBranch: 'main' }],
+          });
 
-        coordinator.queue.createRoutineTask({
-          title: 'Claude burn',
-          prompt: 'Burn the claude pool',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-          minHeadroomPercent: 10,
-        });
-        const hydrogenRoutine = coordinator.queue.createRoutineTask({
-          title: 'Hydrogen burn',
-          prompt: 'Burn the flash pool',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          triggerBeforeResetHours: 12,
-          minHeadroomPercent: 10,
-        });
+          const notices: InfoNotice[] = [];
+          const coordinator = new Coordinator({
+            configStore,
+            notifier: {
+              channelName: 'test',
+              initialize: async () => {},
+              notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+              notifyDispatchStatus: async () => {},
+              notifyInfo: async (notice) => {
+                notices.push(notice);
+              },
+              shutdown: async () => {},
+            },
+          });
 
-        const resetTime = '2026-11-08T01:30:44Z';
-        const snapshots: QuotaSnapshot[] = [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.5,
-            resetTime,
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet'],
-          },
-          {
-            poolId: 'gemini',
-            poolGroup: 'gemini',
-            displayName: 'Gemini Flash',
-            remainingFraction: 0.5,
-            resetTime,
-            hoursUntilReset: 10,
-            models: ['gemini-4-hydrogen'],
-          },
-        ];
+          coordinator.queue.createRoutineTask({
+            title: 'Claude burn',
+            prompt: 'Burn the claude pool',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+            minHeadroomPercent: 10,
+          });
+          const hydrogenRoutine = coordinator.queue.createRoutineTask({
+            title: 'Hydrogen burn',
+            prompt: 'Burn the flash pool',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            triggerBeforeResetHours: 12,
+            minHeadroomPercent: 10,
+          });
 
-        const first = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(first.length, 2);
-        assert.deepEqual(notices.map((n) => n.poolGroup).sort(), ['claude', 'gemini']);
+          const resetTime = '2026-11-08T01:30:44Z';
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.5,
+              resetTime,
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet'],
+            },
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini Flash',
+              remainingFraction: 0.5,
+              resetTime,
+              hoursUntilReset: 10,
+              models: ['gemini-4-hydrogen'],
+            },
+          ];
 
-        for (const task of first) {
-          await coordinator.reportTaskStatus(task.id, { status: 'completed' });
+          const first = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(first.length, 2);
+          assert.deepEqual(notices.map((n) => n.poolGroup).sort(), ['claude', 'gemini']);
+
+          for (const task of first) {
+            await coordinator.reportTaskStatus(task.id, { status: 'completed' });
+          }
+
+          const claudeKicks = () => notices.filter((n) => n.poolGroup === 'claude').length;
+          const hydrogenKicks = () => notices.filter((n) => n.poolGroup === 'gemini').length;
+
+          coordinator.onEarlyQuotaReset([
+            {
+              poolId: 'claude',
+              displayName: 'Claude and GPT models',
+              previousRemainingFraction: 0.15,
+              remainingFraction: 0.95,
+              previousResetTime: resetTime,
+              resetTime: '2026-11-09T01:30:44Z',
+            },
+          ]);
+
+          const afterReset = await coordinator.triggerEligibleRoutines(snapshots);
+          assert.equal(claudeKicks(), 2);
+          assert.ok(afterReset.some((t) => t.tier === 'routine' && t.poolGroup === 'claude'));
+          assert.equal(hydrogenKicks(), 1);
+          assert.equal(notices.length, 3);
+          assert.equal(
+            coordinator.queue.getRoutineTask(hydrogenRoutine.id)?.lastTriggeredResetTime,
+            resetTime
+          );
+        } finally {
+          db.close();
         }
-
-        const claudeKicks = () => notices.filter((n) => n.poolGroup === 'claude').length;
-        const hydrogenKicks = () => notices.filter((n) => n.poolGroup === 'gemini').length;
-
-        coordinator.onEarlyQuotaReset([
-          {
-            poolId: 'claude',
-            displayName: 'Claude and GPT models',
-            previousRemainingFraction: 0.15,
-            remainingFraction: 0.95,
-            previousResetTime: resetTime,
-            resetTime: '2026-11-09T01:30:44Z',
-          },
-        ]);
-
-        const afterReset = await coordinator.triggerEligibleRoutines(snapshots);
-        assert.equal(claudeKicks(), 2);
-        assert.ok(afterReset.some((t) => t.tier === 'routine' && t.poolGroup === 'claude'));
-        assert.equal(hydrogenKicks(), 1);
-        assert.equal(notices.length, 3);
-        assert.equal(
-          coordinator.queue.getRoutineTask(hydrogenRoutine.id)?.lastTriggeredResetTime,
-          resetTime
-        );
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('resets lastTriggeredResetTime only on routines stamped for the replenished cycle', () => {
-      const { dir, cleanup } = makeTempDir('coord_early_reset_routine_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'coord_early_reset_routine_',
+        {
           coordinatorEnabled: true,
           defaultDispatchModel: 'gemini-4-hydrogen',
-        });
-        const coordinator = new Coordinator({ configStore });
+        },
+        ({ coordinator }) => {
+          const previousResetTime = '2026-11-08T01:30:44Z';
+          const resetTime = '2026-11-09T01:30:44Z';
+          const staleCycle = '2026-11-07T01:30:44Z';
 
-        const previousResetTime = '2026-11-08T01:30:44Z';
-        const resetTime = '2026-11-09T01:30:44Z';
-        const staleCycle = '2026-11-07T01:30:44Z';
+          const stamped = coordinator.queue.createRoutineTask({
+            title: 'Claude pre-reset burn',
+            prompt: 'Burn the cycle that just reset early',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+          });
+          coordinator.queue.updateRoutineTask(stamped.id, {
+            lastTriggeredResetTime: previousResetTime,
+          });
 
-        const stamped = coordinator.queue.createRoutineTask({
-          title: 'Claude pre-reset burn',
-          prompt: 'Burn the cycle that just reset early',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-        });
-        coordinator.queue.updateRoutineTask(stamped.id, {
-          lastTriggeredResetTime: previousResetTime,
-        });
+          const nextCycle = coordinator.queue.createRoutineTask({
+            title: 'Claude later cycle',
+            prompt: 'Stamped for a different cycle',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            triggerBeforeResetHours: 12,
+          });
+          coordinator.queue.updateRoutineTask(nextCycle.id, { lastTriggeredResetTime: staleCycle });
 
-        const nextCycle = coordinator.queue.createRoutineTask({
-          title: 'Claude later cycle',
-          prompt: 'Stamped for a different cycle',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
-          triggerBeforeResetHours: 12,
-        });
-        coordinator.queue.updateRoutineTask(nextCycle.id, { lastTriggeredResetTime: staleCycle });
+          coordinator.onEarlyQuotaReset([
+            {
+              poolId: 'claude',
+              displayName: 'Claude and GPT models',
+              previousRemainingFraction: 0.15,
+              remainingFraction: 0.95,
+              previousResetTime,
+              resetTime,
+            },
+          ]);
 
-        coordinator.onEarlyQuotaReset([
-          {
-            poolId: 'claude',
-            displayName: 'Claude and GPT models',
-            previousRemainingFraction: 0.15,
-            remainingFraction: 0.95,
-            previousResetTime,
-            resetTime,
-          },
-        ]);
-
-        assert.equal(
-          coordinator.queue.getRoutineTask(stamped.id)?.lastTriggeredResetTime,
-          undefined
-        );
-        assert.equal(
-          coordinator.queue.getRoutineTask(nextCycle.id)?.lastTriggeredResetTime,
-          staleCycle
-        );
-      } finally {
-        db.close();
-        cleanup();
-      }
+          assert.equal(
+            coordinator.queue.getRoutineTask(stamped.id)?.lastTriggeredResetTime,
+            undefined
+          );
+          assert.equal(
+            coordinator.queue.getRoutineTask(nextCycle.id)?.lastTriggeredResetTime,
+            staleCycle
+          );
+        }
+      );
     });
 
     it('clears only the replenished pool cycle on a routine spanning two pools', () => {
-      const { dir, cleanup } = makeTempDir('coord_early_reset_multi_pool_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'coord_early_reset_multi_pool_',
+        {
           coordinatorEnabled: true,
           defaultDispatchModel: 'gemini-4-hydrogen',
-        });
-        const coordinator = new Coordinator({ configStore });
+        },
+        ({ coordinator }) => {
+          const routine = coordinator.queue.createRoutineTask({
+            title: 'Two-pool cascade',
+            prompt: 'Burn whichever pool is open',
+            repositoryId: 'agylity',
+            cascade: [
+              { model: 'claude-sonnet-5-5', effort: 'high' },
+              { model: 'gemini-4-hydrogen', effort: 'medium' },
+            ],
+            triggerBeforeResetHours: 12,
+          });
+          const claudeCycle = '2026-11-08T01:30:44Z';
+          const hydrogenCycle = '2026-11-08T01:30:44Z';
+          coordinator.queue.updateRoutineTask(routine.id, {
+            lastTriggeredResetTime: claudeCycle,
+            lastTriggeredCycles: { claude: claudeCycle, gemini: hydrogenCycle },
+          });
 
-        const routine = coordinator.queue.createRoutineTask({
-          title: 'Two-pool cascade',
-          prompt: 'Burn whichever pool is open',
-          repositoryId: 'agylity',
-          cascade: [
-            { model: 'claude-sonnet-5-5', effort: 'high' },
-            { model: 'gemini-4-hydrogen', effort: 'medium' },
-          ],
-          triggerBeforeResetHours: 12,
-        });
-        const claudeCycle = '2026-11-08T01:30:44Z';
-        const hydrogenCycle = '2026-11-08T01:30:44Z';
-        coordinator.queue.updateRoutineTask(routine.id, {
-          lastTriggeredResetTime: claudeCycle,
-          lastTriggeredCycles: { claude: claudeCycle, gemini: hydrogenCycle },
-        });
+          // An early reset whose reported times never match the stamp, only the pooled cycle key.
+          coordinator.onEarlyQuotaReset([
+            {
+              poolId: 'claude:claude-sonnet-5-5',
+              displayName: 'Claude and GPT models',
+              previousRemainingFraction: 0.1,
+              remainingFraction: 0.9,
+              previousResetTime: '2026-11-07T01:30:44Z',
+              resetTime: '2026-11-09T01:30:44Z',
+            },
+          ]);
 
-        // An early reset whose reported times never match the stamp, only the pooled cycle key.
-        coordinator.onEarlyQuotaReset([
-          {
-            poolId: 'claude:claude-sonnet-5-5',
-            displayName: 'Claude and GPT models',
-            previousRemainingFraction: 0.1,
-            remainingFraction: 0.9,
-            previousResetTime: '2026-11-07T01:30:44Z',
-            resetTime: '2026-11-09T01:30:44Z',
-          },
-        ]);
-
-        const updated = coordinator.queue.getRoutineTask(routine.id);
-        assert.deepEqual(updated?.lastTriggeredCycles, { gemini: hydrogenCycle });
-        assert.equal(updated?.lastTriggeredResetTime, claudeCycle);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const updated = coordinator.queue.getRoutineTask(routine.id);
+          assert.deepEqual(updated?.lastTriggeredCycles, { gemini: hydrogenCycle });
+          assert.equal(updated?.lastTriggeredResetTime, claudeCycle);
+        }
+      );
     });
 
     it('stamps routine cycles on the 5h window so multi-window pre-reset burns re-arm', async () => {
-      const { dir, cleanup } = makeTempDir('coord_5h_rearm_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'coord_5h_rearm_',
+        (dir) => ({
           coordinatorEnabled: true,
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -5853,82 +5501,76 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
               defaultBranch: 'main',
             },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
+        }),
+        async ({ coordinator }) => {
+          const routine = coordinator.queue.createRoutineTask({
+            title: 'Multi-window burn',
+            prompt: 'Burn across 5h windows',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'low' }],
+            triggerBeforeResetHours: 12,
+          });
 
-        const routine = coordinator.queue.createRoutineTask({
-          title: 'Multi-window burn',
-          prompt: 'Burn across 5h windows',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'claude-sonnet-5-5', effort: 'low' }],
-          triggerBeforeResetHours: 12,
-        });
+          const weeklyReset = new Date(Date.now() + 10 * 3600_000).toISOString();
+          const window1Reset = new Date(Date.now() + 4.9 * 3600_000).toISOString();
+          const window2Reset = new Date(Date.now() + 9.9 * 3600_000).toISOString();
 
-        const weeklyReset = new Date(Date.now() + 10 * 3600_000).toISOString();
-        const window1Reset = new Date(Date.now() + 4.9 * 3600_000).toISOString();
-        const window2Reset = new Date(Date.now() + 9.9 * 3600_000).toISOString();
-
-        const makeClaudePool = (shortTermReset: string): QuotaSnapshot[] => [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude and GPT models',
-            remainingFraction: 0.6,
-            resetTime: weeklyReset,
-            hoursUntilReset: 10,
-            models: ['Claude Sonnet 5.5'],
-            shortTerm: {
-              bucketId: '3p-5h',
-              displayName: 'Five Hour Limit Remaining',
-              window: '5h',
-              remainingFraction: 0.9,
-              resetTime: shortTermReset,
-              hoursUntilReset: 4.9,
+          const makeClaudePool = (shortTermReset: string): QuotaSnapshot[] => [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude and GPT models',
+              remainingFraction: 0.6,
+              resetTime: weeklyReset,
+              hoursUntilReset: 10,
+              models: ['Claude Sonnet 5.5'],
+              shortTerm: {
+                bucketId: '3p-5h',
+                displayName: 'Five Hour Limit Remaining',
+                window: '5h',
+                remainingFraction: 0.9,
+                resetTime: shortTermReset,
+                hoursUntilReset: 4.9,
+              },
             },
-          },
-        ];
+          ];
 
-        const first = await coordinator.triggerEligibleRoutines(makeClaudePool(window1Reset));
-        assert.equal(first.length, 1);
-        const afterFirst = coordinator.queue.getRoutineTask(routine.id);
-        assert.ok(afterFirst);
-        assert.equal(afterFirst.lastTriggeredCycles.claude, window1Reset);
+          const first = await coordinator.triggerEligibleRoutines(makeClaudePool(window1Reset));
+          assert.equal(first.length, 1);
+          const afterFirst = coordinator.queue.getRoutineTask(routine.id);
+          assert.ok(afterFirst);
+          assert.equal(afterFirst.lastTriggeredCycles.claude, window1Reset);
 
-        coordinator.queue.updateTaskStatus(first[0]!.id, {
-          status: 'no_changes',
-          output: 'done',
-        });
+          coordinator.queue.updateTaskStatus(first[0]!.id, {
+            status: 'no_changes',
+            output: 'done',
+          });
 
-        assert.equal(
-          coordinator.computeRoutineEligibility(afterFirst, makeClaudePool(window1Reset)).state,
-          'cycle_complete'
-        );
-        const sameWindow = await coordinator.triggerEligibleRoutines(makeClaudePool(window1Reset));
-        assert.equal(sameWindow.length, 0);
+          assert.equal(
+            coordinator.computeRoutineEligibility(afterFirst, makeClaudePool(window1Reset)).state,
+            'cycle_complete'
+          );
+          const sameWindow = await coordinator.triggerEligibleRoutines(
+            makeClaudePool(window1Reset)
+          );
+          assert.equal(sameWindow.length, 0);
 
-        assert.equal(
-          coordinator.computeRoutineEligibility(afterFirst, makeClaudePool(window2Reset)).state,
-          'ready'
-        );
-        const secondWindow = await coordinator.triggerEligibleRoutines(
-          makeClaudePool(window2Reset)
-        );
-        assert.equal(secondWindow.length, 1);
-        const afterSecond = coordinator.queue.getRoutineTask(routine.id);
-        assert.equal(afterSecond?.lastTriggeredCycles.claude, window2Reset);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          assert.equal(
+            coordinator.computeRoutineEligibility(afterFirst, makeClaudePool(window2Reset)).state,
+            'ready'
+          );
+          const secondWindow = await coordinator.triggerEligibleRoutines(
+            makeClaudePool(window2Reset)
+          );
+          assert.equal(secondWindow.length, 1);
+          const afterSecond = coordinator.queue.getRoutineTask(routine.id);
+          assert.equal(afterSecond?.lastTriggeredCycles.claude, window2Reset);
+        }
+      );
     });
 
     it('keeps the stored routine and backlog text when a patch supplies only blank fields', () => {
-      const { dir, cleanup } = makeTempDir('coord_blank_patch_fallback_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const queue = new TaskQueue(db);
-
+      return withQueue('coord_blank_patch_fallback_', ({ queue }) => {
         const routine = queue.createRoutineTask({
           title: 'Routine title',
           prompt: 'Routine prompt',
@@ -5965,10 +5607,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           queue.updateBacklogTask(backlog.id, { prompt: ' Rewritten prompt ' })?.prompt,
           'Rewritten prompt'
         );
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
   });
 
@@ -6010,50 +5649,46 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       });
 
     it('runs one backlog task at a time and only picks the next item once the first is terminal', async () => {
-      const { dir, cleanup } = makeTempDir('coord_backlog_gate_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withCoordinator(
+        'coord_backlog_gate_',
+        (dir) => backlogConfig(dir),
+        async ({ coordinator }) => {
+          const pools = hydrogenPools(0.8);
 
-      try {
-        const configStore = new ConfigStore(db, backlogConfig(dir));
-        const coordinator = new Coordinator({ configStore });
-        const pools = hydrogenPools(0.8);
+          const first = createOrigin(coordinator, 'First backlog item', 1);
+          const second = createOrigin(coordinator, 'Second backlog item', 2);
+          assert.equal(coordinator.queue.getBacklogTask(first.id)?.status, 'pending');
+          assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
 
-        const first = createOrigin(coordinator, 'First backlog item', 1);
-        const second = createOrigin(coordinator, 'Second backlog item', 2);
-        assert.equal(coordinator.queue.getBacklogTask(first.id)?.status, 'pending');
-        assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
+          const firstTick = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(firstTick.length, 1);
+          const run = firstTick[0]!;
+          assert.equal(run.tier, 'backlog');
+          assert.equal(run.originId, first.id);
+          assert.equal(coordinator.queue.getBacklogTask(first.id)?.status, 'dispatched');
+          assert.equal(coordinator.queue.getBacklogTask(first.id)?.attemptCount, 1);
+          assert.equal(coordinator.queue.getBacklogTask(first.id)?.swarmTaskId, run.id);
+          assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
+          assert.equal(coordinator.queue.countActiveBacklogTasks(), 1);
 
-        const firstTick = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(firstTick.length, 1);
-        const run = firstTick[0]!;
-        assert.equal(run.tier, 'backlog');
-        assert.equal(run.originId, first.id);
-        assert.equal(coordinator.queue.getBacklogTask(first.id)?.status, 'dispatched');
-        assert.equal(coordinator.queue.getBacklogTask(first.id)?.attemptCount, 1);
-        assert.equal(coordinator.queue.getBacklogTask(first.id)?.swarmTaskId, run.id);
-        assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
-        assert.equal(coordinator.queue.countActiveBacklogTasks(), 1);
+          const queuedTick = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(queuedTick.length, 0);
+          assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
+          assert.equal(coordinator.queue.getBacklogTask(second.id)?.attemptCount, 0);
+          assert.equal(coordinator.queue.countActiveBacklogTasks(), 1);
 
-        const queuedTick = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(queuedTick.length, 0);
-        assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
-        assert.equal(coordinator.queue.getBacklogTask(second.id)?.attemptCount, 0);
-        assert.equal(coordinator.queue.countActiveBacklogTasks(), 1);
+          coordinator.queue.updateTaskStatus(run.id, { status: 'completed', durationMs: 25 });
+          assert.equal(coordinator.reconcileBacklogOrigins(), 1);
+          assert.equal(coordinator.queue.getBacklogTask(first.id)?.status, 'completed');
+          assert.equal(coordinator.queue.countActiveBacklogTasks(), 0);
 
-        coordinator.queue.updateTaskStatus(run.id, { status: 'completed', durationMs: 25 });
-        assert.equal(coordinator.reconcileBacklogOrigins(), 1);
-        assert.equal(coordinator.queue.getBacklogTask(first.id)?.status, 'completed');
-        assert.equal(coordinator.queue.countActiveBacklogTasks(), 0);
-
-        const thirdTick = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(thirdTick.length, 1);
-        assert.equal(thirdTick[0]?.originId, second.id);
-        assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'dispatched');
-        assert.equal(coordinator.queue.getBacklogTask(second.id)?.attemptCount, 1);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const thirdTick = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(thirdTick.length, 1);
+          assert.equal(thirdTick[0]?.originId, second.id);
+          assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'dispatched');
+          assert.equal(coordinator.queue.getBacklogTask(second.id)?.attemptCount, 1);
+        }
+      );
     });
 
     it('gates the backlog tier on the configured floor while the global safety floor still wins', async () => {
@@ -6110,247 +5745,235 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('leaves a spawned backlog task immediately claimable outside any pre-reset window', async () => {
-      const { dir, cleanup } = makeTempDir('coord_backlog_claim_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withCoordinator(
+        'coord_backlog_claim_',
+        (dir) => backlogConfig(dir),
+        async ({ coordinator }) => {
+          createOrigin(coordinator, 'Claimable backlog item', 1);
 
-      try {
-        const configStore = new ConfigStore(db, backlogConfig(dir));
-        const coordinator = new Coordinator({ configStore });
-        createOrigin(coordinator, 'Claimable backlog item', 1);
+          const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
+          assert.equal(spawned.length, 1);
+          assert.equal(spawned[0]?.scheduleMode, 'immediate');
 
-        const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
-        assert.equal(spawned.length, 1);
-        assert.equal(spawned[0]?.scheduleMode, 'immediate');
-
-        // The pool resets 100h away, yet an immediate backlog task must not wait for a burn window.
-        const claimed = await coordinator.pollForTask({
-          runnerId: 'runner-backlog',
-          timeoutMs: 0,
-        });
-        assert.ok(claimed, 'a queued backlog task must be claimable');
-        assert.equal(claimed?.id, spawned[0].id);
-        assert.equal(claimed?.tier, 'backlog');
-        assert.equal(claimed?.scheduleMode, 'immediate');
-        assert.equal(claimed?.status, 'claimed');
-        assert.equal(claimed?.runnerId, 'runner-backlog');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          // The pool resets 100h away, yet an immediate backlog task must not wait for a burn window.
+          const claimed = await coordinator.pollForTask({
+            runnerId: 'runner-backlog',
+            timeoutMs: 0,
+          });
+          assert.ok(claimed, 'a queued backlog task must be claimable');
+          assert.equal(claimed?.id, spawned[0].id);
+          assert.equal(claimed?.tier, 'backlog');
+          assert.equal(claimed?.scheduleMode, 'immediate');
+          assert.equal(claimed?.status, 'claimed');
+          assert.equal(claimed?.runnerId, 'runner-backlog');
+        }
+      );
     });
 
     it('settles an unclaimed expired backlog run back to pending without burning a retry', async () => {
-      const { dir, cleanup } = makeTempDir('coord_backlog_expiry_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withCoordinator(
+        'coord_backlog_expiry_',
+        (dir) => backlogConfig(dir),
+        async ({ db, coordinator }) => {
+          const pools = hydrogenPools(0.8);
+          const origin = createOrigin(coordinator, 'Expiring backlog item', 1);
+          const pastIso = new Date(Date.now() - 60_000).toISOString();
 
-      try {
-        const configStore = new ConfigStore(db, backlogConfig(dir));
-        const coordinator = new Coordinator({ configStore });
-        const pools = hydrogenPools(0.8);
-        const origin = createOrigin(coordinator, 'Expiring backlog item', 1);
-        const pastIso = new Date(Date.now() - 60_000).toISOString();
+          const spawned = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(spawned.length, 1);
+          assert.equal(coordinator.queue.getBacklogTask(origin.id)?.attemptCount, 1);
 
-        const spawned = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(spawned.length, 1);
-        assert.equal(coordinator.queue.getBacklogTask(origin.id)?.attemptCount, 1);
+          db.getRawDb()
+            .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
+            .run(pastIso, spawned[0]!.id);
+          coordinator.reapStaleClaims();
 
-        db.getRawDb()
-          .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
-          .run(pastIso, spawned[0]!.id);
-        coordinator.reapStaleClaims();
+          const aborted = coordinator.queue.getTask(spawned[0]!.id);
+          assert.equal(aborted?.status, 'aborted');
+          assert.match(aborted?.error ?? '', /queue window/);
+          assert.doesNotMatch(aborted?.error ?? '', /weekly/i);
 
-        const aborted = coordinator.queue.getTask(spawned[0]!.id);
-        assert.equal(aborted?.status, 'aborted');
-        assert.match(aborted?.error ?? '', /queue window/);
-        assert.doesNotMatch(aborted?.error ?? '', /weekly/i);
+          const settled = coordinator.queue.getBacklogTask(origin.id);
+          assert.equal(settled?.status, 'pending');
+          assert.equal(settled?.attemptCount, 0);
+          assert.equal(settled?.swarmTaskId, undefined);
+          assert.equal(coordinator.queue.getNextEligibleBacklogTask()?.id, origin.id);
 
-        const settled = coordinator.queue.getBacklogTask(origin.id);
-        assert.equal(settled?.status, 'pending');
-        assert.equal(settled?.attemptCount, 0);
-        assert.equal(settled?.swarmTaskId, undefined);
-        assert.equal(coordinator.queue.getNextEligibleBacklogTask()?.id, origin.id);
+          const respawned = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(respawned.length, 1);
+          assert.equal(respawned[0]?.originId, origin.id);
+          assert.equal(coordinator.queue.getBacklogTask(origin.id)?.attemptCount, 1);
 
-        const respawned = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(respawned.length, 1);
-        assert.equal(respawned[0]?.originId, origin.id);
-        assert.equal(coordinator.queue.getBacklogTask(origin.id)?.attemptCount, 1);
+          db.getRawDb()
+            .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
+            .run(pastIso, respawned[0].id);
+          const claimed = await coordinator.pollForTask({
+            runnerId: 'runner-backlog',
+            timeoutMs: 0,
+          });
+          assert.equal(claimed, null);
 
-        db.getRawDb()
-          .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
-          .run(pastIso, respawned[0].id);
-        const claimed = await coordinator.pollForTask({
-          runnerId: 'runner-backlog',
-          timeoutMs: 0,
-        });
-        assert.equal(claimed, null);
+          const lazilyAborted = coordinator.queue.getTask(respawned[0].id);
+          assert.equal(lazilyAborted?.status, 'aborted');
+          assert.match(lazilyAborted?.error ?? '', /queue window/);
+          assert.doesNotMatch(lazilyAborted?.error ?? '', /weekly/i);
 
-        const lazilyAborted = coordinator.queue.getTask(respawned[0].id);
-        assert.equal(lazilyAborted?.status, 'aborted');
-        assert.match(lazilyAborted?.error ?? '', /queue window/);
-        assert.doesNotMatch(lazilyAborted?.error ?? '', /weekly/i);
-
-        const resettled = coordinator.queue.getBacklogTask(origin.id);
-        assert.equal(resettled?.status, 'pending');
-        assert.equal(resettled?.attemptCount, 0);
-        assert.equal(resettled?.swarmTaskId, undefined);
-        assert.equal(coordinator.queue.getNextEligibleBacklogTask()?.id, origin.id);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const resettled = coordinator.queue.getBacklogTask(origin.id);
+          assert.equal(resettled?.status, 'pending');
+          assert.equal(resettled?.attemptCount, 0);
+          assert.equal(resettled?.swarmTaskId, undefined);
+          assert.equal(coordinator.queue.getNextEligibleBacklogTask()?.id, origin.id);
+        }
+      );
     });
 
     it('never parks an exhausted backlog item back in pending where the scheduler cannot see it', async () => {
-      const { dir, cleanup } = makeTempDir('coord_backlog_exhausted_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withCoordinator(
+        'coord_backlog_exhausted_',
+        (dir) => backlogConfig(dir),
+        async ({ db, coordinator }) => {
+          coordinator.onQuotaUpdated(hydrogenPools(0.8));
+          const pastIso = new Date(Date.now() - 60_000).toISOString();
+          const settledRow = (id: string) => {
+            const row = coordinator.queue.getBacklogTask(id)!;
+            assert.ok(
+              !(row.status === 'pending' && row.attemptCount >= row.maxAttempts),
+              `${row.title} is parked pending at ${row.attemptCount}/${row.maxAttempts}`
+            );
+            return row;
+          };
 
-      try {
-        const configStore = new ConfigStore(db, backlogConfig(dir));
-        const coordinator = new Coordinator({ configStore });
-        coordinator.onQuotaUpdated(hydrogenPools(0.8));
-        const pastIso = new Date(Date.now() - 60_000).toISOString();
-        const settledRow = (id: string) => {
-          const row = coordinator.queue.getBacklogTask(id)!;
-          assert.ok(
-            !(row.status === 'pending' && row.attemptCount >= row.maxAttempts),
-            `${row.title} is parked pending at ${row.attemptCount}/${row.maxAttempts}`
+          const spent = createOrigin(coordinator, 'Spent backlog item', 1);
+          coordinator.queue.updateBacklogTask(spent.id, { status: 'failed', attemptCount: 2 });
+          assert.equal(coordinator.queue.getBacklogTask(spent.id)?.maxAttempts, 2);
+
+          const refused = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: 'Retry the spent item',
+            title: spent.title,
+            tier: 'backlog',
+            originId: spent.id,
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            scheduleMode: 'immediate',
+          });
+          assert.equal(refused.success, false);
+          assert.equal(refused.code, 'ORIGIN_NOT_DISPATCHABLE');
+          const stillSpent = settledRow(spent.id);
+          assert.equal(stillSpent.status, 'failed');
+          assert.equal(stillSpent.attemptCount, 2);
+          assert.equal(coordinator.queue.getNextEligibleBacklogTask(), undefined);
+
+          const stackedOrigin = createOrigin(coordinator, 'Stacked backlog item', 2);
+          coordinator.queue.updateBacklogTask(stackedOrigin.id, {
+            status: 'dispatched',
+            attemptCount: 2,
+          });
+          const stacked = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: 'Stack behind the last attempt',
+            title: stackedOrigin.title,
+            tier: 'backlog',
+            originId: stackedOrigin.id,
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            scheduleMode: 'immediate',
+          });
+          assert.equal(stacked.success, true);
+          assert.equal(coordinator.queue.getBacklogTask(stackedOrigin.id)?.attemptCount, 2);
+
+          db.getRawDb()
+            .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
+            .run(pastIso, stacked.taskId!);
+          const reaped = coordinator.queue.reapExpiredQueuedTasks(Date.now());
+          assert.deepEqual(
+            reaped.map((task) => task.id),
+            [stacked.taskId]
           );
-          return row;
-        };
 
-        const spent = createOrigin(coordinator, 'Spent backlog item', 1);
-        coordinator.queue.updateBacklogTask(spent.id, { status: 'failed', attemptCount: 2 });
-        assert.equal(coordinator.queue.getBacklogTask(spent.id)?.maxAttempts, 2);
+          const settled = settledRow(stackedOrigin.id);
+          assert.equal(settled.status, 'failed');
+          assert.equal(settled.attemptCount, 2);
+          assert.equal(settled.swarmTaskId, undefined);
+          assert.match(settled.lastError ?? '', /queue window/);
 
-        const refused = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: 'Retry the spent item',
-          title: spent.title,
-          tier: 'backlog',
-          originId: spent.id,
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          scheduleMode: 'immediate',
-        });
-        assert.equal(refused.success, false);
-        assert.equal(refused.code, 'ORIGIN_NOT_DISPATCHABLE');
-        const stillSpent = settledRow(spent.id);
-        assert.equal(stillSpent.status, 'failed');
-        assert.equal(stillSpent.attemptCount, 2);
-        assert.equal(coordinator.queue.getNextEligibleBacklogTask(), undefined);
+          const cancelledOrigin = createOrigin(coordinator, 'Cancelled stacked item', 3);
+          const firstRun = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: 'First attempt of the cancelled item',
+            title: cancelledOrigin.title,
+            tier: 'backlog',
+            originId: cancelledOrigin.id,
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            scheduleMode: 'immediate',
+          });
+          assert.equal(firstRun.success, true);
+          const firstClaim = await coordinator.pollForTask({
+            runnerId: 'runner-cancel-1',
+            timeoutMs: 0,
+          });
+          assert.equal(firstClaim?.id, firstRun.taskId);
+          await coordinator.reportTaskStatus(firstRun.taskId!, {
+            status: 'failed',
+            runnerId: 'runner-cancel-1',
+            error: 'First attempt failed',
+          });
+          const afterFirst = settledRow(cancelledOrigin.id);
+          assert.equal(afterFirst.status, 'pending');
+          assert.equal(afterFirst.attemptCount, 1);
 
-        const stackedOrigin = createOrigin(coordinator, 'Stacked backlog item', 2);
-        coordinator.queue.updateBacklogTask(stackedOrigin.id, {
-          status: 'dispatched',
-          attemptCount: 2,
-        });
-        const stacked = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: 'Stack behind the last attempt',
-          title: stackedOrigin.title,
-          tier: 'backlog',
-          originId: stackedOrigin.id,
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          scheduleMode: 'immediate',
-        });
-        assert.equal(stacked.success, true);
-        assert.equal(coordinator.queue.getBacklogTask(stackedOrigin.id)?.attemptCount, 2);
+          const secondRun = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: 'Second attempt of the cancelled item',
+            title: cancelledOrigin.title,
+            tier: 'backlog',
+            originId: cancelledOrigin.id,
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            scheduleMode: 'immediate',
+          });
+          assert.equal(secondRun.success, true);
+          assert.equal(coordinator.queue.getBacklogTask(cancelledOrigin.id)?.attemptCount, 2);
 
-        db.getRawDb()
-          .prepare('UPDATE swarm_tasks SET expires_at = ? WHERE id = ?')
-          .run(pastIso, stacked.taskId!);
-        const reaped = coordinator.queue.reapExpiredQueuedTasks(Date.now());
-        assert.deepEqual(
-          reaped.map((task) => task.id),
-          [stacked.taskId]
-        );
+          const secondClaim = await coordinator.pollForTask({
+            runnerId: 'runner-cancel-2',
+            timeoutMs: 0,
+          });
+          assert.equal(secondClaim?.id, secondRun.taskId);
 
-        const settled = settledRow(stackedOrigin.id);
-        assert.equal(settled.status, 'failed');
-        assert.equal(settled.attemptCount, 2);
-        assert.equal(settled.swarmTaskId, undefined);
-        assert.match(settled.lastError ?? '', /queue window/);
+          const thirdRun = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            prompt: 'Stacked behind the second attempt',
+            title: cancelledOrigin.title,
+            tier: 'backlog',
+            originId: cancelledOrigin.id,
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            scheduleMode: 'immediate',
+          });
+          assert.equal(thirdRun.success, true);
+          assert.equal(coordinator.queue.getBacklogTask(cancelledOrigin.id)?.attemptCount, 2);
 
-        const cancelledOrigin = createOrigin(coordinator, 'Cancelled stacked item', 3);
-        const firstRun = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: 'First attempt of the cancelled item',
-          title: cancelledOrigin.title,
-          tier: 'backlog',
-          originId: cancelledOrigin.id,
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          scheduleMode: 'immediate',
-        });
-        assert.equal(firstRun.success, true);
-        const firstClaim = await coordinator.pollForTask({
-          runnerId: 'runner-cancel-1',
-          timeoutMs: 0,
-        });
-        assert.equal(firstClaim?.id, firstRun.taskId);
-        await coordinator.reportTaskStatus(firstRun.taskId!, {
-          status: 'failed',
-          runnerId: 'runner-cancel-1',
-          error: 'First attempt failed',
-        });
-        const afterFirst = settledRow(cancelledOrigin.id);
-        assert.equal(afterFirst.status, 'pending');
-        assert.equal(afterFirst.attemptCount, 1);
+          await coordinator.reportTaskStatus(secondRun.taskId!, {
+            status: 'failed',
+            runnerId: 'runner-cancel-2',
+            error: 'Second attempt failed',
+          });
+          const midStack = settledRow(cancelledOrigin.id);
+          assert.equal(midStack.status, 'dispatched');
+          assert.equal(midStack.attemptCount, 2);
 
-        const secondRun = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: 'Second attempt of the cancelled item',
-          title: cancelledOrigin.title,
-          tier: 'backlog',
-          originId: cancelledOrigin.id,
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          scheduleMode: 'immediate',
-        });
-        assert.equal(secondRun.success, true);
-        assert.equal(coordinator.queue.getBacklogTask(cancelledOrigin.id)?.attemptCount, 2);
+          const thirdClaim = await coordinator.pollForTask({
+            runnerId: 'runner-cancel-3',
+            timeoutMs: 0,
+          });
+          assert.equal(thirdClaim?.id, thirdRun.taskId);
+          await coordinator.cancelTask(thirdRun.taskId!);
 
-        const secondClaim = await coordinator.pollForTask({
-          runnerId: 'runner-cancel-2',
-          timeoutMs: 0,
-        });
-        assert.equal(secondClaim?.id, secondRun.taskId);
-
-        const thirdRun = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          prompt: 'Stacked behind the second attempt',
-          title: cancelledOrigin.title,
-          tier: 'backlog',
-          originId: cancelledOrigin.id,
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          scheduleMode: 'immediate',
-        });
-        assert.equal(thirdRun.success, true);
-        assert.equal(coordinator.queue.getBacklogTask(cancelledOrigin.id)?.attemptCount, 2);
-
-        await coordinator.reportTaskStatus(secondRun.taskId!, {
-          status: 'failed',
-          runnerId: 'runner-cancel-2',
-          error: 'Second attempt failed',
-        });
-        const midStack = settledRow(cancelledOrigin.id);
-        assert.equal(midStack.status, 'dispatched');
-        assert.equal(midStack.attemptCount, 2);
-
-        const thirdClaim = await coordinator.pollForTask({
-          runnerId: 'runner-cancel-3',
-          timeoutMs: 0,
-        });
-        assert.equal(thirdClaim?.id, thirdRun.taskId);
-        await coordinator.cancelTask(thirdRun.taskId!);
-
-        const settledCancel = settledRow(cancelledOrigin.id);
-        assert.equal(settledCancel.status, 'failed');
-        assert.equal(settledCancel.attemptCount, 2);
-        assert.equal(settledCancel.swarmTaskId, undefined);
-        assert.match(settledCancel.lastError ?? '', /aborted/i);
-        assert.equal(coordinator.queue.getNextEligibleBacklogTask(), undefined);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const settledCancel = settledRow(cancelledOrigin.id);
+          assert.equal(settledCancel.status, 'failed');
+          assert.equal(settledCancel.attemptCount, 2);
+          assert.equal(settledCancel.swarmTaskId, undefined);
+          assert.match(settledCancel.lastError ?? '', /aborted/i);
+          assert.equal(coordinator.queue.getNextEligibleBacklogTask(), undefined);
+        }
+      );
     });
 
     it('capOutput drops a surrogate pair straddling the truncation boundary and reports the dropped characters', () => {
@@ -6395,219 +6018,212 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
     });
 
     it('wakes a long-polling runner immediately when an active routine run finishes', async () => {
-      const { dir, cleanup } = makeTempDir('coord_routine_wake_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withCoordinator(
+        'coord_routine_wake_',
+        (dir) => backlogConfig(dir),
+        async ({ coordinator }) => {
+          const pools = hydrogenPools(0.8);
+          coordinator.onQuotaUpdated(pools);
 
-      try {
-        const configStore = new ConfigStore(db, backlogConfig(dir));
-        const coordinator = new Coordinator({ configStore });
-        const pools = hydrogenPools(0.8);
-        coordinator.onQuotaUpdated(pools);
+          const rt = coordinator.queue.createRoutineTask({
+            title: 'Bug hunt',
+            prompt: 'Find a real bug and open a PR',
+            repositoryId: 'test-repo',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+            enabled: true,
+          });
 
-        const rt = coordinator.queue.createRoutineTask({
-          title: 'Bug hunt',
-          prompt: 'Find a real bug and open a PR',
-          repositoryId: 'test-repo',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
-          enabled: true,
-        });
+          const run1 = await coordinator.dispatch({
+            repositoryId: rt.repositoryId,
+            repositoryName: rt.repositoryId,
+            prompt: rt.prompt,
+            title: rt.title,
+            tier: 'routine',
+            originId: rt.id,
+            originNumber: rt.taskNumber,
+            originTitle: rt.title,
+            cascade: rt.cascade,
+            scheduleMode: 'immediate',
+            requestedBy: `routine:${rt.id}`,
+          });
+          const run2 = await coordinator.dispatch({
+            repositoryId: rt.repositoryId,
+            prompt: 'Queued behind the routine',
+            tier: 'immediate',
+            cascade: rt.cascade,
+            scheduleMode: 'immediate',
+          });
+          assert.equal(run1.success, true);
+          assert.equal(run2.success, true);
 
-        const run1 = await coordinator.dispatch({
-          repositoryId: rt.repositoryId,
-          repositoryName: rt.repositoryId,
-          prompt: rt.prompt,
-          title: rt.title,
-          tier: 'routine',
-          originId: rt.id,
-          originNumber: rt.taskNumber,
-          originTitle: rt.title,
-          cascade: rt.cascade,
-          scheduleMode: 'immediate',
-          requestedBy: `routine:${rt.id}`,
-        });
-        const run2 = await coordinator.dispatch({
-          repositoryId: rt.repositoryId,
-          prompt: 'Queued behind the routine',
-          tier: 'immediate',
-          cascade: rt.cascade,
-          scheduleMode: 'immediate',
-        });
-        assert.equal(run1.success, true);
-        assert.equal(run2.success, true);
+          const claimed1 = await coordinator.pollForTask({
+            runnerId: 'runner-1',
+            timeoutMs: 0,
+          });
+          assert.equal(claimed1?.id, run1.taskId);
 
-        const claimed1 = await coordinator.pollForTask({
-          runnerId: 'runner-1',
-          timeoutMs: 0,
-        });
-        assert.equal(claimed1?.id, run1.taskId);
+          const controller = new AbortController();
+          const startedAt = Date.now();
+          const pollPromise = coordinator.pollForTask(
+            {
+              runnerId: 'runner-2',
+              timeoutMs: 5000,
+            },
+            controller.signal
+          );
 
-        const controller = new AbortController();
-        const startedAt = Date.now();
-        const pollPromise = coordinator.pollForTask(
-          {
-            runnerId: 'runner-2',
-            timeoutMs: 5000,
-          },
-          controller.signal
-        );
+          await coordinator.reportTaskStatus(run1.taskId!, {
+            status: 'completed',
+            runnerId: 'runner-1',
+            durationMs: 250,
+          });
 
-        await coordinator.reportTaskStatus(run1.taskId!, {
-          status: 'completed',
-          runnerId: 'runner-1',
-          durationMs: 250,
-        });
+          const claimed2 = await pollPromise;
+          controller.abort();
 
-        const claimed2 = await pollPromise;
-        controller.abort();
-
-        assert.equal(claimed2?.id, run2.taskId);
-        assert.ok(Date.now() - startedAt < 2000, 'runner-2 should wake before the 5s poll timeout');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          assert.equal(claimed2?.id, run2.taskId);
+          assert.ok(
+            Date.now() - startedAt < 2000,
+            'runner-2 should wake before the 5s poll timeout'
+          );
+        }
+      );
     });
 
     it('honors backlogConcurrency modes (per_repo, single, per_runner) across multiple online runners', async () => {
-      const { dir, cleanup } = makeTempDir('coord_backlog_concurrency_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('coord_backlog_concurrency_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const baseCfg = backlogConfig(dir);
-        const configStore = new ConfigStore(db, {
-          ...baseCfg,
-          repositories: [
-            ...baseCfg.repositories,
-            {
-              id: 'repo-b',
-              name: 'Repo B',
-              path: path.join(dir, 'repo-b'),
-              cloneUrl: 'https://example.invalid/repo-b.git',
-              defaultBranch: 'main',
-            },
-          ],
-        });
-        const coordinator = new Coordinator({ configStore });
-        const pools = hydrogenPools(0.8);
-
-        for (const id of ['runner-1', 'runner-2', 'runner-3']) {
-          coordinator.queue.runners.registerRunnerHeartbeat({
-            runnerId: id,
-            name: id,
-            labels: [],
-            repositories: [],
-            status: 'idle',
+        try {
+          const baseCfg = backlogConfig(dir);
+          const configStore = new ConfigStore(db, {
+            ...baseCfg,
+            repositories: [
+              ...baseCfg.repositories,
+              {
+                id: 'repo-b',
+                name: 'Repo B',
+                path: path.join(dir, 'repo-b'),
+                cloneUrl: 'https://example.invalid/repo-b.git',
+                defaultBranch: 'main',
+              },
+            ],
           });
+          const coordinator = new Coordinator({ configStore });
+          const pools = hydrogenPools(0.8);
+
+          for (const id of ['runner-1', 'runner-2', 'runner-3']) {
+            coordinator.queue.runners.registerRunnerHeartbeat({
+              runnerId: id,
+              name: id,
+              labels: [],
+              repositories: [],
+              status: 'idle',
+            });
+          }
+
+          const addItem = (repositoryId: string, title: string, priorityOrder: number) =>
+            coordinator.queue.createBacklogTask({
+              title,
+              prompt: `Prompt for ${title}`,
+              repositoryId,
+              cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+              priorityOrder,
+            });
+
+          const a1 = addItem('agylity', 'Repo A #1', 1);
+          const a2 = addItem('agylity', 'Repo A #2', 2);
+          const b1 = addItem('repo-b', 'Repo B #1', 3);
+
+          const perRepoSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(perRepoSpawned.length, 2);
+          assert.deepEqual(
+            perRepoSpawned.map((t) => t.originId),
+            [a1.id, b1.id]
+          );
+          assert.equal(coordinator.queue.getBacklogTask(a2.id)?.status, 'pending');
+
+          configStore.setOverride('backlogConcurrency', 'per_runner');
+          const perRunnerSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(perRunnerSpawned.length, 1);
+          assert.equal(perRunnerSpawned[0]?.originId, a2.id);
+
+          for (const task of [...perRepoSpawned, ...perRunnerSpawned]) {
+            await coordinator.reportTaskStatus(task.id, { status: 'completed', durationMs: 100 });
+          }
+          const s1 = addItem('agylity', 'Single A', 4);
+          const s2 = addItem('repo-b', 'Single B', 5);
+
+          configStore.setOverride('backlogConcurrency', 'single');
+          const singleSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(singleSpawned.length, 1);
+          assert.equal(singleSpawned[0]?.originId, s1.id);
+          assert.equal(coordinator.queue.getBacklogTask(s2.id)?.status, 'pending');
+        } finally {
+          db.close();
         }
-
-        const addItem = (repositoryId: string, title: string, priorityOrder: number) =>
-          coordinator.queue.createBacklogTask({
-            title,
-            prompt: `Prompt for ${title}`,
-            repositoryId,
-            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-            priorityOrder,
-          });
-
-        const a1 = addItem('agylity', 'Repo A #1', 1);
-        const a2 = addItem('agylity', 'Repo A #2', 2);
-        const b1 = addItem('repo-b', 'Repo B #1', 3);
-
-        const perRepoSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(perRepoSpawned.length, 2);
-        assert.deepEqual(
-          perRepoSpawned.map((t) => t.originId),
-          [a1.id, b1.id]
-        );
-        assert.equal(coordinator.queue.getBacklogTask(a2.id)?.status, 'pending');
-
-        configStore.setOverride('backlogConcurrency', 'per_runner');
-        const perRunnerSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(perRunnerSpawned.length, 1);
-        assert.equal(perRunnerSpawned[0]?.originId, a2.id);
-
-        for (const task of [...perRepoSpawned, ...perRunnerSpawned]) {
-          await coordinator.reportTaskStatus(task.id, { status: 'completed', durationMs: 100 });
-        }
-        const s1 = addItem('agylity', 'Single A', 4);
-        const s2 = addItem('repo-b', 'Single B', 5);
-
-        configStore.setOverride('backlogConcurrency', 'single');
-        const singleSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(singleSpawned.length, 1);
-        assert.equal(singleSpawned[0]?.originId, s1.id);
-        assert.equal(coordinator.queue.getBacklogTask(s2.id)?.status, 'pending');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      });
     });
 
     it('logs why a backlog candidate is held back by the concurrency slot', async () => {
-      const { dir, cleanup } = makeTempDir('coord_backlog_slot_log_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('coord_backlog_slot_log_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const configStore = new ConfigStore(db, {
-          ...backlogConfig(dir),
-          backlogConcurrency: 'single',
-        });
-        const memory = createMemorySink();
-        const coordinator = new Coordinator({
-          configStore,
-          logger: createLogger({ minLevel: 'debug', sinks: [memory.sink] }),
-        });
-        createOrigin(coordinator, 'Slot A', 1);
-        createOrigin(coordinator, 'Slot B', 2);
+        try {
+          const configStore = new ConfigStore(db, {
+            ...backlogConfig(dir),
+            backlogConcurrency: 'single',
+          });
+          const memory = createMemorySink();
+          const coordinator = new Coordinator({
+            configStore,
+            logger: createLogger({ minLevel: 'debug', sinks: [memory.sink] }),
+          });
+          createOrigin(coordinator, 'Slot A', 1);
+          createOrigin(coordinator, 'Slot B', 2);
 
-        const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
+          const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
 
-        assert.equal(spawned.length, 1);
-        assert.ok(
-          memory.records.some(
-            (record) =>
-              record.level === 'debug' && record.formatted.includes('fill the 1-slot limit')
-          ),
-          'a candidate held back by the concurrency limit must say so at debug level'
-        );
-      } finally {
-        db.close();
-        cleanup();
-      }
+          assert.equal(spawned.length, 1);
+          assert.ok(
+            memory.records.some(
+              (record) =>
+                record.level === 'debug' && record.formatted.includes('fill the 1-slot limit')
+            ),
+            'a candidate held back by the concurrency limit must say so at debug level'
+          );
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('propagates originIssueNumber during autonomous backlog dispatch', async () => {
-      const { dir, cleanup } = makeTempDir('coord_auto_issue_num_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withCoordinator(
+        'coord_auto_issue_num_',
+        (dir) => backlogConfig(dir),
+        async ({ coordinator }) => {
+          const backlog = coordinator.queue.createBacklogTask({
+            title: 'Fix issue #42',
+            prompt: 'Resolve GitHub issue 42',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            githubIssueNumber: 42,
+            githubIssueUrl: 'https://github.com/OtterBoops/agylity/issues/42',
+          });
 
-      try {
-        const configStore = new ConfigStore(db, backlogConfig(dir));
-        const coordinator = new Coordinator({ configStore });
-        const backlog = coordinator.queue.createBacklogTask({
-          title: 'Fix issue #42',
-          prompt: 'Resolve GitHub issue 42',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          githubIssueNumber: 42,
-          githubIssueUrl: 'https://github.com/OtterBoops/agylity/issues/42',
-        });
-
-        const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
-        assert.equal(spawned.length, 1);
-        assert.equal(spawned[0]?.originId, backlog.id);
-        assert.equal(spawned[0]?.originIssueNumber, 42);
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
+          assert.equal(spawned.length, 1);
+          assert.equal(spawned[0]?.originId, backlog.id);
+          assert.equal(spawned[0]?.originIssueNumber, 42);
+        }
+      );
     });
 
     it('stores the canonical repository id when an autonomous backlog item targets a repo by name', async () => {
-      const { dir, cleanup } = makeTempDir('coord_auto_canonical_repo_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
-
-      try {
-        const configStore = new ConfigStore(db, {
+      return withCoordinator(
+        'coord_auto_canonical_repo_',
+        (dir) => ({
           ...backlogConfig(dir),
           repositories: [
             {
@@ -6618,210 +6234,200 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
               defaultBranch: 'main',
             },
           ],
-        });
-        const coordinator = new Coordinator({ configStore });
-        const backlog = coordinator.queue.createBacklogTask({
-          title: 'Canonical repo target',
-          prompt: 'Run on the repo named by its configured alias',
-          repositoryId: 'Owner/Repo',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        });
+        }),
+        async ({ coordinator }) => {
+          const backlog = coordinator.queue.createBacklogTask({
+            title: 'Canonical repo target',
+            prompt: 'Run on the repo named by its configured alias',
+            repositoryId: 'Owner/Repo',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          });
 
-        const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
-        assert.equal(spawned.length, 1);
-        assert.equal(spawned[0]?.originId, backlog.id);
-        assert.equal(spawned[0]?.repositoryId, 'canonical-id');
-        assert.equal(spawned[0]?.repositoryName, 'Owner/Repo');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
+          assert.equal(spawned.length, 1);
+          assert.equal(spawned[0]?.originId, backlog.id);
+          assert.equal(spawned[0]?.repositoryId, 'canonical-id');
+          assert.equal(spawned[0]?.repositoryName, 'Owner/Repo');
+        }
+      );
     });
 
     it('rejects dot-only unconfigured repositoryId in dispatch and autonomous backlog targeting', async () => {
-      const { dir, cleanup } = makeTempDir('coord_dot_repo_id_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withCoordinator(
+        'coord_dot_repo_id_',
+        (dir) => backlogConfig(dir),
+        async ({ coordinator }) => {
+          const pools = hydrogenPools(0.8);
+          coordinator.onQuotaUpdated(pools);
 
-      try {
-        const configStore = new ConfigStore(db, backlogConfig(dir));
-        const coordinator = new Coordinator({ configStore });
-        const pools = hydrogenPools(0.8);
-        coordinator.onQuotaUpdated(pools);
+          for (const badId of ['..', '...']) {
+            const res = await coordinator.dispatch({
+              repositoryId: badId,
+              prompt: 'Should be rejected',
+              cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            });
+            assert.equal(res.success, false);
+            assert.match(res.error ?? '', /configured repository or a plain slug/);
+          }
 
-        for (const badId of ['..', '...']) {
-          const res = await coordinator.dispatch({
-            repositoryId: badId,
-            prompt: 'Should be rejected',
+          // Autonomous backlog dispatch must skip dot-only unconfigured repositoryIds rather than spawning a task with repositoryPath '/repos/'.
+          const badBacklog = coordinator.queue.createBacklogTask({
+            title: 'Dot-only repo',
+            prompt: 'Should not spawn',
+            repositoryId: '...',
             cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            priorityOrder: 1,
           });
-          assert.equal(res.success, false);
-          assert.match(res.error ?? '', /configured repository or a plain slug/);
+          const goodBacklog = coordinator.queue.createBacklogTask({
+            title: 'Valid repo',
+            prompt: 'Should still spawn',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            priorityOrder: 2,
+          });
+
+          const spawned = await coordinator.triggerEligibleAutonomousTasks(pools);
+          assert.equal(spawned.length, 1);
+          assert.equal(spawned[0]?.originId, goodBacklog.id);
+          assert.equal(coordinator.queue.getBacklogTask(badBacklog.id)?.status, 'pending');
         }
-
-        // Autonomous backlog dispatch must skip dot-only unconfigured repositoryIds rather than spawning a task with repositoryPath '/repos/'.
-        const badBacklog = coordinator.queue.createBacklogTask({
-          title: 'Dot-only repo',
-          prompt: 'Should not spawn',
-          repositoryId: '...',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          priorityOrder: 1,
-        });
-        const goodBacklog = coordinator.queue.createBacklogTask({
-          title: 'Valid repo',
-          prompt: 'Should still spawn',
-          repositoryId: 'agylity',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          priorityOrder: 2,
-        });
-
-        const spawned = await coordinator.triggerEligibleAutonomousTasks(pools);
-        assert.equal(spawned.length, 1);
-        assert.equal(spawned[0]?.originId, goodBacklog.id);
-        assert.equal(coordinator.queue.getBacklogTask(badBacklog.id)?.status, 'pending');
-      } finally {
-        db.close();
-        cleanup();
-      }
+      );
     });
 
     it('rejects queued -> executing and queued -> claimed atomically in SQL regardless of runnerId', () => {
-      const { dir, cleanup } = makeTempDir('coord_queued_guard_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withCoordinator(
+        'coord_queued_guard_',
+        (dir) => backlogConfig(dir),
+        ({ dir, coordinator }) => {
+          const task = coordinator.queue.enqueue({
+            repositoryId: 'agylity',
+            repositoryName: 'agylity',
+            repositoryPath: dir,
+            prompt: 'Stay queued',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          });
 
-      try {
-        const configStore = new ConfigStore(db, backlogConfig(dir));
-        const coordinator = new Coordinator({ configStore });
-        const task = coordinator.queue.enqueue({
-          repositoryId: 'agylity',
-          repositoryName: 'agylity',
-          repositoryPath: dir,
-          prompt: 'Stay queued',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        });
+          assert.equal(
+            coordinator.queue.updateTaskStatus(task.id, { status: 'executing' })?.applied,
+            false
+          );
+          assert.equal(
+            coordinator.queue.updateTaskStatus(task.id, { status: 'claimed' })?.applied,
+            false
+          );
 
-        assert.equal(
-          coordinator.queue.updateTaskStatus(task.id, { status: 'executing' })?.applied,
-          false
-        );
-        assert.equal(
-          coordinator.queue.updateTaskStatus(task.id, { status: 'claimed' })?.applied,
-          false
-        );
+          // Simulate a TOCTOU race where getTask returns a stale 'claimed' snapshot while the DB row is still 'queued': the SQL WHERE clause itself must reject both transitions.
+          const origGetTask = coordinator.queue.getTask.bind(coordinator.queue);
+          let spoofOnce = true;
+          coordinator.queue.getTask = (id: string) => {
+            const found = origGetTask(id);
+            if (spoofOnce && found && id === task.id) {
+              spoofOnce = false;
+              return { ...found, status: 'claimed', runnerId: 'runner-1' };
+            }
+            return found;
+          };
+          assert.equal(
+            coordinator.queue.updateTaskStatus(task.id, { status: 'executing' })?.applied,
+            false
+          );
+          assert.equal(origGetTask(task.id)?.status, 'queued');
 
-        // Simulate a TOCTOU race where getTask returns a stale 'claimed' snapshot while the DB row is still 'queued': the SQL WHERE clause itself must reject both transitions.
-        const origGetTask = coordinator.queue.getTask.bind(coordinator.queue);
-        let spoofOnce = true;
-        coordinator.queue.getTask = (id: string) => {
-          const found = origGetTask(id);
-          if (spoofOnce && found && id === task.id) {
-            spoofOnce = false;
-            return { ...found, status: 'claimed', runnerId: 'runner-1' };
-          }
-          return found;
-        };
-        assert.equal(
-          coordinator.queue.updateTaskStatus(task.id, { status: 'executing' })?.applied,
-          false
-        );
-        assert.equal(origGetTask(task.id)?.status, 'queued');
-
-        spoofOnce = true;
-        assert.equal(
-          coordinator.queue.updateTaskStatus(task.id, { status: 'claimed' })?.applied,
-          false
-        );
-        assert.equal(origGetTask(task.id)?.status, 'queued');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          spoofOnce = true;
+          assert.equal(
+            coordinator.queue.updateTaskStatus(task.id, { status: 'claimed' })?.applied,
+            false
+          );
+          assert.equal(origGetTask(task.id)?.status, 'queued');
+        }
+      );
     });
 
     it('only extracts GitHub issue repo slug from anchored github.com issue URLs', async () => {
-      const { dir, cleanup } = makeTempDir('coord_issue_url_anchor_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('coord_issue_url_anchor_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const removedSlugs: string[] = [];
-        const removerLoggers: unknown[] = [];
-        const configStore = new ConfigStore(db, {
-          ...backlogConfig(dir),
-          repositories: [
-            {
-              id: 'local-only',
-              name: 'Local Only',
-              path: dir,
-              defaultBranch: 'main',
+        try {
+          const removedSlugs: string[] = [];
+          const removerLoggers: unknown[] = [];
+          const configStore = new ConfigStore(db, {
+            ...backlogConfig(dir),
+            repositories: [
+              {
+                id: 'local-only',
+                name: 'Local Only',
+                path: dir,
+                defaultBranch: 'main',
+              },
+            ],
+          });
+          const coordinator = new Coordinator({
+            configStore,
+            issueLabelRemover: async (params) => {
+              removedSlugs.push(`${params.repoSlug}#${params.issueNumber}`);
+              removerLoggers.push(params.logger);
+              return 'rest';
             },
-          ],
-        });
-        const coordinator = new Coordinator({
-          configStore,
-          issueLabelRemover: async (params) => {
-            removedSlugs.push(`${params.repoSlug}#${params.issueNumber}`);
-            removerLoggers.push(params.logger);
-            return 'rest';
-          },
-        });
+          });
 
-        const spoofed = coordinator.queue.createBacklogTask({
-          title: 'Spoofed URL',
-          prompt: 'Spoofed issue URL',
-          repositoryId: 'local-only',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          githubIssueNumber: 7,
-          githubIssueUrl: 'https://evil.example/github.com/attacker/repo/issues/7',
-        });
-        const valid = coordinator.queue.createBacklogTask({
-          title: 'Valid URL',
-          prompt: 'Real GitHub issue URL',
-          repositoryId: 'local-only',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          githubIssueNumber: 8,
-          githubIssueUrl: 'https://github.com/OtterBoops/agylity/issues/8',
-        });
-
-        const spoofedTask = coordinator.queue.spawnBacklogTask(
-          {
+          const spoofed = coordinator.queue.createBacklogTask({
+            title: 'Spoofed URL',
+            prompt: 'Spoofed issue URL',
             repositoryId: 'local-only',
-            repositoryName: 'Local Only',
-            repositoryPath: dir,
-            prompt: spoofed.prompt,
-            tier: 'backlog',
-            originId: spoofed.id,
             cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          },
-          { id: spoofed.id, attemptCount: 1 }
-        );
-        await coordinator.reportTaskStatus(spoofedTask.id, {
-          status: 'completed',
-          prUrl: 'https://github.com/OtterBoops/agylity/pull/101',
-        });
-
-        const validTask = coordinator.queue.spawnBacklogTask(
-          {
+            githubIssueNumber: 7,
+            githubIssueUrl: 'https://evil.example/github.com/attacker/repo/issues/7',
+          });
+          const valid = coordinator.queue.createBacklogTask({
+            title: 'Valid URL',
+            prompt: 'Real GitHub issue URL',
             repositoryId: 'local-only',
-            repositoryName: 'Local Only',
-            repositoryPath: dir,
-            prompt: valid.prompt,
-            tier: 'backlog',
-            originId: valid.id,
             cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          },
-          { id: valid.id, attemptCount: 1 }
-        );
-        await coordinator.reportTaskStatus(validTask.id, {
-          status: 'completed',
-          prUrl: 'https://github.com/OtterBoops/agylity/pull/102',
-        });
+            githubIssueNumber: 8,
+            githubIssueUrl: 'https://github.com/OtterBoops/agylity/issues/8',
+          });
 
-        assert.deepEqual(removedSlugs, ['OtterBoops/agylity#8']);
-        assert.equal(removerLoggers.length, 1);
-        assert.equal(typeof (removerLoggers[0] as Logger | undefined)?.warn, 'function');
-      } finally {
-        db.close();
-        cleanup();
-      }
+          const spoofedTask = coordinator.queue.spawnBacklogTask(
+            {
+              repositoryId: 'local-only',
+              repositoryName: 'Local Only',
+              repositoryPath: dir,
+              prompt: spoofed.prompt,
+              tier: 'backlog',
+              originId: spoofed.id,
+              cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            },
+            { id: spoofed.id, attemptCount: 1 }
+          );
+          await coordinator.reportTaskStatus(spoofedTask.id, {
+            status: 'completed',
+            prUrl: 'https://github.com/OtterBoops/agylity/pull/101',
+          });
+
+          const validTask = coordinator.queue.spawnBacklogTask(
+            {
+              repositoryId: 'local-only',
+              repositoryName: 'Local Only',
+              repositoryPath: dir,
+              prompt: valid.prompt,
+              tier: 'backlog',
+              originId: valid.id,
+              cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            },
+            { id: valid.id, attemptCount: 1 }
+          );
+          await coordinator.reportTaskStatus(validTask.id, {
+            status: 'completed',
+            prUrl: 'https://github.com/OtterBoops/agylity/pull/102',
+          });
+
+          assert.deepEqual(removedSlugs, ['OtterBoops/agylity#8']);
+          assert.equal(removerLoggers.length, 1);
+          assert.equal(typeof (removerLoggers[0] as Logger | undefined)?.warn, 'function');
+        } finally {
+          db.close();
+        }
+      });
     });
   });
 
@@ -7107,29 +6713,29 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
   });
 
   it('rejects disallowed cloneUrl schemes in dispatch without enqueuing a task', async () => {
-    const { dir, cleanup } = makeTempDir('coord_clone_url_guard_');
-    const dbPath = path.join(dir, 'test.db');
-    const store = new ConfigStore(dbPath, {});
-    store.setOverride('coordinatorEnabled', true);
-    const coordinator = new Coordinator({ configStore: store });
+    return withTempDir('coord_clone_url_guard_', async (dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      const store = new ConfigStore(dbPath, {});
+      store.setOverride('coordinatorEnabled', true);
+      const coordinator = new Coordinator({ configStore: store });
 
-    try {
-      for (const badUrl of ['file:///etc/passwd', '/local/path', 'ext::sh -c id']) {
-        const res = await coordinator.dispatch({
-          repositoryId: 'agylity',
-          cloneUrl: badUrl,
-          prompt: 'Inspect',
-          allowOverage: true,
-        });
-        assert.equal(res.success, false, badUrl);
-        assert.equal(res.code, 'EXECUTION_FAILED');
-        assert.match(res.error ?? '', /cloneUrl must use/);
+      try {
+        for (const badUrl of ['file:///etc/passwd', '/local/path', 'ext::sh -c id']) {
+          const res = await coordinator.dispatch({
+            repositoryId: 'agylity',
+            cloneUrl: badUrl,
+            prompt: 'Inspect',
+            allowOverage: true,
+          });
+          assert.equal(res.success, false, badUrl);
+          assert.equal(res.code, 'EXECUTION_FAILED');
+          assert.match(res.error ?? '', /cloneUrl must use/);
+        }
+        assert.equal(coordinator.queue.listTasks({}).length, 0);
+      } finally {
+        store.close();
       }
-      assert.equal(coordinator.queue.listTasks({}).length, 0);
-    } finally {
-      store.close();
-      cleanup();
-    }
+    });
   });
 });
 
@@ -7173,20 +6779,9 @@ describe('Coordinator: burn-kick announced cycles', () => {
 
 const cascade = [{ model: 'gemini-4-hydrogen', effort: 'medium' }] as const;
 
-const withQueue = (prefix: string, fn: (queue: TaskQueue) => void): void => {
-  const { dir, cleanup } = makeTempDir(prefix);
-  const db = new AppDatabase(path.join(dir, 'test.db'));
-  try {
-    fn(new TaskQueue(db));
-  } finally {
-    db.close();
-    cleanup();
-  }
-};
-
 describe('Queue and runner registry regressions', () => {
   it('expires a queued stacked backlog task during claim without a nested transaction failure', () => {
-    withQueue('queue_expiry_nested_', (queue) => {
+    return withQueue('queue_expiry_nested_', ({ queue }) => {
       const origin = queue.createBacklogTask({
         title: 'Stacked',
         prompt: 'Ship it',
@@ -7226,7 +6821,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('binds a registration token to the first runner that exchanges it', () => {
-    withQueue('registry_token_bind_', (queue) => {
+    return withQueue('registry_token_bind_', ({ queue }) => {
       const token = queue.runners.createRegistrationToken({});
       queue.runners.exchangeRegistrationToken({
         registrationToken: token.registrationToken,
@@ -7262,7 +6857,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('resumes the bound runner when an anonymous crash recovery re-exchanges its token', () => {
-    withQueue('registry_token_anonymous_', (queue) => {
+    return withQueue('registry_token_anonymous_', ({ queue }) => {
       const token = queue.runners.createRegistrationToken({});
       const first = queue.runners.exchangeRegistrationToken({
         registrationToken: token.registrationToken,
@@ -7275,7 +6870,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('clamps a huge registration token TTL instead of throwing a RangeError', () => {
-    withQueue('registry_token_ttl_', (queue) => {
+    return withQueue('registry_token_ttl_', ({ queue }) => {
       const before = Date.now();
       const token = queue.runners.createRegistrationToken({ ttlMs: 9e15 });
       const expiresMs = Date.parse(token.expiresAt);
@@ -7286,39 +6881,40 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('rejects a huge registration-token TTL through the control plane with 400', async () => {
-    const { dir, cleanup } = makeTempDir('web_registry_ttl_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    const { server, port } = await startWebServer({
-      configStore: store,
-      host: '127.0.0.1',
-      port: 0,
-    });
+    return withTempDir('web_registry_ttl_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const { server, port } = await startWebServer({
+        configStore: store,
+        host: '127.0.0.1',
+        port: 0,
+      });
 
-    try {
-      const jsonCases = [{ ttlMs: 9e15 }, { ttlMs: -5 }, { ttlMs: '9e15' }, { ttlMs: 0 }];
-      for (const payload of jsonCases) {
-        const res = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
-          json: payload,
+      try {
+        const jsonCases = [{ ttlMs: 9e15 }, { ttlMs: -5 }, { ttlMs: '9e15' }, { ttlMs: 0 }];
+        for (const payload of jsonCases) {
+          const res = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
+            json: payload,
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 400, JSON.stringify(payload));
+        }
+        const overflow = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
+          body: '{"ttlMs":1e400}',
+          headers: { 'Content-Type': 'application/json' },
           retry: 0,
           throwHttpErrors: false,
         });
-        assert.equal(res.status, 400, JSON.stringify(payload));
+        assert.equal(overflow.status, 400);
+      } finally {
+        await closeWebServer(server);
+
+        store.close();
       }
-      const overflow = await ky.post(`http://127.0.0.1:${port}/api/runners/registration-token`, {
-        body: '{"ttlMs":1e400}',
-        headers: { 'Content-Type': 'application/json' },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(overflow.status, 400);
-    } finally {
-      await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    });
   });
   it('settles a deleted queued backlog task back to pending and refunds its attempt', () => {
-    withQueue('queue_delete_backlog_', (queue) => {
+    return withQueue('queue_delete_backlog_', ({ queue }) => {
       const origin = queue.createBacklogTask({
         title: 'Delete queued',
         prompt: 'Ship it',
@@ -7347,7 +6943,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('clears a routine last-task pointer when its queued task is deleted', () => {
-    withQueue('queue_delete_routine_', (queue) => {
+    return withQueue('queue_delete_routine_', ({ queue }) => {
       const routine = queue.createRoutineTask({
         title: 'Routine',
         prompt: 'Do routine work',
@@ -7369,7 +6965,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('reconciles dispatched backlog rows on repository rename and removal', () => {
-    withQueue('queue_reconcile_dispatched_', (queue) => {
+    return withQueue('queue_reconcile_dispatched_', ({ queue }) => {
       const renamed = queue.createBacklogTask({
         title: 'Renamed target',
         prompt: 'Run on the renamed repository',
@@ -7402,7 +6998,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('clears a dangling backlog swarm_task_id when a claimed backlog task is deleted', () => {
-    withQueue('queue_delete_claimed_backlog_', (queue) => {
+    return withQueue('queue_delete_claimed_backlog_', ({ queue }) => {
       const origin = queue.createBacklogTask({
         title: 'Claimed delete',
         prompt: 'Ship it',
@@ -7438,7 +7034,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('does not double-refund attemptCount or clobber lastError when deleting an already-aborted unclaimed backlog run', () => {
-    withQueue('queue_delete_aborted_unclaimed_backlog_', (queue) => {
+    return withQueue('queue_delete_aborted_unclaimed_backlog_', ({ queue }) => {
       const origin = queue.createBacklogTask({
         title: 'Already aborted unclaimed',
         prompt: 'Ship it',
@@ -7478,7 +7074,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('invalidates a bound unconsumed registration token when its runner is revoked', () => {
-    withQueue('registry_token_revoke_', (queue) => {
+    return withQueue('registry_token_revoke_', ({ queue }) => {
       const token = queue.runners.createRegistrationToken({});
       queue.runners.exchangeRegistrationToken({
         registrationToken: token.registrationToken,
@@ -7505,7 +7101,7 @@ describe('Queue and runner registry regressions', () => {
   });
 
   it('stores only positive integer GitHub issue numbers on backlog tasks', () => {
-    withQueue('queue_issue_number_', (queue) => {
+    return withQueue('queue_issue_number_', ({ queue }) => {
       const created = queue.createBacklogTask({
         title: 'Issue',
         prompt: 'Fix it',
@@ -7583,285 +7179,293 @@ const openPool = (
 
 describe('Routine on_reset trigger mode', () => {
   it('fires once on an unopened pool, stamps unopened, bounds expiry and skips burn kick', async () => {
-    const { dir, cleanup } = makeTempDir('onreset_unopened_');
-    const notices: InfoNotice[] = [];
-    const { db, coordinator } = makeCoordinator(dir, {
-      notifier: {
-        channelName: 'test',
-        initialize: async () => {},
-        notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
-        notifyDispatchStatus: async () => {},
-        notifyInfo: async (notice: InfoNotice) => {
-          notices.push(notice);
+    return withTempDir('onreset_unopened_', async (dir) => {
+      const notices: InfoNotice[] = [];
+      const { db, coordinator } = makeCoordinator(dir, {
+        notifier: {
+          channelName: 'test',
+          initialize: async () => {},
+          notifyQuotaAlert: async () => ({ delivered: true, results: {} }),
+          notifyDispatchStatus: async () => {},
+          notifyInfo: async (notice: InfoNotice) => {
+            notices.push(notice);
+          },
+          shutdown: async () => {},
         },
-        shutdown: async () => {},
-      },
-    });
-    try {
-      const rt = coordinator.queue.createRoutineTask({
-        title: 'On Reset Routine',
-        prompt: 'Run on a fresh pool',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-        triggerBeforeResetHours: 1,
-        minHeadroomPercent: 10,
-        triggerMode: 'on_reset',
       });
+      try {
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'On Reset Routine',
+          prompt: 'Run on a fresh pool',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+          triggerBeforeResetHours: 1,
+          minHeadroomPercent: 10,
+          triggerMode: 'on_reset',
+        });
 
-      const before = Date.now();
-      const spawned = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
-      assert.equal(spawned.length, 1);
-      const task = spawned[0]!;
-      assert.equal(task.tier, 'routine');
-      assert.equal(task.scheduleMode, 'immediate');
-      assert.ok(task.expiresAt, 'an on_reset spawn must carry a bounded expiry');
-      const ttl = Date.parse(task.expiresAt) - before;
-      assert.ok(ttl > 60 * 60 * 1000 && ttl < 3 * 60 * 60 * 1000, `expected ~2h TTL, got ${ttl}`);
-      assert.equal(notices.length, 0, 'on_reset spawns never announce a burn kick');
+        const before = Date.now();
+        const spawned = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+        assert.equal(spawned.length, 1);
+        const task = spawned[0]!;
+        assert.equal(task.tier, 'routine');
+        assert.equal(task.scheduleMode, 'immediate');
+        assert.ok(task.expiresAt, 'an on_reset spawn must carry a bounded expiry');
+        const ttl = Date.parse(task.expiresAt) - before;
+        assert.ok(ttl > 60 * 60 * 1000 && ttl < 3 * 60 * 60 * 1000, `expected ~2h TTL, got ${ttl}`);
+        assert.equal(notices.length, 0, 'on_reset spawns never announce a burn kick');
 
-      const stamped = coordinator.queue.getRoutineTask(rt.id)!;
-      assert.equal(stamped.lastTriggeredCycles.claude, 'unopened');
-      assert.equal(stamped.lastTriggeredResetTime, 'unopened');
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const stamped = coordinator.queue.getRoutineTask(rt.id)!;
+        assert.equal(stamped.lastTriggeredCycles.claude, 'unopened');
+        assert.equal(stamped.lastTriggeredResetTime, 'unopened');
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('never loops within the same cycle after completion', async () => {
-    const { dir, cleanup } = makeTempDir('onreset_no_loop_');
-    const { db, coordinator } = makeCoordinator(dir);
-    try {
-      const rt = coordinator.queue.createRoutineTask({
-        title: 'No loop',
-        prompt: 'Run once',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-        minHeadroomPercent: 10,
-        triggerMode: 'on_reset',
-      });
-      const resetTime = new Date(Date.now() + 48 * 3_600_000).toISOString();
-      const snapshots = [openPool('claude', resetTime)];
+    return withTempDir('onreset_no_loop_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir);
+      try {
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'No loop',
+          prompt: 'Run once',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+          minHeadroomPercent: 10,
+          triggerMode: 'on_reset',
+        });
+        const resetTime = new Date(Date.now() + 48 * 3_600_000).toISOString();
+        const snapshots = [openPool('claude', resetTime)];
 
-      const first = await coordinator.triggerEligibleRoutines(snapshots);
-      assert.equal(first.length, 1);
-      await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
+        const first = await coordinator.triggerEligibleRoutines(snapshots);
+        assert.equal(first.length, 1);
+        await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
 
-      const second = await coordinator.triggerEligibleRoutines(snapshots);
-      assert.equal(second.length, 0, 'on_reset must not re-arm inside the same weekly cycle');
-      assert.equal(
-        coordinator.computeRoutineEligibility(coordinator.queue.getRoutineTask(rt.id)!, snapshots)
-          .state,
-        'cycle_complete'
-      );
+        const second = await coordinator.triggerEligibleRoutines(snapshots);
+        assert.equal(second.length, 0, 'on_reset must not re-arm inside the same weekly cycle');
+        assert.equal(
+          coordinator.computeRoutineEligibility(coordinator.queue.getRoutineTask(rt.id)!, snapshots)
+            .state,
+          'cycle_complete'
+        );
 
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const nextCycle = [openPool('claude', new Date(Date.now() + 168 * 3_600_000).toISOString())];
-      const third = await coordinator.triggerEligibleRoutines(nextCycle);
-      assert.equal(third.length, 1);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const nextCycle = [
+          openPool('claude', new Date(Date.now() + 168 * 3_600_000).toISOString()),
+        ];
+        const third = await coordinator.triggerEligibleRoutines(nextCycle);
+        assert.equal(third.length, 1);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('does not re-arm an unopened cycle after completion', async () => {
-    const { dir, cleanup } = makeTempDir('onreset_no_loop_unopened_');
-    const { db, coordinator } = makeCoordinator(dir);
-    try {
-      coordinator.queue.createRoutineTask({
-        title: 'No loop unopened',
-        prompt: 'Run once',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-        triggerMode: 'on_reset',
-      });
-      const first = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
-      assert.equal(first.length, 1);
-      await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
-      const second = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
-      assert.equal(second.length, 0);
-    } finally {
-      db.close();
-      cleanup();
-    }
+    return withTempDir('onreset_no_loop_unopened_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir);
+      try {
+        coordinator.queue.createRoutineTask({
+          title: 'No loop unopened',
+          prompt: 'Run once',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+          triggerMode: 'on_reset',
+        });
+        const first = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+        assert.equal(first.length, 1);
+        await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
+        const second = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+        assert.equal(second.length, 0);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('promotes an unopened stamp to the weekly resetTime before ticks so the opened pool does not double-fire', async () => {
-    const { dir, cleanup } = makeTempDir('onreset_promote_');
-    const { db, coordinator } = makeCoordinator(dir);
-    try {
-      const rt = coordinator.queue.createRoutineTask({
-        title: 'Promote me',
-        prompt: 'Run once',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-        triggerMode: 'on_reset',
-      });
+    return withTempDir('onreset_promote_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir);
+      try {
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'Promote me',
+          prompt: 'Run once',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+          triggerMode: 'on_reset',
+        });
 
-      const first = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
-      assert.equal(first.length, 1);
-      await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
+        const first = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+        assert.equal(first.length, 1);
+        await coordinator.reportTaskStatus(first[0]!.id, { status: 'completed' });
 
-      const resetTime = new Date(Date.now() + 6 * 24 * 3_600_000).toISOString();
-      coordinator.onQuotaUpdated([openPool('claude', resetTime)]);
+        const resetTime = new Date(Date.now() + 6 * 24 * 3_600_000).toISOString();
+        coordinator.onQuotaUpdated([openPool('claude', resetTime)]);
 
-      const promoted = coordinator.queue.getRoutineTask(rt.id)!;
-      assert.equal(promoted.lastTriggeredCycles.claude, resetTime);
-      assert.equal(promoted.lastTriggeredResetTime, resetTime);
+        const promoted = coordinator.queue.getRoutineTask(rt.id)!;
+        assert.equal(promoted.lastTriggeredCycles.claude, resetTime);
+        assert.equal(promoted.lastTriggeredResetTime, resetTime);
 
-      await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
-      const tasks = coordinator.queue
-        .listTasks({ limit: 10 })
-        .filter((task) => task.originId === rt.id);
-      assert.equal(tasks.length, 1, 'opening the pool must not fire a second run');
-    } finally {
-      db.close();
-      cleanup();
-    }
+        await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
+        const tasks = coordinator.queue
+          .listTasks({ limit: 10 })
+          .filter((task) => task.originId === rt.id);
+        assert.equal(tasks.length, 1, 'opening the pool must not fire a second run');
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('holds on a 0% short-term cooldown even with full weekly headroom', async () => {
-    const { dir, cleanup } = makeTempDir('onreset_5h_cooldown_');
-    const { db, coordinator } = makeCoordinator(dir);
-    try {
-      const rt = coordinator.queue.createRoutineTask({
-        title: 'Cooldown gate',
-        prompt: 'Wait for the 5h window',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-        minHeadroomPercent: 10,
-        triggerMode: 'on_reset',
-      });
-      const cooldown: QuotaSnapshot = {
-        ...unopenedPool('claude', 1),
-        shortTerm: {
-          bucketId: '3p-5h',
-          displayName: '5-Hour',
-          remainingFraction: 0,
-          resetTime: '',
-        },
-      };
-      assert.equal((await coordinator.triggerEligibleRoutines([cooldown])).length, 0);
-      assert.equal(
-        coordinator.computeRoutineEligibility(coordinator.queue.getRoutineTask(rt.id)!, [cooldown])
-          .state,
-        'low_headroom'
-      );
-      assert.equal(coordinator.queue.getRoutineTask(rt.id)!.lastTriggeredCycles.claude, undefined);
+    return withTempDir('onreset_5h_cooldown_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir);
+      try {
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'Cooldown gate',
+          prompt: 'Wait for the 5h window',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+          minHeadroomPercent: 10,
+          triggerMode: 'on_reset',
+        });
+        const cooldown: QuotaSnapshot = {
+          ...unopenedPool('claude', 1),
+          shortTerm: {
+            bucketId: '3p-5h',
+            displayName: '5-Hour',
+            remainingFraction: 0,
+            resetTime: '',
+          },
+        };
+        assert.equal((await coordinator.triggerEligibleRoutines([cooldown])).length, 0);
+        assert.equal(
+          coordinator.computeRoutineEligibility(coordinator.queue.getRoutineTask(rt.id)!, [
+            cooldown,
+          ]).state,
+          'low_headroom'
+        );
+        assert.equal(
+          coordinator.queue.getRoutineTask(rt.id)!.lastTriggeredCycles.claude,
+          undefined
+        );
 
-      const recovered: QuotaSnapshot = {
-        ...cooldown,
-        shortTerm: { ...cooldown.shortTerm!, remainingFraction: 0.4 },
-      };
-      const spawned = await coordinator.triggerEligibleRoutines([recovered]);
-      assert.equal(spawned.length, 1);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const recovered: QuotaSnapshot = {
+          ...cooldown,
+          shortTerm: { ...cooldown.shortTerm!, remainingFraction: 0.4 },
+        };
+        const spawned = await coordinator.triggerEligibleRoutines([recovered]);
+        assert.equal(spawned.length, 1);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('seeds active pools mid-week while leaving unopened pools to fire on the next tick', async () => {
-    const { dir, cleanup } = makeTempDir('onreset_seed_');
-    const { db, coordinator } = makeCoordinator(dir);
-    try {
-      const resetTime = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString();
-      await coordinator.triggerEligibleAutonomousTasks([
-        openPool('claude', resetTime),
-        unopenedPool('gemini'),
-      ]);
+    return withTempDir('onreset_seed_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir);
+      try {
+        const resetTime = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString();
+        await coordinator.triggerEligibleAutonomousTasks([
+          openPool('claude', resetTime),
+          unopenedPool('gemini'),
+        ]);
 
-      const created = coordinator.queue.createRoutineTask({
-        title: 'Multi pool seed',
-        prompt: 'Run on either pool',
-        repositoryId: 'agylity',
-        cascade: [
-          { model: 'claude-sonnet-5-5', effort: 'medium' },
-          { model: 'gemini-4-hydrogen', effort: 'medium' },
-        ],
-        triggerMode: 'on_reset',
-      });
-      const seeded = coordinator.seedOnResetRoutineCycles(created);
-      assert.equal(seeded.lastTriggeredCycles.claude, resetTime);
-      assert.equal(seeded.lastTriggeredCycles.gemini, undefined);
+        const created = coordinator.queue.createRoutineTask({
+          title: 'Multi pool seed',
+          prompt: 'Run on either pool',
+          repositoryId: 'agylity',
+          cascade: [
+            { model: 'claude-sonnet-5-5', effort: 'medium' },
+            { model: 'gemini-4-hydrogen', effort: 'medium' },
+          ],
+          triggerMode: 'on_reset',
+        });
+        const seeded = coordinator.seedOnResetRoutineCycles(created);
+        assert.equal(seeded.lastTriggeredCycles.claude, resetTime);
+        assert.equal(seeded.lastTriggeredCycles.gemini, undefined);
 
-      const spawned = await coordinator.triggerEligibleRoutines([
-        openPool('claude', resetTime),
-        unopenedPool('gemini'),
-      ]);
-      assert.equal(spawned.length, 1);
-      assert.equal(spawned[0]!.poolGroup, 'gemini');
-      const stamped = coordinator.queue.getRoutineTask(created.id)!;
-      assert.equal(stamped.lastTriggeredCycles.claude, resetTime);
-      assert.equal(stamped.lastTriggeredCycles.gemini, 'unopened');
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const spawned = await coordinator.triggerEligibleRoutines([
+          openPool('claude', resetTime),
+          unopenedPool('gemini'),
+        ]);
+        assert.equal(spawned.length, 1);
+        assert.equal(spawned[0]!.poolGroup, 'gemini');
+        const stamped = coordinator.queue.getRoutineTask(created.id)!;
+        assert.equal(stamped.lastTriggeredCycles.claude, resetTime);
+        assert.equal(stamped.lastTriggeredCycles.gemini, 'unopened');
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('rejects manual pre_reset dispatch when no targeted pool reports a reset deadline', async () => {
-    const { dir, cleanup } = makeTempDir('pre_reset_refusal_');
-    const { db, coordinator } = makeCoordinator(dir, { defaultDispatchModel: 'claude-sonnet-5-5' });
-    try {
-      await coordinator.triggerEligibleAutonomousTasks([unopenedPool('claude')]);
-      const refused = await coordinator.dispatch({
-        repositoryId: 'agylity',
-        prompt: 'Burn nothing forever',
-        scheduleMode: 'pre_reset',
+    return withTempDir('pre_reset_refusal_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir, {
+        defaultDispatchModel: 'claude-sonnet-5-5',
       });
-      assert.equal(refused.success, false);
-      assert.equal(refused.code, 'QUOTA_BURN_CONDITIONS_NOT_MET');
-      assert.match(String(refused.error), /reset deadline/);
-      assert.equal(coordinator.queue.listTasks({ limit: 10 }).length, 0);
+      try {
+        await coordinator.triggerEligibleAutonomousTasks([unopenedPool('claude')]);
+        const refused = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          prompt: 'Burn nothing forever',
+          scheduleMode: 'pre_reset',
+        });
+        assert.equal(refused.success, false);
+        assert.equal(refused.code, 'QUOTA_BURN_CONDITIONS_NOT_MET');
+        assert.match(String(refused.error), /reset deadline/);
+        assert.equal(coordinator.queue.listTasks({ limit: 10 }).length, 0);
 
-      const refusedNoTelemetry = await coordinator.dispatch({
-        repositoryId: 'agylity',
-        prompt: 'No telemetry either',
-        scheduleMode: 'pre_reset',
-      });
-      assert.equal(refusedNoTelemetry.success, false);
-      assert.equal(refusedNoTelemetry.code, 'QUOTA_BURN_CONDITIONS_NOT_MET');
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const refusedNoTelemetry = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          prompt: 'No telemetry either',
+          scheduleMode: 'pre_reset',
+        });
+        assert.equal(refusedNoTelemetry.success, false);
+        assert.equal(refusedNoTelemetry.code, 'QUOTA_BURN_CONDITIONS_NOT_MET');
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('pre_reset eligibility prefers the soonest active countdown over a sibling no-deadline message', async () => {
-    const { dir, cleanup } = makeTempDir('routine_mask_');
-    const { db, coordinator } = makeCoordinator(dir);
-    try {
-      const rt = coordinator.queue.createRoutineTask({
-        title: 'Multi hop',
-        prompt: 'Prefer live countdown',
-        repositoryId: 'agylity',
-        cascade: [
-          { model: 'claude-sonnet-5-5', effort: 'medium' },
-          { model: 'gemini-4-hydrogen', effort: 'medium' },
-        ],
-        triggerBeforeResetHours: 4,
-        minHeadroomPercent: 10,
-      });
-      const eligibility = coordinator.computeRoutineEligibility(rt, [
-        unopenedPool('claude'),
-        openPool('gemini', new Date(Date.now() + 10 * 3_600_000).toISOString(), 0.8, 10),
-      ]);
-      assert.equal(eligibility.state, 'waiting_window');
-      assert.match(eligibility.detail, /Reset in 10\.0h/);
-      assert.doesNotMatch(eligibility.detail, /no pending reset deadline/);
+    return withTempDir('routine_mask_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir);
+      try {
+        const rt = coordinator.queue.createRoutineTask({
+          title: 'Multi hop',
+          prompt: 'Prefer live countdown',
+          repositoryId: 'agylity',
+          cascade: [
+            { model: 'claude-sonnet-5-5', effort: 'medium' },
+            { model: 'gemini-4-hydrogen', effort: 'medium' },
+          ],
+          triggerBeforeResetHours: 4,
+          minHeadroomPercent: 10,
+        });
+        const eligibility = coordinator.computeRoutineEligibility(rt, [
+          unopenedPool('claude'),
+          openPool('gemini', new Date(Date.now() + 10 * 3_600_000).toISOString(), 0.8, 10),
+        ]);
+        assert.equal(eligibility.state, 'waiting_window');
+        assert.match(eligibility.detail, /Reset in 10\.0h/);
+        assert.doesNotMatch(eligibility.detail, /no pending reset deadline/);
 
-      const soonest = coordinator.computeRoutineEligibility(rt, [
-        openPool('claude', new Date(Date.now() + 20 * 3_600_000).toISOString(), 0.8, 20),
-        openPool('gemini', new Date(Date.now() + 10 * 3_600_000).toISOString(), 0.8, 10),
-      ]);
-      assert.equal(soonest.state, 'waiting_window');
-      assert.match(soonest.detail, /Reset in 10\.0h/);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const soonest = coordinator.computeRoutineEligibility(rt, [
+          openPool('claude', new Date(Date.now() + 20 * 3_600_000).toISOString(), 0.8, 20),
+          openPool('gemini', new Date(Date.now() + 10 * 3_600_000).toISOString(), 0.8, 10),
+        ]);
+        assert.equal(soonest.state, 'waiting_window');
+        assert.match(soonest.detail, /Reset in 10\.0h/);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('prefers a ready routine over an upcoming burn window and an under-floor pool', () => {
@@ -7922,54 +7526,54 @@ describe('Routine on_reset trigger mode', () => {
   });
 
   it('explains unopened and seeded mid-week on_reset cycles as waiting, not burned', async () => {
-    const { dir, cleanup } = makeTempDir('onreset_copy_');
-    const { db, coordinator } = makeCoordinator(dir);
-    try {
-      const unopenedRoutine = coordinator.queue.createRoutineTask({
-        title: 'Unopened copy',
-        prompt: 'Run once',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-        triggerMode: 'on_reset',
-      });
-      const spawned = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
-      assert.equal(spawned.length, 1);
-      await coordinator.reportTaskStatus(spawned[0]!.id, { status: 'completed' });
-
-      const unopenedEligibility = coordinator.computeRoutineEligibility(
-        coordinator.queue.getRoutineTask(unopenedRoutine.id)!,
-        [unopenedPool('claude')]
-      );
-      assert.equal(unopenedEligibility.state, 'cycle_complete');
-      assert.equal(
-        unopenedEligibility.detail,
-        'Waiting for Claude and GPT models reset window to appear after opening run.'
-      );
-
-      const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
-      await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
-      const seededRoutine = coordinator.seedOnResetRoutineCycles(
-        coordinator.queue.createRoutineTask({
-          title: 'Seeded copy',
-          prompt: 'Wait for reset',
+    return withTempDir('onreset_copy_', async (dir) => {
+      const { db, coordinator } = makeCoordinator(dir);
+      try {
+        const unopenedRoutine = coordinator.queue.createRoutineTask({
+          title: 'Unopened copy',
+          prompt: 'Run once',
           repositoryId: 'agylity',
           cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
           triggerMode: 'on_reset',
-        })
-      );
-      assert.equal(seededRoutine.lastTriggeredCycles.claude, resetTime);
-      const seededEligibility = coordinator.computeRoutineEligibility(seededRoutine, [
-        openPool('claude', resetTime),
-      ]);
-      assert.equal(seededEligibility.state, 'cycle_complete');
-      assert.equal(
-        seededEligibility.detail,
-        `Waiting for the next weekly reset on Claude and GPT models (current cycle ends ${resetTime}).`
-      );
-    } finally {
-      db.close();
-      cleanup();
-    }
+        });
+        const spawned = await coordinator.triggerEligibleRoutines([unopenedPool('claude')]);
+        assert.equal(spawned.length, 1);
+        await coordinator.reportTaskStatus(spawned[0]!.id, { status: 'completed' });
+
+        const unopenedEligibility = coordinator.computeRoutineEligibility(
+          coordinator.queue.getRoutineTask(unopenedRoutine.id)!,
+          [unopenedPool('claude')]
+        );
+        assert.equal(unopenedEligibility.state, 'cycle_complete');
+        assert.equal(
+          unopenedEligibility.detail,
+          'Waiting for Claude and GPT models reset window to appear after opening run.'
+        );
+
+        const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
+        await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
+        const seededRoutine = coordinator.seedOnResetRoutineCycles(
+          coordinator.queue.createRoutineTask({
+            title: 'Seeded copy',
+            prompt: 'Wait for reset',
+            repositoryId: 'agylity',
+            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+            triggerMode: 'on_reset',
+          })
+        );
+        assert.equal(seededRoutine.lastTriggeredCycles.claude, resetTime);
+        const seededEligibility = coordinator.computeRoutineEligibility(seededRoutine, [
+          openPool('claude', resetTime),
+        ]);
+        assert.equal(seededEligibility.state, 'cycle_complete');
+        assert.equal(
+          seededEligibility.detail,
+          `Waiting for the next weekly reset on Claude and GPT models (current cycle ends ${resetTime}).`
+        );
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('shows an unopened pool with an armed on_reset routine as ready in the forecast', () => {
@@ -8019,187 +7623,190 @@ describe('Routine on_reset trigger mode', () => {
 
 describe('Routine trigger mode HTTP contract and seeding', () => {
   it('defaults to pre_reset, validates triggerMode, and seeds on_reset creation and mode switches', async () => {
-    const { dir, cleanup } = makeTempDir('routine_mode_http_');
-    const { db, configStore, coordinator } = makeCoordinator(dir, {
-      defaultDispatchModel: 'claude-sonnet-5-5',
-    });
-    const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
-    await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
-    const { server, port } = await startWebServer({
-      configStore,
-      coordinator,
-      host: '127.0.0.1',
-      port: 0,
-    });
-    try {
-      const base = `http://127.0.0.1:${port}`;
-      const baseRoutine = {
-        title: 'Mode routine',
-        prompt: 'Do the routine',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-      };
-
-      const invalid = await ky.post(`${base}/api/routines`, {
-        json: { ...baseRoutine, triggerMode: 'whenever' },
-        throwHttpErrors: false,
+    return withTempDir('routine_mode_http_', async (dir) => {
+      const { db, configStore, coordinator } = makeCoordinator(dir, {
+        defaultDispatchModel: 'claude-sonnet-5-5',
       });
-      assert.equal(invalid.status, 400);
+      const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
+      await coordinator.triggerEligibleAutonomousTasks([openPool('claude', resetTime)]);
+      const { server, port } = await startWebServer({
+        configStore,
+        coordinator,
+        host: '127.0.0.1',
+        port: 0,
+      });
+      try {
+        const base = `http://127.0.0.1:${port}`;
+        const baseRoutine = {
+          title: 'Mode routine',
+          prompt: 'Do the routine',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+        };
 
-      const defaulted = await ky
-        .post(`${base}/api/routines`, { json: baseRoutine })
-        .json<{ id: string; triggerMode: string }>();
-      assert.equal(defaulted.triggerMode, 'pre_reset');
+        const invalid = await ky.post(`${base}/api/routines`, {
+          json: { ...baseRoutine, triggerMode: 'whenever' },
+          throwHttpErrors: false,
+        });
+        assert.equal(invalid.status, 400);
 
-      const onReset = await ky
-        .post(`${base}/api/routines`, {
-          json: { ...baseRoutine, title: 'On reset routine', triggerMode: 'on_reset' },
-        })
-        .json<{ id: string; triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
-      assert.equal(onReset.triggerMode, 'on_reset');
-      assert.equal(onReset.lastTriggeredCycles.claude, resetTime);
+        const defaulted = await ky
+          .post(`${base}/api/routines`, { json: baseRoutine })
+          .json<{ id: string; triggerMode: string }>();
+        assert.equal(defaulted.triggerMode, 'pre_reset');
 
-      const patched = await ky
-        .patch(`${base}/api/routines/${encodeURIComponent(defaulted.id)}`, {
-          json: { triggerMode: 'on_reset' },
-        })
-        .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
-      assert.equal(patched.triggerMode, 'on_reset');
-      assert.equal(patched.lastTriggeredCycles.claude, resetTime);
+        const onReset = await ky
+          .post(`${base}/api/routines`, {
+            json: { ...baseRoutine, title: 'On reset routine', triggerMode: 'on_reset' },
+          })
+          .json<{ id: string; triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
+        assert.equal(onReset.triggerMode, 'on_reset');
+        assert.equal(onReset.lastTriggeredCycles.claude, resetTime);
 
-      const back = await ky
-        .patch(`${base}/api/routines/${encodeURIComponent(defaulted.id)}`, {
-          json: { triggerMode: 'pre_reset' },
-        })
-        .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
-      assert.equal(back.triggerMode, 'pre_reset');
-      assert.deepEqual(back.lastTriggeredCycles, {});
-    } finally {
-      await closeWebServer(server);
-      db.close();
-      cleanup();
-    }
+        const patched = await ky
+          .patch(`${base}/api/routines/${encodeURIComponent(defaulted.id)}`, {
+            json: { triggerMode: 'on_reset' },
+          })
+          .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
+        assert.equal(patched.triggerMode, 'on_reset');
+        assert.equal(patched.lastTriggeredCycles.claude, resetTime);
+
+        const back = await ky
+          .patch(`${base}/api/routines/${encodeURIComponent(defaulted.id)}`, {
+            json: { triggerMode: 'pre_reset' },
+          })
+          .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
+        assert.equal(back.triggerMode, 'pre_reset');
+        assert.deepEqual(back.lastTriggeredCycles, {});
+      } finally {
+        await closeWebServer(server);
+
+        db.close();
+      }
+    });
   });
 
   it('preserves existing on_reset stamps and seeds a newly added active pool on cascade patch', async () => {
-    const { dir, cleanup } = makeTempDir('routine_cascade_seed_');
-    const { db, configStore, coordinator } = makeCoordinator(dir);
-    const geminiReset = new Date(Date.now() + 5 * 24 * 3_600_000).toISOString();
-    await coordinator.triggerEligibleAutonomousTasks([
-      unopenedPool('claude'),
-      openPool('gemini', geminiReset),
-    ]);
-    const { server, port } = await startWebServer({
-      configStore,
-      coordinator,
-      host: '127.0.0.1',
-      port: 0,
-    });
-    try {
-      const base = `http://127.0.0.1:${port}`;
-      const created = await ky
-        .post(`${base}/api/routines`, {
-          json: {
-            title: 'Cascade seed',
-            prompt: 'Run once per cycle',
-            repositoryId: 'agylity',
-            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-            triggerMode: 'on_reset',
-          },
-        })
-        .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
-      assert.equal(created.lastTriggeredCycles.claude, undefined);
-
-      const spawned = await coordinator.triggerEligibleRoutines([
+    return withTempDir('routine_cascade_seed_', async (dir) => {
+      const { db, configStore, coordinator } = makeCoordinator(dir);
+      const geminiReset = new Date(Date.now() + 5 * 24 * 3_600_000).toISOString();
+      await coordinator.triggerEligibleAutonomousTasks([
         unopenedPool('claude'),
         openPool('gemini', geminiReset),
       ]);
-      assert.equal(spawned.length, 1);
-      assert.equal(spawned[0]!.poolGroup, 'claude');
-      assert.equal(
-        coordinator.queue.getRoutineTask(created.id)!.lastTriggeredCycles.claude,
-        'unopened'
-      );
-
-      const patched = await ky
-        .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
-          json: {
-            cascade: [
-              { model: 'claude-sonnet-5-5', effort: 'medium' },
-              { model: 'gemini-4-hydrogen', effort: 'medium' },
-            ],
-          },
-        })
-        .json<{ lastTriggeredCycles: Record<string, string>; lastTriggeredResetTime: string }>();
-      assert.equal(patched.lastTriggeredCycles.claude, 'unopened');
-      assert.equal(patched.lastTriggeredCycles.gemini, geminiReset);
-      assert.equal(patched.lastTriggeredResetTime, 'unopened');
-
-      await coordinator.reportTaskStatus(spawned[0]!.id, { status: 'completed' });
-      await ky.patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
-        json: { cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }] },
+      const { server, port } = await startWebServer({
+        configStore,
+        coordinator,
+        host: '127.0.0.1',
+        port: 0,
       });
-      const eligibility = coordinator.computeRoutineEligibility(
-        coordinator.queue.getRoutineTask(created.id)!,
-        [unopenedPool('claude'), openPool('gemini', geminiReset)]
-      );
-      assert.equal(eligibility.state, 'cycle_complete');
-      assert.equal(
-        eligibility.detail,
-        `Waiting for the next weekly reset on Gemini Models (current cycle ends ${geminiReset}).`
-      );
-    } finally {
-      await closeWebServer(server);
-      db.close();
-      cleanup();
-    }
+      try {
+        const base = `http://127.0.0.1:${port}`;
+        const created = await ky
+          .post(`${base}/api/routines`, {
+            json: {
+              title: 'Cascade seed',
+              prompt: 'Run once per cycle',
+              repositoryId: 'agylity',
+              cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+              triggerMode: 'on_reset',
+            },
+          })
+          .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
+        assert.equal(created.lastTriggeredCycles.claude, undefined);
+
+        const spawned = await coordinator.triggerEligibleRoutines([
+          unopenedPool('claude'),
+          openPool('gemini', geminiReset),
+        ]);
+        assert.equal(spawned.length, 1);
+        assert.equal(spawned[0]!.poolGroup, 'claude');
+        assert.equal(
+          coordinator.queue.getRoutineTask(created.id)!.lastTriggeredCycles.claude,
+          'unopened'
+        );
+
+        const patched = await ky
+          .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
+            json: {
+              cascade: [
+                { model: 'claude-sonnet-5-5', effort: 'medium' },
+                { model: 'gemini-4-hydrogen', effort: 'medium' },
+              ],
+            },
+          })
+          .json<{ lastTriggeredCycles: Record<string, string>; lastTriggeredResetTime: string }>();
+        assert.equal(patched.lastTriggeredCycles.claude, 'unopened');
+        assert.equal(patched.lastTriggeredCycles.gemini, geminiReset);
+        assert.equal(patched.lastTriggeredResetTime, 'unopened');
+
+        await coordinator.reportTaskStatus(spawned[0]!.id, { status: 'completed' });
+        await ky.patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
+          json: { cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }] },
+        });
+        const eligibility = coordinator.computeRoutineEligibility(
+          coordinator.queue.getRoutineTask(created.id)!,
+          [unopenedPool('claude'), openPool('gemini', geminiReset)]
+        );
+        assert.equal(eligibility.state, 'cycle_complete');
+        assert.equal(
+          eligibility.detail,
+          `Waiting for the next weekly reset on Gemini Models (current cycle ends ${geminiReset}).`
+        );
+      } finally {
+        await closeWebServer(server);
+
+        db.close();
+      }
+    });
   });
 
   it('leaves a newly added unopened pool unstamped when patching an on_reset cascade', async () => {
-    const { dir, cleanup } = makeTempDir('routine_cascade_unopened_');
-    const { db, configStore, coordinator } = makeCoordinator(dir);
-    const claudeReset = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString();
-    await coordinator.triggerEligibleAutonomousTasks([
-      openPool('claude', claudeReset),
-      unopenedPool('gemini'),
-    ]);
-    const { server, port } = await startWebServer({
-      configStore,
-      coordinator,
-      host: '127.0.0.1',
-      port: 0,
-    });
-    try {
-      const base = `http://127.0.0.1:${port}`;
-      const created = await ky
-        .post(`${base}/api/routines`, {
-          json: {
-            title: 'Cascade unopened',
-            prompt: 'Run once per cycle',
-            repositoryId: 'agylity',
-            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-            triggerMode: 'on_reset',
-          },
-        })
-        .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
-      assert.equal(created.lastTriggeredCycles.claude, claudeReset);
+    return withTempDir('routine_cascade_unopened_', async (dir) => {
+      const { db, configStore, coordinator } = makeCoordinator(dir);
+      const claudeReset = new Date(Date.now() + 3 * 24 * 3_600_000).toISOString();
+      await coordinator.triggerEligibleAutonomousTasks([
+        openPool('claude', claudeReset),
+        unopenedPool('gemini'),
+      ]);
+      const { server, port } = await startWebServer({
+        configStore,
+        coordinator,
+        host: '127.0.0.1',
+        port: 0,
+      });
+      try {
+        const base = `http://127.0.0.1:${port}`;
+        const created = await ky
+          .post(`${base}/api/routines`, {
+            json: {
+              title: 'Cascade unopened',
+              prompt: 'Run once per cycle',
+              repositoryId: 'agylity',
+              cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+              triggerMode: 'on_reset',
+            },
+          })
+          .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
+        assert.equal(created.lastTriggeredCycles.claude, claudeReset);
 
-      const patched = await ky
-        .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
-          json: {
-            cascade: [
-              { model: 'claude-sonnet-5-5', effort: 'medium' },
-              { model: 'gemini-4-hydrogen', effort: 'medium' },
-            ],
-          },
-        })
-        .json<{ lastTriggeredCycles: Record<string, string> }>();
-      assert.equal(patched.lastTriggeredCycles.claude, claudeReset);
-      assert.equal(patched.lastTriggeredCycles.gemini, undefined);
-    } finally {
-      await closeWebServer(server);
-      db.close();
-      cleanup();
-    }
+        const patched = await ky
+          .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
+            json: {
+              cascade: [
+                { model: 'claude-sonnet-5-5', effort: 'medium' },
+                { model: 'gemini-4-hydrogen', effort: 'medium' },
+              ],
+            },
+          })
+          .json<{ lastTriggeredCycles: Record<string, string> }>();
+        assert.equal(patched.lastTriggeredCycles.claude, claudeReset);
+        assert.equal(patched.lastTriggeredCycles.gemini, undefined);
+      } finally {
+        await closeWebServer(server);
+
+        db.close();
+      }
+    });
   });
 });

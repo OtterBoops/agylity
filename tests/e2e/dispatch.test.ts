@@ -171,7 +171,6 @@ const runDispatchE2e = async (): Promise<void> => {
       execFileFn: async () => ({ stdout: '', stderr: '' }),
     });
 
-    // Runner registers and exchanges agyr_reg_ for agyr_run_
     const registeredRunner = await runner.registerIfNeeded();
     console.log(
       `[E2E Test] Runner registered successfully: ${registeredRunner?.name} (${registeredRunner?.runnerId})`
@@ -194,7 +193,7 @@ const runDispatchE2e = async (): Promise<void> => {
           prompt: samplePrompt,
           // One hop: the hop's own effort is what reaches `agy --effort`.
           cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          pushBranch: false, // Local test: keep branch locally without git remote
+          pushBranch: false,
         },
       })
       .json<any>();

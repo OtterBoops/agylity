@@ -227,7 +227,6 @@ export const RUNNER_AUTH_FIELDS: FieldDef[] = [
   },
 ];
 
-/** All coordinator fields combined for `ALL_SETTINGS_FIELDS` indexing. */
 export const COORDINATOR_FIELDS: FieldDef[] = [
   ...DISPATCH_SAFETY_FIELDS,
   ...SCHEDULING_FIELDS,

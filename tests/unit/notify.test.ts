@@ -1,3 +1,4 @@
+import { ComponentType, TextInputStyle } from 'discord.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -551,13 +552,13 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.equal(data.components.length, 1);
 
       const label = data.components[0];
-      assert.equal(label.type, 18); // Label
+      assert.equal(label.type, ComponentType.Label);
       assert.equal(label.label, 'Task Prompt / Objectives');
 
       const textInput = label.component;
-      assert.equal(textInput.type, 4); // TextInput
+      assert.equal(textInput.type, ComponentType.TextInput);
       assert.equal(textInput.custom_id, 'task_prompt');
-      assert.equal(textInput.style, 2); // Paragraph
+      assert.equal(textInput.style, TextInputStyle.Paragraph);
       assert.equal(textInput.required, true);
       assert.equal(textInput.max_length, 4000);
     });
@@ -724,7 +725,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.deepEqual(ids, ['task_repository', 'task_prompt', 'task_model', 'task_effort']);
 
       const repoSelect = modalData.components[0].component;
-      assert.equal(repoSelect.type, 3); // StringSelect
+      assert.equal(repoSelect.type, ComponentType.StringSelect);
       assert.equal(repoSelect.options?.length, 2);
       assert.equal(repoSelect.options[0].value, 'repo-1');
       assert.equal(repoSelect.options[1].value, 'repo-2');

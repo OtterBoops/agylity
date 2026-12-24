@@ -123,7 +123,7 @@ describe('Universal Logger', () => {
 
   it('redacts the percent-encoded form of a secret embedded in a URL', () => {
     const secret = 'ab+cd/ef=gh ij';
-    const encoded = encodeURIComponent(secret); // ab%2Bcd%2Fef%3Dgh%20ij
+    const encoded = encodeURIComponent(secret);
     const buffer = new LogBuffer(10, () => [secret]);
     buffer.push('info', `callback https://hooks.example.com/x/${encoded} delivered`);
     const entries = buffer.since(0);

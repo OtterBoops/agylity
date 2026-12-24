@@ -103,7 +103,6 @@ export const ExecutionInspectorContent = ({
   const polling = isActiveTaskStatus(live.status);
   const taskId = task.id;
 
-  // Hydrate once on open for terminal tasks.
   useEffect(() => {
     setOutputUnavailable(false);
     setError(null);

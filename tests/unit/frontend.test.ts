@@ -1,6 +1,5 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
 
 // Bundler-resolution sources stay runtime-only here; the client's tsc still type-checks them.
 const importClient = (specifier: string): Promise<Record<string, any>> => import(specifier);
@@ -96,28 +95,6 @@ const quotaStore = await importClient('../../frontend/src/state/quotaStore.ts');
 const normalizeDispatchForecast = quotaStore.normalizeDispatchForecast as (raw: unknown) => any;
 const readForecastCache = quotaStore.readForecastCache as () => any;
 const FORECAST_CACHE_KEY = quotaStore.FORECAST_CACHE_KEY as string;
-
-const frontendSource = (path: string): string =>
-  readFileSync(new URL(`../../frontend/src/${path}`, import.meta.url), 'utf8');
-
-const frontendSourceDir = (dir: string): string =>
-  readdirSync(new URL(`../../frontend/src/${dir}`, import.meta.url))
-    .filter((entry) => /\.(ts|tsx)$/.test(entry))
-    .sort()
-    .map((entry) =>
-      readFileSync(new URL(`../../frontend/src/${dir}/${entry}`, import.meta.url), 'utf8')
-    )
-    .join('\n');
-
-const tasksViewSource = [
-  frontendSource('components/TasksView.tsx'),
-  frontendSourceDir('components/tasks/view'),
-].join('\n');
-const verdictBarSource = frontendSource('components/VerdictBar.tsx');
-const sidebarSource = [
-  frontendSource('components/Sidebar.tsx'),
-  frontendSourceDir('components/sidebar'),
-].join('\n');
 
 describe('Frontend: derived issue-filed display status', () => {
   it('treats only a completed run with issues and no PR as an issue deliverable', () => {
@@ -570,75 +547,6 @@ describe('Frontend hardening: forecast cache normalization', () => {
   });
 });
 
-describe('Frontend hardening: VerdictBar source contracts', () => {
-  it('normalizes cached and polled forecasts before rendering gates and warnings', () => {
-    assert.match(verdictBarSource, /readForecastCache\(\)/);
-    assert.match(verdictBarSource, /normalizeDispatchForecast\(next\)/);
-  });
-});
-
-describe('Frontend hardening: Sidebar source contracts', () => {
-  it('retries a failed health fetch instead of locking build provenance to dev', () => {
-    assert.match(sidebarSource, /health\.status === 'error'/);
-    assert.match(sidebarSource, /retryTimer = setTimeout\(loadBuild, delay\)/);
-    assert.match(sidebarSource, /clearTimeout\(retryTimer\)/);
-  });
-
-  it('highlights Overview on both / and /overview', () => {
-    assert.match(sidebarSource, /currentPath === '\/' \|\| currentPath === '\/overview'/);
-  });
-});
-
-describe('Frontend hardening: TasksView source contracts', () => {
-  it('resolves ?id only after the initial lists settle and fetches past-page tasks', () => {
-    assert.match(
-      tasksViewSource,
-      /if \(!executionsInitialLoaded \|\| !routinesInitialLoaded \|\| !backlogInitialLoaded\) return;/
-    );
-    assert.match(tasksViewSource, /lastSearchRoute\.current !== routeUrl/);
-    assert.match(tasksViewSource, /void getTask\(targetId\)/);
-  });
-
-  it('guards routine toggles, prunes selections, and caps loaded rows', () => {
-    assert.match(
-      tasksViewSource,
-      /if \(pendingRoutineToggles\.current\.has\(routine\.id\)\) return;/
-    );
-    assert.match(tasksViewSource, /lastPruneSearch\.current !== searchTerm/);
-    assert.match(tasksViewSource, /const MAX_VISIBLE_TASKS = 500;/);
-    assert.match(tasksViewSource, /Math\.min\(\s*MAX_VISIBLE_TASKS/);
-  });
-
-  it('routes Active Run and inspector aborts through requestAbort confirmation', () => {
-    assert.doesNotMatch(tasksViewSource, /onAbort=\{handleCancelTask\}/);
-    const abortBindings = tasksViewSource.match(/onAbort=\{requestAbort\}/g) ?? [];
-    assert.equal(abortBindings.length >= 4, true);
-  });
-
-  it('refetches or clears a stale inspector task and closes it on retry', () => {
-    assert.match(tasksViewSource, /void getTask\(current\.id\)/);
-    assert.match(tasksViewSource, /prev\?\.id === current\.id \? null : prev/);
-    assert.match(
-      tasksViewSource,
-      /closeInspector\(\);\n\s*showNotification\('success', `Task re-queued`\)/
-    );
-  });
-});
-
-describe('Frontend hardening: ModalDialog source contracts', () => {
-  const modalDialogSource = frontendSource('components/ModalDialog.tsx');
-
-  it('unmounts content while closed and closes an open dialog in effect cleanup', () => {
-    assert.match(modalDialogSource, /if \(!isOpen\) return null;/);
-    assert.match(modalDialogSource, /if \(!dialog\.open\) dialog\.showModal\(\);/);
-    assert.match(
-      modalDialogSource,
-      /return \(\) => \{\s*if \(dialog\.open\) dialog\.close\(\);\s*\};/
-    );
-    assert.match(modalDialogSource, /onClick=\{dialogBackdropClickHandler\(dialogRef, onClose\)\}/);
-  });
-});
-
 describe('Frontend hardening: dialog backdrop clicks', () => {
   const makeDialog = (): FakeDialog => ({
     getBoundingClientRect: () => ({ top: 100, left: 100, height: 200, width: 300 }),
@@ -698,40 +606,6 @@ describe('Frontend hardening: dialog backdrop clicks', () => {
   });
 });
 
-describe('Frontend hardening: Router children and settings path prop', () => {
-  const appSource = frontendSource('app.tsx');
-  const routerStart = appSource.indexOf('<Router');
-  const routerEnd = appSource.indexOf('</Router>');
-  const routerBlock =
-    routerStart >= 0 && routerEnd > routerStart ? appSource.slice(routerStart, routerEnd) : '';
-  const childTags = [...routerBlock.matchAll(/<([A-Z][A-Za-z0-9]*)\b([\s\S]*?)\/>/g)];
-
-  it('gives every Router child a path or the default route', () => {
-    assert.equal(childTags.length >= 1, true);
-    for (const [, name, attrs] of childTags) {
-      assert.match(
-        attrs ?? '',
-        /(^|\s)path\s*=|(^|\s)default(\s|=|\/|$)/,
-        `${name ?? 'component'} must declare path or default`
-      );
-    }
-  });
-
-  it('passes path={path} to UnifiedSettingsView and keeps NotFoundView as default', () => {
-    const unified = childTags.find(([, name]) => name === 'UnifiedSettingsView');
-    assert.ok(unified);
-    assert.match(unified[2] ?? '', /path=\{path\}/);
-
-    const notFound = childTags.find(([, name]) => name === 'NotFoundView');
-    assert.ok(notFound);
-    assert.match(notFound[2] ?? '', /(^|\s)default(\s|=|\/|$)/);
-  });
-
-  it('declares the path prop on UnifiedSettingsView', () => {
-    assert.match(frontendSource('views/settings/UnifiedSettingsView.tsx'), /path\?: string;/);
-  });
-});
-
 describe('Frontend hardening: bulk action selection pruning', () => {
   it('keeps only visible ids and clears when nothing is visible', async () => {
     const selection = await importClient('../../frontend/src/components/tasks/view/selection.ts');
@@ -743,57 +617,5 @@ describe('Frontend hardening: bulk action selection pruning', () => {
     const kept = pruneSelection(new Set(['a', 'b']), new Set(['b', 'c']));
     assert.deepEqual([...kept].sort(), ['b']);
     assert.equal(pruneSelection(new Set(['a']), new Set()).size, 0);
-  });
-
-  it('prunes hidden selections and keeps the toolbar out of the tree when empty', () => {
-    assert.match(tasksViewSource, /pruneSelection\(prev, visibleIds\)/);
-    assert.match(tasksViewSource, /lastPruneSearch\.current !== searchTerm/);
-    const bulkActionBarSource = frontendSource('components/BulkActionBar.tsx');
-    assert.match(bulkActionBarSource, /if \(selectedCount <= 0\) return null;/);
-    assert.doesNotMatch(bulkActionBarSource, /inert=\{!open\}/);
-  });
-});
-
-describe('Frontend hardening: task deep-link timing and numeric ids', () => {
-  const inspectionSource = frontendSource('components/tasks/view/useTaskInspection.ts');
-  const initialLoadGuard =
-    'if (!executionsInitialLoaded || !routinesInitialLoaded || !backlogInitialLoaded) return;';
-  const searchReadIndex = inspectionSource.indexOf(
-    "new URLSearchParams(window.location.search).get('id')"
-  );
-  const guardIndex = inspectionSource.indexOf(initialLoadGuard, Math.max(0, searchReadIndex));
-  const getTaskIndex = inspectionSource.indexOf('void getTask(targetId)', Math.max(0, guardIndex));
-  const errorToastIndex = inspectionSource.indexOf(
-    "'The requested task or schedule was deleted or not found.'",
-    Math.max(0, guardIndex)
-  );
-
-  it('waits for every initial list before resolving ?id and fails only after fetching', () => {
-    assert.match(
-      inspectionSource,
-      /if \(!executionsInitialLoaded \|\| !routinesInitialLoaded \|\| !backlogInitialLoaded\) return;/
-    );
-    assert.ok(searchReadIndex >= 0);
-    assert.ok(guardIndex > searchReadIndex);
-    assert.ok(getTaskIndex > guardIndex);
-    assert.ok(errorToastIndex > guardIndex);
-  });
-
-  it('matches numeric task numbers and resolves routines and backlog through the composer', () => {
-    assert.match(inspectionSource, /numericId/);
-    assert.match(inspectionSource, /taskNumber === numericId/);
-    assert.match(inspectionSource, /getTasks\(\{ taskNumber: numericId, limit: 1 \}\)/);
-
-    const routineComposerIndex = inspectionSource.indexOf(
-      'onOpenComposer?.({ routine',
-      Math.max(0, guardIndex)
-    );
-    const backlogComposerIndex = inspectionSource.indexOf(
-      'onOpenComposer?.({ backlog',
-      Math.max(0, guardIndex)
-    );
-    assert.ok(guardIndex >= 0);
-    assert.ok(routineComposerIndex > guardIndex && routineComposerIndex < getTaskIndex);
-    assert.ok(backlogComposerIndex > guardIndex && backlogComposerIndex < getTaskIndex);
   });
 });

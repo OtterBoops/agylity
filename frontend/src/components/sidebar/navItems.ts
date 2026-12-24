@@ -17,7 +17,7 @@ export interface NavItem {
   href: string;
   label: string;
   icon: IconDefinition;
-  /** Set for hash-routed items, where the router can only match the pathname. */
+  /** Set for aliased routes (/ -> /overview, /settings -> /settings/general) where exact path matching is not enough. */
   active?: boolean;
   /** Present only on items that collapse in place while the coordinator is disabled. */
   revealed?: boolean;

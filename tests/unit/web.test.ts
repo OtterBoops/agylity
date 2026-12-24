@@ -4,7 +4,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import ky from 'ky';
-import { makeTempDir, createMemorySink } from '../e2e/harness/index.js';
+import { makeTempDir, withTempDir, createMemorySink } from '../e2e/harness/index.js';
 import { ConfigStore } from '../../src/config/store.js';
 import { CONFIG_REGISTRY } from '../../src/config/registry.js';
 import { AppDatabase } from '../../src/storage/db.js';
@@ -42,6 +42,67 @@ const setBacklogStatus = (dbPath: string, id: string, status: BacklogStatusValue
     db.close();
   }
 };
+
+interface WebServerFixtureContext {
+  dir: string;
+  dbPath: string;
+  store: ConfigStore;
+  started: Awaited<ReturnType<typeof startWebServer>>;
+  server: http.Server;
+  port: number;
+}
+
+const withWebServer = <T>(
+  prefix: string,
+  options:
+    | {
+        config?:
+          | ConstructorParameters<typeof ConfigStore>[1]
+          | ((dir: string) => ConstructorParameters<typeof ConfigStore>[1]);
+        server?: Partial<Parameters<typeof startWebServer>[0]>;
+        setup?: (ctx: {
+          dir: string;
+          dbPath: string;
+          store: ConfigStore;
+        }) =>
+          | Partial<Parameters<typeof startWebServer>[0]>
+          | void
+          | Promise<Partial<Parameters<typeof startWebServer>[0]> | void>;
+      }
+    | undefined,
+  fn: (ctx: WebServerFixtureContext) => Promise<T>
+): Promise<T> =>
+  withTempDir(prefix, async (dir) => {
+    const dbPath = path.join(dir, 'test.db');
+    const resolvedConfig =
+      typeof options?.config === 'function' ? options.config(dir) : options?.config;
+    const store = new ConfigStore(dbPath, resolvedConfig);
+    let server: http.Server | undefined;
+    try {
+      const extra = options?.setup ? await options.setup({ dir, dbPath, store }) : undefined;
+      const started = await startWebServer({
+        port: 0,
+        host: '127.0.0.1',
+        configStore: store,
+        ...options?.server,
+        ...extra,
+      });
+      server = started.server;
+      return await fn({
+        dir,
+        dbPath,
+        store,
+        started,
+        server: started.server,
+        port: started.port,
+      });
+    } finally {
+      if (server) await closeWebServer(server);
+      try {
+        store.close();
+      } catch {}
+    }
+  });
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -96,110 +157,90 @@ const sendRawRequest = (
 describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
   describe('1. Server Lifecycle & Port Management', () => {
     it('starts on ephemeral port (0) and exposes bound port and host', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_start_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_start_', { config: {} }, async ({ started }) => {
         assert.ok(started.port > 0, `Expected assigned port > 0, got ${started.port}`);
         const health = await ky
           .get(`http://${started.host}:${started.port}/api/health`, { retry: 0 })
           .json<any>();
         assert.equal(health.status, 'ok');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('gracefully handles and rejects on port collision (EADDRINUSE)', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_collision_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      return withTempDir('web_test_collision_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
 
-      const blocker = http.createServer((_, res) => res.end('blocker'));
-      try {
-        await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()));
-        const occupiedPort = (blocker.address() as net.AddressInfo).port;
+        const blocker = http.createServer((_, res) => res.end('blocker'));
+        try {
+          await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', () => r()));
+          const occupiedPort = (blocker.address() as net.AddressInfo).port;
 
-        await assert.rejects(
-          async () => {
-            await startWebServer({
-              configStore: store,
-              host: '127.0.0.1',
-              port: occupiedPort,
-            });
-          },
-          (err: any) => {
-            assert.equal(err.code, 'EADDRINUSE');
-            return true;
-          }
-        );
-      } finally {
-        blocker.closeAllConnections?.();
-        await new Promise<void>((r) => blocker.close(() => r()));
-        store.close();
-        cleanup();
-      }
+          await assert.rejects(
+            async () => {
+              await startWebServer({
+                configStore: store,
+                host: '127.0.0.1',
+                port: occupiedPort,
+              });
+            },
+            (err: any) => {
+              assert.equal(err.code, 'EADDRINUSE');
+              return true;
+            }
+          );
+        } finally {
+          blocker.closeAllConnections?.();
+
+          await new Promise<void>((r) => blocker.close(() => r()));
+
+          store.close();
+        }
+      });
     });
 
     it('closeWebServer cleans up sockets and releases listening port', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_close_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let serverInstance: http.Server | undefined;
-      let client: net.Socket | undefined;
+      return withTempDir('web_test_close_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        let serverInstance: http.Server | undefined;
+        let client: net.Socket | undefined;
 
-      try {
-        const { server, port } = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        serverInstance = server;
-
-        client = net.createConnection({ port, host: '127.0.0.1' });
-        await new Promise<void>((r) => client!.once('connect', () => r()));
-
-        await closeWebServer(server);
-        serverInstance = undefined;
-
-        const isReachable = await new Promise<boolean>((resolve) => {
-          const socket = net.createConnection({ port, host: '127.0.0.1', timeout: 50 }, () => {
-            socket.destroy();
-            resolve(true);
+        try {
+          const { server, port } = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
           });
-          socket.on('error', () => resolve(false));
-        });
+          serverInstance = server;
 
-        assert.equal(isReachable, false);
-      } finally {
-        client?.destroy();
-        if (serverInstance) await closeWebServer(serverInstance);
-        store.close();
-        cleanup();
-      }
+          client = net.createConnection({ port, host: '127.0.0.1' });
+          await new Promise<void>((r) => client!.once('connect', () => r()));
+
+          await closeWebServer(server);
+          serverInstance = undefined;
+
+          const isReachable = await new Promise<boolean>((resolve) => {
+            const socket = net.createConnection({ port, host: '127.0.0.1', timeout: 50 }, () => {
+              socket.destroy();
+              resolve(true);
+            });
+            socket.on('error', () => resolve(false));
+          });
+
+          assert.equal(isReachable, false);
+        } finally {
+          client?.destroy();
+
+          if (serverInstance) await closeWebServer(serverInstance);
+
+          store.close();
+        }
+      });
     });
   });
 
   describe('2. Static Dashboard HTML', () => {
     it('serves self-contained dashboard on GET / with UTF-8 Content-Type', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_html_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
+      return withWebServer('web_test_html_', { config: {} }, async ({ port }) => {
         const res = await ky.get(`http://127.0.0.1:${port}/`);
         assert.equal(res.status, 200);
         assert.equal(res.headers.get('content-type'), 'text/html; charset=utf-8');
@@ -239,26 +280,13 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             `index.html must not reference external CDN host ${linkedHost}`
           );
         }
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
   });
 
   describe('3. Quota & Alert Endpoints', () => {
     it('answers HEAD with the headers a GET would send', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_head_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-
-      const started = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
+      return withWebServer('web_test_head_', { config: {} }, async ({ started }) => {
         const base = `http://127.0.0.1:${started.port}`;
         const health = await ky.head(`${base}/api/health`, { retry: 0 });
         assert.equal(health.status, 200, 'HEAD must not be refused on a GET route');
@@ -267,635 +295,633 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         const page = await ky.head(`${base}/tasks`, { retry: 0 });
         assert.equal(page.status, 200);
         assert.equal(await page.text(), '');
-      } finally {
-        await closeWebServer(started.server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('finishes an accepted request before the server reports itself closed', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_drain_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let release: () => void = () => {};
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let entered = false;
-
-      const slowQuotaClient: QuotaClient = {
-        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
-          entered = true;
-          await gate;
-          return [];
-        },
-      };
-
-      const started = await startWebServer({
-        configStore: store,
-        quotaClient: slowQuotaClient,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const request = ky
-          .get(`http://127.0.0.1:${started.port}/api/quota?refresh=1`, { retry: 0 })
-          .json()
-          .catch(() => null);
-
-        while (!entered) {
-          await new Promise((resolve) => setTimeout(resolve, 5));
-        }
-
-        let closed = false;
-        const closing = closeWebServer(started.server).then(() => {
-          closed = true;
+      return withTempDir('web_test_drain_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        let release: () => void = () => {};
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
         });
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        assert.equal(closed, false, 'closing must wait for the request already accepted');
+        let entered = false;
 
-        release();
-        await closing;
-        await request;
-      } finally {
-        release();
-        await closeWebServer(started.server).catch(() => {});
-        store.close();
-        cleanup();
-      }
+        const slowQuotaClient: QuotaClient = {
+          fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+            entered = true;
+            await gate;
+            return [];
+          },
+        };
+
+        const started = await startWebServer({
+          configStore: store,
+          quotaClient: slowQuotaClient,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const request = ky
+            .get(`http://127.0.0.1:${started.port}/api/quota?refresh=1`, { retry: 0 })
+            .json()
+            .catch(() => null);
+
+          while (!entered) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+
+          let closed = false;
+          const closing = closeWebServer(started.server).then(() => {
+            closed = true;
+          });
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          assert.equal(closed, false, 'closing must wait for the request already accepted');
+
+          release();
+          await closing;
+          await request;
+        } finally {
+          release();
+
+          await closeWebServer(started.server).catch(() => {});
+
+          store.close();
+        }
+      });
     });
 
     it('GET /api/quota returns live snapshots from QuotaClient', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_quota_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
+      return withTempDir('web_test_quota_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        let server: http.Server | undefined;
 
-      const mockQuotaClient: QuotaClient = {
-        fetchQuota: async (): Promise<QuotaSnapshot[]> => [
-          {
-            poolId: 'claude',
-            poolGroup: 'claude',
-            displayName: 'Claude 3.5 Sonnet',
-            remainingFraction: 0.75,
-            resetTime: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
-            hoursUntilReset: 18.0,
-            models: ['claude-3-5-sonnet'],
-          },
-        ],
-      };
+        const mockQuotaClient: QuotaClient = {
+          fetchQuota: async (): Promise<QuotaSnapshot[]> => [
+            {
+              poolId: 'claude',
+              poolGroup: 'claude',
+              displayName: 'Claude 3.5 Sonnet',
+              remainingFraction: 0.75,
+              resetTime: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 18.0,
+              models: ['claude-3-5-sonnet'],
+            },
+          ],
+        };
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          quotaClient: mockQuotaClient,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            quotaClient: mockQuotaClient,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
 
-        const quotas = await ky
-          .get(`http://127.0.0.1:${started.port}/api/quota`)
-          .json<QuotaSnapshot[]>();
-        assert.equal(quotas.length, 1);
-        assert.equal(quotas[0]?.poolId, 'claude');
-        assert.equal(quotas[0]?.remainingFraction, 0.75);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const quotas = await ky
+            .get(`http://127.0.0.1:${started.port}/api/quota`)
+            .json<QuotaSnapshot[]>();
+          assert.equal(quotas.length, 1);
+          assert.equal(quotas[0]?.poolId, 'claude');
+          assert.equal(quotas[0]?.remainingFraction, 0.75);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('GET /api/quota serves stored sentry snapshots without probing', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_quota_stored_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'cli',
-        pools: {
-          claude: {
-            resetTime: new Date(Date.now() + 20 * 3600 * 1000).toISOString(),
-            remainingFraction: 0.61,
-            firedMilestones: [],
-            lastAlertSentAt: null,
-          },
-        },
-      });
-
-      let probes = 0;
-      const spyQuotaClient: QuotaClient = {
-        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
-          probes += 1;
-          return [
-            {
-              poolId: 'claude',
-              poolGroup: 'claude',
-              displayName: 'Claude 3.5 Sonnet',
-              remainingFraction: 0.11,
-              resetTime: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
-              hoursUntilReset: 18.0,
-              models: ['claude-3-5-sonnet'],
+      return withTempDir('web_test_quota_stored_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'cli',
+          pools: {
+            claude: {
+              resetTime: new Date(Date.now() + 20 * 3600 * 1000).toISOString(),
+              remainingFraction: 0.61,
+              firedMilestones: [],
+              lastAlertSentAt: null,
             },
-          ];
-        },
-      };
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          quotaClient: spyQuotaClient,
-          host: '127.0.0.1',
-          port: 0,
+          },
         });
-        server = started.server;
 
-        const quotas = await ky
-          .get(`http://127.0.0.1:${started.port}/api/quota`)
-          .json<QuotaSnapshot[]>();
-        assert.equal(quotas.length, 1);
-        assert.equal(quotas[0]?.poolId, 'claude');
-        assert.equal(quotas[0]?.remainingFraction, 0.61);
-        assert.equal(probes, 0, 'a stored probe state must not be re-probed');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        let probes = 0;
+        const spyQuotaClient: QuotaClient = {
+          fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+            probes += 1;
+            return [
+              {
+                poolId: 'claude',
+                poolGroup: 'claude',
+                displayName: 'Claude 3.5 Sonnet',
+                remainingFraction: 0.11,
+                resetTime: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
+                hoursUntilReset: 18.0,
+                models: ['claude-3-5-sonnet'],
+              },
+            ];
+          },
+        };
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            quotaClient: spyQuotaClient,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const quotas = await ky
+            .get(`http://127.0.0.1:${started.port}/api/quota`)
+            .json<QuotaSnapshot[]>();
+          assert.equal(quotas.length, 1);
+          assert.equal(quotas[0]?.poolId, 'claude');
+          assert.equal(quotas[0]?.remainingFraction, 0.61);
+          assert.equal(probes, 0, 'a stored probe state must not be re-probed');
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('GET /api/quota prefers cached full snapshots (with 5h shortTerm) without probing', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_quota_cached_shortterm_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      const weeklyReset = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
-      const shortReset = new Date(Date.now() + 3 * 3600 * 1000).toISOString();
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'cli',
-        pools: {
-          gemini: {
-            resetTime: weeklyReset,
-            remainingFraction: 0.58,
-            firedMilestones: [],
-            lastAlertSentAt: null,
+      return withTempDir('web_test_quota_cached_shortterm_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        const weeklyReset = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+        const shortReset = new Date(Date.now() + 3 * 3600 * 1000).toISOString();
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'cli',
+          pools: {
+            gemini: {
+              resetTime: weeklyReset,
+              remainingFraction: 0.58,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
           },
-        },
-      });
-
-      let probes = 0;
-      const cachedSnapshot: QuotaSnapshot = {
-        poolId: 'gemini',
-        poolGroup: 'gemini',
-        displayName: 'Gemini Models',
-        remainingFraction: 0.58,
-        resetTime: weeklyReset,
-        hoursUntilReset: 48,
-        models: ['gemini-4-hydrogen'],
-        remainingCredits: 42,
-        shortTerm: {
-          bucketId: 'gemini-5h',
-          displayName: 'Five Hour Limit Remaining',
-          window: '5h',
-          remainingFraction: 0.72,
-          resetTime: shortReset,
-          hoursUntilReset: 3,
-        },
-      };
-      const spyQuotaClient: QuotaClient = {
-        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
-          probes += 1;
-          return [];
-        },
-        getCachedSnapshots: () => [cachedSnapshot],
-      };
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          quotaClient: spyQuotaClient,
-          host: '127.0.0.1',
-          port: 0,
         });
-        server = started.server;
 
-        const quotas = await ky
-          .get(`http://127.0.0.1:${started.port}/api/quota`)
-          .json<QuotaSnapshot[]>();
-        assert.equal(probes, 0, 'cached snapshots must be served without calling fetchQuota');
-        assert.equal(quotas.length, 1);
-        assert.equal(quotas[0]?.shortTerm?.remainingFraction, 0.72);
-        assert.equal(quotas[0]?.remainingCredits, 42);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        let probes = 0;
+        const cachedSnapshot: QuotaSnapshot = {
+          poolId: 'gemini',
+          poolGroup: 'gemini',
+          displayName: 'Gemini Models',
+          remainingFraction: 0.58,
+          resetTime: weeklyReset,
+          hoursUntilReset: 48,
+          models: ['gemini-4-hydrogen'],
+          remainingCredits: 42,
+          shortTerm: {
+            bucketId: 'gemini-5h',
+            displayName: 'Five Hour Limit Remaining',
+            window: '5h',
+            remainingFraction: 0.72,
+            resetTime: shortReset,
+            hoursUntilReset: 3,
+          },
+        };
+        const spyQuotaClient: QuotaClient = {
+          fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+            probes += 1;
+            return [];
+          },
+          getCachedSnapshots: () => [cachedSnapshot],
+        };
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            quotaClient: spyQuotaClient,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const quotas = await ky
+            .get(`http://127.0.0.1:${started.port}/api/quota`)
+            .json<QuotaSnapshot[]>();
+          assert.equal(probes, 0, 'cached snapshots must be served without calling fetchQuota');
+          assert.equal(quotas.length, 1);
+          assert.equal(quotas[0]?.shortTerm?.remainingFraction, 0.72);
+          assert.equal(quotas[0]?.remainingCredits, 42);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('GET /api/quota?refresh=1 forces a live probe despite stored state', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_quota_refresh_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'cli',
-        pools: {
-          claude: {
-            resetTime: new Date(Date.now() + 20 * 3600 * 1000).toISOString(),
-            remainingFraction: 0.61,
-            firedMilestones: [],
-            lastAlertSentAt: null,
-          },
-        },
-      });
-
-      let probes = 0;
-      const spyQuotaClient: QuotaClient = {
-        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
-          probes += 1;
-          return [
-            {
-              poolId: 'claude',
-              poolGroup: 'claude',
-              displayName: 'Claude 3.5 Sonnet',
-              remainingFraction: 0.11,
-              resetTime: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
-              hoursUntilReset: 18.0,
-              models: ['claude-3-5-sonnet'],
+      return withTempDir('web_test_quota_refresh_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'cli',
+          pools: {
+            claude: {
+              resetTime: new Date(Date.now() + 20 * 3600 * 1000).toISOString(),
+              remainingFraction: 0.61,
+              firedMilestones: [],
+              lastAlertSentAt: null,
             },
-          ];
-        },
-      };
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          quotaClient: spyQuotaClient,
-          host: '127.0.0.1',
-          port: 0,
+          },
         });
-        server = started.server;
 
-        const quotas = await ky
-          .get(`http://127.0.0.1:${started.port}/api/quota?refresh=1`)
-          .json<QuotaSnapshot[]>();
-        assert.equal(quotas.length, 1);
-        assert.equal(quotas[0]?.poolId, 'claude');
-        assert.equal(quotas[0]?.remainingFraction, 0.11);
-        assert.equal(probes, 1);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        let probes = 0;
+        const spyQuotaClient: QuotaClient = {
+          fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+            probes += 1;
+            return [
+              {
+                poolId: 'claude',
+                poolGroup: 'claude',
+                displayName: 'Claude 3.5 Sonnet',
+                remainingFraction: 0.11,
+                resetTime: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
+                hoursUntilReset: 18.0,
+                models: ['claude-3-5-sonnet'],
+              },
+            ];
+          },
+        };
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            quotaClient: spyQuotaClient,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const quotas = await ky
+            .get(`http://127.0.0.1:${started.port}/api/quota?refresh=1`)
+            .json<QuotaSnapshot[]>();
+          assert.equal(quotas.length, 1);
+          assert.equal(quotas[0]?.poolId, 'claude');
+          assert.equal(quotas[0]?.remainingFraction, 0.11);
+          assert.equal(probes, 1);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('GET /api/quota returns 401 AUTH_REQUIRED from stored state without probing', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_quota_auth_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'cli',
-        authRequired: true,
-        pools: {},
+      return withTempDir('web_test_quota_auth_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'cli',
+          authRequired: true,
+          pools: {},
+        });
+
+        let probes = 0;
+        const spyQuotaClient: QuotaClient = {
+          fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+            probes += 1;
+            return [];
+          },
+        };
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            quotaClient: spyQuotaClient,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const res = await ky.get(`http://127.0.0.1:${started.port}/api/quota`, {
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 401);
+          const body = await res.json<any>();
+          assert.equal(body.code, 'AUTH_REQUIRED');
+          assert.equal(probes, 0);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
       });
-
-      let probes = 0;
-      const spyQuotaClient: QuotaClient = {
-        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
-          probes += 1;
-          return [];
-        },
-      };
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          quotaClient: spyQuotaClient,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        const res = await ky.get(`http://127.0.0.1:${started.port}/api/quota`, {
-          throwHttpErrors: false,
-        });
-        assert.equal(res.status, 401);
-        const body = await res.json<any>();
-        assert.equal(body.code, 'AUTH_REQUIRED');
-        assert.equal(probes, 0);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('GET /api/quota probes when the sentry state has never completed one', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_quota_unprobed_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      return withTempDir('web_test_quota_unprobed_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
 
-      let probes = 0;
-      const spyQuotaClient: QuotaClient = {
-        fetchQuota: async (): Promise<QuotaSnapshot[]> => {
-          probes += 1;
-          return [
+        let probes = 0;
+        const spyQuotaClient: QuotaClient = {
+          fetchQuota: async (): Promise<QuotaSnapshot[]> => {
+            probes += 1;
+            return [
+              {
+                poolId: 'gemini',
+                poolGroup: 'gemini',
+                displayName: 'Gemini Flash',
+                remainingFraction: 0.44,
+                resetTime: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
+                hoursUntilReset: 6,
+                models: ['gemini-3-8-flash'],
+              },
+            ];
+          },
+        };
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            quotaClient: spyQuotaClient,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const quotas = await ky
+            .get(`http://127.0.0.1:${started.port}/api/quota`)
+            .json<QuotaSnapshot[]>();
+          assert.equal(quotas.length, 1);
+          assert.equal(quotas[0]?.remainingFraction, 0.44);
+          assert.equal(probes, 1);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
+    });
+
+    it('GET /api/quota synthesizes snapshots from SentryStateManager when client is omitted', async () => {
+      return withTempDir('web_test_quota_fallback_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            claude: {
+              resetTime: new Date(Date.now() + 20 * 3600 * 1000).toISOString(),
+              remainingFraction: 0.85,
+              firedMilestones: ['24h'],
+              lastAlertSentAt: null,
+            },
+          },
+        });
+
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const quotas = await ky
+            .get(`http://127.0.0.1:${started.port}/api/quota`)
+            .json<QuotaSnapshot[]>();
+          assert.equal(quotas.length, 1);
+          assert.equal(quotas[0]?.poolId, 'claude');
+          assert.equal(quotas[0]?.remainingFraction, 0.85);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
+    });
+
+    it('GET /api/quota populates pool.models from the live model catalog', async () => {
+      return withTempDir('web_test_quota_catalog_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        let server: http.Server | undefined;
+
+        const liveModels = [
+          { id: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)' },
+          { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+          { id: 'gemini-4-argon-high', label: 'Gemini 4 Argon (High)' },
+        ];
+        const provider = new DynamicModelCatalog({
+          execFileFn: async () => ({
+            stdout: JSON.stringify({
+              status: 'SUCCESS',
+              command: { name: 'models', data: { models: liveModels } },
+            }),
+            stderr: '',
+          }),
+        });
+        await provider.refreshModels();
+
+        const mockQuotaClient: QuotaClient = {
+          fetchQuota: async (): Promise<QuotaSnapshot[]> => [
             {
               poolId: 'gemini',
               poolGroup: 'gemini',
               displayName: 'Gemini Flash',
-              remainingFraction: 0.44,
+              remainingFraction: 0.7,
               resetTime: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
               hoursUntilReset: 6,
-              models: ['gemini-3-8-flash'],
+              models: ['Gemini Flash', 'Gemini Pro'],
             },
-          ];
-        },
-      };
-      let server: http.Server | undefined;
+          ],
+        };
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          quotaClient: spyQuotaClient,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            quotaClient: mockQuotaClient,
+            modelCatalog: provider,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
 
-        const quotas = await ky
-          .get(`http://127.0.0.1:${started.port}/api/quota`)
-          .json<QuotaSnapshot[]>();
-        assert.equal(quotas.length, 1);
-        assert.equal(quotas[0]?.remainingFraction, 0.44);
-        assert.equal(probes, 1);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
-    });
+          const quotas = await ky
+            .get(`http://127.0.0.1:${started.port}/api/quota`)
+            .json<QuotaSnapshot[]>();
+          assert.equal(quotas.length, 1);
+          assert.deepEqual(quotas[0]?.models, [
+            'Gemini 3.8 Flash',
+            'Gemini 4 Hydrogen',
+            'Gemini 4 Argon',
+          ]);
+        } finally {
+          if (server) await closeWebServer(server);
 
-    it('GET /api/quota synthesizes snapshots from SentryStateManager when client is omitted', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_quota_fallback_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          claude: {
-            resetTime: new Date(Date.now() + 20 * 3600 * 1000).toISOString(),
-            remainingFraction: 0.85,
-            firedMilestones: ['24h'],
-            lastAlertSentAt: null,
-          },
-        },
+          store.close();
+        }
       });
-
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        const quotas = await ky
-          .get(`http://127.0.0.1:${started.port}/api/quota`)
-          .json<QuotaSnapshot[]>();
-        assert.equal(quotas.length, 1);
-        assert.equal(quotas[0]?.poolId, 'claude');
-        assert.equal(quotas[0]?.remainingFraction, 0.85);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
-    });
-
-    it('GET /api/quota populates pool.models from the live model catalog', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_quota_catalog_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      const liveModels = [
-        { id: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)' },
-        { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
-        { id: 'gemini-4-argon-high', label: 'Gemini 4 Argon (High)' },
-      ];
-      const provider = new DynamicModelCatalog({
-        execFileFn: async () => ({
-          stdout: JSON.stringify({
-            status: 'SUCCESS',
-            command: { name: 'models', data: { models: liveModels } },
-          }),
-          stderr: '',
-        }),
-      });
-      await provider.refreshModels();
-
-      const mockQuotaClient: QuotaClient = {
-        fetchQuota: async (): Promise<QuotaSnapshot[]> => [
-          {
-            poolId: 'gemini',
-            poolGroup: 'gemini',
-            displayName: 'Gemini Flash',
-            remainingFraction: 0.7,
-            resetTime: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
-            hoursUntilReset: 6,
-            models: ['Gemini Flash', 'Gemini Pro'],
-          },
-        ],
-      };
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          quotaClient: mockQuotaClient,
-          modelCatalog: provider,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        const quotas = await ky
-          .get(`http://127.0.0.1:${started.port}/api/quota`)
-          .json<QuotaSnapshot[]>();
-        assert.equal(quotas.length, 1);
-        assert.deepEqual(quotas[0]?.models, [
-          'Gemini 3.8 Flash',
-          'Gemini 4 Hydrogen',
-          'Gemini 4 Argon',
-        ]);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('GET /api/alerts returns sentry alert state from SentryStateManager', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_alerts_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: '2026-10-19T14:00:00.000Z',
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          gemini: {
-            resetTime: '2026-10-20T00:00:00.000Z',
-            remainingFraction: 0.45,
-            firedMilestones: ['12h'],
-            lastAlertSentAt: '2026-10-19T12:00:00.000Z',
+      return withTempDir('web_test_alerts_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: '2026-10-19T14:00:00.000Z',
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime: '2026-10-20T00:00:00.000Z',
+              remainingFraction: 0.45,
+              firedMilestones: ['12h'],
+              lastAlertSentAt: '2026-10-19T12:00:00.000Z',
+            },
           },
-        },
-      });
-
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
         });
-        server = started.server;
 
-        const alerts = await ky.get(`http://127.0.0.1:${started.port}/api/alerts`).json<any>();
-        assert.equal(alerts.version, 1);
-        assert.equal(alerts.lastProbeSource, 'connect_rpc');
-        assert.deepEqual(alerts.pools.gemini.firedMilestones, ['12h']);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const alerts = await ky.get(`http://127.0.0.1:${started.port}/api/alerts`).json<any>();
+          assert.equal(alerts.version, 1);
+          assert.equal(alerts.lastProbeSource, 'connect_rpc');
+          assert.deepEqual(alerts.pools.gemini.firedMilestones, ['12h']);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('POST /api/alerts/early-reset/dismiss clears the early-reset notice and GET reflects it', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_alerts_dismiss_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: '2026-10-19T14:00:00.000Z',
-        lastProbeSource: 'connect_rpc',
-        pools: {},
-        earlyResetNotice: {
-          detectedAt: '2026-10-19T13:30:00.000Z',
-          pools: [
-            {
-              poolId: 'gemini',
-              displayName: 'Gemini Argon',
-              previousRemainingFraction: 0.2,
-              remainingFraction: 0.95,
-              previousResetTime: '2026-10-23T00:00:00.000Z',
-              resetTime: '2026-10-23T00:00:00.000Z',
-            },
-          ],
-        },
-      });
-
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        const before = await ky.get(`${base}/api/alerts`).json<any>();
-        assert.equal(before.earlyResetNotice.pools.length, 1);
-        assert.equal(before.earlyResetNotice.pools[0].poolId, 'gemini');
-
-        const res = await ky.post(`${base}/api/alerts/early-reset/dismiss`, { retry: 0 });
-        assert.equal(res.status, 200);
-        const body = await res.json<any>();
-        assert.deepEqual(body, { success: true, dismissed: true, earlyResetNotice: null });
-
-        const after = await ky.get(`${base}/api/alerts`).json<any>();
-        assert.equal(after.earlyResetNotice, null);
-
-        await assert.rejects(
-          async () => {
-            await ky.get(`${base}/api/alerts/early-reset/dismiss`, { retry: 0 });
+      return withTempDir('web_test_alerts_dismiss_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: '2026-10-19T14:00:00.000Z',
+          lastProbeSource: 'connect_rpc',
+          pools: {},
+          earlyResetNotice: {
+            detectedAt: '2026-10-19T13:30:00.000Z',
+            pools: [
+              {
+                poolId: 'gemini',
+                displayName: 'Gemini Argon',
+                previousRemainingFraction: 0.2,
+                remainingFraction: 0.95,
+                previousResetTime: '2026-10-23T00:00:00.000Z',
+                resetTime: '2026-10-23T00:00:00.000Z',
+              },
+            ],
           },
-          (err: any) => err.response?.status === 405
-        );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        });
+
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const base = `http://127.0.0.1:${started.port}`;
+
+          const before = await ky.get(`${base}/api/alerts`).json<any>();
+          assert.equal(before.earlyResetNotice.pools.length, 1);
+          assert.equal(before.earlyResetNotice.pools[0].poolId, 'gemini');
+
+          const res = await ky.post(`${base}/api/alerts/early-reset/dismiss`, { retry: 0 });
+          assert.equal(res.status, 200);
+          const body = await res.json<any>();
+          assert.deepEqual(body, { success: true, dismissed: true, earlyResetNotice: null });
+
+          const after = await ky.get(`${base}/api/alerts`).json<any>();
+          assert.equal(after.earlyResetNotice, null);
+
+          await assert.rejects(
+            async () => {
+              await ky.get(`${base}/api/alerts/early-reset/dismiss`, { retry: 0 });
+            },
+            (err: any) => err.response?.status === 405
+          );
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
   });
 
   describe('4. Configuration Store API', () => {
     it('GET /api/config returns resolved config and overrides', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_get_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('quotaAlertThresholdPercent', 35);
-      let server: http.Server | undefined;
+      return withTempDir('web_test_config_get_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('quotaAlertThresholdPercent', 35);
+        let server: http.Server | undefined;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
 
-        const res = await ky.get(`http://127.0.0.1:${started.port}/api/config`).json<any>();
-        assert.equal(res.resolved.quotaAlertThresholdPercent, 35);
-        assert.equal(res.overrides.quotaAlertThresholdPercent, 35);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const res = await ky.get(`http://127.0.0.1:${started.port}/api/config`).json<any>();
+          assert.equal(res.resolved.quotaAlertThresholdPercent, 35);
+          assert.equal(res.overrides.quotaAlertThresholdPercent, 35);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('POST /api/config updates overrides in SQLite', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_post_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_config_post_', { config: {} }, async ({ store, started }) => {
         const postRes = await ky
           .post(`http://127.0.0.1:${started.port}/api/config`, {
             json: { quotaCheckIntervalSeconds: 600 },
@@ -905,54 +931,28 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(postRes.success, true);
         assert.equal(postRes.resolved.quotaCheckIntervalSeconds, 600);
         assert.equal(store.get('quotaCheckIntervalSeconds'), 600);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('POST /api/config supports { key, value } format', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_post_kv_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_test_config_post_kv_',
+        { config: {} },
+        async ({ store, started }) => {
+          const postRes = await ky
+            .post(`http://127.0.0.1:${started.port}/api/config`, {
+              json: { key: 'webUiPort', value: 8088 },
+            })
+            .json<any>();
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        const postRes = await ky
-          .post(`http://127.0.0.1:${started.port}/api/config`, {
-            json: { key: 'webUiPort', value: 8088 },
-          })
-          .json<any>();
-
-        assert.equal(postRes.success, true);
-        assert.equal(store.get('webUiPort'), 8088);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          assert.equal(postRes.success, true);
+          assert.equal(store.get('webUiPort'), 8088);
+        }
+      );
     });
 
     it('POST /api/config rejects empty body with 400 Bad Request', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_empty_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_config_empty_', { config: {} }, async ({ started }) => {
         await assert.rejects(
           async () => {
             await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
@@ -963,136 +963,115 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           },
           (err: any) => err.response?.status === 400
         );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('POST /api/config applies { set, clear } in one atomic request', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_envelope_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('quotaAlertThresholdPercent', 35);
-      let server: http.Server | undefined;
+      return withTempDir('web_test_config_envelope_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('quotaAlertThresholdPercent', 35);
+        let server: http.Server | undefined;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
 
-        const postRes = await ky
-          .post(`http://127.0.0.1:${started.port}/api/config`, {
-            json: {
-              set: { quotaCheckIntervalSeconds: 300, logLevel: 'debug' },
-              clear: ['quotaAlertThresholdPercent'],
-            },
-          })
-          .json<any>();
+          const postRes = await ky
+            .post(`http://127.0.0.1:${started.port}/api/config`, {
+              json: {
+                set: { quotaCheckIntervalSeconds: 300, logLevel: 'debug' },
+                clear: ['quotaAlertThresholdPercent'],
+              },
+            })
+            .json<any>();
 
-        assert.equal(postRes.success, true);
-        assert.equal(postRes.resolved.quotaCheckIntervalSeconds, 300);
-        assert.equal(store.get('quotaCheckIntervalSeconds'), 300);
-        assert.equal(store.get('logLevel'), 'debug');
-        assert.deepEqual(postRes.cleared, ['quotaAlertThresholdPercent']);
-        assert.equal(store.getAllOverrides().quotaAlertThresholdPercent, undefined);
-        assert.equal(postRes.overrides.quotaAlertThresholdPercent, undefined);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          assert.equal(postRes.success, true);
+          assert.equal(postRes.resolved.quotaCheckIntervalSeconds, 300);
+          assert.equal(store.get('quotaCheckIntervalSeconds'), 300);
+          assert.equal(store.get('logLevel'), 'debug');
+          assert.deepEqual(postRes.cleared, ['quotaAlertThresholdPercent']);
+          assert.equal(store.getAllOverrides().quotaAlertThresholdPercent, undefined);
+          assert.equal(postRes.overrides.quotaAlertThresholdPercent, undefined);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('POST /api/config rejects the whole envelope when any set key is invalid', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_envelope_atomic_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_test_config_envelope_atomic_',
+        { config: {} },
+        async ({ store, started }) => {
+          await assert.rejects(
+            async () => {
+              await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
+                json: { set: { quotaCheckIntervalSeconds: 300, notARealKey: true } },
+                retry: 0,
+              });
+            },
+            (err: any) => err.response?.status === 400
+          );
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+          assert.equal(store.getAllOverrides().quotaCheckIntervalSeconds, undefined);
+          assert.equal(store.get('quotaCheckIntervalSeconds'), 60);
 
-        await assert.rejects(
-          async () => {
-            await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
-              json: { set: { quotaCheckIntervalSeconds: 300, notARealKey: true } },
-              retry: 0,
-            });
-          },
-          (err: any) => err.response?.status === 400
-        );
-
-        assert.equal(store.getAllOverrides().quotaCheckIntervalSeconds, undefined);
-        assert.equal(store.get('quotaCheckIntervalSeconds'), 60);
-
-        await assert.rejects(
-          async () => {
-            await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
-              json: { clear: ['notARealKey'] },
-              retry: 0,
-            });
-          },
-          (err: any) => err.response?.status === 400
-        );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          await assert.rejects(
+            async () => {
+              await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
+                json: { clear: ['notARealKey'] },
+                retry: 0,
+              });
+            },
+            (err: any) => err.response?.status === 400
+          );
+        }
+      );
     });
 
     it('POST /api/config keeps a masked secret in `set` and deletes a secret in `clear`', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_envelope_secret_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('discordToken', 'stored-discord-token');
-      store.setOverride('webhookSecret', 'stored-hmac-secret');
-      let server: http.Server | undefined;
+      return withTempDir('web_test_config_envelope_secret_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('discordToken', 'stored-discord-token');
+        store.setOverride('webhookSecret', 'stored-hmac-secret');
+        let server: http.Server | undefined;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
 
-        const postRes = await ky
-          .post(`http://127.0.0.1:${started.port}/api/config`, {
-            json: { set: { discordToken: '••••••••' }, clear: ['webhookSecret'] },
-          })
-          .json<any>();
+          const postRes = await ky
+            .post(`http://127.0.0.1:${started.port}/api/config`, {
+              json: { set: { discordToken: '••••••••' }, clear: ['webhookSecret'] },
+            })
+            .json<any>();
 
-        assert.equal(store.getAllOverrides().discordToken, 'stored-discord-token');
-        assert.equal(store.getAllOverrides().webhookSecret, undefined);
-        assert.deepEqual(postRes.cleared, ['webhookSecret']);
-        assert.equal(postRes.secretsMeta.discordToken.isSet, true);
-        assert.equal(postRes.secretsMeta.webhookSecret.isSet, false);
-        assert.equal(postRes.overrides.discordToken, '••••••••');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          assert.equal(store.getAllOverrides().discordToken, 'stored-discord-token');
+          assert.equal(store.getAllOverrides().webhookSecret, undefined);
+          assert.deepEqual(postRes.cleared, ['webhookSecret']);
+          assert.equal(postRes.secretsMeta.discordToken.isSet, true);
+          assert.equal(postRes.secretsMeta.webhookSecret.isSet, false);
+          assert.equal(postRes.overrides.discordToken, '••••••••');
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('refuses an unparseable allowedIpRanges entry instead of locking every client out', async () => {
-      const { dir, cleanup } = makeTempDir('web_config_ranges_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
+      return withWebServer('web_config_ranges_', { config: {} }, async ({ store, port }) => {
         const base = `http://127.0.0.1:${port}`;
         const cases: Array<[string, string[]]> = [
           ['allowedIpRanges', ['10.0.0.0-10.0.0.9']],
@@ -1122,57 +1101,43 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
 
         const health = await ky.get(`${base}/api/health`, { retry: 0, throwHttpErrors: false });
         assert.equal(health.status, 200);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('GET /api/config masks githubToken and reports it as set', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_github_token_mask_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('githubToken', 'ghp_plaintext_never_returned');
-      let server: http.Server | undefined;
+      return withTempDir('web_test_config_github_token_mask_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('githubToken', 'ghp_plaintext_never_returned');
+        let server: http.Server | undefined;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
 
-        const res = await ky.get(`http://127.0.0.1:${started.port}/api/config`).json<any>();
+          const res = await ky.get(`http://127.0.0.1:${started.port}/api/config`).json<any>();
 
-        assert.equal(res.resolved.githubToken, '••••••••');
-        assert.equal(res.overrides.githubToken, '••••••••');
-        assert.equal(res.secretsMeta.githubToken.isSet, true);
-        assert.equal(
-          JSON.stringify(res).includes('ghp_plaintext_never_returned'),
-          false,
-          'the plaintext token must never reach the client'
-        );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          assert.equal(res.resolved.githubToken, '••••••••');
+          assert.equal(res.overrides.githubToken, '••••••••');
+          assert.equal(res.secretsMeta.githubToken.isSet, true);
+          assert.equal(
+            JSON.stringify(res).includes('ghp_plaintext_never_returned'),
+            false,
+            'the plaintext token must never reach the client'
+          );
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('POST /api/config rejects malformed JSON with 400 Bad Request', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_malformed_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_config_malformed_', { config: {} }, async ({ started }) => {
         await assert.rejects(
           async () => {
             await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
@@ -1183,111 +1148,109 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           },
           (err: any) => err.response?.status === 400
         );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('DELETE /api/config/:key deletes override and restores default/env', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_delete_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('quotaAlertThresholdPercent', 45);
-      assert.equal(store.get('quotaAlertThresholdPercent'), 45);
-      let server: http.Server | undefined;
+      return withTempDir('web_test_config_delete_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('quotaAlertThresholdPercent', 45);
+        assert.equal(store.get('quotaAlertThresholdPercent'), 45);
+        let server: http.Server | undefined;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
 
-        const delRes = await ky
-          .delete(`http://127.0.0.1:${started.port}/api/config/quotaAlertThresholdPercent`)
-          .json<any>();
-        assert.equal(delRes.success, true);
-        assert.equal(store.get('quotaAlertThresholdPercent'), 25); // default fallback
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const delRes = await ky
+            .delete(`http://127.0.0.1:${started.port}/api/config/quotaAlertThresholdPercent`)
+            .json<any>();
+          assert.equal(delRes.success, true);
+          assert.equal(store.get('quotaAlertThresholdPercent'), 25);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('POST /api/config reconciles routine and backlog references on repository rename and removal', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_repo_reconcile_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('repositories', [
-        { id: 'repo-a', name: 'repo-a', path: '/repos/a', defaultBranch: 'main' },
-        { id: 'repo-b', name: 'repo-b', path: '/repos/b', defaultBranch: 'main' },
-      ]);
-      const queue = new TaskQueue(store.getDatabase());
-      const kept = queue.createRoutineTask({
-        title: 'Keeps A and B',
-        prompt: 'p',
-        repositoryIds: ['repo-a', 'repo-b'],
-        repoStrategy: 'parallel',
-      });
-      const emptied = queue.createRoutineTask({
-        title: 'Only B',
-        prompt: 'p',
-        repositoryIds: ['repo-b'],
-        repoStrategy: 'first_only',
-      });
-      const renamedItem = queue.createBacklogTask({
-        title: 'On A',
-        prompt: 'p',
-        repositoryId: 'repo-a',
-      });
-      const removedItem = queue.createBacklogTask({
-        title: 'On B',
-        prompt: 'p',
-        repositoryId: 'repo-b',
-      });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
+      return withTempDir('web_test_config_repo_reconcile_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('repositories', [
+          { id: 'repo-a', name: 'repo-a', path: '/repos/a', defaultBranch: 'main' },
+          { id: 'repo-b', name: 'repo-b', path: '/repos/b', defaultBranch: 'main' },
+        ]);
+        const queue = new TaskQueue(store.getDatabase());
+        const kept = queue.createRoutineTask({
+          title: 'Keeps A and B',
+          prompt: 'p',
+          repositoryIds: ['repo-a', 'repo-b'],
+          repoStrategy: 'parallel',
         });
-        server = started.server;
+        const emptied = queue.createRoutineTask({
+          title: 'Only B',
+          prompt: 'p',
+          repositoryIds: ['repo-b'],
+          repoStrategy: 'first_only',
+        });
+        const renamedItem = queue.createBacklogTask({
+          title: 'On A',
+          prompt: 'p',
+          repositoryId: 'repo-a',
+        });
+        const removedItem = queue.createBacklogTask({
+          title: 'On B',
+          prompt: 'p',
+          repositoryId: 'repo-b',
+        });
+        let server: http.Server | undefined;
 
-        const res = await ky
-          .post(`http://127.0.0.1:${started.port}/api/config`, {
-            json: {
-              repositories: [
-                { id: 'repo-a2', name: 'repo-a2', path: '/repos/a', defaultBranch: 'main' },
-              ],
-            },
-          })
-          .json<any>();
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
 
-        assert.equal(res.success, true);
-        assert.equal(res.warnings.length, 3);
-        assert.match(res.warnings[0], /2 routine\(s\) and 1 backlog item\(s\)/);
-        assert.match(res.warnings[1], new RegExp(`Routine #${emptied.taskNumber}`));
-        assert.match(res.warnings[2], new RegExp(`Backlog item #${removedItem.taskNumber}`));
+          const res = await ky
+            .post(`http://127.0.0.1:${started.port}/api/config`, {
+              json: {
+                repositories: [
+                  { id: 'repo-a2', name: 'repo-a2', path: '/repos/a', defaultBranch: 'main' },
+                ],
+              },
+            })
+            .json<any>();
 
-        const keptAfter = queue.getRoutineTask(kept.id)!;
-        assert.deepEqual(keptAfter.repositoryIds, ['repo-a2']);
-        assert.equal(keptAfter.repositoryId, 'repo-a2');
-        const emptiedAfter = queue.getRoutineTask(emptied.id)!;
-        assert.deepEqual(emptiedAfter.repositoryIds, []);
-        assert.equal(emptiedAfter.enabled, false);
-        assert.equal(queue.getBacklogTask(renamedItem.id)!.repositoryId, 'repo-a2');
-        const canceled = queue.getBacklogTask(removedItem.id)!;
-        assert.equal(canceled.status, 'canceled');
-        assert.match(String(canceled.lastError), /removed from configuration/);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          assert.equal(res.success, true);
+          assert.equal(res.warnings.length, 3);
+          assert.match(res.warnings[0], /2 routine\(s\) and 1 backlog item\(s\)/);
+          assert.match(res.warnings[1], new RegExp(`Routine #${emptied.taskNumber}`));
+          assert.match(res.warnings[2], new RegExp(`Backlog item #${removedItem.taskNumber}`));
+
+          const keptAfter = queue.getRoutineTask(kept.id)!;
+          assert.deepEqual(keptAfter.repositoryIds, ['repo-a2']);
+          assert.equal(keptAfter.repositoryId, 'repo-a2');
+          const emptiedAfter = queue.getRoutineTask(emptied.id)!;
+          assert.deepEqual(emptiedAfter.repositoryIds, []);
+          assert.equal(emptiedAfter.enabled, false);
+          assert.equal(queue.getBacklogTask(renamedItem.id)!.repositoryId, 'repo-a2');
+          const canceled = queue.getBacklogTask(removedItem.id)!;
+          assert.equal(canceled.status, 'canceled');
+          assert.match(String(canceled.lastError), /removed from configuration/);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('planRepositoryReconciliation matches renames by path or clone URL and flags removals', () => {
@@ -1363,217 +1326,181 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
     });
 
     it('DELETE /api/config/:key rejects unknown and prototype keys with 400', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_config_delete_guard_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('quotaAlertThresholdPercent', 45);
-      let server: http.Server | undefined;
+      return withTempDir('web_test_config_delete_guard_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('quotaAlertThresholdPercent', 45);
+        let server: http.Server | undefined;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        for (const key of ['notAConfigKey', '__proto__', 'constructor']) {
-          const res = await ky.delete(`${base}/api/config/${key}`, {
-            retry: 0,
-            throwHttpErrors: false,
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
           });
-          assert.equal(res.status, 400, `${key} must never reach the settings store`);
-        }
+          server = started.server;
+          const base = `http://127.0.0.1:${started.port}`;
 
-        for (const payload of [
-          { key: '__proto__', value: 'x' },
-          { notAConfigKey: 'x' },
-          { notAConfigKey: '********' },
-        ]) {
-          const res = await ky.post(`${base}/api/config`, {
-            json: payload,
-            retry: 0,
-            throwHttpErrors: false,
-          });
-          assert.equal(res.status, 400, `${JSON.stringify(payload)} must be rejected`);
-        }
+          for (const key of ['notAConfigKey', '__proto__', 'constructor']) {
+            const res = await ky.delete(`${base}/api/config/${key}`, {
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 400, `${key} must never reach the settings store`);
+          }
 
-        assert.equal(store.get('quotaAlertThresholdPercent'), 45);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          for (const payload of [
+            { key: '__proto__', value: 'x' },
+            { notAConfigKey: 'x' },
+            { notAConfigKey: '********' },
+          ]) {
+            const res = await ky.post(`${base}/api/config`, {
+              json: payload,
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 400, `${JSON.stringify(payload)} must be rejected`);
+          }
+
+          assert.equal(store.get('quotaAlertThresholdPercent'), 45);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('enforces timing-safe Bearer auth when WEB_UI_AUTH_TOKEN is configured and localhost exemption is disabled', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_bearer_auth_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        webUiAuthToken: 'secret-auth-token-12345',
-        webUiAuthExemptLocalhost: false,
-      });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_test_bearer_auth_',
+        {
+          config: {
+            webUiAuthToken: 'secret-auth-token-12345',
+            webUiAuthExemptLocalhost: false,
+          },
+        },
+        async ({ store, started }) => {
+          const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
+          assert.equal(health.authRequired, true);
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+          await assert.rejects(
+            async () => {
+              await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
+                json: { logLevel: 'info' },
+                retry: 0,
+              });
+            },
+            (err: any) => err.response?.status === 401
+          );
 
-        const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
-        assert.equal(health.authRequired, true);
+          await assert.rejects(
+            async () => {
+              await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
+                headers: { Authorization: 'Bearer wrong-token' },
+                json: { logLevel: 'info' },
+                retry: 0,
+              });
+            },
+            (err: any) => err.response?.status === 401
+          );
 
-        await assert.rejects(
-          async () => {
-            await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
+          const successRes = await ky
+            .post(`http://127.0.0.1:${started.port}/api/config`, {
+              headers: { Authorization: 'Bearer secret-auth-token-12345' },
               json: { logLevel: 'info' },
               retry: 0,
-            });
-          },
-          (err: any) => err.response?.status === 401
-        );
-
-        await assert.rejects(
-          async () => {
-            await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
-              headers: { Authorization: 'Bearer wrong-token' },
-              json: { logLevel: 'info' },
-              retry: 0,
-            });
-          },
-          (err: any) => err.response?.status === 401
-        );
-
-        const successRes = await ky
-          .post(`http://127.0.0.1:${started.port}/api/config`, {
-            headers: { Authorization: 'Bearer secret-auth-token-12345' },
-            json: { logLevel: 'info' },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(successRes.success, true);
-        assert.equal(store.get('logLevel'), 'info');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+            })
+            .json<any>();
+          assert.equal(successRes.success, true);
+          assert.equal(store.get('logLevel'), 'info');
+        }
+      );
     });
 
     it('exempts localhost from auth by default when WEB_UI_AUTH_TOKEN is configured', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_bearer_auth_localhost_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        webUiAuthToken: 'secret-auth-token-12345',
-      });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_test_bearer_auth_localhost_',
+        {
+          config: {
+            webUiAuthToken: 'secret-auth-token-12345',
+          },
+        },
+        async ({ started }) => {
+          const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
+          assert.equal(health.authRequired, false);
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
-        assert.equal(health.authRequired, false);
-
-        const res = await ky.get(`http://127.0.0.1:${started.port}/api/config`).json<any>();
-        assert.ok(res.resolved);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const res = await ky.get(`http://127.0.0.1:${started.port}/api/config`).json<any>();
+          assert.ok(res.resolved);
+        }
+      );
     });
 
     it('enforces application-native IP whitelist when allowedIpRanges is configured', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_ip_whitelist_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        allowedIpRanges: ['10.0.0.1'], // Rejects 127.0.0.1
-      });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        await assert.rejects(
-          async () => {
-            await ky.get(`http://127.0.0.1:${started.port}/api/health`, { retry: 0 });
+      return withWebServer(
+        'web_test_ip_whitelist_',
+        {
+          config: {
+            allowedIpRanges: ['10.0.0.1'],
           },
-          (err: any) => err.response?.status === 403
-        );
+        },
+        async ({ store, started }) => {
+          await assert.rejects(
+            async () => {
+              await ky.get(`http://127.0.0.1:${started.port}/api/health`, { retry: 0 });
+            },
+            (err: any) => err.response?.status === 403
+          );
 
-        store.set('allowedIpRanges', ['127.0.0.1']);
-        const res = await ky
-          .get(`http://127.0.0.1:${started.port}/api/health`, { retry: 0 })
-          .json<any>();
-        assert.equal(res.status, 'ok');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          store.set('allowedIpRanges', ['127.0.0.1']);
+          const res = await ky
+            .get(`http://127.0.0.1:${started.port}/api/health`, { retry: 0 })
+            .json<any>();
+          assert.equal(res.status, 'ok');
+        }
+      );
     });
 
     it('evaluates the allowlist against the configured TRUSTED_PROXY_HEADER only', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_proxy_header_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        trustedProxies: true,
-        allowedIpRanges: ['198.51.100.42'],
-      });
-      let server: http.Server | undefined;
-      let startedPort = 0;
-      const statusWith = async (headers: Record<string, string>): Promise<number> => {
-        const res = await ky.get(`http://127.0.0.1:${startedPort}/api/health`, {
-          headers,
-          retry: 0,
-          throwHttpErrors: false,
+      return withTempDir('web_test_proxy_header_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          trustedProxies: true,
+          allowedIpRanges: ['198.51.100.42'],
         });
-        return res.status;
-      };
+        let server: http.Server | undefined;
+        let startedPort = 0;
+        const statusWith = async (headers: Record<string, string>): Promise<number> => {
+          const res = await ky.get(`http://127.0.0.1:${startedPort}/api/health`, {
+            headers,
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          return res.status;
+        };
 
-      try {
-        const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-        server = started.server;
-        startedPort = started.port;
-        const forgedCloudflare = { 'cf-connecting-ip': '198.51.100.42' };
+        try {
+          const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
+          server = started.server;
+          startedPort = started.port;
+          const forgedCloudflare = { 'cf-connecting-ip': '198.51.100.42' };
 
-        assert.equal(await statusWith(forgedCloudflare), 403);
-        assert.equal(await statusWith({ 'x-forwarded-for': '198.51.100.42' }), 200);
+          assert.equal(await statusWith(forgedCloudflare), 403);
+          assert.equal(await statusWith({ 'x-forwarded-for': '198.51.100.42' }), 200);
 
-        store.set('trustedProxyHeader', 'cf-connecting-ip');
-        assert.equal(await statusWith(forgedCloudflare), 200);
-        assert.equal(await statusWith({ 'x-forwarded-for': '198.51.100.42' }), 403);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          store.set('trustedProxyHeader', 'cf-connecting-ip');
+          assert.equal(await statusWith(forgedCloudflare), 200);
+          assert.equal(await statusWith({ 'x-forwarded-for': '198.51.100.42' }), 403);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
   });
 
   describe('5. Task Dispatch Endpoint', () => {
     it('POST /api/dispatch reports disabled in alerting-only mode', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_dispatch_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_dispatch_', { config: {} }, async ({ started }) => {
         const res = await ky
           .post(`http://127.0.0.1:${started.port}/api/dispatch`, {
             json: {
@@ -1588,62 +1515,38 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
 
         assert.equal(res.success, false);
         assert.ok(res.error?.includes('disabled'));
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('refuses a dispatch whose quota telemetry cannot be read', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_dispatch_telemetry_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-      });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_test_dispatch_telemetry_',
+        {
+          config: {
+            coordinatorEnabled: true,
+          },
+        },
+        async ({ started }) => {
+          const res = await ky
+            .post(`http://127.0.0.1:${started.port}/api/dispatch`, {
+              json: {
+                repositoryId: 'agylity',
+                prompt: 'Run security audit',
+                requestedBy: 'admin',
+              },
+              retry: 0,
+              throwHttpErrors: false,
+            })
+            .json<any>();
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        const res = await ky
-          .post(`http://127.0.0.1:${started.port}/api/dispatch`, {
-            json: {
-              repositoryId: 'agylity',
-              prompt: 'Run security audit',
-              requestedBy: 'admin',
-            },
-            retry: 0,
-            throwHttpErrors: false,
-          })
-          .json<any>();
-
-        assert.equal(res.success, false);
-        assert.equal(res.code, 'TELEMETRY_UNAVAILABLE');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          assert.equal(res.success, false);
+          assert.equal(res.code, 'TELEMETRY_UNAVAILABLE');
+        }
+      );
     });
 
     it('POST /api/dispatch rejects missing repositoryId with 400', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_dispatch_bad_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_dispatch_bad_', { config: {} }, async ({ started }) => {
         await assert.rejects(
           async () => {
             await ky.post(`http://127.0.0.1:${started.port}/api/dispatch`, {
@@ -1653,589 +1556,595 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           },
           (err: any) => err.response?.status === 400
         );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('POST /api/dispatch rejects an unparseable scheduleMode instead of coercing it to immediate', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_dispatch_schedule_mode_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        defaultDispatchModel: 'gemini-4-hydrogen',
-      });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          gemini: {
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            remainingFraction: 0.8,
-            firedMilestones: [],
-            lastAlertSentAt: null,
+      return withTempDir('web_test_dispatch_schedule_mode_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          defaultDispatchModel: 'gemini-4-hydrogen',
+        });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
           },
-        },
+        });
+
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const base = `http://127.0.0.1:${port}`;
+          const post = (extra: Record<string, unknown>) =>
+            ky.post(`${base}/api/dispatch`, {
+              json: { repositoryId: 'agylity', prompt: 'Schedule mode contract', ...extra } as any,
+              retry: 0,
+              throwHttpErrors: false,
+            });
+          const storedMode = async (taskId: string) =>
+            (await ky.get(`${base}/api/tasks/${taskId}`, { retry: 0 }).json<any>()).scheduleMode;
+
+          const rejected = await post({ scheduleMode: 'pre-reset' });
+          assert.equal(rejected.status, 400);
+          const rejectedBody = await rejected.json<{ error?: string }>();
+          assert.equal(typeof rejectedBody.error, 'string');
+
+          const listed = await ky.get(`${base}/api/tasks`, { retry: 0 }).json<any>();
+          assert.equal(listed.total, 0, 'a rejected scheduleMode must not create a task row');
+
+          const preReset = await post({ scheduleMode: 'pre_reset' });
+          assert.equal(preReset.status, 200);
+          const preResetBody = (await preReset.json()) as any;
+          assert.equal(preResetBody.success, true);
+          assert.equal(await storedMode(preResetBody.taskId), 'pre_reset');
+
+          const omitted = await post({});
+          assert.equal(omitted.status, 200);
+          const omittedBody = (await omitted.json()) as any;
+          assert.equal(omittedBody.success, true);
+          assert.equal(await storedMode(omittedBody.taskId), 'immediate');
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
       });
-
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const post = (extra: Record<string, unknown>) =>
-          ky.post(`${base}/api/dispatch`, {
-            json: { repositoryId: 'agylity', prompt: 'Schedule mode contract', ...extra } as any,
-            retry: 0,
-            throwHttpErrors: false,
-          });
-        const storedMode = async (taskId: string) =>
-          (await ky.get(`${base}/api/tasks/${taskId}`, { retry: 0 }).json<any>()).scheduleMode;
-
-        const rejected = await post({ scheduleMode: 'pre-reset' });
-        assert.equal(rejected.status, 400);
-        const rejectedBody = await rejected.json<{ error?: string }>();
-        assert.equal(typeof rejectedBody.error, 'string');
-
-        const listed = await ky.get(`${base}/api/tasks`, { retry: 0 }).json<any>();
-        assert.equal(listed.total, 0, 'a rejected scheduleMode must not create a task row');
-
-        const preReset = await post({ scheduleMode: 'pre_reset' });
-        assert.equal(preReset.status, 200);
-        const preResetBody = (await preReset.json()) as any;
-        assert.equal(preResetBody.success, true);
-        assert.equal(await storedMode(preResetBody.taskId), 'pre_reset');
-
-        const omitted = await post({});
-        assert.equal(omitted.status, 200);
-        const omittedBody = (await omitted.json()) as any;
-        assert.equal(omittedBody.success, true);
-        assert.equal(await storedMode(omittedBody.taskId), 'immediate');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('POST /api/dispatch validates the cascade: empty or unknown hops 400, an unknown effort clamps', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_dispatch_cascade_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        defaultDispatchModel: 'gemini-4-hydrogen',
-        defaultDispatchEffort: 'medium',
-      });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          gemini: {
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            remainingFraction: 0.8,
-            firedMilestones: [],
-            lastAlertSentAt: null,
+      return withTempDir('web_test_dispatch_cascade_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          defaultDispatchModel: 'gemini-4-hydrogen',
+          defaultDispatchEffort: 'medium',
+        });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
+            claude: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
           },
-          claude: {
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            remainingFraction: 0.8,
-            firedMilestones: [],
-            lastAlertSentAt: null,
-          },
-        },
-      });
+        });
 
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState,
-        host: '127.0.0.1',
-        port: 0,
-      });
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState,
+          host: '127.0.0.1',
+          port: 0,
+        });
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const post = (cascade: unknown) =>
-          ky.post(`${base}/api/dispatch`, {
-            json: { repositoryId: 'agylity', prompt: 'Cascade contract', cascade: cascade as any },
-            retry: 0,
-            throwHttpErrors: false,
-          });
+        try {
+          const base = `http://127.0.0.1:${port}`;
+          const post = (cascade: unknown) =>
+            ky.post(`${base}/api/dispatch`, {
+              json: {
+                repositoryId: 'agylity',
+                prompt: 'Cascade contract',
+                cascade: cascade as any,
+              },
+              retry: 0,
+              throwHttpErrors: false,
+            });
 
-        for (const [label, cascade] of [
-          ['an empty cascade', []],
-          ['an unknown model', [{ model: 'gemini-9-turbo', effort: 'low' }]],
-          ['a hop with no model', [{ effort: 'low' }]],
-          ['a hop that is not an object', ['gemini-4-hydrogen']],
-          ['a bare string instead of a list', 'gemini-4-hydrogen'],
-        ] as Array<[string, unknown]>) {
-          const res = await post(cascade);
-          assert.equal(res.status, 400, `${label} must be a 400, got ${res.status}`);
-          const body = await res.json<{ error?: string }>();
-          assert.equal(typeof body.error, 'string', `${label} must explain the rejection`);
+          for (const [label, cascade] of [
+            ['an empty cascade', []],
+            ['an unknown model', [{ model: 'gemini-9-turbo', effort: 'low' }]],
+            ['a hop with no model', [{ effort: 'low' }]],
+            ['a hop that is not an object', ['gemini-4-hydrogen']],
+            ['a bare string instead of a list', 'gemini-4-hydrogen'],
+          ] as Array<[string, unknown]>) {
+            const res = await post(cascade);
+            assert.equal(res.status, 400, `${label} must be a 400, got ${res.status}`);
+            const body = await res.json<{ error?: string }>();
+            assert.equal(typeof body.error, 'string', `${label} must explain the rejection`);
+          }
+
+          // An unknown effort clamps to the model's default ('medium' for hydrogen).
+          const clamped = await post([{ model: 'gemini-4-hydrogen', effort: 'ultra' }]);
+          assert.equal(clamped.status, 200);
+          const clampedBody = (await clamped.json()) as any;
+          assert.equal(clampedBody.success, true);
+          const fetchedClamped = await ky
+            .get(`${base}/api/tasks/${clampedBody.taskId}`, { retry: 0 })
+            .json<any>();
+          assert.equal(fetchedClamped.model, 'gemini-4-hydrogen');
+          assert.equal(fetchedClamped.effort, 'medium');
+
+          const first = await post([
+            { model: 'gemini-4-hydrogen', effort: 'low' },
+            { model: 'claude-sonnet-5-5', effort: 'high' },
+          ]);
+          assert.equal(first.status, 200);
+          const firstBody = (await first.json()) as any;
+          assert.equal(firstBody.success, true);
+          assert.equal(firstBody.model, 'gemini-4-hydrogen');
+          const fetchedFirst = await ky
+            .get(`${base}/api/tasks/${firstBody.taskId}`, { retry: 0 })
+            .json<any>();
+          assert.equal(fetchedFirst.effort, 'low');
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
         }
-
-        // An unknown effort clamps to the model's default ('medium' for hydrogen).
-        const clamped = await post([{ model: 'gemini-4-hydrogen', effort: 'ultra' }]);
-        assert.equal(clamped.status, 200);
-        const clampedBody = (await clamped.json()) as any;
-        assert.equal(clampedBody.success, true);
-        const fetchedClamped = await ky
-          .get(`${base}/api/tasks/${clampedBody.taskId}`, { retry: 0 })
-          .json<any>();
-        assert.equal(fetchedClamped.model, 'gemini-4-hydrogen');
-        assert.equal(fetchedClamped.effort, 'medium');
-
-        const first = await post([
-          { model: 'gemini-4-hydrogen', effort: 'low' },
-          { model: 'claude-sonnet-5-5', effort: 'high' },
-        ]);
-        assert.equal(first.status, 200);
-        const firstBody = (await first.json()) as any;
-        assert.equal(firstBody.success, true);
-        assert.equal(firstBody.model, 'gemini-4-hydrogen');
-        const fetchedFirst = await ky
-          .get(`${base}/api/tasks/${firstBody.taskId}`, { retry: 0 })
-          .json<any>();
-        assert.equal(fetchedFirst.effort, 'low');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('POST /api/dispatch blocks execution when quota headroom is below safety floor without allowOverage', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_dispatch_overage_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        minDispatchHeadroomPercent: 15,
-      });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          flash: {
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            remainingFraction: 0.08, // 8% remaining, below 15% floor
-            firedMilestones: ['1h'],
-            lastAlertSentAt: null,
+      return withTempDir('web_test_dispatch_overage_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          minDispatchHeadroomPercent: 15,
+        });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            flash: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.08,
+              firedMilestones: ['1h'],
+              lastAlertSentAt: null,
+            },
           },
-        },
-      });
+        });
 
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState,
-        host: '127.0.0.1',
-        port: 0,
-      });
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState,
+          host: '127.0.0.1',
+          port: 0,
+        });
 
-      try {
-        await assert.rejects(
-          async () => {
-            await ky.post(`http://127.0.0.1:${port}/api/dispatch`, {
-              json: { repositoryId: 'agylity', prompt: 'Continue work' },
+        try {
+          await assert.rejects(
+            async () => {
+              await ky.post(`http://127.0.0.1:${port}/api/dispatch`, {
+                json: { repositoryId: 'agylity', prompt: 'Continue work' },
+                retry: 0,
+              });
+            },
+            (err: any) => {
+              assert.equal(err.response?.status, 400);
+              return true;
+            }
+          );
+
+          // allowOverage bypasses the safety floor; alerting-only mode still reports disabled.
+          const res = await ky
+            .post(`http://127.0.0.1:${port}/api/dispatch`, {
+              json: { repositoryId: 'agylity', prompt: 'Continue work', allowOverage: true },
               retry: 0,
-            });
-          },
-          (err: any) => {
-            assert.equal(err.response?.status, 400);
-            return true;
-          }
-        );
+              throwHttpErrors: false,
+            })
+            .json<any>();
 
-        // allowOverage bypasses the safety floor; alerting-only mode still reports disabled.
-        const res = await ky
-          .post(`http://127.0.0.1:${port}/api/dispatch`, {
-            json: { repositoryId: 'agylity', prompt: 'Continue work', allowOverage: true },
-            retry: 0,
-            throwHttpErrors: false,
-          })
-          .json<any>();
+          assert.equal(res.success, false);
+          assert.ok(res.error?.includes('alerting-only mode'));
+        } finally {
+          await closeWebServer(server);
 
-        assert.equal(res.success, false);
-        assert.ok(res.error?.includes('alerting-only mode'));
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          store.close();
+        }
+      });
     });
 
     it('POST /api/notify/test sends test notification through active notifier', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_notify_test_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        notificationChannel: 'webhook',
+      return withTempDir('web_test_notify_test_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          notificationChannel: 'webhook',
+        });
+
+        let alertReceived = false;
+        const mockNotifier: any = {
+          channelName: 'mock',
+          initialize: async () => {},
+          notifyQuotaAlert: async () => {
+            alertReceived = true;
+          },
+          notifyDispatchStatus: async () => {},
+          shutdown: async () => {},
+        };
+
+        const { server, port } = await startWebServer({
+          configStore: store,
+          notifier: mockNotifier,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const res = await ky
+            .post(`http://127.0.0.1:${port}/api/notify/test`, { retry: 0 })
+            .json<any>();
+          assert.equal(res.success, true);
+          assert.equal(res.channel, 'webhook');
+          assert.equal(alertReceived, true);
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
       });
-
-      let alertReceived = false;
-      const mockNotifier: any = {
-        channelName: 'mock',
-        initialize: async () => {},
-        notifyQuotaAlert: async () => {
-          alertReceived = true;
-        },
-        notifyDispatchStatus: async () => {},
-        shutdown: async () => {},
-      };
-
-      const { server, port } = await startWebServer({
-        configStore: store,
-        notifier: mockNotifier,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const res = await ky
-          .post(`http://127.0.0.1:${port}/api/notify/test`, { retry: 0 })
-          .json<any>();
-        assert.equal(res.success, true);
-        assert.equal(res.channel, 'webhook');
-        assert.equal(alertReceived, true);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('POST /api/notify/test rejects malformed JSON without sending a test notification', async () => {
-      const { dir, cleanup } = makeTempDir('web_notify_malformed_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { notificationChannel: 'webhook' });
-      let sent = false;
-      const mockNotifier: any = {
-        channelName: 'mock',
-        initialize: async () => {},
-        testNotification: async () => {
-          sent = true;
-          return { success: true, message: 'sent' };
-        },
-        shutdown: async () => {},
-      };
-      const { server, port } = await startWebServer({
-        configStore: store,
-        notifier: mockNotifier,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const res = await ky.post(`http://127.0.0.1:${port}/api/notify/test`, {
-          body: '{ not valid json',
-          headers: { 'Content-Type': 'application/json' },
-          retry: 0,
-          throwHttpErrors: false,
+      return withTempDir('web_notify_malformed_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          notificationChannel: 'webhook',
         });
-        assert.equal(res.status, 400);
-        assert.equal(sent, false, 'a malformed body must never reach the notifier');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        let sent = false;
+        const mockNotifier: any = {
+          channelName: 'mock',
+          initialize: async () => {},
+          testNotification: async () => {
+            sent = true;
+            return { success: true, message: 'sent' };
+          },
+          shutdown: async () => {},
+        };
+        const { server, port } = await startWebServer({
+          configStore: store,
+          notifier: mockNotifier,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const res = await ky.post(`http://127.0.0.1:${port}/api/notify/test`, {
+            body: '{ not valid json',
+            headers: { 'Content-Type': 'application/json' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 400);
+          assert.equal(sent, false, 'a malformed body must never reach the notifier');
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('POST /api/notify/test executes ephemeral test with unsaved webhook URL override', async () => {
-      const { dir, cleanup } = makeTempDir('web_ephemeral_webhook_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        notificationChannel: 'none',
-      });
-
-      let receivedBody: any = null;
-      const hookServer = http.createServer((req, res) => {
-        let body = '';
-        req.on('data', (c) => (body += c));
-        req.on('end', () => {
-          receivedBody = JSON.parse(body);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true }));
+      return withTempDir('web_ephemeral_webhook_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          notificationChannel: 'none',
         });
+
+        let receivedBody: any = null;
+        const hookServer = http.createServer((req, res) => {
+          let body = '';
+          req.on('data', (c) => (body += c));
+          req.on('end', () => {
+            receivedBody = JSON.parse(body);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+          });
+        });
+
+        await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', () => r()));
+        const hookPort = (hookServer.address() as { port: number }).port;
+
+        const { server, port } = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const res = await ky
+            .post(`http://127.0.0.1:${port}/api/notify/test`, {
+              json: {
+                channel: 'webhook',
+                notificationWebhookUrl: `http://127.0.0.1:${hookPort}/ephemeral-hook`,
+              },
+              retry: 0,
+            })
+            .json<any>();
+
+          assert.equal(res.success, true);
+          assert.equal(res.channel, 'webhook');
+          assert.ok(res.message.includes('Webhook ping delivered successfully'));
+          assert.equal(receivedBody?.event, 'test_ping');
+          assert.ok(receivedBody?.content);
+        } finally {
+          await closeWebServer(server);
+
+          await new Promise<void>((r) => hookServer.close(() => r()));
+
+          store.close();
+        }
       });
-
-      await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', () => r()));
-      const hookPort = (hookServer.address() as { port: number }).port;
-
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const res = await ky
-          .post(`http://127.0.0.1:${port}/api/notify/test`, {
-            json: {
-              channel: 'webhook',
-              notificationWebhookUrl: `http://127.0.0.1:${hookPort}/ephemeral-hook`,
-            },
-            retry: 0,
-          })
-          .json<any>();
-
-        assert.equal(res.success, true);
-        assert.equal(res.channel, 'webhook');
-        assert.ok(res.message.includes('Webhook ping delivered successfully'));
-        assert.equal(receivedBody?.event, 'test_ping');
-        assert.ok(receivedBody?.content);
-      } finally {
-        await closeWebServer(server);
-        await new Promise<void>((r) => hookServer.close(() => r()));
-        store.close();
-        cleanup();
-      }
     });
   });
 
   describe('5b. Notification destination instances', () => {
     it('masks each destination secret and reports it under destinationsMeta', async () => {
-      const { dir, cleanup } = makeTempDir('web_dest_mask_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('destinations', [
-        {
-          id: 'discord-a',
-          type: 'discord',
-          label: 'Discord Bot',
-          enabled: true,
-          pingOwner: true,
-          config: { token: 'bot-token', channelId: '4242' },
-        },
-        {
-          id: 'hook-b',
-          type: 'webhook',
-          label: 'Hook',
-          enabled: true,
-          pingOwner: false,
-          config: { url: 'https://hooks.test/a/secret', secret: 'hmac' },
-        },
-      ]);
+      return withTempDir('web_dest_mask_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('destinations', [
+          {
+            id: 'discord-a',
+            type: 'discord',
+            label: 'Discord Bot',
+            enabled: true,
+            pingOwner: true,
+            config: { token: 'bot-token', channelId: '4242' },
+          },
+          {
+            id: 'hook-b',
+            type: 'webhook',
+            label: 'Hook',
+            enabled: true,
+            pingOwner: false,
+            config: { url: 'https://hooks.test/a/secret', secret: 'hmac' },
+          },
+        ]);
 
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
+        const { server, port } = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const view = await ky
+            .get(`http://127.0.0.1:${port}/api/config`, { retry: 0 })
+            .json<any>();
+          const discord = view.resolved.destinations.find((d: any) => d.id === 'discord-a');
+          const hook = view.resolved.destinations.find((d: any) => d.id === 'hook-b');
+          assert.equal(discord.config.token, '••••••••');
+          assert.equal(discord.config.channelId, '4242');
+          assert.equal(hook.config.url, '••••••••');
+          assert.equal(hook.config.secret, '••••••••');
+          assert.equal(view.destinationsMeta['discord-a'].token.isSet, true);
+          assert.equal(view.destinationsMeta['hook-b'].secret.isSet, true);
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
       });
-
-      try {
-        const view = await ky.get(`http://127.0.0.1:${port}/api/config`, { retry: 0 }).json<any>();
-        const discord = view.resolved.destinations.find((d: any) => d.id === 'discord-a');
-        const hook = view.resolved.destinations.find((d: any) => d.id === 'hook-b');
-        assert.equal(discord.config.token, '••••••••');
-        assert.equal(discord.config.channelId, '4242');
-        assert.equal(hook.config.url, '••••••••');
-        assert.equal(hook.config.secret, '••••••••');
-        assert.equal(view.destinationsMeta['discord-a'].token.isSet, true);
-        assert.equal(view.destinationsMeta['hook-b'].secret.isSet, true);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('preserves a stored destination secret when the masked view is saved back', async () => {
-      const { dir, cleanup } = makeTempDir('web_dest_merge_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      store.setOverride('destinations', [
-        {
-          id: 'discord-a',
-          type: 'discord',
-          label: 'Discord Bot',
-          enabled: true,
-          pingOwner: true,
-          config: { token: 'bot-token', channelId: '111' },
-        },
-      ]);
+      return withTempDir('web_dest_merge_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        store.setOverride('destinations', [
+          {
+            id: 'discord-a',
+            type: 'discord',
+            label: 'Discord Bot',
+            enabled: true,
+            pingOwner: true,
+            config: { token: 'bot-token', channelId: '111' },
+          },
+        ]);
 
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
+        const { server, port } = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const view = await ky
+            .get(`http://127.0.0.1:${port}/api/config`, { retry: 0 })
+            .json<any>();
+          const masked = view.resolved.destinations;
+          masked[0].config.channelId = '222';
+
+          await ky
+            .post(`http://127.0.0.1:${port}/api/config`, {
+              json: { destinations: masked },
+              retry: 0,
+            })
+            .json<any>();
+
+          const after = store.resolveConfig().destinations[0];
+          assert.equal(after?.config.token, 'bot-token');
+          assert.equal(after?.config.channelId, '222');
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
       });
-
-      try {
-        const view = await ky.get(`http://127.0.0.1:${port}/api/config`, { retry: 0 }).json<any>();
-        const masked = view.resolved.destinations;
-        masked[0].config.channelId = '222';
-
-        await ky
-          .post(`http://127.0.0.1:${port}/api/config`, {
-            json: { destinations: masked },
-            retry: 0,
-          })
-          .json<any>();
-
-        const after = store.resolveConfig().destinations[0];
-        assert.equal(after?.config.token, 'bot-token');
-        assert.equal(after?.config.channelId, '222');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('tests a stored destination by id without touching the persisted instances', async () => {
-      const { dir, cleanup } = makeTempDir('web_dest_test_id_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      return withTempDir('web_dest_test_id_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
 
-      let received = 0;
-      const hookServer = http.createServer((req, res) => {
-        received += 1;
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true }));
-        req.resume();
+        let received = 0;
+        const hookServer = http.createServer((req, res) => {
+          received += 1;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          req.resume();
+        });
+        await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', () => r()));
+        const hookPort = (hookServer.address() as { port: number }).port;
+
+        store.setOverride('destinations', [
+          {
+            id: 'hook-1',
+            type: 'webhook',
+            label: 'Hook',
+            enabled: true,
+            pingOwner: false,
+            config: { url: `http://127.0.0.1:${hookPort}/deliver` },
+          },
+        ]);
+        const before = JSON.stringify(store.getAllOverrides().destinations);
+
+        const { server, port } = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
+
+        try {
+          const res = await ky
+            .post(`http://127.0.0.1:${port}/api/notify/test`, {
+              json: { destinationId: 'hook-1' },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(res.success, true);
+          assert.equal(res.channel, 'webhook:hook-1');
+          assert.equal(received, 1);
+          assert.equal(JSON.stringify(store.getAllOverrides().destinations), before);
+        } finally {
+          await closeWebServer(server);
+
+          await new Promise<void>((r) => hookServer.close(() => r()));
+
+          store.close();
+        }
       });
-      await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', () => r()));
-      const hookPort = (hookServer.address() as { port: number }).port;
-
-      store.setOverride('destinations', [
-        {
-          id: 'hook-1',
-          type: 'webhook',
-          label: 'Hook',
-          enabled: true,
-          pingOwner: false,
-          config: { url: `http://127.0.0.1:${hookPort}/deliver` },
-        },
-      ]);
-      const before = JSON.stringify(store.getAllOverrides().destinations);
-
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const res = await ky
-          .post(`http://127.0.0.1:${port}/api/notify/test`, {
-            json: { destinationId: 'hook-1' },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(res.success, true);
-        assert.equal(res.channel, 'webhook:hook-1');
-        assert.equal(received, 1);
-        assert.equal(JSON.stringify(store.getAllOverrides().destinations), before);
-      } finally {
-        await closeWebServer(server);
-        await new Promise<void>((r) => hookServer.close(() => r()));
-        store.close();
-        cleanup();
-      }
     });
 
     it('tests a draft destination payload without persisting it', async () => {
-      const { dir, cleanup } = makeTempDir('web_dest_draft_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      return withTempDir('web_dest_draft_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
 
-      let received = 0;
-      const hookServer = http.createServer((req, res) => {
-        received += 1;
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true }));
-        req.resume();
-      });
-      await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', () => r()));
-      const hookPort = (hookServer.address() as { port: number }).port;
+        let received = 0;
+        const hookServer = http.createServer((req, res) => {
+          received += 1;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          req.resume();
+        });
+        await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', () => r()));
+        const hookPort = (hookServer.address() as { port: number }).port;
 
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+        const { server, port } = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
 
-      try {
-        const res = await ky
-          .post(`http://127.0.0.1:${port}/api/notify/test`, {
-            json: {
-              destination: {
-                id: 'draft-1',
-                type: 'webhook',
-                label: 'Draft',
-                enabled: true,
-                pingOwner: false,
-                config: { url: `http://127.0.0.1:${hookPort}/draft` },
+        try {
+          const res = await ky
+            .post(`http://127.0.0.1:${port}/api/notify/test`, {
+              json: {
+                destination: {
+                  id: 'draft-1',
+                  type: 'webhook',
+                  label: 'Draft',
+                  enabled: true,
+                  pingOwner: false,
+                  config: { url: `http://127.0.0.1:${hookPort}/draft` },
+                },
               },
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(res.success, true);
-        assert.equal(res.channel, 'webhook:draft-1');
-        assert.equal(received, 1);
-        assert.equal(store.getAllOverrides().destinations, undefined);
-      } finally {
-        await closeWebServer(server);
-        await new Promise<void>((r) => hookServer.close(() => r()));
-        store.close();
-        cleanup();
-      }
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(res.success, true);
+          assert.equal(res.channel, 'webhook:draft-1');
+          assert.equal(received, 1);
+          assert.equal(store.getAllOverrides().destinations, undefined);
+        } finally {
+          await closeWebServer(server);
+
+          await new Promise<void>((r) => hookServer.close(() => r()));
+
+          store.close();
+        }
+      });
     });
   });
 
   describe('5c. Env-seeded and draft destinations', () => {
     it('keeps env-seeded secrets when the masked list is saved from the UI', async () => {
-      const { dir, cleanup } = makeTempDir('web_dest_env_seed_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        notificationChannels: ['webhook'],
-        notificationWebhookUrl: 'https://env.test/hook',
-        webhookSecret: 'env-secret',
-      } as any);
+      return withWebServer(
+        'web_dest_env_seed_',
+        {
+          config: {
+            notificationChannels: ['webhook'],
+            notificationWebhookUrl: 'https://env.test/hook',
+            webhookSecret: 'env-secret',
+          } as any,
+        },
+        async ({ store, port }) => {
+          const view = await ky
+            .get(`http://127.0.0.1:${port}/api/config`, { retry: 0 })
+            .json<any>();
+          const list = view.resolved.destinations;
+          assert.equal(list.length, 1);
+          assert.equal(list[0].id, 'webhook-seed');
+          assert.equal(list[0].config.url, '••••••••');
+          assert.equal(list[0].config.secret, '••••••••');
 
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+          list[0].label = 'Renamed hook';
+          await ky
+            .post(`http://127.0.0.1:${port}/api/config`, {
+              json: { destinations: list },
+              retry: 0,
+            })
+            .json<any>();
 
-      try {
-        const view = await ky.get(`http://127.0.0.1:${port}/api/config`, { retry: 0 }).json<any>();
-        const list = view.resolved.destinations;
-        assert.equal(list.length, 1);
-        assert.equal(list[0].id, 'webhook-seed');
-        assert.equal(list[0].config.url, '••••••••');
-        assert.equal(list[0].config.secret, '••••••••');
-
-        list[0].label = 'Renamed hook';
-        await ky
-          .post(`http://127.0.0.1:${port}/api/config`, {
-            json: { destinations: list },
-            retry: 0,
-          })
-          .json<any>();
-
-        const after = store.resolveConfig().destinations[0];
-        assert.equal(after?.label, 'Renamed hook');
-        assert.equal(after?.config.url, 'https://env.test/hook');
-        assert.equal(after?.config.secret, 'env-secret');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const after = store.resolveConfig().destinations[0];
+          assert.equal(after?.label, 'Renamed hook');
+          assert.equal(after?.config.url, 'https://env.test/hook');
+          assert.equal(after?.config.secret, 'env-secret');
+        }
+      );
     });
 
     it('rejects an invalid draft destination with 400 instead of 500', async () => {
-      const { dir, cleanup } = makeTempDir('web_dest_invalid_draft_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
+      return withWebServer('web_dest_invalid_draft_', { config: {} }, async ({ port }) => {
         const res = await ky.post(`http://127.0.0.1:${port}/api/notify/test`, {
           json: {
             destination: {
@@ -2255,88 +2164,75 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.equal(body.success, false);
         assert.equal(body.channel, 'draft');
         assert.ok(String(body.message).includes('Invalid notification destination'));
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('resolves a masked secret in a draft from the stored destination', async () => {
-      const { dir, cleanup } = makeTempDir('web_dest_draft_mask_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      return withTempDir('web_dest_draft_mask_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
 
-      let received = 0;
-      const hookServer = http.createServer((req, res) => {
-        received += 1;
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true }));
-        req.resume();
-      });
-      await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', () => r()));
-      const hookPort = (hookServer.address() as { port: number }).port;
+        let received = 0;
+        const hookServer = http.createServer((req, res) => {
+          received += 1;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          req.resume();
+        });
+        await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', () => r()));
+        const hookPort = (hookServer.address() as { port: number }).port;
 
-      store.setOverride('destinations', [
-        {
-          id: 'hook-1',
-          type: 'webhook',
-          label: 'Hook',
-          enabled: true,
-          pingOwner: false,
-          config: { url: `http://127.0.0.1:${hookPort}/stored` },
-        },
-      ]);
-      const before = JSON.stringify(store.getAllOverrides().destinations);
+        store.setOverride('destinations', [
+          {
+            id: 'hook-1',
+            type: 'webhook',
+            label: 'Hook',
+            enabled: true,
+            pingOwner: false,
+            config: { url: `http://127.0.0.1:${hookPort}/stored` },
+          },
+        ]);
+        const before = JSON.stringify(store.getAllOverrides().destinations);
 
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+        const { server, port } = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+        });
 
-      try {
-        const res = await ky
-          .post(`http://127.0.0.1:${port}/api/notify/test`, {
-            json: {
-              destination: {
-                id: 'hook-1',
-                type: 'webhook',
-                label: 'Edited',
-                enabled: true,
-                pingOwner: false,
-                config: { url: '••••••••' },
+        try {
+          const res = await ky
+            .post(`http://127.0.0.1:${port}/api/notify/test`, {
+              json: {
+                destination: {
+                  id: 'hook-1',
+                  type: 'webhook',
+                  label: 'Edited',
+                  enabled: true,
+                  pingOwner: false,
+                  config: { url: '••••••••' },
+                },
               },
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(res.success, true);
-        assert.equal(res.channel, 'webhook:hook-1');
-        assert.equal(received, 1);
-        assert.equal(JSON.stringify(store.getAllOverrides().destinations), before);
-      } finally {
-        await closeWebServer(server);
-        await new Promise<void>((r) => hookServer.close(() => r()));
-        store.close();
-        cleanup();
-      }
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(res.success, true);
+          assert.equal(res.channel, 'webhook:hook-1');
+          assert.equal(received, 1);
+          assert.equal(JSON.stringify(store.getAllOverrides().destinations), before);
+        } finally {
+          await closeWebServer(server);
+
+          await new Promise<void>((r) => hookServer.close(() => r()));
+
+          store.close();
+        }
+      });
     });
   });
 
   describe('6. Route Guards (404 & 405)', () => {
     it('hands unknown client routes to the app and 404s unknown assets', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_404_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_404_', { config: {} }, async ({ started }) => {
         const shell = await ky.get(`http://127.0.0.1:${started.port}/unknown/path/here`, {
           retry: 0,
           throwHttpErrors: false,
@@ -2349,52 +2245,22 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           },
           (err: any) => err.response?.status === 404
         );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('rejects a malformed path segment with 400 rather than crashing', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_badseg_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_badseg_', { config: {} }, async ({ started }) => {
         // A bare '%' is not a valid escape; decodeURIComponent throws on it.
         const res = await ky.post(`http://127.0.0.1:${started.port}/api/tasks/%/cancel`, {
           retry: 0,
           throwHttpErrors: false,
         });
         assert.equal(res.status, 400);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('returns 405 Method Not Allowed for unsupported verbs on valid routes', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_405_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_405_', { config: {} }, async ({ started }) => {
         await assert.rejects(
           async () => {
             await ky.delete(`http://127.0.0.1:${started.port}/api/config`, { retry: 0 });
@@ -2422,28 +2288,13 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           },
           (err: any) => err.response?.status === 405
         );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
   });
 
   describe('8. HTTP Body Bounding & Payload Protection', () => {
     it('POST /api/config rejects bodies exceeding 64 KB with HTTP 413', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_413_config_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_413_config_', { config: {} }, async ({ started }) => {
         const oversizedPayload = JSON.stringify({
           largeData: 'x'.repeat(65 * 1024),
         });
@@ -2460,26 +2311,11 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             return true;
           }
         );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('POST /api/notify/test rejects bodies exceeding 64 KB with HTTP 413 (not 500)', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_413_notify_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_413_notify_', { config: {} }, async ({ started }) => {
         const oversizedPayload = JSON.stringify({
           channel: 'console',
           padding: 'x'.repeat(65 * 1024),
@@ -2497,26 +2333,11 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             return true;
           }
         );
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('streaming chunked body exceeding 64 KB cleanly receives HTTP 413 without socket reset', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_413_streaming_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_413_streaming_', { config: {} }, async ({ started }) => {
         const responsePromise = new Promise<{
           statusCode: number;
           headers: http.IncomingHttpHeaders;
@@ -2553,7 +2374,6 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             reject(err);
           });
 
-          // Stream 128 KB in 16 KB chunks
           const chunk = Buffer.alloc(16 * 1024, 'a');
           let chunksSent = 0;
           const totalChunks = 8;
@@ -2580,675 +2400,637 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         const parsed = JSON.parse(result.body);
         assert.equal(parsed.error, 'Payload Too Large');
         assert.ok(parsed.message.includes('65536 bytes'));
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
   });
 
   describe('9. Hardened Security & Edge Protection', () => {
     it('sets standard security headers on API responses', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_sec_headers_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
+      return withWebServer('web_test_sec_headers_', { config: {} }, async ({ started }) => {
         const res = await ky.get(`http://127.0.0.1:${started.port}/api/health`);
         assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
         assert.equal(res.headers.get('x-frame-options'), 'DENY');
         assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('locks down all API routes (including quota and models) when webUiAuthToken is set', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_token_lockdown_');
-      const secretToken = 'super_secret_test_token_42';
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        webUiAuthToken: secretToken,
-        webUiAuthExemptLocalhost: false,
+      return withTempDir('web_test_token_lockdown_', async (dir) => {
+        const secretToken = 'super_secret_test_token_42';
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          webUiAuthToken: secretToken,
+          webUiAuthExemptLocalhost: false,
+        });
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const healthRes = await ky.get(`http://127.0.0.1:${started.port}/api/health`);
+          assert.equal(healthRes.status, 200);
+          const healthData: any = await healthRes.json();
+          assert.equal(healthData.authRequired, true);
+
+          const quotaErr = await ky
+            .get(`http://127.0.0.1:${started.port}/api/quota`, { throwHttpErrors: false })
+            .then((r) => r.status);
+          assert.equal(quotaErr, 401);
+
+          const modelsErr = await ky
+            .get(`http://127.0.0.1:${started.port}/api/models`, { throwHttpErrors: false })
+            .then((r) => r.status);
+          assert.equal(modelsErr, 401);
+
+          const validRes = await ky.get(`http://127.0.0.1:${started.port}/api/quota`, {
+            headers: { Authorization: `Bearer ${secretToken}` },
+          });
+          assert.equal(validRes.status, 200);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
       });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        const healthRes = await ky.get(`http://127.0.0.1:${started.port}/api/health`);
-        assert.equal(healthRes.status, 200);
-        const healthData: any = await healthRes.json();
-        assert.equal(healthData.authRequired, true);
-
-        const quotaErr = await ky
-          .get(`http://127.0.0.1:${started.port}/api/quota`, { throwHttpErrors: false })
-          .then((r) => r.status);
-        assert.equal(quotaErr, 401);
-
-        const modelsErr = await ky
-          .get(`http://127.0.0.1:${started.port}/api/models`, { throwHttpErrors: false })
-          .then((r) => r.status);
-        assert.equal(modelsErr, 401);
-
-        const validRes = await ky.get(`http://127.0.0.1:${started.port}/api/quota`, {
-          headers: { Authorization: `Bearer ${secretToken}` },
-        });
-        assert.equal(validRes.status, 200);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('engages rate limiter with HTTP 429 after 10 failed auth attempts', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_ratelimit_');
-      // Module-global IP counters use a forwarded address so this test cannot prime other tests.
-      const forwarded = { 'x-forwarded-for': '203.0.113.77' };
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        webUiAuthToken: 'correct_token',
-        webUiAuthExemptLocalhost: false,
-        trustedProxies: true,
-      });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
+      return withTempDir('web_test_ratelimit_', async (dir) => {
+        // Module-global IP counters use a forwarded address so this test cannot prime other tests.
+        const forwarded = { 'x-forwarded-for': '203.0.113.77' };
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          webUiAuthToken: 'correct_token',
+          webUiAuthExemptLocalhost: false,
+          trustedProxies: true,
         });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+        let server: http.Server | undefined;
 
-        const primed = await ky.get(`${base}/api/quota`, {
-          headers: { ...forwarded, Authorization: 'Bearer correct_token' },
-          throwHttpErrors: false,
-        });
-        assert.equal(primed.status, 200);
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const base = `http://127.0.0.1:${started.port}`;
 
-        for (let i = 0; i < 9; i++) {
-          const res = await ky.get(`${base}/api/quota`, {
+          const primed = await ky.get(`${base}/api/quota`, {
+            headers: { ...forwarded, Authorization: 'Bearer correct_token' },
+            throwHttpErrors: false,
+          });
+          assert.equal(primed.status, 200);
+
+          for (let i = 0; i < 9; i++) {
+            const res = await ky.get(`${base}/api/quota`, {
+              headers: { ...forwarded, Authorization: 'Bearer wrong_token' },
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 401);
+          }
+
+          const tenthRes = await ky.get(`${base}/api/quota`, {
             headers: { ...forwarded, Authorization: 'Bearer wrong_token' },
             throwHttpErrors: false,
           });
-          assert.equal(res.status, 401);
-        }
+          assert.equal(tenthRes.status, 429);
+          assert.equal(tenthRes.headers.get('retry-after'), '60');
+        } finally {
+          if (server) await closeWebServer(server);
 
-        const tenthRes = await ky.get(`${base}/api/quota`, {
-          headers: { ...forwarded, Authorization: 'Bearer wrong_token' },
-          throwHttpErrors: false,
-        });
-        assert.equal(tenthRes.status, 429);
-        assert.equal(tenthRes.headers.get('retry-after'), '60');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          store.close();
+        }
+      });
     });
 
     it('locks out a peer that brute-forces a runner credential without throttling a valid runner', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_runner_lockout_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'runner-shared-secret-777',
-        trustedProxies: true,
-      });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
+      return withTempDir('web_test_runner_lockout_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: 'runner-shared-secret-777',
+          trustedProxies: true,
         });
-        server = started.server;
-        const pollUrl = `http://127.0.0.1:${started.port}/api/tasks/poll`;
-        const attacker = { 'x-forwarded-for': '198.51.100.42' };
+        let server: http.Server | undefined;
 
-        for (let i = 0; i < 10; i++) {
-          const res = await ky.post(pollUrl, {
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const pollUrl = `http://127.0.0.1:${started.port}/api/tasks/poll`;
+          const attacker = { 'x-forwarded-for': '198.51.100.42' };
+
+          for (let i = 0; i < 10; i++) {
+            const res = await ky.post(pollUrl, {
+              headers: { ...attacker, 'x-agylity-runner-token': 'wrong-runner-token' },
+              json: {},
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 401, `attempt ${i + 1} must be rejected before the lockout`);
+          }
+
+          // The runner endpoints are exempt from the control-plane token, so this lockout is their own.
+          const blocked = await ky.post(pollUrl, {
             headers: { ...attacker, 'x-agylity-runner-token': 'wrong-runner-token' },
             json: {},
             retry: 0,
             throwHttpErrors: false,
           });
-          assert.equal(res.status, 401, `attempt ${i + 1} must be rejected before the lockout`);
+          assert.equal(blocked.status, 429);
+          assert.equal(blocked.headers.get('retry-after'), '60');
+
+          const legit = await ky.post(pollUrl, {
+            headers: {
+              'x-forwarded-for': '198.51.100.43',
+              'x-agylity-runner-token': 'runner-shared-secret-777',
+            },
+            json: {},
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(legit.status, 200);
+        } finally {
+          clearAuthFailures('198.51.100.42', 'runner');
+
+          clearAuthFailures('198.51.100.43', 'runner');
+
+          if (server) await closeWebServer(server);
+
+          store.close();
         }
-
-        // The runner endpoints are exempt from the control-plane token, so this lockout is their own.
-        const blocked = await ky.post(pollUrl, {
-          headers: { ...attacker, 'x-agylity-runner-token': 'wrong-runner-token' },
-          json: {},
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(blocked.status, 429);
-        assert.equal(blocked.headers.get('retry-after'), '60');
-
-        const legit = await ky.post(pollUrl, {
-          headers: {
-            'x-forwarded-for': '198.51.100.43',
-            'x-agylity-runner-token': 'runner-shared-secret-777',
-          },
-          json: {},
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(legit.status, 200);
-      } finally {
-        clearAuthFailures('198.51.100.42', 'runner');
-        clearAuthFailures('198.51.100.43', 'runner');
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('leases the coordinator GitHub token in memory and never writes it to the task row', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_lease_token_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'runner-shared-secret-901',
-        repositories: [
-          {
-            id: 'OtterBoops/agylity',
-            name: 'OtterBoops/agylity',
-            path: path.join(dir, 'repo'),
-            cloneUrl: 'https://github.com/OtterBoops/agylity.git',
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      // Set through the UI path so the at-rest encryption is part of what this asserts.
-      store.setOverride('githubToken', 'ghp_lease_me_123456');
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          gemini: {
-            resetTime: new Date(Date.now() + 3600000).toISOString(),
-            remainingFraction: 0.8,
-            firedMilestones: [],
-            lastAlertSentAt: null,
-          },
-        },
-      });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        const dispatch = await ky
-          .post(`${base}/api/dispatch`, {
-            json: {
-              repositoryId: 'OtterBoops/agylity',
-              prompt: 'Lease the credential',
-              cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+      return withTempDir('web_test_lease_token_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: 'runner-shared-secret-901',
+          repositories: [
+            {
+              id: 'OtterBoops/agylity',
+              name: 'OtterBoops/agylity',
+              path: path.join(dir, 'repo'),
+              cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+              defaultBranch: 'main',
             },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(dispatch.success, true, JSON.stringify(dispatch));
+          ],
+        });
+        // Set through the UI path so the at-rest encryption is part of what this asserts.
+        store.setOverride('githubToken', 'ghp_lease_me_123456');
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime: new Date(Date.now() + 3600000).toISOString(),
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
+          },
+        });
+        let server: http.Server | undefined;
 
-        const lease = await ky
-          .post(`${base}/api/tasks/poll`, {
-            headers: { 'x-agylity-runner-token': 'runner-shared-secret-901' },
-            json: { runnerId: 'runner-lease' },
-            retry: 0,
-          })
-          .json<any>();
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const base = `http://127.0.0.1:${started.port}`;
 
-        assert.equal(lease.credentialsAvailable, true);
-        assert.equal(lease.githubToken, 'ghp_lease_me_123456');
-        assert.equal(lease.task?.id, dispatch.taskId);
+          const dispatch = await ky
+            .post(`${base}/api/dispatch`, {
+              json: {
+                repositoryId: 'OtterBoops/agylity',
+                prompt: 'Lease the credential',
+                cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(dispatch.success, true, JSON.stringify(dispatch));
 
-        // The lease lives in the response only: neither the API nor the row may carry it.
-        const listed = await ky.get(`${base}/api/tasks`).json<any>();
-        assert.equal(JSON.stringify(listed).includes('ghp_lease_me_123456'), false);
-        const rows = store.getDatabase().getRawDb().prepare('SELECT * FROM swarm_tasks').all();
-        assert.equal(JSON.stringify(rows).includes('ghp_lease_me_123456'), false);
-        // At rest it is ciphertext, like every other secret.
-        assert.equal(store.getDatabase().getRaw('githubToken')?.includes('enc:v1:'), true);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const lease = await ky
+            .post(`${base}/api/tasks/poll`, {
+              headers: { 'x-agylity-runner-token': 'runner-shared-secret-901' },
+              json: { runnerId: 'runner-lease' },
+              retry: 0,
+            })
+            .json<any>();
+
+          assert.equal(lease.credentialsAvailable, true);
+          assert.equal(lease.githubToken, 'ghp_lease_me_123456');
+          assert.equal(lease.task?.id, dispatch.taskId);
+
+          // The lease lives in the response only: neither the API nor the row may carry it.
+          const listed = await ky.get(`${base}/api/tasks`).json<any>();
+          assert.equal(JSON.stringify(listed).includes('ghp_lease_me_123456'), false);
+          const rows = store.getDatabase().getRawDb().prepare('SELECT * FROM swarm_tasks').all();
+          assert.equal(JSON.stringify(rows).includes('ghp_lease_me_123456'), false);
+          // At rest it is ciphertext, like every other secret.
+          assert.equal(store.getDatabase().getRaw('githubToken')?.includes('enc:v1:'), true);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('isolates the runner and control-plane brute-force counters', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_domain_isolation_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'runner-shared-secret-888',
-        webUiAuthToken: 'control-token-888',
-        webUiAuthExemptLocalhost: false,
-        trustedProxies: true,
-      });
-      let server: http.Server | undefined;
-      const runnerIp = '198.51.100.51';
-      const controlIp = '198.51.100.52';
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
+      return withTempDir('web_test_domain_isolation_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: 'runner-shared-secret-888',
+          webUiAuthToken: 'control-token-888',
+          webUiAuthExemptLocalhost: false,
+          trustedProxies: true,
         });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+        let server: http.Server | undefined;
+        const runnerIp = '198.51.100.51';
+        const controlIp = '198.51.100.52';
 
-        for (let i = 0; i < 10; i++) {
-          const res = await ky.post(`${base}/api/tasks/poll`, {
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const base = `http://127.0.0.1:${started.port}`;
+
+          for (let i = 0; i < 10; i++) {
+            const res = await ky.post(`${base}/api/tasks/poll`, {
+              headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
+              json: {},
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 401);
+          }
+          const runnerBlocked = await ky.post(`${base}/api/tasks/poll`, {
             headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
             json: {},
             retry: 0,
             throwHttpErrors: false,
           });
-          assert.equal(res.status, 401);
-        }
-        const runnerBlocked = await ky.post(`${base}/api/tasks/poll`, {
-          headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
-          json: {},
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(runnerBlocked.status, 429);
+          assert.equal(runnerBlocked.status, 429);
 
-        const controlOk = await ky.get(`${base}/api/quota`, {
-          headers: { 'x-forwarded-for': runnerIp, Authorization: 'Bearer control-token-888' },
-          throwHttpErrors: false,
-        });
-        assert.equal(controlOk.status, 200);
-
-        for (let i = 0; i < 10; i++) {
-          await ky.get(`${base}/api/quota`, {
-            headers: { 'x-forwarded-for': controlIp, Authorization: 'Bearer wrong' },
+          const controlOk = await ky.get(`${base}/api/quota`, {
+            headers: { 'x-forwarded-for': runnerIp, Authorization: 'Bearer control-token-888' },
             throwHttpErrors: false,
           });
-        }
-        const controlBlocked = await ky.get(`${base}/api/quota`, {
-          headers: { 'x-forwarded-for': controlIp, Authorization: 'Bearer control-token-888' },
-          throwHttpErrors: false,
-        });
-        assert.equal(controlBlocked.status, 429);
+          assert.equal(controlOk.status, 200);
 
-        const runnerOk = await ky.post(`${base}/api/tasks/poll`, {
-          headers: {
-            'x-forwarded-for': controlIp,
-            'x-agylity-runner-token': 'runner-shared-secret-888',
-          },
-          json: {},
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(runnerOk.status, 200);
-      } finally {
-        for (const ip of [runnerIp, controlIp]) {
-          clearAuthFailures(ip, 'runner');
-          clearAuthFailures(ip, 'control');
+          for (let i = 0; i < 10; i++) {
+            await ky.get(`${base}/api/quota`, {
+              headers: { 'x-forwarded-for': controlIp, Authorization: 'Bearer wrong' },
+              throwHttpErrors: false,
+            });
+          }
+          const controlBlocked = await ky.get(`${base}/api/quota`, {
+            headers: { 'x-forwarded-for': controlIp, Authorization: 'Bearer control-token-888' },
+            throwHttpErrors: false,
+          });
+          assert.equal(controlBlocked.status, 429);
+
+          const runnerOk = await ky.post(`${base}/api/tasks/poll`, {
+            headers: {
+              'x-forwarded-for': controlIp,
+              'x-agylity-runner-token': 'runner-shared-secret-888',
+            },
+            json: {},
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(runnerOk.status, 200);
+        } finally {
+          for (const ip of [runnerIp, controlIp]) {
+            clearAuthFailures(ip, 'runner');
+            clearAuthFailures(ip, 'control');
+          }
+
+          if (server) await closeWebServer(server);
+
+          store.close();
         }
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
   });
 
   describe('9b. Security diagnostics', () => {
     it('logs the runner-route lockout, control-plane 401s and oversized-body rejections', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_security_logs_');
-      const runnerIp = '203.0.113.91';
-      const controlIp = '203.0.113.92';
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'runner-shared-secret-991',
-        webUiAuthToken: 'control-token-991',
-        webUiAuthExemptLocalhost: false,
-        trustedProxies: true,
-      });
-      let server: http.Server | undefined;
-      const previousLevel = logger.getLevel();
-      const previousSinks = (logger as DefaultLogger).getSinks();
-      const memory = createMemorySink();
-      logger.setLevel('debug');
-      logger.setSinks([memory.sink]);
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
+      return withTempDir('web_test_security_logs_', async (dir) => {
+        const runnerIp = '203.0.113.91';
+        const controlIp = '203.0.113.92';
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: 'runner-shared-secret-991',
+          webUiAuthToken: 'control-token-991',
+          webUiAuthExemptLocalhost: false,
+          trustedProxies: true,
         });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+        let server: http.Server | undefined;
+        const previousLevel = logger.getLevel();
+        const previousSinks = (logger as DefaultLogger).getSinks();
+        const memory = createMemorySink();
+        logger.setLevel('debug');
+        logger.setSinks([memory.sink]);
 
-        for (let i = 0; i < 10; i++) {
-          await ky.post(`${base}/api/tasks/poll`, {
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const base = `http://127.0.0.1:${started.port}`;
+
+          for (let i = 0; i < 10; i++) {
+            await ky.post(`${base}/api/tasks/poll`, {
+              headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
+              json: {},
+              retry: 0,
+              throwHttpErrors: false,
+            });
+          }
+          const locked = await ky.post(`${base}/api/tasks/poll`, {
             headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
             json: {},
             retry: 0,
             throwHttpErrors: false,
           });
+          assert.equal(locked.status, 429);
+
+          const control = await ky.get(`${base}/api/quota`, {
+            headers: { 'x-forwarded-for': controlIp, Authorization: 'Bearer wrong' },
+            throwHttpErrors: false,
+          });
+          assert.equal(control.status, 401);
+
+          const oversized = await ky.post(`${base}/api/config`, {
+            body: JSON.stringify({ largeData: 'x'.repeat(65 * 1024) }),
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer control-token-991',
+            },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(oversized.status, 413);
+
+          const lines = memory.records.map((record) => `${record.level} ${record.formatted}`);
+          assert.ok(
+            lines.some(
+              (line) => line.startsWith('warn') && line.includes('Runner route lockout active')
+            ),
+            'a runner-route lockout must be logged with its IP'
+          );
+          assert.ok(
+            lines.some(
+              (line) =>
+                line.startsWith('warn') &&
+                line.includes('Rejected unauthorized runner token') &&
+                line.includes(runnerIp)
+            ),
+            'a runner 401 must be logged with the peer IP, never the token'
+          );
+          assert.ok(
+            lines.some(
+              (line) => line.startsWith('warn') && line.includes('Runner auth lockout engaged')
+            ),
+            'the runner auth lockout must be logged when the failure threshold trips'
+          );
+          assert.ok(
+            lines.some(
+              (line) =>
+                line.startsWith('debug') &&
+                line.includes('Rejected control-plane request') &&
+                line.includes(controlIp)
+            ),
+            'each control-plane 401 must be logged at debug, not only the aggregate warn'
+          );
+          assert.ok(
+            lines.some(
+              (line) => line.startsWith('warn') && line.includes('Rejected oversized request body')
+            ),
+            'a 413 must be logged without the rejected body'
+          );
+        } finally {
+          for (const ip of [runnerIp, controlIp]) {
+            clearAuthFailures(ip, 'runner');
+            clearAuthFailures(ip, 'control');
+          }
+
+          if (server) await closeWebServer(server);
+
+          logger.setSinks(previousSinks);
+
+          logger.setLevel(previousLevel);
+
+          store.close();
         }
-        const locked = await ky.post(`${base}/api/tasks/poll`, {
-          headers: { 'x-forwarded-for': runnerIp, 'x-agylity-runner-token': 'wrong' },
-          json: {},
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(locked.status, 429);
-
-        const control = await ky.get(`${base}/api/quota`, {
-          headers: { 'x-forwarded-for': controlIp, Authorization: 'Bearer wrong' },
-          throwHttpErrors: false,
-        });
-        assert.equal(control.status, 401);
-
-        const oversized = await ky.post(`${base}/api/config`, {
-          body: JSON.stringify({ largeData: 'x'.repeat(65 * 1024) }),
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: 'Bearer control-token-991',
-          },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(oversized.status, 413);
-
-        const lines = memory.records.map((record) => `${record.level} ${record.formatted}`);
-        assert.ok(
-          lines.some(
-            (line) => line.startsWith('warn') && line.includes('Runner route lockout active')
-          ),
-          'a runner-route lockout must be logged with its IP'
-        );
-        assert.ok(
-          lines.some(
-            (line) =>
-              line.startsWith('warn') &&
-              line.includes('Rejected unauthorized runner token') &&
-              line.includes(runnerIp)
-          ),
-          'a runner 401 must be logged with the peer IP, never the token'
-        );
-        assert.ok(
-          lines.some(
-            (line) => line.startsWith('warn') && line.includes('Runner auth lockout engaged')
-          ),
-          'the runner auth lockout must be logged when the failure threshold trips'
-        );
-        assert.ok(
-          lines.some(
-            (line) =>
-              line.startsWith('debug') &&
-              line.includes('Rejected control-plane request') &&
-              line.includes(controlIp)
-          ),
-          'each control-plane 401 must be logged at debug, not only the aggregate warn'
-        );
-        assert.ok(
-          lines.some(
-            (line) => line.startsWith('warn') && line.includes('Rejected oversized request body')
-          ),
-          'a 413 must be logged without the rejected body'
-        );
-      } finally {
-        for (const ip of [runnerIp, controlIp]) {
-          clearAuthFailures(ip, 'runner');
-          clearAuthFailures(ip, 'control');
-        }
-        if (server) await closeWebServer(server);
-        logger.setSinks(previousSinks);
-        logger.setLevel(previousLevel);
-        store.close();
-        cleanup();
-      }
+      });
     });
   });
 
   describe('10. Backlog Sub-route Guards', () => {
     it('rejects PATCH on the dispatch sub-route with 405 and leaves the row unchanged', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_dispatch_patch_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_dispatch_patch_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const created = await ky
+            .post(`${base}/api/backlog`, {
+              json: { title: 'B', prompt: 'P', repositoryId: 'agylity' },
+              throwHttpErrors: false,
+            })
+            .json<{ id: string; status: string }>();
+          assert.equal(created.status, 'pending');
 
-        const created = await ky
-          .post(`${base}/api/backlog`, {
-            json: { title: 'B', prompt: 'P', repositoryId: 'agylity' },
-            throwHttpErrors: false,
-          })
-          .json<{ id: string; status: string }>();
-        assert.equal(created.status, 'pending');
+          const res = await ky.patch(
+            `${base}/api/backlog/${encodeURIComponent(created.id)}/dispatch`,
+            {
+              json: { status: 'dispatched' },
+              retry: 0,
+              throwHttpErrors: false,
+            }
+          );
+          assert.equal(res.status, 405);
 
-        const res = await ky.patch(
-          `${base}/api/backlog/${encodeURIComponent(created.id)}/dispatch`,
-          {
-            json: { status: 'dispatched' },
-            retry: 0,
-            throwHttpErrors: false,
-          }
-        );
-        assert.equal(res.status, 405);
-
-        const after = await ky
-          .get(`${base}/api/backlog/${encodeURIComponent(created.id)}`)
-          .json<{ status: string; swarmTaskId?: string | null }>();
-        assert.equal(after.status, 'pending');
-        assert.equal(after.swarmTaskId ?? null, null);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const after = await ky
+            .get(`${base}/api/backlog/${encodeURIComponent(created.id)}`)
+            .json<{ status: string; swarmTaskId?: string | null }>();
+          assert.equal(after.status, 'pending');
+          assert.equal(after.swarmTaskId ?? null, null);
+        }
+      );
     });
 
     it('answers 400 (not 500) for a null body or a non-string title on PATCH', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_patch_bad_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_patch_bad_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const created = await ky
+            .post(`${base}/api/backlog`, {
+              json: { title: 'B', prompt: 'P', repositoryId: 'agylity' },
+              throwHttpErrors: false,
+            })
+            .json<{ id: string }>();
+          const url = `${base}/api/backlog/${encodeURIComponent(created.id)}`;
 
-        const created = await ky
-          .post(`${base}/api/backlog`, {
-            json: { title: 'B', prompt: 'P', repositoryId: 'agylity' },
-            throwHttpErrors: false,
-          })
-          .json<{ id: string }>();
-        const url = `${base}/api/backlog/${encodeURIComponent(created.id)}`;
+          for (const body of ['null', '{"title":5}']) {
+            const res = await ky.patch(url, {
+              body,
+              headers: { 'content-type': 'application/json' },
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 400, `expected 400 for body ${body}, got ${res.status}`);
+          }
 
-        for (const body of ['null', '{"title":5}']) {
-          const res = await ky.patch(url, {
-            body,
-            headers: { 'content-type': 'application/json' },
-            retry: 0,
-            throwHttpErrors: false,
-          });
-          assert.equal(res.status, 400, `expected 400 for body ${body}, got ${res.status}`);
+          const after = await ky.get(url).json<{ title: string }>();
+          assert.equal(after.title, 'B');
         }
-
-        const after = await ky.get(url).json<{ title: string }>();
-        assert.equal(after.title, 'B');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      );
     });
   });
 
   describe('10b. Task Text Fields Must Be Strings On POST', () => {
     it('allows manually triggering a disabled routine', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_routine_trigger_');
-      const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        repositories: [
-          {
-            id: 'agylity',
-            name: 'Agylity',
-            path: dir,
-            cloneUrl: 'https://example.invalid/example.git',
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState({
-        version: 1,
-        lastProbeAt: new Date().toISOString(),
-        lastProbeSource: 'connect_rpc',
-        pools: {
-          gemini: {
-            resetTime,
-            remainingFraction: 0.8,
-            firedMilestones: [],
-            lastAlertSentAt: null,
-          },
-        },
-      });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        const created = await ky
-          .post(`${base}/api/routines`, {
-            json: {
-              title: 'Disabled routine',
-              prompt: 'P',
-              repositoryId: 'agylity',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
-              enabled: false,
+      return withTempDir('web_test_routine_trigger_', async (dir) => {
+        const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'Agylity',
+              path: dir,
+              cloneUrl: 'https://example.invalid/example.git',
+              defaultBranch: 'main',
             },
-            retry: 0,
-          })
-          .json<{ id: string; enabled: boolean; eligibility: { state: string } }>();
-        assert.equal(created.enabled, false);
-        assert.equal(created.eligibility.state, 'disabled');
+          ],
+        });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState({
+          version: 1,
+          lastProbeAt: new Date().toISOString(),
+          lastProbeSource: 'connect_rpc',
+          pools: {
+            gemini: {
+              resetTime,
+              remainingFraction: 0.8,
+              firedMilestones: [],
+              lastAlertSentAt: null,
+            },
+          },
+        });
+        let server: http.Server | undefined;
 
-        const triggered = await ky.post(
-          `${base}/api/routines/${encodeURIComponent(created.id)}/dispatch`,
-          { retry: 0, throwHttpErrors: false }
-        );
-        assert.equal(triggered.status, 200);
-        const body = await triggered.json<{ success: boolean; taskId?: string }>();
-        assert.equal(body.success, true);
-        assert.ok(body.taskId);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const base = `http://127.0.0.1:${started.port}`;
+
+          const created = await ky
+            .post(`${base}/api/routines`, {
+              json: {
+                title: 'Disabled routine',
+                prompt: 'P',
+                repositoryId: 'agylity',
+                cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+                enabled: false,
+              },
+              retry: 0,
+            })
+            .json<{ id: string; enabled: boolean; eligibility: { state: string } }>();
+          assert.equal(created.enabled, false);
+          assert.equal(created.eligibility.state, 'disabled');
+
+          const triggered = await ky.post(
+            `${base}/api/routines/${encodeURIComponent(created.id)}/dispatch`,
+            { retry: 0, throwHttpErrors: false }
+          );
+          assert.equal(triggered.status, 200);
+          const body = await triggered.json<{ success: boolean; taskId?: string }>();
+          assert.equal(body.success, true);
+          assert.ok(body.taskId);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('keeps a paused row whose run is still in flight', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_backlog_bulk_delete_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_test_backlog_bulk_delete_',
+        { config: { coordinatorEnabled: true } },
+        async ({ dir, store, started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const created = await ky
+            .post(`${base}/api/backlog`, {
+              json: { title: 'T', prompt: 'P', repositoryId: 'agylity' },
+              retry: 0,
+            })
+            .json<{ id: string }>();
 
-        const created = await ky
-          .post(`${base}/api/backlog`, {
-            json: { title: 'T', prompt: 'P', repositoryId: 'agylity' },
-            retry: 0,
-          })
-          .json<{ id: string }>();
+          const queue = new TaskQueue(store.getDatabase());
+          const run = queue.enqueue({
+            repositoryName: 'agylity',
+            repositoryPath: dir,
+            prompt: 'P',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            prPolicy: 'all',
+            pushBranch: true,
+            autoCreatePr: false,
+          });
+          store
+            .getDatabase()
+            .getRawDb()
+            .prepare('UPDATE backlog_tasks SET status = ?, swarm_task_id = ? WHERE id = ?')
+            .run('paused', run.id, created.id);
 
-        const queue = new TaskQueue(store.getDatabase());
-        const run = queue.enqueue({
-          repositoryName: 'agylity',
-          repositoryPath: dir,
-          prompt: 'P',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          prPolicy: 'all',
-          pushBranch: true,
-          autoCreatePr: false,
-        });
-        store
-          .getDatabase()
-          .getRawDb()
-          .prepare('UPDATE backlog_tasks SET status = ?, swarm_task_id = ? WHERE id = ?')
-          .run('paused', run.id, created.id);
+          const removed = await ky
+            .post(`${base}/api/backlog/bulk`, {
+              json: { action: 'delete', ids: [created.id] },
+              retry: 0,
+            })
+            .json<{ deleted: number; skipped: string[] }>();
 
-        const removed = await ky
-          .post(`${base}/api/backlog/bulk`, {
-            json: { action: 'delete', ids: [created.id] },
-            retry: 0,
-          })
-          .json<{ deleted: number; skipped: string[] }>();
-
-        assert.equal(removed.deleted, 0, 'a row whose run is still queued may not be deleted');
-        assert.deepEqual(removed.skipped, [created.id]);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          assert.equal(removed.deleted, 0, 'a row whose run is still queued may not be deleted');
+          assert.deepEqual(removed.skipped, [created.id]);
+        }
+      );
     });
 
     it('refuses an unknown backlog status instead of listing every row', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_backlog_status_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-        server = started.server;
+      return withWebServer('web_test_backlog_status_', { config: {} }, async ({ started }) => {
         const base = `http://127.0.0.1:${started.port}`;
 
         await ky.post(`${base}/api/backlog`, {
@@ -3266,21 +3048,11 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           .get(`${base}/api/backlog?status=pending`, { retry: 0 })
           .json<unknown[]>();
         assert.equal(correct.length, 1);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('refuses a backlog row whose priority cannot be read instead of queueing it at 0', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_backlog_priority_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-        server = started.server;
+      return withWebServer('web_test_backlog_priority_', { config: {} }, async ({ started }) => {
         const base = `http://127.0.0.1:${started.port}`;
 
         const rejected = await ky.post(`${base}/api/backlog`, {
@@ -3292,21 +3064,11 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
 
         const listed = await ky.get(`${base}/api/backlog`, { retry: 0 }).json<unknown[]>();
         assert.deepEqual(listed, [], 'a refused create must not leave a row at priority 0');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('does not let a client bind a new backlog row to a GitHub issue', async () => {
-      const { dir, cleanup } = makeTempDir('web_test_backlog_bind_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-        server = started.server;
+      return withWebServer('web_test_backlog_bind_', { config: {} }, async ({ started }) => {
         const base = `http://127.0.0.1:${started.port}`;
 
         const created = await ky
@@ -3325,538 +3087,433 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
 
         assert.equal(created.githubIssueNumber, undefined);
         assert.equal(created.githubIssueUrl, undefined);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('rejects POST /api/backlog with a non-string text field and creates no row', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_post_nonstring_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_post_nonstring_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          // Non-string payloads must be rejected instead of stored as "[object Object]".
+          const rejected: Array<Record<string, unknown>> = [
+            { title: { x: 1 }, prompt: 'P', repositoryId: 'agylity' },
+            { title: 'Valid title', prompt: [1, 2], repositoryId: 'agylity' },
+          ];
+          for (const body of rejected) {
+            const res = await ky.post(`${base}/api/backlog`, {
+              json: body,
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(
+              res.status,
+              400,
+              `POST ${JSON.stringify(body)} must be a 400, got ${res.status}`
+            );
+          }
 
-        // Non-string payloads must be rejected instead of stored as "[object Object]".
-        const rejected: Array<Record<string, unknown>> = [
-          { title: { x: 1 }, prompt: 'P', repositoryId: 'agylity' },
-          { title: 'Valid title', prompt: [1, 2], repositoryId: 'agylity' },
-        ];
-        for (const body of rejected) {
-          const res = await ky.post(`${base}/api/backlog`, {
-            json: body,
-            retry: 0,
-            throwHttpErrors: false,
-          });
-          assert.equal(
-            res.status,
-            400,
-            `POST ${JSON.stringify(body)} must be a 400, got ${res.status}`
-          );
+          const listRes = await ky.get(`${base}/api/backlog`, { retry: 0 });
+          assert.equal(listRes.status, 200);
+          const list = await listRes.json<any[]>();
+          assert.deepEqual(list, [], 'a rejected POST must not leave a backlog row behind');
         }
-
-        const listRes = await ky.get(`${base}/api/backlog`, { retry: 0 });
-        assert.equal(listRes.status, 200);
-        const list = await listRes.json<any[]>();
-        assert.deepEqual(list, [], 'a rejected POST must not leave a backlog row behind');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      );
     });
 
     it('rejects POST /api/routines with non-string text fields and creates no row', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_post_nonstring_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_routine_post_nonstring_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const rejected: Array<Record<string, unknown>> = [
+            { title: 'Valid title', prompt: [1, 2], repositoryId: 'agylity' },
+            { title: 7, prompt: 'Valid prompt', repositoryId: 'agylity' },
+          ];
+          for (const body of rejected) {
+            const res = await ky.post(`${base}/api/routines`, {
+              json: body,
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(
+              res.status,
+              400,
+              `POST ${JSON.stringify(body)} must be a 400, got ${res.status}`
+            );
+          }
 
-        const rejected: Array<Record<string, unknown>> = [
-          { title: 'Valid title', prompt: [1, 2], repositoryId: 'agylity' },
-          { title: 7, prompt: 'Valid prompt', repositoryId: 'agylity' },
-        ];
-        for (const body of rejected) {
-          const res = await ky.post(`${base}/api/routines`, {
-            json: body,
-            retry: 0,
-            throwHttpErrors: false,
-          });
-          assert.equal(
-            res.status,
-            400,
-            `POST ${JSON.stringify(body)} must be a 400, got ${res.status}`
-          );
+          const list = await ky.get(`${base}/api/routines`, { retry: 0 }).json<any[]>();
+          assert.deepEqual(list, [], 'a rejected POST must not leave a routine row behind');
         }
-
-        const list = await ky.get(`${base}/api/routines`, { retry: 0 }).json<any[]>();
-        assert.deepEqual(list, [], 'a rejected POST must not leave a routine row behind');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      );
     });
 
     it('still accepts a fully valid POST /api/backlog with 201', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_post_valid_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_post_valid_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const createdRes = await ky.post(`${base}/api/backlog`, {
+            json: { title: 'Valid backlog row', prompt: 'Do the thing', repositoryId: 'agylity' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(createdRes.status, 201);
+          const created = await createdRes.json<any>();
+          assert.equal(created.title, 'Valid backlog row');
+          assert.equal(created.prompt, 'Do the thing');
+          assert.equal(created.repositoryId, 'agylity');
 
-        const createdRes = await ky.post(`${base}/api/backlog`, {
-          json: { title: 'Valid backlog row', prompt: 'Do the thing', repositoryId: 'agylity' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(createdRes.status, 201);
-        const created = await createdRes.json<any>();
-        assert.equal(created.title, 'Valid backlog row');
-        assert.equal(created.prompt, 'Do the thing');
-        assert.equal(created.repositoryId, 'agylity');
-
-        const list = await ky.get(`${base}/api/backlog`, { retry: 0 }).json<any[]>();
-        assert.equal(list.length, 1);
-        assert.equal(list[0].title, 'Valid backlog row');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const list = await ky.get(`${base}/api/backlog`, { retry: 0 }).json<any[]>();
+          assert.equal(list.length, 1);
+          assert.equal(list[0].title, 'Valid backlog row');
+        }
+      );
     });
   });
 
   describe('10c. Bulk Backlog Actions', () => {
     it('pauses only pending/dispatched rows, reports skipped ids and rejects a bad body', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_bulk_pause_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_bulk_pause_',
+        { config: { coordinatorEnabled: true } },
+        async ({ dir, started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const create = async (title: string) =>
+            ky
+              .post(`${base}/api/backlog`, {
+                json: { title, prompt: 'P', repositoryId: 'agylity' },
+                retry: 0,
+                throwHttpErrors: false,
+              })
+              .json<{ id: string }>();
 
-        const create = async (title: string) =>
-          ky
-            .post(`${base}/api/backlog`, {
-              json: { title, prompt: 'P', repositoryId: 'agylity' },
-              retry: 0,
-              throwHttpErrors: false,
-            })
-            .json<{ id: string }>();
+          const pending = await create('Pending row');
+          const settled = await create('Completed row');
+          // Settling is the coordinator's job: a browser patch may not reach a lifecycle column.
+          const direct = new AppDatabase(path.join(dir, 'test.db'));
+          try {
+            new TaskQueue(direct).updateBacklogTask(settled.id, { status: 'completed' });
+          } finally {
+            direct.close();
+          }
 
-        const pending = await create('Pending row');
-        const settled = await create('Completed row');
-        // Settling is the coordinator's job: a browser patch may not reach a lifecycle column.
-        const direct = new AppDatabase(path.join(dir, 'test.db'));
-        try {
-          new TaskQueue(direct).updateBacklogTask(settled.id, { status: 'completed' });
-        } finally {
-          direct.close();
-        }
-
-        const missing = 'backlog-does-not-exist';
-        const res = await ky.patch(`${base}/api/backlog/bulk`, {
-          json: { ids: [pending.id, settled.id, missing], action: 'pause' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(res.status, 200);
-        const body = await res.json<{
-          updated: number;
-          items: Array<{ id: string; status: string }>;
-          skipped: string[];
-        }>();
-        assert.equal(body.updated, 1);
-        assert.deepEqual(
-          body.items.map((item) => item.id),
-          [pending.id]
-        );
-        assert.equal(body.items[0]!.status, 'paused');
-        assert.deepEqual([...body.skipped].sort(), [settled.id, missing].sort());
-
-        const settledAfter = await ky
-          .get(`${base}/api/backlog/${encodeURIComponent(settled.id)}`)
-          .json<{ status: string }>();
-        assert.equal(settledAfter.status, 'completed');
-        const pendingPool = await ky
-          .get(`${base}/api/backlog?status=pending`, { retry: 0 })
-          .json<any[]>();
-        assert.deepEqual(pendingPool, []);
-        const pausedPool = await ky
-          .get(`${base}/api/backlog?status=paused`, { retry: 0 })
-          .json<any[]>();
-        assert.deepEqual(
-          pausedPool.map((row) => row.id),
-          [pending.id]
-        );
-
-        const invalidBodies: Array<Record<string, unknown>> = [
-          { ids: [], action: 'pause' },
-          { ids: 'not-an-array', action: 'pause' },
-          { ids: [pending.id], action: 'sideways' },
-          { ids: [1, 2], action: 'pause' },
-        ];
-        for (const invalid of invalidBodies) {
-          const badRes = await ky.patch(`${base}/api/backlog/bulk`, {
-            json: invalid,
+          const missing = 'backlog-does-not-exist';
+          const res = await ky.patch(`${base}/api/backlog/bulk`, {
+            json: { ids: [pending.id, settled.id, missing], action: 'pause' },
             retry: 0,
             throwHttpErrors: false,
           });
-          assert.equal(
-            badRes.status,
-            400,
-            `expected 400 for ${JSON.stringify(invalid)}, got ${badRes.status}`
+          assert.equal(res.status, 200);
+          const body = await res.json<{
+            updated: number;
+            items: Array<{ id: string; status: string }>;
+            skipped: string[];
+          }>();
+          assert.equal(body.updated, 1);
+          assert.deepEqual(
+            body.items.map((item) => item.id),
+            [pending.id]
           );
-          const errBody = await badRes.json<{ error?: string }>();
-          assert.ok(errBody.error, 'a rejected bulk body must explain itself');
-        }
+          assert.equal(body.items[0]!.status, 'paused');
+          assert.deepEqual([...body.skipped].sort(), [settled.id, missing].sort());
 
-        // The bulk route is PATCH-only: it must not fall through to the /api/backlog/<id> parser.
-        const getRes = await ky.get(`${base}/api/backlog/bulk`, {
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(getRes.status, 405);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const settledAfter = await ky
+            .get(`${base}/api/backlog/${encodeURIComponent(settled.id)}`)
+            .json<{ status: string }>();
+          assert.equal(settledAfter.status, 'completed');
+          const pendingPool = await ky
+            .get(`${base}/api/backlog?status=pending`, { retry: 0 })
+            .json<any[]>();
+          assert.deepEqual(pendingPool, []);
+          const pausedPool = await ky
+            .get(`${base}/api/backlog?status=paused`, { retry: 0 })
+            .json<any[]>();
+          assert.deepEqual(
+            pausedPool.map((row) => row.id),
+            [pending.id]
+          );
+
+          const invalidBodies: Array<Record<string, unknown>> = [
+            { ids: [], action: 'pause' },
+            { ids: 'not-an-array', action: 'pause' },
+            { ids: [pending.id], action: 'sideways' },
+            { ids: [1, 2], action: 'pause' },
+          ];
+          for (const invalid of invalidBodies) {
+            const badRes = await ky.patch(`${base}/api/backlog/bulk`, {
+              json: invalid,
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(
+              badRes.status,
+              400,
+              `expected 400 for ${JSON.stringify(invalid)}, got ${badRes.status}`
+            );
+            const errBody = await badRes.json<{ error?: string }>();
+            assert.ok(errBody.error, 'a rejected bulk body must explain itself');
+          }
+
+          // The bulk route is PATCH-only: it must not fall through to the /api/backlog/<id> parser.
+          const getRes = await ky.get(`${base}/api/backlog/bulk`, {
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(getRes.status, 405);
+        }
+      );
     });
 
     it('returns paused rows to pending on resume and counts a repeated id once', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_bulk_resume_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_bulk_resume_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        const created = await ky
-          .post(`${base}/api/backlog`, {
-            json: { title: 'Resumable row', prompt: 'P', repositoryId: 'agylity' },
-            retry: 0,
-            throwHttpErrors: false,
-          })
-          .json<{ id: string }>();
-
-        const paused = await ky.patch(`${base}/api/backlog/bulk`, {
-          json: { ids: [created.id], action: 'pause' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(paused.status, 200);
-        assert.equal(
-          (await paused.json<{ updated: number }>()).updated,
-          1,
-          'a pending row must be pausable'
-        );
-
-        const resumed = await ky.patch(`${base}/api/backlog/bulk`, {
-          json: { ids: [created.id, created.id], action: 'resume' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(resumed.status, 200);
-        const body = await resumed.json<{
-          updated: number;
-          items: Array<{ id: string; status: string }>;
-          skipped: string[];
-        }>();
-        assert.equal(body.updated, 1);
-        assert.equal(body.items[0]!.status, 'pending');
-        assert.deepEqual(body.skipped, []);
-
-        const after = await ky
-          .get(`${base}/api/backlog/${encodeURIComponent(created.id)}`)
-          .json<{ status: string }>();
-        assert.equal(after.status, 'pending');
-
-        const again = await ky.patch(`${base}/api/backlog/bulk`, {
-          json: { ids: [created.id], action: 'resume' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        const againBody = await again.json<{ updated: number; skipped: string[] }>();
-        assert.equal(againBody.updated, 0);
-        assert.deepEqual(againBody.skipped, [created.id]);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
-    });
-
-    it('deletes rows by id on POST, reports unknown ids and 404s the deleted row', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_bulk_delete_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        const create = async (title: string) =>
-          ky
+          const created = await ky
             .post(`${base}/api/backlog`, {
-              json: { title, prompt: 'P', repositoryId: 'agylity' },
+              json: { title: 'Resumable row', prompt: 'P', repositoryId: 'agylity' },
               retry: 0,
               throwHttpErrors: false,
             })
             .json<{ id: string }>();
-        const setStatus = async (id: string, status: BacklogStatusValue) => {
-          setBacklogStatus(path.join(dir, 'test.db'), id, status);
-        };
 
-        const completed = await create('Completed row');
-        await setStatus(completed.id, 'completed');
-        const canceled = await create('Canceled row');
-        await setStatus(canceled.id, 'canceled');
-        const pending = await create('Pending row');
+          const paused = await ky.patch(`${base}/api/backlog/bulk`, {
+            json: { ids: [created.id], action: 'pause' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(paused.status, 200);
+          assert.equal(
+            (await paused.json<{ updated: number }>()).updated,
+            1,
+            'a pending row must be pausable'
+          );
 
-        const missing = 'backlog-does-not-exist';
-        const res = await ky.post(`${base}/api/backlog/bulk`, {
-          json: { ids: [completed.id, canceled.id, missing], action: 'delete' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(res.status, 200);
-        assert.deepEqual(await res.json(), {
-          deleted: 2,
-          ids: [completed.id, canceled.id],
-          skipped: [missing],
-        });
+          const resumed = await ky.patch(`${base}/api/backlog/bulk`, {
+            json: { ids: [created.id, created.id], action: 'resume' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(resumed.status, 200);
+          const body = await resumed.json<{
+            updated: number;
+            items: Array<{ id: string; status: string }>;
+            skipped: string[];
+          }>();
+          assert.equal(body.updated, 1);
+          assert.equal(body.items[0]!.status, 'pending');
+          assert.deepEqual(body.skipped, []);
 
-        const list = await ky
-          .get(`${base}/api/backlog`, { retry: 0 })
-          .json<Array<{ id: string }>>();
-        assert.deepEqual(
-          list.map((row) => row.id),
-          [pending.id]
-        );
+          const after = await ky
+            .get(`${base}/api/backlog/${encodeURIComponent(created.id)}`)
+            .json<{ status: string }>();
+          assert.equal(after.status, 'pending');
 
-        const gone = await ky.get(`${base}/api/backlog/${encodeURIComponent(completed.id)}`, {
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(gone.status, 404);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const again = await ky.patch(`${base}/api/backlog/bulk`, {
+            json: { ids: [created.id], action: 'resume' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          const againBody = await again.json<{ updated: number; skipped: string[] }>();
+          assert.equal(againBody.updated, 0);
+          assert.deepEqual(againBody.skipped, [created.id]);
+        }
+      );
+    });
+
+    it('deletes rows by id on POST, reports unknown ids and 404s the deleted row', async () => {
+      return withWebServer(
+        'web_backlog_bulk_delete_',
+        { config: { coordinatorEnabled: true } },
+        async ({ dir, started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
+
+          const create = async (title: string) =>
+            ky
+              .post(`${base}/api/backlog`, {
+                json: { title, prompt: 'P', repositoryId: 'agylity' },
+                retry: 0,
+                throwHttpErrors: false,
+              })
+              .json<{ id: string }>();
+          const setStatus = async (id: string, status: BacklogStatusValue) => {
+            setBacklogStatus(path.join(dir, 'test.db'), id, status);
+          };
+
+          const completed = await create('Completed row');
+          await setStatus(completed.id, 'completed');
+          const canceled = await create('Canceled row');
+          await setStatus(canceled.id, 'canceled');
+          const pending = await create('Pending row');
+
+          const missing = 'backlog-does-not-exist';
+          const res = await ky.post(`${base}/api/backlog/bulk`, {
+            json: { ids: [completed.id, canceled.id, missing], action: 'delete' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 200);
+          assert.deepEqual(await res.json(), {
+            deleted: 2,
+            ids: [completed.id, canceled.id],
+            skipped: [missing],
+          });
+
+          const list = await ky
+            .get(`${base}/api/backlog`, { retry: 0 })
+            .json<Array<{ id: string }>>();
+          assert.deepEqual(
+            list.map((row) => row.id),
+            [pending.id]
+          );
+
+          const gone = await ky.get(`${base}/api/backlog/${encodeURIComponent(completed.id)}`, {
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(gone.status, 404);
+        }
+      );
     });
 
     it('keeps a dispatched row on bulk delete because it is bound to a live run', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_bulk_delete_dispatched_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_bulk_delete_dispatched_',
+        { config: { coordinatorEnabled: true } },
+        async ({ dir, started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const created = await ky
+            .post(`${base}/api/backlog`, {
+              json: { title: 'In flight row', prompt: 'P', repositoryId: 'agylity' },
+              retry: 0,
+              throwHttpErrors: false,
+            })
+            .json<{ id: string }>();
+          const url = `${base}/api/backlog/${encodeURIComponent(created.id)}`;
+          setBacklogStatus(path.join(dir, 'test.db'), created.id, 'dispatched');
 
-        const created = await ky
-          .post(`${base}/api/backlog`, {
-            json: { title: 'In flight row', prompt: 'P', repositoryId: 'agylity' },
+          const res = await ky.post(`${base}/api/backlog/bulk`, {
+            json: { ids: [created.id], action: 'delete' },
             retry: 0,
             throwHttpErrors: false,
-          })
-          .json<{ id: string }>();
-        const url = `${base}/api/backlog/${encodeURIComponent(created.id)}`;
-        setBacklogStatus(path.join(dir, 'test.db'), created.id, 'dispatched');
+          });
+          assert.equal(res.status, 200);
+          assert.deepEqual(await res.json(), { deleted: 0, ids: [], skipped: [created.id] });
 
-        const res = await ky.post(`${base}/api/backlog/bulk`, {
-          json: { ids: [created.id], action: 'delete' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(res.status, 200);
-        assert.deepEqual(await res.json(), { deleted: 0, ids: [], skipped: [created.id] });
-
-        const after = await ky.get(url, { retry: 0 }).json<{ status: string }>();
-        assert.equal(after.status, 'dispatched');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const after = await ky.get(url, { retry: 0 }).json<{ status: string }>();
+          assert.equal(after.status, 'dispatched');
+        }
+      );
     });
 
     it('rejects an unknown bulk action with 400 and still accepts PATCH pause', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_bulk_unknown_action_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_bulk_unknown_action_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const created = await ky
+            .post(`${base}/api/backlog`, {
+              json: { title: 'Pausable row', prompt: 'P', repositoryId: 'agylity' },
+              retry: 0,
+              throwHttpErrors: false,
+            })
+            .json<{ id: string }>();
 
-        const created = await ky
-          .post(`${base}/api/backlog`, {
-            json: { title: 'Pausable row', prompt: 'P', repositoryId: 'agylity' },
+          const rejected = await ky.post(`${base}/api/backlog/bulk`, {
+            json: { ids: [created.id], action: 'purge' },
             retry: 0,
             throwHttpErrors: false,
-          })
-          .json<{ id: string }>();
+          });
+          assert.equal(rejected.status, 400);
+          assert.deepEqual(await rejected.json(), {
+            error: "action must be 'pause', 'resume' or 'delete'",
+          });
 
-        const rejected = await ky.post(`${base}/api/backlog/bulk`, {
-          json: { ids: [created.id], action: 'purge' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(rejected.status, 400);
-        assert.deepEqual(await rejected.json(), {
-          error: "action must be 'pause', 'resume' or 'delete'",
-        });
-
-        const paused = await ky.patch(`${base}/api/backlog/bulk`, {
-          json: { ids: [created.id], action: 'pause' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(paused.status, 200);
-        assert.equal((await paused.json<{ updated: number }>()).updated, 1);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const paused = await ky.patch(`${base}/api/backlog/bulk`, {
+            json: { ids: [created.id], action: 'pause' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(paused.status, 200);
+          assert.equal((await paused.json<{ updated: number }>()).updated, 1);
+        }
+      );
     });
   });
 
   describe('10d. Finished Backlog Scope & Clearing', () => {
     it('scopes the backlog list, pages it and keeps the bare list whole', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_scope_');
-      const dbPath = path.join(dir, 'test.db');
-      const store = new ConfigStore(dbPath, { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_scope_',
+        { config: { coordinatorEnabled: true } },
+        async ({ dbPath, started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const create = async (title: string) =>
+            ky
+              .post(`${base}/api/backlog`, {
+                json: { title, prompt: 'body', repositoryId: 'agylity' },
+                retry: 0,
+              })
+              .json<{ id: string }>();
 
-        const create = async (title: string) =>
-          ky
-            .post(`${base}/api/backlog`, {
-              json: { title, prompt: 'body', repositoryId: 'agylity' },
-              retry: 0,
-            })
-            .json<{ id: string }>();
+          const pending = await create('Pending row');
+          const completed = await create('Completed row');
+          const canceled = await create('Canceled row');
+          const failed = await create('Failed row');
+          setBacklogStatus(dbPath, completed.id, 'completed');
+          setBacklogStatus(dbPath, canceled.id, 'canceled');
+          setBacklogStatus(dbPath, failed.id, 'failed');
 
-        const pending = await create('Pending row');
-        const completed = await create('Completed row');
-        const canceled = await create('Canceled row');
-        const failed = await create('Failed row');
-        setBacklogStatus(dbPath, completed.id, 'completed');
-        setBacklogStatus(dbPath, canceled.id, 'canceled');
-        setBacklogStatus(dbPath, failed.id, 'failed');
+          const idsFor = async (query: string): Promise<string[]> => {
+            const rows = await ky
+              .get(`${base}/api/backlog${query}`, { retry: 0 })
+              .json<Array<{ id: string }>>();
+            return rows.map((row) => row.id);
+          };
 
-        const idsFor = async (query: string): Promise<string[]> => {
-          const rows = await ky
-            .get(`${base}/api/backlog${query}`, { retry: 0 })
-            .json<Array<{ id: string }>>();
-          return rows.map((row) => row.id);
-        };
+          assert.deepEqual(
+            [...(await idsFor(''))].sort(),
+            [pending.id, completed.id, canceled.id, failed.id].sort()
+          );
+          assert.deepEqual(
+            [...(await idsFor('?scope=active'))].sort(),
+            [pending.id, failed.id].sort()
+          );
+          assert.deepEqual(await idsFor('?scope=finished'), [canceled.id, completed.id]);
+          assert.deepEqual(await idsFor('?scope=finished&limit=1&offset=1'), [completed.id]);
+          assert.deepEqual(await idsFor('?scope=active&status=failed'), [failed.id]);
+          assert.deepEqual(await idsFor('?limit=2&offset=2'), [canceled.id, failed.id]);
+          assert.deepEqual(await idsFor('?offset=3'), [failed.id]);
 
-        assert.deepEqual(
-          [...(await idsFor(''))].sort(),
-          [pending.id, completed.id, canceled.id, failed.id].sort()
-        );
-        assert.deepEqual(
-          [...(await idsFor('?scope=active'))].sort(),
-          [pending.id, failed.id].sort()
-        );
-        assert.deepEqual(await idsFor('?scope=finished'), [canceled.id, completed.id]);
-        assert.deepEqual(await idsFor('?scope=finished&limit=1&offset=1'), [completed.id]);
-        assert.deepEqual(await idsFor('?scope=active&status=failed'), [failed.id]);
-        assert.deepEqual(await idsFor('?limit=2&offset=2'), [canceled.id, failed.id]);
-        assert.deepEqual(await idsFor('?offset=3'), [failed.id]);
+          const bare = await ky.get(`${base}/api/backlog`, { retry: 0 });
+          assert.equal(bare.headers.get('cache-control'), 'no-store');
+          assert.equal(bare.headers.get('x-finished-count'), '2');
 
-        const bare = await ky.get(`${base}/api/backlog`, { retry: 0 });
-        assert.equal(bare.headers.get('cache-control'), 'no-store');
-        assert.equal(bare.headers.get('x-finished-count'), '2');
-
-        const finishedPage = await ky.get(`${base}/api/backlog?scope=finished&limit=1`, {
-          retry: 0,
-        });
-        assert.equal(finishedPage.headers.get('x-finished-count'), '2', 'the count is not paged');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const finishedPage = await ky.get(`${base}/api/backlog?scope=finished&limit=1`, {
+            retry: 0,
+          });
+          assert.equal(finishedPage.headers.get('x-finished-count'), '2', 'the count is not paged');
+        }
+      );
     });
 
     it('searches title, repository and prompt, and treats % as a literal', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_search_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+      return withWebServer('web_backlog_search_', { config: {} }, async ({ started }) => {
         const base = `http://127.0.0.1:${started.port}`;
 
         const create = async (body: Record<string, string>) =>
@@ -3891,25 +3548,11 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
         assert.deepEqual(await idsFor('%'), [literalPercent.id]);
         assert.deepEqual(await idsFor('_'), [], '_ is a wildcard to LIKE, not to this search');
         assert.equal((await idsFor('   ')).length, 3, 'a blank q filters nothing');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('refuses an unknown scope and an unreadable page parameter', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_query_guard_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
+      return withWebServer('web_backlog_query_guard_', { config: {} }, async ({ started }) => {
         const base = `http://127.0.0.1:${started.port}`;
 
         await ky.post(`${base}/api/backlog`, {
@@ -3946,80 +3589,65 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           throwHttpErrors: false,
         });
         assert.equal(boundary.status, 200);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('clears only finished rows and refuses a non-DELETE verb', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_clear_');
-      const dbPath = path.join(dir, 'test.db');
-      const store = new ConfigStore(dbPath, { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_clear_',
+        { config: { coordinatorEnabled: true } },
+        async ({ dbPath, started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const create = async (title: string) =>
+            ky
+              .post(`${base}/api/backlog`, {
+                json: { title, prompt: 'P', repositoryId: 'agylity' },
+                retry: 0,
+              })
+              .json<{ id: string }>();
 
-        const create = async (title: string) =>
-          ky
-            .post(`${base}/api/backlog`, {
-              json: { title, prompt: 'P', repositoryId: 'agylity' },
-              retry: 0,
-            })
-            .json<{ id: string }>();
+          const active = await create('Still pending');
+          const completed = await create('Already completed');
+          const canceled = await create('Already canceled');
+          setBacklogStatus(dbPath, completed.id, 'completed');
+          setBacklogStatus(dbPath, canceled.id, 'canceled');
 
-        const active = await create('Still pending');
-        const completed = await create('Already completed');
-        const canceled = await create('Already canceled');
-        setBacklogStatus(dbPath, completed.id, 'completed');
-        setBacklogStatus(dbPath, canceled.id, 'canceled');
-
-        const cleared = await ky.delete(`${base}/api/backlog/finished`, {
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(cleared.status, 200);
-        assert.deepEqual(await cleared.json(), { success: true, deleted: 2 });
-
-        const remaining = await ky
-          .get(`${base}/api/backlog`, { retry: 0 })
-          .json<Array<{ id: string }>>();
-        assert.deepEqual(
-          remaining.map((row) => row.id),
-          [active.id],
-          'an active row may not be cleared with the finished history'
-        );
-
-        const after = await ky.get(`${base}/api/backlog`, { retry: 0 });
-        assert.equal(after.headers.get('x-finished-count'), '0');
-
-        // The literal segment must reach the clear route, not the /api/backlog/<id> parser.
-        for (const method of ['GET', 'POST'] as const) {
-          const res = await ky(`${base}/api/backlog/finished`, {
-            method,
+          const cleared = await ky.delete(`${base}/api/backlog/finished`, {
             retry: 0,
             throwHttpErrors: false,
           });
-          assert.equal(res.status, 405, `${method} /api/backlog/finished must be refused`);
-        }
+          assert.equal(cleared.status, 200);
+          assert.deepEqual(await cleared.json(), { success: true, deleted: 2 });
 
-        const secondClear = await ky
-          .delete(`${base}/api/backlog/finished`, { retry: 0 })
-          .json<{ deleted: number }>();
-        assert.equal(secondClear.deleted, 0);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const remaining = await ky
+            .get(`${base}/api/backlog`, { retry: 0 })
+            .json<Array<{ id: string }>>();
+          assert.deepEqual(
+            remaining.map((row) => row.id),
+            [active.id],
+            'an active row may not be cleared with the finished history'
+          );
+
+          const after = await ky.get(`${base}/api/backlog`, { retry: 0 });
+          assert.equal(after.headers.get('x-finished-count'), '0');
+
+          // The literal segment must reach the clear route, not the /api/backlog/<id> parser.
+          for (const method of ['GET', 'POST'] as const) {
+            const res = await ky(`${base}/api/backlog/finished`, {
+              method,
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 405, `${method} /api/backlog/finished must be refused`);
+          }
+
+          const secondClear = await ky
+            .delete(`${base}/api/backlog/finished`, { retry: 0 })
+            .json<{ deleted: number }>();
+          assert.equal(secondClear.deleted, 0);
+        }
+      );
     });
   });
 
@@ -4045,237 +3673,213 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
     };
 
     it('returns 409 with the persisted status and leaves a terminal task untouched', async () => {
-      const { dir, cleanup } = makeTempDir('web_status_terminal_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'swarm-secret-token-999',
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const baseUrl = `http://127.0.0.1:${port}`;
-        const disp = await ky
-          .post(`${baseUrl}/api/dispatch`, {
-            json: {
-              repositoryId: 'agylity',
-              prompt: 'Fail then report completed',
-              allowOverage: true,
-            },
-          })
-          .json<any>();
-        assert.ok(disp.taskId);
-
-        const failed = await ky
-          .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
-            headers: authHeaders,
-            json: { status: 'failed', error: 'boom' },
-          })
-          .json<any>();
-        assert.equal(failed.success, true);
-        assert.equal(failed.task.status, 'failed');
-
-        await assert.rejects(
-          async () => {
-            await ky.post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
-              headers: authHeaders,
-              json: { status: 'completed', branchName: 'antigravity/late' },
-              retry: 0,
-            });
+      return withWebServer(
+        'web_status_terminal_',
+        {
+          config: {
+            coordinatorEnabled: true,
+            runnerSharedSecret: 'swarm-secret-token-999',
           },
-          (err: any) => {
-            assert.equal(err.response?.status, 409);
-            return true;
-          }
-        );
+        },
+        async ({ port }) => {
+          const baseUrl = `http://127.0.0.1:${port}`;
+          const disp = await ky
+            .post(`${baseUrl}/api/dispatch`, {
+              json: {
+                repositoryId: 'agylity',
+                prompt: 'Fail then report completed',
+                allowOverage: true,
+              },
+            })
+            .json<any>();
+          assert.ok(disp.taskId);
 
-        const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
-        const task = tasks.find((t) => t.id === disp.taskId);
-        assert.equal(task?.status, 'failed');
-        assert.equal(task?.branchName, undefined);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const failed = await ky
+            .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
+              headers: authHeaders,
+              json: { status: 'failed', error: 'boom' },
+            })
+            .json<any>();
+          assert.equal(failed.success, true);
+          assert.equal(failed.task.status, 'failed');
+
+          await assert.rejects(
+            async () => {
+              await ky.post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
+                headers: authHeaders,
+                json: { status: 'completed', branchName: 'antigravity/late' },
+                retry: 0,
+              });
+            },
+            (err: any) => {
+              assert.equal(err.response?.status, 409);
+              return true;
+            }
+          );
+
+          const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
+          const task = tasks.find((t) => t.id === disp.taskId);
+          assert.equal(task?.status, 'failed');
+          assert.equal(task?.branchName, undefined);
+        }
+      );
     });
 
     it('returns 409 when a status patch comes from a different runner', async () => {
-      const { dir, cleanup } = makeTempDir('web_status_crossworker_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'swarm-secret-token-999',
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState: healthyFlashState(store),
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const baseUrl = `http://127.0.0.1:${port}`;
-        const disp = await ky
-          .post(`${baseUrl}/api/dispatch`, {
-            json: { repositoryId: 'agylity', prompt: 'Owned by runner-a' },
-          })
-          .json<any>();
-
-        const poll = await ky
-          .post(`${baseUrl}/api/tasks/poll`, {
-            headers: authHeaders,
-            json: { runnerId: 'runner-a', timeoutMs: 0 },
-          })
-          .json<any>();
-        assert.equal(poll.task?.id, disp.taskId);
-
-        await assert.rejects(
-          async () => {
-            await ky.post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
-              headers: authHeaders,
-              json: { status: 'executing', runnerId: 'runner-b' },
-              retry: 0,
-            });
+      return withWebServer(
+        'web_status_crossworker_',
+        {
+          config: {
+            coordinatorEnabled: true,
+            runnerSharedSecret: 'swarm-secret-token-999',
           },
-          (err: any) => {
-            assert.equal(err.response?.status, 409);
-            return true;
-          }
-        );
+          setup: ({ store }) => ({ sentryState: healthyFlashState(store) }),
+        },
+        async ({ port }) => {
+          const baseUrl = `http://127.0.0.1:${port}`;
+          const disp = await ky
+            .post(`${baseUrl}/api/dispatch`, {
+              json: { repositoryId: 'agylity', prompt: 'Owned by runner-a' },
+            })
+            .json<any>();
 
-        const accepted = await ky
-          .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
-            headers: authHeaders,
-            json: { status: 'executing', runnerId: 'runner-a' },
-          })
-          .json<any>();
-        assert.equal(accepted.success, true);
-        assert.equal(accepted.task.status, 'executing');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const poll = await ky
+            .post(`${baseUrl}/api/tasks/poll`, {
+              headers: authHeaders,
+              json: { runnerId: 'runner-a', timeoutMs: 0 },
+            })
+            .json<any>();
+          assert.equal(poll.task?.id, disp.taskId);
+
+          await assert.rejects(
+            async () => {
+              await ky.post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
+                headers: authHeaders,
+                json: { status: 'executing', runnerId: 'runner-b' },
+                retry: 0,
+              });
+            },
+            (err: any) => {
+              assert.equal(err.response?.status, 409);
+              return true;
+            }
+          );
+
+          const accepted = await ky
+            .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
+              headers: authHeaders,
+              json: { status: 'executing', runnerId: 'runner-a' },
+            })
+            .json<any>();
+          assert.equal(accepted.success, true);
+          assert.equal(accepted.task.status, 'executing');
+        }
+      );
     });
 
     it('persists the status report fields a runner returns', async () => {
-      const { dir, cleanup } = makeTempDir('web_status_pr_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'swarm-secret-token-999',
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const baseUrl = `http://127.0.0.1:${port}`;
-        const disp = await ky
-          .post(`${baseUrl}/api/dispatch`, {
-            json: { repositoryId: 'agylity', prompt: 'PR task', allowOverage: true },
-          })
-          .json<any>();
-
-        await ky.post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
-          headers: authHeaders,
-          json: {
-            status: 'completed',
-            branchName: 'antigravity/task-pr',
-            prUrl: 'https://github.com/OtterBoops/agylity/pull/99',
-            numTurns: 4,
-            totalTokens: 1670,
-            thinkingTokens: 120,
+      return withWebServer(
+        'web_status_pr_',
+        {
+          config: {
+            coordinatorEnabled: true,
+            runnerSharedSecret: 'swarm-secret-token-999',
           },
-        });
+        },
+        async ({ port }) => {
+          const baseUrl = `http://127.0.0.1:${port}`;
+          const disp = await ky
+            .post(`${baseUrl}/api/dispatch`, {
+              json: { repositoryId: 'agylity', prompt: 'PR task', allowOverage: true },
+            })
+            .json<any>();
 
-        const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
-        const task = tasks.find((t) => t.id === disp.taskId);
-        assert.equal(task?.prUrl, 'https://github.com/OtterBoops/agylity/pull/99');
-        assert.equal(task?.numTurns, 4);
-        assert.equal(task?.totalTokens, 1670);
-        assert.equal(task?.thinkingTokens, 120);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
-    });
-
-    it('persists a settled title, issue URLs, and a cleared branch name', async () => {
-      const { dir, cleanup } = makeTempDir('web_status_deliverable_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'swarm-secret-token-999',
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const baseUrl = `http://127.0.0.1:${port}`;
-        const disp = await ky
-          .post(`${baseUrl}/api/dispatch`, {
-            json: {
-              repositoryId: 'agylity',
-              prompt: 'Report findings as issues',
-              allowOverage: true,
-            },
-          })
-          .json<any>();
-
-        await ky.post(`${baseUrl}/api/tasks/poll`, {
-          headers: authHeaders,
-          json: { runnerId: 'runner-a', timeoutMs: 0 },
-        });
-
-        const executing = await ky
-          .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
-            headers: authHeaders,
-            json: {
-              status: 'executing',
-              runnerId: 'runner-a',
-              branchName: 'agy/abc12345-report-findings',
-            },
-          })
-          .json<any>();
-        assert.equal(executing.task.branchName, 'agy/abc12345-report-findings');
-
-        const issueUrls = ['https://github.com/OtterBoops/agylity/issues/21'];
-        const reported = await ky
-          .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
+          await ky.post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
             headers: authHeaders,
             json: {
               status: 'completed',
-              runnerId: 'runner-a',
-              branchName: null,
-              title: 'Parser drops the trailing token',
-              issueUrls,
+              branchName: 'antigravity/task-pr',
+              prUrl: 'https://github.com/OtterBoops/agylity/pull/99',
+              numTurns: 4,
+              totalTokens: 1670,
+              thinkingTokens: 120,
             },
-          })
-          .json<any>();
+          });
 
-        assert.equal(reported.success, true);
-        assert.equal(reported.task.title, 'Parser drops the trailing token');
-        assert.deepEqual(reported.task.issueUrls, issueUrls);
-        assert.equal(reported.task.branchName, undefined);
+          const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
+          const task = tasks.find((t) => t.id === disp.taskId);
+          assert.equal(task?.prUrl, 'https://github.com/OtterBoops/agylity/pull/99');
+          assert.equal(task?.numTurns, 4);
+          assert.equal(task?.totalTokens, 1670);
+          assert.equal(task?.thinkingTokens, 120);
+        }
+      );
+    });
 
-        const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
-        const task = tasks.find((t) => t.id === disp.taskId);
-        assert.equal(task?.title, 'Parser drops the trailing token');
-        assert.deepEqual(task?.issueUrls, issueUrls);
-        assert.equal(task?.branchName, undefined);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+    it('persists a settled title, issue URLs, and a cleared branch name', async () => {
+      return withWebServer(
+        'web_status_deliverable_',
+        {
+          config: {
+            coordinatorEnabled: true,
+            runnerSharedSecret: 'swarm-secret-token-999',
+          },
+        },
+        async ({ port }) => {
+          const baseUrl = `http://127.0.0.1:${port}`;
+          const disp = await ky
+            .post(`${baseUrl}/api/dispatch`, {
+              json: {
+                repositoryId: 'agylity',
+                prompt: 'Report findings as issues',
+                allowOverage: true,
+              },
+            })
+            .json<any>();
+
+          await ky.post(`${baseUrl}/api/tasks/poll`, {
+            headers: authHeaders,
+            json: { runnerId: 'runner-a', timeoutMs: 0 },
+          });
+
+          const executing = await ky
+            .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
+              headers: authHeaders,
+              json: {
+                status: 'executing',
+                runnerId: 'runner-a',
+                branchName: 'agy/abc12345-report-findings',
+              },
+            })
+            .json<any>();
+          assert.equal(executing.task.branchName, 'agy/abc12345-report-findings');
+
+          const issueUrls = ['https://github.com/OtterBoops/agylity/issues/21'];
+          const reported = await ky
+            .post(`${baseUrl}/api/tasks/${disp.taskId}/status`, {
+              headers: authHeaders,
+              json: {
+                status: 'completed',
+                runnerId: 'runner-a',
+                branchName: null,
+                title: 'Parser drops the trailing token',
+                issueUrls,
+              },
+            })
+            .json<any>();
+
+          assert.equal(reported.success, true);
+          assert.equal(reported.task.title, 'Parser drops the trailing token');
+          assert.deepEqual(reported.task.issueUrls, issueUrls);
+          assert.equal(reported.task.branchName, undefined);
+
+          const { tasks } = await ky.get(`${baseUrl}/api/tasks`).json<{ tasks: any[] }>();
+          const task = tasks.find((t) => t.id === disp.taskId);
+          assert.equal(task?.title, 'Parser drops the trailing token');
+          assert.deepEqual(task?.issueUrls, issueUrls);
+          assert.equal(task?.branchName, undefined);
+        }
+      );
     });
   });
 
@@ -4303,572 +3907,552 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
     };
 
     it('POST /api/tasks/:id/retry answers 400 for a safety-floor block and 200 for a real retry', async () => {
-      const { dir, cleanup } = makeTempDir('web_task_retry_');
-      const resetTime = poolResetTime();
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'swarm-secret-token-999',
-        repositories: [
-          {
-            id: 'agylity',
-            name: 'Agylity',
-            path: dir,
-            cloneUrl: 'https://example.invalid/example.git',
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState: healthySentryState(store, resetTime),
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const disp = await ky
-          .post(`${base}/api/dispatch`, {
-            json: {
-              repositoryId: 'agylity',
-              prompt: 'Retry a finished dispatch',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+      return withTempDir('web_task_retry_', async (dir) => {
+        const resetTime = poolResetTime();
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: 'swarm-secret-token-999',
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'Agylity',
+              path: dir,
+              cloneUrl: 'https://example.invalid/example.git',
+              defaultBranch: 'main',
             },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(disp.success, true);
-        assert.ok(disp.taskId);
-
-        await ky.post(`${base}/api/tasks/${disp.taskId}/status`, {
-          headers: runnerHeaders,
-          json: { status: 'completed', branchName: 'antigravity/task-retry' },
-          retry: 0,
+          ],
+        });
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState: healthySentryState(store, resetTime),
+          host: '127.0.0.1',
+          port: 0,
         });
 
-        store.set('minDispatchHeadroomPercent', 90);
-        const blocked = await ky.post(`${base}/api/tasks/${disp.taskId}/retry`, {
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(blocked.status, 400);
-        const blockedBody = await blocked.json<any>();
-        assert.equal(blockedBody.success, false);
-        assert.equal(blockedBody.code, 'OVERAGE_PROTECTION_TRIGGERED');
-        assert.match(blockedBody.error, /safety floor/);
-
-        const afterBlock = await ky.get(`${base}/api/tasks`).json<{ tasks: any[] }>();
-        assert.equal(afterBlock.tasks.length, 1);
-
-        store.set('minDispatchHeadroomPercent', 10);
-        const retried = await ky
-          .post(`${base}/api/tasks/${disp.taskId}/retry`, { retry: 0 })
-          .json<any>();
-        assert.equal(retried.success, true);
-        assert.ok(retried.taskId);
-        assert.notEqual(retried.taskId, disp.taskId);
-
-        const afterRetry = await ky.get(`${base}/api/tasks`).json<{ tasks: any[] }>();
-        assert.equal(afterRetry.tasks.length, 2);
-        assert.equal(afterRetry.tasks.find((t) => t.id === retried.taskId)?.status, 'queued');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
-    });
-
-    it('GET /api/tasks searches title and repository, keeps % literal and reports a full total', async () => {
-      const { dir, cleanup } = makeTempDir('web_task_search_');
-      const resetTime = poolResetTime();
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'swarm-secret-token-999',
-        repositories: [
-          {
-            id: 'agylity',
-            name: 'Agylity',
-            path: dir,
-            cloneUrl: 'https://example.invalid/example.git',
-            defaultBranch: 'main',
-          },
-          {
-            id: 'nebula',
-            name: 'Nebula',
-            path: dir,
-            cloneUrl: 'https://example.invalid/nebula.git',
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState: healthySentryState(store, resetTime),
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const dispatch = (repositoryId: string, title: string, prompt: string) =>
-          ky
+        try {
+          const base = `http://127.0.0.1:${port}`;
+          const disp = await ky
             .post(`${base}/api/dispatch`, {
               json: {
-                repositoryId,
-                title,
-                prompt,
+                repositoryId: 'agylity',
+                prompt: 'Retry a finished dispatch',
                 cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
               },
               retry: 0,
             })
             .json<any>();
+          assert.equal(disp.success, true);
+          assert.ok(disp.taskId);
 
-        const quarterly = await dispatch('agylity', 'Quarterly migration', 'move the schema');
-        const chart = await dispatch('nebula', 'Chart cleanup', 'quarterly prompt-only term');
-        const percent = await dispatch('agylity', 'Latency 99% fixup', 'investigate p99');
-        for (const disp of [quarterly, chart, percent]) assert.equal(disp.success, true);
+          await ky.post(`${base}/api/tasks/${disp.taskId}/status`, {
+            headers: runnerHeaders,
+            json: { status: 'completed', branchName: 'antigravity/task-retry' },
+            retry: 0,
+          });
 
-        const list = (query: string) =>
-          ky.get(`${base}/api/tasks${query}`, { retry: 0 }).json<{
-            tasks: any[];
-            total: number;
-            offset: number;
-            limit: number;
-          }>();
+          store.set('minDispatchHeadroomPercent', 90);
+          const blocked = await ky.post(`${base}/api/tasks/${disp.taskId}/retry`, {
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(blocked.status, 400);
+          const blockedBody = await blocked.json<any>();
+          assert.equal(blockedBody.success, false);
+          assert.equal(blockedBody.code, 'OVERAGE_PROTECTION_TRIGGERED');
+          assert.match(blockedBody.error, /safety floor/);
 
-        const all = await list('?limit=2');
-        assert.equal(all.tasks.length, 2);
-        assert.equal(all.total, 3);
-        assert.equal(all.limit, 2);
-        assert.equal(all.offset, 0);
+          const afterBlock = await ky.get(`${base}/api/tasks`).json<{ tasks: any[] }>();
+          assert.equal(afterBlock.tasks.length, 1);
 
-        const paged = await list('?limit=2&offset=2');
-        assert.equal(paged.tasks.length, 1);
-        assert.equal(paged.total, 3);
-        assert.equal(paged.offset, 2);
+          store.set('minDispatchHeadroomPercent', 10);
+          const retried = await ky
+            .post(`${base}/api/tasks/${disp.taskId}/retry`, { retry: 0 })
+            .json<any>();
+          assert.equal(retried.success, true);
+          assert.ok(retried.taskId);
+          assert.notEqual(retried.taskId, disp.taskId);
 
-        const byTitle = await list('?q=quarterly');
-        assert.deepEqual(
-          byTitle.tasks.map((t) => t.title),
-          ['Quarterly migration']
-        );
-        assert.equal(byTitle.total, 1);
+          const afterRetry = await ky.get(`${base}/api/tasks`).json<{ tasks: any[] }>();
+          assert.equal(afterRetry.tasks.length, 2);
+          assert.equal(afterRetry.tasks.find((t) => t.id === retried.taskId)?.status, 'queued');
+        } finally {
+          await closeWebServer(server);
 
-        const byRepo = await list('?q=NEBULA');
-        assert.deepEqual(
-          byRepo.tasks.map((t) => t.title),
-          ['Chart cleanup']
-        );
-        assert.equal(byRepo.total, 1);
+          store.close();
+        }
+      });
+    });
 
-        assert.equal((await list('?q=prompt-only')).total, 0);
-
-        const byPercent = await list('?q=%25');
-        assert.deepEqual(
-          byPercent.tasks.map((t) => t.title),
-          ['Latency 99% fixup']
-        );
-        assert.equal(byPercent.total, 1);
-
-        const row = all.tasks.find((t) => t.id === percent.taskId) ?? byPercent.tasks[0];
-        const byNumber = await list(`?taskNumber=${row.taskNumber}`);
-        assert.equal(byNumber.total, 1);
-        assert.deepEqual(
-          byNumber.tasks.map((t) => t.id),
-          [percent.taskId]
-        );
-
-        const badStatus = await ky.get(`${base}/api/tasks?status=bogus`, {
-          retry: 0,
-          throwHttpErrors: false,
+    it('GET /api/tasks searches title and repository, keeps % literal and reports a full total', async () => {
+      return withTempDir('web_task_search_', async (dir) => {
+        const resetTime = poolResetTime();
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: 'swarm-secret-token-999',
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'Agylity',
+              path: dir,
+              cloneUrl: 'https://example.invalid/example.git',
+              defaultBranch: 'main',
+            },
+            {
+              id: 'nebula',
+              name: 'Nebula',
+              path: dir,
+              cloneUrl: 'https://example.invalid/nebula.git',
+              defaultBranch: 'main',
+            },
+          ],
         });
-        assert.equal(badStatus.status, 400);
-        assert.ok((await badStatus.json<{ error?: string }>()).error);
-
-        const listRes = await ky.get(`${base}/api/tasks`, { retry: 0 });
-        assert.equal(listRes.headers.get('cache-control'), 'no-store');
-
-        await ky.post(`${base}/api/tasks/${percent.taskId}/cancel`, { retry: 0 });
-        const failedOrAborted = await list('?status=failed,aborted');
-        assert.equal(failedOrAborted.total, 1);
-        assert.equal(failedOrAborted.tasks[0]?.id, percent.taskId);
-
-        const deleted = await ky
-          .delete(`${base}/api/tasks/${percent.taskId}`, { retry: 0 })
-          .json<any>();
-        assert.equal(deleted.deleted, true);
-        assert.equal(deleted.id, percent.taskId);
-        assert.equal((await list('?status=failed,aborted')).total, 0);
-
-        const missingDelete = await ky.delete(`${base}/api/tasks/${percent.taskId}`, {
-          retry: 0,
-          throwHttpErrors: false,
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState: healthySentryState(store, resetTime),
+          host: '127.0.0.1',
+          port: 0,
         });
-        assert.equal(missingDelete.status, 404);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+
+        try {
+          const base = `http://127.0.0.1:${port}`;
+          const dispatch = (repositoryId: string, title: string, prompt: string) =>
+            ky
+              .post(`${base}/api/dispatch`, {
+                json: {
+                  repositoryId,
+                  title,
+                  prompt,
+                  cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+                },
+                retry: 0,
+              })
+              .json<any>();
+
+          const quarterly = await dispatch('agylity', 'Quarterly migration', 'move the schema');
+          const chart = await dispatch('nebula', 'Chart cleanup', 'quarterly prompt-only term');
+          const percent = await dispatch('agylity', 'Latency 99% fixup', 'investigate p99');
+          for (const disp of [quarterly, chart, percent]) assert.equal(disp.success, true);
+
+          const list = (query: string) =>
+            ky.get(`${base}/api/tasks${query}`, { retry: 0 }).json<{
+              tasks: any[];
+              total: number;
+              offset: number;
+              limit: number;
+            }>();
+
+          const all = await list('?limit=2');
+          assert.equal(all.tasks.length, 2);
+          assert.equal(all.total, 3);
+          assert.equal(all.limit, 2);
+          assert.equal(all.offset, 0);
+
+          const paged = await list('?limit=2&offset=2');
+          assert.equal(paged.tasks.length, 1);
+          assert.equal(paged.total, 3);
+          assert.equal(paged.offset, 2);
+
+          const byTitle = await list('?q=quarterly');
+          assert.deepEqual(
+            byTitle.tasks.map((t) => t.title),
+            ['Quarterly migration']
+          );
+          assert.equal(byTitle.total, 1);
+
+          const byRepo = await list('?q=NEBULA');
+          assert.deepEqual(
+            byRepo.tasks.map((t) => t.title),
+            ['Chart cleanup']
+          );
+          assert.equal(byRepo.total, 1);
+
+          assert.equal((await list('?q=prompt-only')).total, 0);
+
+          const byPercent = await list('?q=%25');
+          assert.deepEqual(
+            byPercent.tasks.map((t) => t.title),
+            ['Latency 99% fixup']
+          );
+          assert.equal(byPercent.total, 1);
+
+          const row = all.tasks.find((t) => t.id === percent.taskId) ?? byPercent.tasks[0];
+          const byNumber = await list(`?taskNumber=${row.taskNumber}`);
+          assert.equal(byNumber.total, 1);
+          assert.deepEqual(
+            byNumber.tasks.map((t) => t.id),
+            [percent.taskId]
+          );
+
+          const badStatus = await ky.get(`${base}/api/tasks?status=bogus`, {
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(badStatus.status, 400);
+          assert.ok((await badStatus.json<{ error?: string }>()).error);
+
+          const listRes = await ky.get(`${base}/api/tasks`, { retry: 0 });
+          assert.equal(listRes.headers.get('cache-control'), 'no-store');
+
+          await ky.post(`${base}/api/tasks/${percent.taskId}/cancel`, { retry: 0 });
+          const failedOrAborted = await list('?status=failed,aborted');
+          assert.equal(failedOrAborted.total, 1);
+          assert.equal(failedOrAborted.tasks[0]?.id, percent.taskId);
+
+          const deleted = await ky
+            .delete(`${base}/api/tasks/${percent.taskId}`, { retry: 0 })
+            .json<any>();
+          assert.equal(deleted.deleted, true);
+          assert.equal(deleted.id, percent.taskId);
+          assert.equal((await list('?status=failed,aborted')).total, 0);
+
+          const missingDelete = await ky.delete(`${base}/api/tasks/${percent.taskId}`, {
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(missingDelete.status, 404);
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('POST /api/tasks/:id/retry repoints a backlog origin at the retried task', async () => {
-      const { dir, cleanup } = makeTempDir('web_task_retry_origin_');
-      const resetTime = poolResetTime();
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: 'swarm-secret-token-999',
-        repositories: [
-          {
-            id: 'agylity',
-            name: 'Agylity',
-            path: dir,
-            cloneUrl: 'https://example.invalid/example.git',
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState: healthySentryState(store, resetTime),
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const created = await ky
-          .post(`${base}/api/backlog`, {
-            json: {
-              title: 'Retry a backlog row',
-              prompt: 'The retried task must replace the origin pointer',
-              repositoryId: 'agylity',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+      return withTempDir('web_task_retry_origin_', async (dir) => {
+        const resetTime = poolResetTime();
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: 'swarm-secret-token-999',
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'Agylity',
+              path: dir,
+              cloneUrl: 'https://example.invalid/example.git',
+              defaultBranch: 'main',
             },
-            retry: 0,
-          })
-          .json<any>();
-        assert.ok(created.id);
-
-        const disp = await ky
-          .post(`${base}/api/backlog/${created.id}/dispatch`, { retry: 0 })
-          .json<any>();
-        assert.equal(disp.success, true);
-        assert.ok(disp.taskId);
-
-        await ky.post(`${base}/api/tasks/${disp.taskId}/status`, {
-          headers: runnerHeaders,
-          json: { status: 'failed', error: 'runner crashed' },
-          retry: 0,
+          ],
         });
-        const pending = await ky.get(`${base}/api/backlog/${created.id}`).json<any>();
-        assert.equal(pending.status, 'pending');
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState: healthySentryState(store, resetTime),
+          host: '127.0.0.1',
+          port: 0,
+        });
 
-        const retried = await ky
-          .post(`${base}/api/tasks/${disp.taskId}/retry`, { retry: 0 })
-          .json<any>();
-        assert.equal(retried.success, true);
-        assert.notEqual(retried.taskId, disp.taskId);
+        try {
+          const base = `http://127.0.0.1:${port}`;
+          const created = await ky
+            .post(`${base}/api/backlog`, {
+              json: {
+                title: 'Retry a backlog row',
+                prompt: 'The retried task must replace the origin pointer',
+                repositoryId: 'agylity',
+                cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.ok(created.id);
 
-        const row = await ky.get(`${base}/api/backlog/${created.id}`).json<any>();
-        assert.equal(row.status, 'dispatched');
-        assert.equal(row.swarmTaskId, retried.taskId);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const disp = await ky
+            .post(`${base}/api/backlog/${created.id}/dispatch`, { retry: 0 })
+            .json<any>();
+          assert.equal(disp.success, true);
+          assert.ok(disp.taskId);
+
+          await ky.post(`${base}/api/tasks/${disp.taskId}/status`, {
+            headers: runnerHeaders,
+            json: { status: 'failed', error: 'runner crashed' },
+            retry: 0,
+          });
+          const pending = await ky.get(`${base}/api/backlog/${created.id}`).json<any>();
+          assert.equal(pending.status, 'pending');
+
+          const retried = await ky
+            .post(`${base}/api/tasks/${disp.taskId}/retry`, { retry: 0 })
+            .json<any>();
+          assert.equal(retried.success, true);
+          assert.notEqual(retried.taskId, disp.taskId);
+
+          const row = await ky.get(`${base}/api/backlog/${created.id}`).json<any>();
+          assert.equal(row.status, 'dispatched');
+          assert.equal(row.swarmTaskId, retried.taskId);
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('POST /api/routines/:id/dispatch stamps lastTriggeredResetTime from the matching active pool', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_trigger_stamp_');
-      const resetTime = poolResetTime();
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        repositories: [
-          {
-            id: 'agylity',
-            name: 'Agylity',
-            path: dir,
-            cloneUrl: 'https://example.invalid/example.git',
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        sentryState: healthySentryState(store, resetTime),
-        host: '127.0.0.1',
-        port: 0,
-      });
-
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const routine = await ky
-          .post(`${base}/api/routines`, {
-            json: {
-              title: 'Pre-reset sweep',
-              prompt: 'Burn the remaining flash quota before it resets',
-              repositoryId: 'agylity',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
-              triggerBeforeResetHours: 12,
+      return withTempDir('web_routine_trigger_stamp_', async (dir) => {
+        const resetTime = poolResetTime();
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'Agylity',
+              path: dir,
+              cloneUrl: 'https://example.invalid/example.git',
+              defaultBranch: 'main',
             },
-            retry: 0,
-          })
-          .json<any>();
-        assert.ok(routine.id);
-        assert.equal(routine.lastTriggeredResetTime, undefined);
+          ],
+        });
+        const { server, port } = await startWebServer({
+          configStore: store,
+          sentryState: healthySentryState(store, resetTime),
+          host: '127.0.0.1',
+          port: 0,
+        });
 
-        const triggered = await ky
-          .post(`${base}/api/routines/${routine.id}/dispatch`, { retry: 0 })
-          .json<any>();
-        assert.equal(triggered.success, true);
-        assert.ok(triggered.taskId);
+        try {
+          const base = `http://127.0.0.1:${port}`;
+          const routine = await ky
+            .post(`${base}/api/routines`, {
+              json: {
+                title: 'Pre-reset sweep',
+                prompt: 'Burn the remaining flash quota before it resets',
+                repositoryId: 'agylity',
+                cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+                triggerBeforeResetHours: 12,
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.ok(routine.id);
+          assert.equal(routine.lastTriggeredResetTime, undefined);
 
-        const row = await ky.get(`${base}/api/routines/${routine.id}`).json<any>();
-        assert.equal(row.lastTaskId, triggered.taskId);
-        assert.equal(row.lastTriggeredResetTime, resetTime);
-        // The manual trigger burns the pool cycle so the coordinator cannot re-run it this cycle.
-        assert.deepEqual(Object.values(row.lastTriggeredCycles ?? {}), [resetTime]);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const triggered = await ky
+            .post(`${base}/api/routines/${routine.id}/dispatch`, { retry: 0 })
+            .json<any>();
+          assert.equal(triggered.success, true);
+          assert.ok(triggered.taskId);
+
+          const row = await ky.get(`${base}/api/routines/${routine.id}`).json<any>();
+          assert.equal(row.lastTaskId, triggered.taskId);
+          assert.equal(row.lastTriggeredResetTime, resetTime);
+          // The manual trigger burns the pool cycle so the coordinator cannot re-run it this cycle.
+          assert.deepEqual(Object.values(row.lastTriggeredCycles ?? {}), [resetTime]);
+        } finally {
+          await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('PATCH /api/routines/:id rejects blank text and unusable burn limits, then applies a valid edit', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_patch_guard_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_routine_patch_guard_',
+        { config: { coordinatorEnabled: true } },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const routine = await ky
+            .post(`${base}/api/routines`, {
+              json: {
+                title: 'Guarded routine',
+                prompt: 'Original prompt',
+                repositoryId: 'agylity',
+                cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+                triggerBeforeResetHours: 12,
+                minHeadroomPercent: 15,
+              },
+              retry: 0,
+            })
+            .json<any>();
+          const url = `${base}/api/routines/${routine.id}`;
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const routine = await ky
-          .post(`${base}/api/routines`, {
-            json: {
-              title: 'Guarded routine',
-              prompt: 'Original prompt',
-              repositoryId: 'agylity',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
-              triggerBeforeResetHours: 12,
-              minHeadroomPercent: 15,
-            },
+          const rejected: Array<Record<string, unknown>> = [
+            { status: 'dispatched' },
+            { attemptCount: 9 },
+            { swarmTaskId: 'someone-elses-task' },
+            { taskNumber: 99 },
+            { title: '   ' },
+            { title: '' },
+            { title: 42 },
+            { prompt: '' },
+            { prompt: '  \t ' },
+            { repositoryId: '' },
+            { repositoryId: 7 },
+            { triggerBeforeResetHours: 0 },
+            { triggerBeforeResetHours: -1 },
+            { triggerBeforeResetHours: 'abc' },
+            { minHeadroomPercent: -1 },
+            { minHeadroomPercent: 101 },
+            { cascade: [] },
+            { cascade: 'gemini-4-hydrogen' },
+            { cascade: [{}] },
+            { cascade: [{ model: 'gemini-9-turbo', effort: 'low' }] },
+            // Lifecycle columns belong to the coordinator; a browser patch must not forge them.
+            { lastTriggeredResetTime: '2099-01-01T00:00:00.000Z' },
+            { lastTriggeredCycles: { gemini: '2099-01-01T00:00:00.000Z' } },
+            { lastTaskId: 'task-elsewhere' },
+            { prPolicy: 'bogus-policy' },
+          ];
+          for (const patch of rejected) {
+            const res = await ky.patch(url, { json: patch, retry: 0, throwHttpErrors: false });
+            assert.equal(
+              res.status,
+              400,
+              `PATCH ${JSON.stringify(patch)} must be a 400, got ${res.status}`
+            );
+          }
+
+          // 1e999 parses to Infinity, which is never a usable burn window.
+          const infinite = await ky.patch(url, {
+            headers: { 'Content-Type': 'application/json' },
+            body: '{"triggerBeforeResetHours": 1e999}',
             retry: 0,
-          })
-          .json<any>();
-        const url = `${base}/api/routines/${routine.id}`;
+            throwHttpErrors: false,
+          });
+          assert.equal(infinite.status, 400);
 
-        const rejected: Array<Record<string, unknown>> = [
-          { status: 'dispatched' },
-          { attemptCount: 9 },
-          { swarmTaskId: 'someone-elses-task' },
-          { taskNumber: 99 },
-          { title: '   ' },
-          { title: '' },
-          { title: 42 },
-          { prompt: '' },
-          { prompt: '  \t ' },
-          { repositoryId: '' },
-          { repositoryId: 7 },
-          { triggerBeforeResetHours: 0 },
-          { triggerBeforeResetHours: -1 },
-          { triggerBeforeResetHours: 'abc' },
-          { minHeadroomPercent: -1 },
-          { minHeadroomPercent: 101 },
-          { cascade: [] },
-          { cascade: 'gemini-4-hydrogen' },
-          { cascade: [{}] },
-          { cascade: [{ model: 'gemini-9-turbo', effort: 'low' }] },
-          // Lifecycle columns belong to the coordinator; a browser patch must not forge them.
-          { lastTriggeredResetTime: '2099-01-01T00:00:00.000Z' },
-          { lastTriggeredCycles: { gemini: '2099-01-01T00:00:00.000Z' } },
-          { lastTaskId: 'task-elsewhere' },
-          { prPolicy: 'bogus-policy' },
-        ];
-        for (const patch of rejected) {
-          const res = await ky.patch(url, { json: patch, retry: 0, throwHttpErrors: false });
-          assert.equal(
-            res.status,
-            400,
-            `PATCH ${JSON.stringify(patch)} must be a 400, got ${res.status}`
-          );
+          // JSON has no NaN literal, so a client sending one fails to parse: still a 400, not a 200.
+          const nan = await ky.patch(url, {
+            headers: { 'Content-Type': 'application/json' },
+            body: '{"minHeadroomPercent": NaN}',
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(nan.status, 400);
+
+          const untouched = await ky.get(url).json<any>();
+          assert.equal(untouched.title, 'Guarded routine');
+          assert.equal(untouched.triggerBeforeResetHours, 12);
+          assert.equal(untouched.minHeadroomPercent, 15);
+
+          const updated = await ky
+            .patch(url, {
+              json: {
+                title: 'Renamed routine',
+                triggerBeforeResetHours: 6,
+                minHeadroomPercent: 25,
+                cascade: [
+                  { model: 'gemini-4-hydrogen', effort: 'low' },
+                  { model: 'claude-sonnet-5-5', effort: 'high' },
+                ],
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(updated.title, 'Renamed routine');
+          assert.equal(updated.triggerBeforeResetHours, 6);
+          assert.equal(updated.minHeadroomPercent, 25);
+          assert.deepEqual(updated.cascade, [
+            { model: 'gemini-4-hydrogen', effort: 'low' },
+            { model: 'claude-sonnet-5-5', effort: 'high' },
+          ]);
+
+          const reread = await ky.get(url).json<any>();
+          assert.equal(reread.title, 'Renamed routine');
+          assert.equal(reread.prompt, 'Original prompt');
+          assert.deepEqual(reread.cascade, [
+            { model: 'gemini-4-hydrogen', effort: 'low' },
+            { model: 'claude-sonnet-5-5', effort: 'high' },
+          ]);
         }
-
-        // 1e999 parses to Infinity, which is never a usable burn window.
-        const infinite = await ky.patch(url, {
-          headers: { 'Content-Type': 'application/json' },
-          body: '{"triggerBeforeResetHours": 1e999}',
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(infinite.status, 400);
-
-        // JSON has no NaN literal, so a client sending one fails to parse: still a 400, not a 200.
-        const nan = await ky.patch(url, {
-          headers: { 'Content-Type': 'application/json' },
-          body: '{"minHeadroomPercent": NaN}',
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(nan.status, 400);
-
-        const untouched = await ky.get(url).json<any>();
-        assert.equal(untouched.title, 'Guarded routine');
-        assert.equal(untouched.triggerBeforeResetHours, 12);
-        assert.equal(untouched.minHeadroomPercent, 15);
-
-        const updated = await ky
-          .patch(url, {
-            json: {
-              title: 'Renamed routine',
-              triggerBeforeResetHours: 6,
-              minHeadroomPercent: 25,
-              cascade: [
-                { model: 'gemini-4-hydrogen', effort: 'low' },
-                { model: 'claude-sonnet-5-5', effort: 'high' },
-              ],
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(updated.title, 'Renamed routine');
-        assert.equal(updated.triggerBeforeResetHours, 6);
-        assert.equal(updated.minHeadroomPercent, 25);
-        assert.deepEqual(updated.cascade, [
-          { model: 'gemini-4-hydrogen', effort: 'low' },
-          { model: 'claude-sonnet-5-5', effort: 'high' },
-        ]);
-
-        const reread = await ky.get(url).json<any>();
-        assert.equal(reread.title, 'Renamed routine');
-        assert.equal(reread.prompt, 'Original prompt');
-        assert.deepEqual(reread.cascade, [
-          { model: 'gemini-4-hydrogen', effort: 'low' },
-          { model: 'claude-sonnet-5-5', effort: 'high' },
-        ]);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      );
     });
 
     it('PATCH /api/routines/:id clears a pinned PR policy back to inherit with null', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_pr_policy_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_routine_pr_policy_',
+        { config: { coordinatorEnabled: true } },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const routine = await ky
+            .post(`${base}/api/routines`, {
+              json: {
+                title: 'Pinned policy routine',
+                prompt: 'Keep the policy round-tripping',
+                repositoryId: 'agylity',
+                cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+                prPolicy: 'all',
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(routine.prPolicy, 'all');
+          const url = `${base}/api/routines/${routine.id}`;
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const routine = await ky
-          .post(`${base}/api/routines`, {
-            json: {
-              title: 'Pinned policy routine',
-              prompt: 'Keep the policy round-tripping',
-              repositoryId: 'agylity',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
-              prPolicy: 'all',
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(routine.prPolicy, 'all');
-        const url = `${base}/api/routines/${routine.id}`;
+          const cleared = await ky.patch(url, { json: { prPolicy: null }, retry: 0 }).json<any>();
+          assert.equal('prPolicy' in cleared, false, 'null means inherit, so no policy is stored');
 
-        const cleared = await ky.patch(url, { json: { prPolicy: null }, retry: 0 }).json<any>();
-        assert.equal('prPolicy' in cleared, false, 'null means inherit, so no policy is stored');
+          const reread = await ky.get(url).json<any>();
+          assert.equal('prPolicy' in reread, false);
 
-        const reread = await ky.get(url).json<any>();
-        assert.equal('prPolicy' in reread, false);
-
-        const repinned = await ky
-          .patch(url, { json: { prPolicy: 'docs_only' }, retry: 0 })
-          .json<any>();
-        assert.equal(repinned.prPolicy, 'docs_only');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const repinned = await ky
+            .patch(url, { json: { prPolicy: 'docs_only' }, retry: 0 })
+            .json<any>();
+          assert.equal(repinned.prPolicy, 'docs_only');
+        }
+      );
     });
 
     it('PATCH /api/backlog/:id rejects blank text fields and still applies a valid edit', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_patch_guard_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_backlog_patch_guard_',
+        { config: { coordinatorEnabled: true } },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const backlog = await ky
+            .post(`${base}/api/backlog`, {
+              json: {
+                title: 'Guarded backlog row',
+                prompt: 'Original backlog prompt',
+                repositoryId: 'agylity',
+                cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+              },
+              retry: 0,
+            })
+            .json<any>();
+          const url = `${base}/api/backlog/${backlog.id}`;
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const backlog = await ky
-          .post(`${base}/api/backlog`, {
-            json: {
-              title: 'Guarded backlog row',
-              prompt: 'Original backlog prompt',
-              repositoryId: 'agylity',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
-            },
-            retry: 0,
-          })
-          .json<any>();
-        const url = `${base}/api/backlog/${backlog.id}`;
+          for (const patch of [
+            { title: '   ' },
+            { title: '' },
+            { prompt: '' },
+            { prompt: ' \t ' },
+            { repositoryId: '' },
+            { title: 7 },
+            { cascade: [] },
+            { cascade: 'gemini-4-hydrogen' },
+            { cascade: [{}] },
+            { cascade: [{ model: 'gemini-9-turbo', effort: 'low' }] },
+          ]) {
+            const res = await ky.patch(url, { json: patch, retry: 0, throwHttpErrors: false });
+            assert.equal(
+              res.status,
+              400,
+              `PATCH ${JSON.stringify(patch)} must be a 400, got ${res.status}`
+            );
+          }
 
-        for (const patch of [
-          { title: '   ' },
-          { title: '' },
-          { prompt: '' },
-          { prompt: ' \t ' },
-          { repositoryId: '' },
-          { title: 7 },
-          { cascade: [] },
-          { cascade: 'gemini-4-hydrogen' },
-          { cascade: [{}] },
-          { cascade: [{ model: 'gemini-9-turbo', effort: 'low' }] },
-        ]) {
-          const res = await ky.patch(url, { json: patch, retry: 0, throwHttpErrors: false });
-          assert.equal(
-            res.status,
-            400,
-            `PATCH ${JSON.stringify(patch)} must be a 400, got ${res.status}`
-          );
+          const untouched = await ky.get(url).json<any>();
+          assert.equal(untouched.title, 'Guarded backlog row');
+          assert.equal(untouched.prompt, 'Original backlog prompt');
+          assert.equal(untouched.repositoryId, 'agylity');
+          assert.deepEqual(untouched.cascade, [{ model: 'gemini-3.8-flash', effort: 'medium' }]);
+
+          const updated = await ky
+            .patch(url, {
+              json: {
+                title: 'Renamed backlog row',
+                prompt: 'Rewritten prompt',
+                cascade: [{ model: 'gemini-4-hydrogen', effort: 'low' }],
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(updated.title, 'Renamed backlog row');
+          assert.equal(updated.prompt, 'Rewritten prompt');
+          assert.deepEqual(updated.cascade, [{ model: 'gemini-4-hydrogen', effort: 'low' }]);
         }
-
-        const untouched = await ky.get(url).json<any>();
-        assert.equal(untouched.title, 'Guarded backlog row');
-        assert.equal(untouched.prompt, 'Original backlog prompt');
-        assert.equal(untouched.repositoryId, 'agylity');
-        assert.deepEqual(untouched.cascade, [{ model: 'gemini-3.8-flash', effort: 'medium' }]);
-
-        const updated = await ky
-          .patch(url, {
-            json: {
-              title: 'Renamed backlog row',
-              prompt: 'Rewritten prompt',
-              cascade: [{ model: 'gemini-4-hydrogen', effort: 'low' }],
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(updated.title, 'Renamed backlog row');
-        assert.equal(updated.prompt, 'Rewritten prompt');
-        assert.deepEqual(updated.cascade, [{ model: 'gemini-4-hydrogen', effort: 'low' }]);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      );
     });
   });
 
@@ -4902,422 +4486,381 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
     };
 
     it('returns an eligibility block alongside the routine on list, create, GET by id and PATCH', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_eligibility_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_routine_eligibility_',
+        { config: { coordinatorEnabled: true } },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const createdRes = await ky.post(`${base}/api/routines`, {
+            json: {
+              title: 'Eligibility list routine',
+              prompt: 'Audit the dispatch queue',
+              repositoryId: 'agylity',
+              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+            },
+            retry: 0,
+          });
+          assert.equal(createdRes.status, 201);
+          const created = await createdRes.json<any>();
+          const url = `${base}/api/routines/${created.id}`;
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const createdRes = await ky.post(`${base}/api/routines`, {
-          json: {
-            title: 'Eligibility list routine',
-            prompt: 'Audit the dispatch queue',
-            repositoryId: 'agylity',
-            cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
-          },
-          retry: 0,
-        });
-        assert.equal(createdRes.status, 201);
-        const created = await createdRes.json<any>();
-        const url = `${base}/api/routines/${created.id}`;
+          assertEligibility(created.eligibility, 'POST /api/routines');
+          assert.equal(created.title, 'Eligibility list routine');
+          assert.equal(created.prompt, 'Audit the dispatch queue');
+          assert.equal(created.repositoryId, 'agylity');
+          assert.equal(created.enabled, true);
+          assert.deepEqual(created.cascade, [{ model: 'gemini-3.8-flash', effort: 'medium' }]);
 
-        assertEligibility(created.eligibility, 'POST /api/routines');
-        assert.equal(created.title, 'Eligibility list routine');
-        assert.equal(created.prompt, 'Audit the dispatch queue');
-        assert.equal(created.repositoryId, 'agylity');
-        assert.equal(created.enabled, true);
-        assert.deepEqual(created.cascade, [{ model: 'gemini-3.8-flash', effort: 'medium' }]);
+          const listRes = await ky.get(`${base}/api/routines`, { retry: 0 });
+          assert.equal(listRes.status, 200);
+          const list = await listRes.json<any[]>();
+          assert.equal(list.length, 1);
+          const listed = list[0];
+          assertEligibility(listed.eligibility, 'GET /api/routines');
+          assert.equal(listed.id, created.id);
+          assert.equal(listed.taskNumber, created.taskNumber);
+          assert.equal(listed.title, 'Eligibility list routine');
+          assert.equal(listed.repositoryId, 'agylity');
+          assert.deepEqual(listed.cascade, [{ model: 'gemini-3.8-flash', effort: 'medium' }]);
 
-        const listRes = await ky.get(`${base}/api/routines`, { retry: 0 });
-        assert.equal(listRes.status, 200);
-        const list = await listRes.json<any[]>();
-        assert.equal(list.length, 1);
-        const listed = list[0];
-        assertEligibility(listed.eligibility, 'GET /api/routines');
-        assert.equal(listed.id, created.id);
-        assert.equal(listed.taskNumber, created.taskNumber);
-        assert.equal(listed.title, 'Eligibility list routine');
-        assert.equal(listed.repositoryId, 'agylity');
-        assert.deepEqual(listed.cascade, [{ model: 'gemini-3.8-flash', effort: 'medium' }]);
+          const fetched = await ky.get(url, { retry: 0 }).json<any>();
+          assertEligibility(fetched.eligibility, 'GET /api/routines/:id');
+          assert.equal(fetched.id, created.id);
+          assert.equal(fetched.title, 'Eligibility list routine');
 
-        const fetched = await ky.get(url, { retry: 0 }).json<any>();
-        assertEligibility(fetched.eligibility, 'GET /api/routines/:id');
-        assert.equal(fetched.id, created.id);
-        assert.equal(fetched.title, 'Eligibility list routine');
-
-        const patchedRes = await ky.patch(url, {
-          json: { title: 'Renamed eligibility routine', minHeadroomPercent: 30 },
-          retry: 0,
-        });
-        assert.equal(patchedRes.status, 200);
-        const patched = await patchedRes.json<any>();
-        assertEligibility(patched.eligibility, 'PATCH /api/routines/:id');
-        assert.equal(patched.id, created.id);
-        assert.equal(patched.title, 'Renamed eligibility routine');
-        assert.equal(patched.minHeadroomPercent, 30);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const patchedRes = await ky.patch(url, {
+            json: { title: 'Renamed eligibility routine', minHeadroomPercent: 30 },
+            retry: 0,
+          });
+          assert.equal(patchedRes.status, 200);
+          const patched = await patchedRes.json<any>();
+          assertEligibility(patched.eligibility, 'PATCH /api/routines/:id');
+          assert.equal(patched.id, created.id);
+          assert.equal(patched.title, 'Renamed eligibility routine');
+          assert.equal(patched.minHeadroomPercent, 30);
+        }
+      );
     });
 
     it("reports 'disabled' for a disabled routine and 'no_telemetry' when no quota telemetry is live", async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_eligibility_states_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      // No sentryState: getActivePools() is empty, so an enabled routine cannot validate dispatch.
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_routine_eligibility_states_',
+        { config: { coordinatorEnabled: true } },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const disabled = await ky
+            .post(`${base}/api/routines`, {
+              json: {
+                title: 'Paused routine',
+                prompt: 'Never dispatch me',
+                repositoryId: 'agylity',
+                cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+                enabled: false,
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(disabled.enabled, false);
+          assertEligibility(disabled.eligibility, 'POST disabled routine');
+          assert.equal(disabled.eligibility.state, 'disabled');
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const disabled = await ky
-          .post(`${base}/api/routines`, {
-            json: {
-              title: 'Paused routine',
-              prompt: 'Never dispatch me',
-              repositoryId: 'agylity',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
-              enabled: false,
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(disabled.enabled, false);
-        assertEligibility(disabled.eligibility, 'POST disabled routine');
-        assert.equal(disabled.eligibility.state, 'disabled');
+          const live = await ky
+            .post(`${base}/api/routines`, {
+              json: {
+                title: 'Live routine',
+                prompt: 'Dispatch me when telemetry exists',
+                repositoryId: 'agylity',
+                cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(live.enabled, true);
+          assertEligibility(live.eligibility, 'POST enabled routine');
+          assert.equal(live.eligibility.state, 'no_telemetry');
 
-        const live = await ky
-          .post(`${base}/api/routines`, {
-            json: {
-              title: 'Live routine',
-              prompt: 'Dispatch me when telemetry exists',
-              repositoryId: 'agylity',
-              cascade: [{ model: 'gemini-3.8-flash', effort: 'medium' }],
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(live.enabled, true);
-        assertEligibility(live.eligibility, 'POST enabled routine');
-        assert.equal(live.eligibility.state, 'no_telemetry');
-
-        const list = await ky.get(`${base}/api/routines`, { retry: 0 }).json<any[]>();
-        const byId = new Map(list.map((rt) => [rt.id, rt]));
-        assert.equal(byId.get(disabled.id)?.eligibility.state, 'disabled');
-        assert.equal(byId.get(live.id)?.eligibility.state, 'no_telemetry');
-        for (const rt of list) assertEligibility(rt.eligibility, 'GET /api/routines');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const list = await ky.get(`${base}/api/routines`, { retry: 0 }).json<any[]>();
+          const byId = new Map(list.map((rt) => [rt.id, rt]));
+          assert.equal(byId.get(disabled.id)?.eligibility.state, 'disabled');
+          assert.equal(byId.get(live.id)?.eligibility.state, 'no_telemetry');
+          for (const rt of list) assertEligibility(rt.eligibility, 'GET /api/routines');
+        }
+      );
     });
 
     it('accepts a claimed task heartbeat, streams the output tail and truncates it to the last 16384 chars', async () => {
-      const { dir, cleanup } = makeTempDir('web_heartbeat_output_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: runnerToken,
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_heartbeat_output_',
+        {
+          config: {
+            coordinatorEnabled: true,
+            runnerSharedSecret: runnerToken,
+          },
+        },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const disp = await ky
+            .post(`${base}/api/dispatch`, {
+              json: { repositoryId: 'agylity', prompt: 'Stream your output', allowOverage: true },
+              retry: 0,
+            })
+            .json<any>();
+          assert.ok(disp.taskId);
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const disp = await ky
-          .post(`${base}/api/dispatch`, {
-            json: { repositoryId: 'agylity', prompt: 'Stream your output', allowOverage: true },
-            retry: 0,
-          })
-          .json<any>();
-        assert.ok(disp.taskId);
+          const poll = await ky
+            .post(`${base}/api/tasks/poll`, {
+              headers: runnerHeaders,
+              json: { runnerId: 'runner-hb', timeoutMs: 0 },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(poll.task?.id, disp.taskId);
+          assert.equal(poll.task?.status, 'claimed');
 
-        const poll = await ky
-          .post(`${base}/api/tasks/poll`, {
-            headers: runnerHeaders,
-            json: { runnerId: 'runner-hb', timeoutMs: 0 },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(poll.task?.id, disp.taskId);
-        assert.equal(poll.task?.status, 'claimed');
+          const first = await ky
+            .post(`${base}/api/runners/heartbeat`, {
+              headers: runnerHeaders,
+              json: {
+                taskId: disp.taskId,
+                runnerId: 'runner-hb',
+                leaseDurationMs: 60000,
+                outputTail: 'compiling...\nok',
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(first.leaseOk, true);
+          assert.equal(first.status, 'claimed');
+          assert.equal(first.task?.id, disp.taskId);
+          assert.equal(first.task?.output, 'compiling...\nok');
 
-        const first = await ky
-          .post(`${base}/api/runners/heartbeat`, {
-            headers: runnerHeaders,
-            json: {
-              taskId: disp.taskId,
-              runnerId: 'runner-hb',
-              leaseDurationMs: 60000,
-              outputTail: 'compiling...\nok',
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(first.leaseOk, true);
-        assert.equal(first.status, 'claimed');
-        assert.equal(first.task?.id, disp.taskId);
-        assert.equal(first.task?.output, 'compiling...\nok');
+          // 20000 chars: only the last 16384 may be persisted.
+          const longTail = 'H'.repeat(5000) + 'T'.repeat(15000);
+          const second = await ky
+            .post(`${base}/api/runners/heartbeat`, {
+              headers: runnerHeaders,
+              json: {
+                taskId: disp.taskId,
+                runnerId: 'runner-hb',
+                leaseDurationMs: 60000,
+                outputTail: longTail,
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(second.leaseOk, true);
+          assert.equal(second.task.output.length, HEARTBEAT_TAIL_CAP);
+          assert.equal(second.task.output, longTail.slice(-HEARTBEAT_TAIL_CAP));
+          assert.notEqual(second.task.output, longTail);
 
-        // 20000 chars: only the last 16384 may be persisted.
-        const longTail = 'H'.repeat(5000) + 'T'.repeat(15000);
-        const second = await ky
-          .post(`${base}/api/runners/heartbeat`, {
-            headers: runnerHeaders,
-            json: {
-              taskId: disp.taskId,
-              runnerId: 'runner-hb',
-              leaseDurationMs: 60000,
-              outputTail: longTail,
-            },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(second.leaseOk, true);
-        assert.equal(second.task.output.length, HEARTBEAT_TAIL_CAP);
-        assert.equal(second.task.output, longTail.slice(-HEARTBEAT_TAIL_CAP));
-        assert.notEqual(second.task.output, longTail);
-
-        const row = await ky.get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 }).json<any>();
-        assert.equal(row.status, 'claimed');
-        assert.equal(row.output.length, HEARTBEAT_TAIL_CAP);
-        assert.equal(row.output, longTail.slice(-HEARTBEAT_TAIL_CAP));
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const row = await ky.get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 }).json<any>();
+          assert.equal(row.status, 'claimed');
+          assert.equal(row.output.length, HEARTBEAT_TAIL_CAP);
+          assert.equal(row.output, longTail.slice(-HEARTBEAT_TAIL_CAP));
+        }
+      );
     });
 
     it('answers 409 leaseOk:false for a terminal task and leaves its output untouched', async () => {
-      const { dir, cleanup } = makeTempDir('web_heartbeat_terminal_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: runnerToken,
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_heartbeat_terminal_',
+        {
+          config: {
+            coordinatorEnabled: true,
+            runnerSharedSecret: runnerToken,
+          },
+        },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const disp = await ky
+            .post(`${base}/api/dispatch`, {
+              json: { repositoryId: 'agylity', prompt: 'Dies mid-run', allowOverage: true },
+              retry: 0,
+            })
+            .json<any>();
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const disp = await ky
-          .post(`${base}/api/dispatch`, {
-            json: { repositoryId: 'agylity', prompt: 'Dies mid-run', allowOverage: true },
+          await ky.post(`${base}/api/tasks/poll`, {
+            headers: runnerHeaders,
+            json: { runnerId: 'runner-hb', timeoutMs: 0 },
             retry: 0,
-          })
-          .json<any>();
+          });
 
-        await ky.post(`${base}/api/tasks/poll`, {
-          headers: runnerHeaders,
-          json: { runnerId: 'runner-hb', timeoutMs: 0 },
-          retry: 0,
-        });
+          const warm = await ky
+            .post(`${base}/api/runners/heartbeat`, {
+              headers: runnerHeaders,
+              json: {
+                taskId: disp.taskId,
+                runnerId: 'runner-hb',
+                leaseDurationMs: 60000,
+                outputTail: 'before-terminal',
+              },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(warm.leaseOk, true);
+          assert.equal(warm.task.output, 'before-terminal');
 
-        const warm = await ky
-          .post(`${base}/api/runners/heartbeat`, {
+          const failed = await ky
+            .post(`${base}/api/tasks/${disp.taskId}/status`, {
+              headers: runnerHeaders,
+              json: { status: 'failed', error: 'runner crashed', runnerId: 'runner-hb' },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(failed.task.status, 'failed');
+
+          const refusedRes = await ky.post(`${base}/api/runners/heartbeat`, {
             headers: runnerHeaders,
             json: {
               taskId: disp.taskId,
               runnerId: 'runner-hb',
               leaseDurationMs: 60000,
-              outputTail: 'before-terminal',
+              outputTail: 'after-terminal-must-not-land',
             },
             retry: 0,
-          })
-          .json<any>();
-        assert.equal(warm.leaseOk, true);
-        assert.equal(warm.task.output, 'before-terminal');
+            throwHttpErrors: false,
+          });
+          assert.equal(refusedRes.status, 409);
+          const refused = await refusedRes.json<any>();
+          assert.equal(refused.leaseOk, false);
+          assert.equal(refused.status, 'failed');
+          assert.equal(refused.task.status, 'failed');
+          assert.equal(refused.task.output, 'before-terminal');
 
-        const failed = await ky
-          .post(`${base}/api/tasks/${disp.taskId}/status`, {
-            headers: runnerHeaders,
-            json: { status: 'failed', error: 'runner crashed', runnerId: 'runner-hb' },
-            retry: 0,
-          })
-          .json<any>();
-        assert.equal(failed.task.status, 'failed');
-
-        const refusedRes = await ky.post(`${base}/api/runners/heartbeat`, {
-          headers: runnerHeaders,
-          json: {
-            taskId: disp.taskId,
-            runnerId: 'runner-hb',
-            leaseDurationMs: 60000,
-            outputTail: 'after-terminal-must-not-land',
-          },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(refusedRes.status, 409);
-        const refused = await refusedRes.json<any>();
-        assert.equal(refused.leaseOk, false);
-        assert.equal(refused.status, 'failed');
-        assert.equal(refused.task.status, 'failed');
-        assert.equal(refused.task.output, 'before-terminal');
-
-        const row = await ky.get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 }).json<any>();
-        assert.equal(row.status, 'failed');
-        assert.equal(row.error, 'runner crashed');
-        assert.equal(row.output, 'before-terminal');
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const row = await ky.get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 }).json<any>();
+          assert.equal(row.status, 'failed');
+          assert.equal(row.error, 'runner crashed');
+          assert.equal(row.output, 'before-terminal');
+        }
+      );
     });
 
     it('rejects heartbeats without a runner token, without a taskId, or for an unknown task', async () => {
-      const { dir, cleanup } = makeTempDir('web_heartbeat_guards_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: runnerToken,
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_heartbeat_guards_',
+        {
+          config: {
+            coordinatorEnabled: true,
+            runnerSharedSecret: runnerToken,
+          },
+        },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const url = `${base}/api/runners/heartbeat`;
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const url = `${base}/api/runners/heartbeat`;
+          const anonymous = await ky.post(url, {
+            json: { taskId: 'any-task' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(anonymous.status, 401);
 
-        const anonymous = await ky.post(url, {
-          json: { taskId: 'any-task' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(anonymous.status, 401);
+          const wrongToken = await ky.post(url, {
+            headers: { 'x-agylity-runner-token': 'not-the-secret' },
+            json: { taskId: 'any-task' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(wrongToken.status, 401);
 
-        const wrongToken = await ky.post(url, {
-          headers: { 'x-agylity-runner-token': 'not-the-secret' },
-          json: { taskId: 'any-task' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(wrongToken.status, 401);
+          const missingTask = await ky.post(url, {
+            headers: runnerHeaders,
+            json: { runnerId: 'runner-hb' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(missingTask.status, 400);
 
-        const missingTask = await ky.post(url, {
-          headers: runnerHeaders,
-          json: { runnerId: 'runner-hb' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(missingTask.status, 400);
-
-        const unknown = await ky.post(url, {
-          headers: runnerHeaders,
-          json: { taskId: 'nope', runnerId: 'runner-hb' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(unknown.status, 404);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const unknown = await ky.post(url, {
+            headers: runnerHeaders,
+            json: { taskId: 'nope', runnerId: 'runner-hb' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(unknown.status, 404);
+        }
+      );
     });
 
     it('serves a single task by id without shadowing poll, status, cancel or retry', async () => {
-      const { dir, cleanup } = makeTempDir('web_task_by_id_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: runnerToken,
-      });
-      const { server, port } = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
+      return withWebServer(
+        'web_task_by_id_',
+        {
+          config: {
+            coordinatorEnabled: true,
+            runnerSharedSecret: runnerToken,
+          },
+        },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const disp = await ky
+            .post(`${base}/api/dispatch`, {
+              json: { repositoryId: 'agylity', prompt: 'Inspect me by id', allowOverage: true },
+              retry: 0,
+            })
+            .json<any>();
+          assert.ok(disp.taskId);
 
-      try {
-        const base = `http://127.0.0.1:${port}`;
-        const disp = await ky
-          .post(`${base}/api/dispatch`, {
-            json: { repositoryId: 'agylity', prompt: 'Inspect me by id', allowOverage: true },
+          const fetchedRes = await ky.get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 });
+          assert.equal(fetchedRes.status, 200);
+          const fetched = await fetchedRes.json<any>();
+          assert.equal(fetched.id, disp.taskId);
+          assert.equal(fetched.repositoryId, 'agylity');
+          assert.equal(fetched.prompt, 'Inspect me by id');
+          assert.equal(fetched.status, 'queued');
+
+          const missingRes = await ky.get(`${base}/api/tasks/nope`, {
             retry: 0,
-          })
-          .json<any>();
-        assert.ok(disp.taskId);
+            throwHttpErrors: false,
+          });
+          assert.equal(missingRes.status, 404);
+          const missing = await missingRes.json<any>();
+          assert.match(String(missing.error), /nope/);
 
-        const fetchedRes = await ky.get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 });
-        assert.equal(fetchedRes.status, 200);
-        const fetched = await fetchedRes.json<any>();
-        assert.equal(fetched.id, disp.taskId);
-        assert.equal(fetched.repositoryId, 'agylity');
-        assert.equal(fetched.prompt, 'Inspect me by id');
-        assert.equal(fetched.status, 'queued');
+          // Route-order regression guard: the id route must not swallow the runner subroutes.
+          const poll = await ky
+            .post(`${base}/api/tasks/poll`, {
+              headers: runnerHeaders,
+              json: { runnerId: 'runner-hb', timeoutMs: 0 },
+              retry: 0,
+            })
+            .json<any>();
+          assert.equal(poll.task?.id, disp.taskId);
+          assert.equal(poll.task?.status, 'claimed');
 
-        const missingRes = await ky.get(`${base}/api/tasks/nope`, {
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(missingRes.status, 404);
-        const missing = await missingRes.json<any>();
-        assert.match(String(missing.error), /nope/);
-
-        // Route-order regression guard: the id route must not swallow the runner subroutes.
-        const poll = await ky
-          .post(`${base}/api/tasks/poll`, {
+          const statusRes = await ky.post(`${base}/api/tasks/${disp.taskId}/status`, {
             headers: runnerHeaders,
-            json: { runnerId: 'runner-hb', timeoutMs: 0 },
+            json: { status: 'executing', runnerId: 'runner-hb' },
             retry: 0,
-          })
-          .json<any>();
-        assert.equal(poll.task?.id, disp.taskId);
-        assert.equal(poll.task?.status, 'claimed');
+            throwHttpErrors: false,
+          });
+          assert.equal(statusRes.status, 200);
 
-        const statusRes = await ky.post(`${base}/api/tasks/${disp.taskId}/status`, {
-          headers: runnerHeaders,
-          json: { status: 'executing', runnerId: 'runner-hb' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(statusRes.status, 200);
+          const afterStatus = await ky
+            .get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 })
+            .json<any>();
+          assert.equal(afterStatus.status, 'executing');
 
-        const afterStatus = await ky
-          .get(`${base}/api/tasks/${disp.taskId}`, { retry: 0 })
-          .json<any>();
-        assert.equal(afterStatus.status, 'executing');
+          const cancelRes = await ky.post(`${base}/api/tasks/${disp.taskId}/cancel`, {
+            headers: runnerHeaders,
+            json: {},
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(cancelRes.status, 200);
 
-        const cancelRes = await ky.post(`${base}/api/tasks/${disp.taskId}/cancel`, {
-          headers: runnerHeaders,
-          json: {},
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(cancelRes.status, 200);
-
-        const retryRes = await ky.post(`${base}/api/tasks/${disp.taskId}/retry`, {
-          headers: runnerHeaders,
-          json: {},
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(retryRes.status, 200);
-        const retried = await retryRes.json<any>();
-        assert.equal(retried.success, true);
-        assert.notEqual(retried.task?.id, disp.taskId);
-      } finally {
-        await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const retryRes = await ky.post(`${base}/api/tasks/${disp.taskId}/retry`, {
+            headers: runnerHeaders,
+            json: {},
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(retryRes.status, 200);
+          const retried = await retryRes.json<any>();
+          assert.equal(retried.success, true);
+          assert.notEqual(retried.task?.id, disp.taskId);
+        }
+      );
     });
   });
   describe('12. Alert History & Dispatch Eligibility Preview', () => {
@@ -5338,208 +4881,212 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
     });
 
     it('GET /api/alerts/events paginates the ledger newest-first with a keyset cursor', async () => {
-      const { dir, cleanup } = makeTempDir('web_alert_events_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+      return withTempDir('web_alert_events_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {});
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
 
-      let server: http.Server | undefined;
-      try {
-        for (let i = 0; i < 3; i++) {
-          sentryState.recordDeliveredAlert({
-            poolId: i === 1 ? 'claude' : 'gemini',
-            resetTime,
-            milestoneHours: 12 - i,
-            headroomPercent: 40 + i,
-            channels: { console: { success: true } },
-            firedAt: `2026-11-20T1${i}:00:00.000Z`,
+        let server: http.Server | undefined;
+        try {
+          for (let i = 0; i < 3; i++) {
+            sentryState.recordDeliveredAlert({
+              poolId: i === 1 ? 'claude' : 'gemini',
+              resetTime,
+              milestoneHours: 12 - i,
+              headroomPercent: 40 + i,
+              channels: { console: { success: true } },
+              firedAt: `2026-11-20T1${i}:00:00.000Z`,
+            });
+          }
+
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
           });
+          server = started.server;
+          const baseUrl = `http://127.0.0.1:${started.port}`;
+
+          const firstPage = await ky.get(`${baseUrl}/api/alerts/events?limit=2`).json<any>();
+          assert.equal(firstPage.events.length, 2);
+          assert.equal(firstPage.events[0].kind, 'milestone');
+          assert.equal(firstPage.events[0].milestoneHours, 10);
+          assert.equal(firstPage.events[0].poolId, 'gemini');
+          assert.equal(firstPage.events[0].firedAt, '2026-11-20T12:00:00.000Z');
+          assert.equal(firstPage.events[0].headroomPercent, 42);
+          assert.equal(firstPage.events[0].resetTime, resetTime);
+          assert.deepEqual(firstPage.events[0].channels, { console: { success: true } });
+          assert.equal(typeof firstPage.events[0].id, 'number');
+          assert.ok(firstPage.nextBefore);
+
+          const secondPage = await ky
+            .get(
+              `${baseUrl}/api/alerts/events?limit=2&before=${encodeURIComponent(firstPage.nextBefore)}`
+            )
+            .json<any>();
+          assert.equal(secondPage.events.length, 1);
+          assert.equal(secondPage.events[0].milestoneHours, 12);
+          assert.equal(secondPage.nextBefore, null);
+
+          const filtered = await ky.get(`${baseUrl}/api/alerts/events?pool=claude`).json<any>();
+          assert.deepEqual(
+            filtered.events.map((event: any) => event.poolId),
+            ['claude']
+          );
+
+          const clamped = await ky.get(`${baseUrl}/api/alerts/events?limit=9999`).json<any>();
+          assert.equal(clamped.events.length, 3);
+
+          const cleared = await ky.delete(`${baseUrl}/api/alerts/events`).json<any>();
+          assert.equal(cleared.cleared, 3);
+          const afterClear = await ky.get(`${baseUrl}/api/alerts/events`).json<any>();
+          assert.equal(afterClear.events.length, 0);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
         }
-
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const baseUrl = `http://127.0.0.1:${started.port}`;
-
-        const firstPage = await ky.get(`${baseUrl}/api/alerts/events?limit=2`).json<any>();
-        assert.equal(firstPage.events.length, 2);
-        assert.equal(firstPage.events[0].kind, 'milestone');
-        assert.equal(firstPage.events[0].milestoneHours, 10);
-        assert.equal(firstPage.events[0].poolId, 'gemini');
-        assert.equal(firstPage.events[0].firedAt, '2026-11-20T12:00:00.000Z');
-        assert.equal(firstPage.events[0].headroomPercent, 42);
-        assert.equal(firstPage.events[0].resetTime, resetTime);
-        assert.deepEqual(firstPage.events[0].channels, { console: { success: true } });
-        assert.equal(typeof firstPage.events[0].id, 'number');
-        assert.ok(firstPage.nextBefore);
-
-        const secondPage = await ky
-          .get(
-            `${baseUrl}/api/alerts/events?limit=2&before=${encodeURIComponent(firstPage.nextBefore)}`
-          )
-          .json<any>();
-        assert.equal(secondPage.events.length, 1);
-        assert.equal(secondPage.events[0].milestoneHours, 12);
-        assert.equal(secondPage.nextBefore, null);
-
-        const filtered = await ky.get(`${baseUrl}/api/alerts/events?pool=claude`).json<any>();
-        assert.deepEqual(
-          filtered.events.map((event: any) => event.poolId),
-          ['claude']
-        );
-
-        const clamped = await ky.get(`${baseUrl}/api/alerts/events?limit=9999`).json<any>();
-        assert.equal(clamped.events.length, 3);
-
-        const cleared = await ky.delete(`${baseUrl}/api/alerts/events`).json<any>();
-        assert.equal(cleared.cleared, 3);
-        const afterClear = await ky.get(`${baseUrl}/api/alerts/events`).json<any>();
-        assert.equal(afterClear.events.length, 0);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+      });
     });
 
     it('GET /api/dispatch/eligibility refuses while the coordinator is disabled', async () => {
-      const { dir, cleanup } = makeTempDir('web_eligibility_coordinator_off_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: false,
-        defaultDispatchModel: 'gemini-3.8-flash',
-      });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      sentryState.setState(poolState(0.95, new Date(Date.now() + 6 * 3600 * 1000).toISOString()));
-
-      let server: http.Server | undefined;
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
+      return withTempDir('web_eligibility_coordinator_off_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: false,
+          defaultDispatchModel: 'gemini-3.8-flash',
         });
-        server = started.server;
-        // allowOverage clears the floor, so only the coordinator gate can refuse this.
-        const verdict = await ky
-          .get(`http://127.0.0.1:${started.port}/api/dispatch/eligibility?allowOverage=1`)
-          .json<any>();
-        assert.equal(verdict.accepts, false);
-        assert.equal(verdict.code, 'COORDINATOR_DISABLED');
-        assert.match(verdict.reason, /alerting-only mode/);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        sentryState.setState(poolState(0.95, new Date(Date.now() + 6 * 3600 * 1000).toISOString()));
+
+        let server: http.Server | undefined;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          // allowOverage clears the floor, so only the coordinator gate can refuse this.
+          const verdict = await ky
+            .get(`http://127.0.0.1:${started.port}/api/dispatch/eligibility?allowOverage=1`)
+            .json<any>();
+          assert.equal(verdict.accepts, false);
+          assert.equal(verdict.code, 'COORDINATOR_DISABLED');
+          assert.match(verdict.reason, /alerting-only mode/);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
 
     it('GET /api/dispatch/eligibility reports the safety-floor block and an online runner', async () => {
-      const { dir, cleanup } = makeTempDir('web_eligibility_blocked_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        runnerSharedSecret: runnerToken,
-        minDispatchHeadroomPercent: 10,
-        defaultDispatchModel: 'gemini-4-hydrogen',
+      return withTempDir('web_eligibility_blocked_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          runnerSharedSecret: runnerToken,
+          minDispatchHeadroomPercent: 10,
+          defaultDispatchModel: 'gemini-4-hydrogen',
+        });
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+        sentryState.setState(poolState(0.05, resetTime));
+
+        let server: http.Server | undefined;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const baseUrl = `http://127.0.0.1:${started.port}`;
+
+          // A poll registers the runner as idle, which is what makes it "online".
+          const pollRes = await ky.post(`${baseUrl}/api/tasks/poll`, {
+            headers: { 'x-agylity-runner-token': runnerToken },
+            json: { runnerId: 'runner-online-1', runnerName: 'Online Runner' },
+          });
+          assert.equal(pollRes.status, 200);
+
+          const blocked = await ky.get(`${baseUrl}/api/dispatch/eligibility`).json<any>();
+          assert.equal(blocked.accepts, false);
+          assert.equal(blocked.code, 'OVERAGE_PROTECTION_TRIGGERED');
+          assert.ok(blocked.reason);
+          assert.equal(blocked.model, 'gemini-4-hydrogen');
+          assert.equal(blocked.poolGroup, 'gemini');
+          assert.equal(blocked.floorPercent, 10);
+          assert.equal(blocked.allowOverage, false);
+          assert.equal(blocked.willRunNow, true);
+          assert.equal(blocked.runners.online, 1);
+          assert.deepEqual(blocked.warnings, []);
+          assert.equal(blocked.pool.poolId, 'gemini');
+          assert.equal(blocked.pool.effectivePercent, 5);
+          assert.equal(blocked.pool.limitingWindow, 'weekly');
+          assert.equal(blocked.pool.resetTime, resetTime);
+          assert.equal(blocked.pool.weeklyPercent, 5);
+          assert.equal(blocked.pool.shortTermPercent, null);
+          assert.equal(blocked.telemetry.probeSource, 'connect_rpc');
+          assert.equal(blocked.autonomy.quenched, false);
+          assert.equal(blocked.autonomy.remainingMs, 0);
+          assert.ok(blocked.evaluatedAt);
+
+          // allowOverage is the documented override for the safety floor.
+          const overridden = await ky
+            .get(`${baseUrl}/api/dispatch/eligibility?allowOverage=1`)
+            .json<any>();
+          assert.equal(overridden.accepts, true);
+          assert.equal(overridden.allowOverage, true);
+          assert.equal(overridden.code, null);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
       });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
-      sentryState.setState(poolState(0.05, resetTime));
-
-      let server: http.Server | undefined;
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const baseUrl = `http://127.0.0.1:${started.port}`;
-
-        // A poll registers the runner as idle, which is what makes it "online".
-        const pollRes = await ky.post(`${baseUrl}/api/tasks/poll`, {
-          headers: { 'x-agylity-runner-token': runnerToken },
-          json: { runnerId: 'runner-online-1', runnerName: 'Online Runner' },
-        });
-        assert.equal(pollRes.status, 200);
-
-        const blocked = await ky.get(`${baseUrl}/api/dispatch/eligibility`).json<any>();
-        assert.equal(blocked.accepts, false);
-        assert.equal(blocked.code, 'OVERAGE_PROTECTION_TRIGGERED');
-        assert.ok(blocked.reason);
-        assert.equal(blocked.model, 'gemini-4-hydrogen');
-        assert.equal(blocked.poolGroup, 'gemini');
-        assert.equal(blocked.floorPercent, 10);
-        assert.equal(blocked.allowOverage, false);
-        assert.equal(blocked.willRunNow, true);
-        assert.equal(blocked.runners.online, 1);
-        assert.deepEqual(blocked.warnings, []);
-        assert.equal(blocked.pool.poolId, 'gemini');
-        assert.equal(blocked.pool.effectivePercent, 5);
-        assert.equal(blocked.pool.limitingWindow, 'weekly');
-        assert.equal(blocked.pool.resetTime, resetTime);
-        assert.equal(blocked.pool.weeklyPercent, 5);
-        assert.equal(blocked.pool.shortTermPercent, null);
-        assert.equal(blocked.telemetry.probeSource, 'connect_rpc');
-        assert.equal(blocked.autonomy.quenched, false);
-        assert.equal(blocked.autonomy.remainingMs, 0);
-        assert.ok(blocked.evaluatedAt);
-
-        // allowOverage is the documented override for the safety floor.
-        const overridden = await ky
-          .get(`${baseUrl}/api/dispatch/eligibility?allowOverage=1`)
-          .json<any>();
-        assert.equal(overridden.accepts, true);
-        assert.equal(overridden.allowOverage, true);
-        assert.equal(overridden.code, null);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
     });
 
     it('GET /api/dispatch/eligibility keeps accepts=true when no runner is online', async () => {
-      const { dir, cleanup } = makeTempDir('web_eligibility_no_runner_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        minDispatchHeadroomPercent: 10,
-        defaultDispatchModel: 'gemini-3.8-flash',
-      });
-      const sentryState = new SentryStateManager({ db: store.getDatabase() });
-      const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
-      sentryState.setState(poolState(0.8, resetTime));
-
-      let server: http.Server | undefined;
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          sentryState,
-          host: '127.0.0.1',
-          port: 0,
+      return withTempDir('web_eligibility_no_runner_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          minDispatchHeadroomPercent: 10,
+          defaultDispatchModel: 'gemini-3.8-flash',
         });
-        server = started.server;
+        const sentryState = new SentryStateManager({ db: store.getDatabase() });
+        const resetTime = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+        sentryState.setState(poolState(0.8, resetTime));
 
-        const preview = await ky
-          .get(`http://127.0.0.1:${started.port}/api/dispatch/eligibility`)
-          .json<any>();
-        // Runner availability must never influence the gate: the task queues, it is still accepted.
-        assert.equal(preview.accepts, true);
-        assert.equal(preview.code, null);
-        assert.equal(preview.willRunNow, false);
-        assert.equal(preview.runners.online, 0);
-        assert.deepEqual(preview.warnings, ['No runner online: the task will queue, not run.']);
-        assert.equal(preview.pool.effectivePercent, 80);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+        let server: http.Server | undefined;
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            sentryState,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+
+          const preview = await ky
+            .get(`http://127.0.0.1:${started.port}/api/dispatch/eligibility`)
+            .json<any>();
+          // Runner availability must never influence the gate: the task queues, it is still accepted.
+          assert.equal(preview.accepts, true);
+          assert.equal(preview.code, null);
+          assert.equal(preview.willRunNow, false);
+          assert.equal(preview.runners.online, 0);
+          assert.deepEqual(preview.warnings, ['No runner online: the task will queue, not run.']);
+          assert.equal(preview.pool.effectivePercent, 80);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
     });
   });
 });
@@ -5553,247 +5100,216 @@ describe('Web: Antigravity CLI version reporting', () => {
   });
 
   it('reports the cached agy version on /api/health', async () => {
-    const { dir, cleanup } = makeTempDir('web_agy_version_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    let server: http.Server | undefined;
-
-    try {
-      const started = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-        agyUpdater: agyUpdaterStub('0.4.2'),
-      });
-      server = started.server;
-
-      const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
-      assert.equal(health.status, 'ok');
-      assert.equal(health.agyVersion, '0.4.2');
-    } finally {
-      if (server) await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    return withWebServer(
+      'web_agy_version_',
+      { config: {}, server: { agyUpdater: agyUpdaterStub('0.4.2') } },
+      async ({ started }) => {
+        const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
+        assert.equal(health.status, 'ok');
+        assert.equal(health.agyVersion, '0.4.2');
+      }
+    );
   });
 
   it('keeps /api/health strictly cache-only without calling agyUpdater.getVersion()', async () => {
-    const { dir, cleanup } = makeTempDir('web_agy_health_cache_only_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    let server: http.Server | undefined;
-    let getVersionCalls = 0;
+    return withTempDir('web_agy_health_cache_only_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      let server: http.Server | undefined;
+      let getVersionCalls = 0;
 
-    try {
-      const started = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-        agyUpdater: {
-          getVersion: async () => {
-            getVersionCalls += 1;
-            return '0.9.9';
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          host: '127.0.0.1',
+          port: 0,
+          agyUpdater: {
+            getVersion: async () => {
+              getVersionCalls += 1;
+              return '0.9.9';
+            },
+            getCachedVersion: () => '0.4.2',
+            invalidate: () => {},
+            update: async () => ({ before: '0.4.2', after: '0.4.2', updated: false }),
           },
-          getCachedVersion: () => '0.4.2',
-          invalidate: () => {},
-          update: async () => ({ before: '0.4.2', after: '0.4.2', updated: false }),
-        },
-      });
-      server = started.server;
+        });
+        server = started.server;
 
-      const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
-      assert.equal(health.status, 'ok');
-      assert.equal(health.agyVersion, '0.4.2');
-      assert.equal(getVersionCalls, 0);
-    } finally {
-      if (server) await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+        const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
+        assert.equal(health.status, 'ok');
+        assert.equal(health.agyVersion, '0.4.2');
+        assert.equal(getVersionCalls, 0);
+      } finally {
+        if (server) await closeWebServer(server);
+
+        store.close();
+      }
+    });
   });
 
   it('answers /api/health with a null version when agy could not be probed', async () => {
-    const { dir, cleanup } = makeTempDir('web_agy_version_unknown_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    let server: http.Server | undefined;
-
-    try {
-      const started = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-        agyUpdater: agyUpdaterStub(null),
-      });
-      server = started.server;
-
-      const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
-      assert.equal(health.status, 'ok');
-      assert.equal(health.agyVersion, null);
-    } finally {
-      if (server) await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    return withWebServer(
+      'web_agy_version_unknown_',
+      { config: {}, server: { agyUpdater: agyUpdaterStub(null) } },
+      async ({ started }) => {
+        const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
+        assert.equal(health.status, 'ok');
+        assert.equal(health.agyVersion, null);
+      }
+    );
   });
 
   it('serves flat pool-group percentages and agyVersion on GET /api/summary', async () => {
-    const { dir, cleanup } = makeTempDir('web_summary_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    const state = new SentryStateManager(path.join(dir, 'state.json'));
-    const resetTime = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
-    // Gemini's former hydrogen/argon pools now report as one merged pool group.
-    state.updatePoolQuota('gemini', 0.876, resetTime);
-    state.updatePoolQuota('claude', 0.25, resetTime);
-    let server: http.Server | undefined;
+    return withTempDir('web_summary_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const state = new SentryStateManager(path.join(dir, 'state.json'));
+      const resetTime = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+      // Gemini's former hydrogen/argon pools now report as one merged pool group.
+      state.updatePoolQuota('gemini', 0.876, resetTime);
+      state.updatePoolQuota('claude', 0.25, resetTime);
+      let server: http.Server | undefined;
 
-    try {
-      const started = await startWebServer({
-        configStore: store,
-        sentryState: state,
-        host: '127.0.0.1',
-        port: 0,
-        agyUpdater: agyUpdaterStub('1.5.11'),
-      });
-      server = started.server;
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          sentryState: state,
+          host: '127.0.0.1',
+          port: 0,
+          agyUpdater: agyUpdaterStub('1.5.11'),
+        });
+        server = started.server;
 
-      const summary = await ky.get(`http://127.0.0.1:${started.port}/api/summary`).json<any>();
-      assert.equal(summary.geminiPercent, 87);
-      assert.equal(summary.claudePercent, 25);
-      assert.equal(summary.agyVersion, '1.5.11');
-      assert.equal(summary.geminiResetTime, resetTime);
-      assert.equal(summary.claudeResetTime, resetTime);
-      assert.equal(summary.nextResetTime, resetTime);
-      assert.ok(summary.nextResetHours > 23.5 && summary.nextResetHours <= 24);
-      assert.equal(summary.runnersOnline, 0);
-      assert.equal(summary.tasksActive, 0);
-      assert.equal(summary.backlogPending, 0);
-      assert.equal(summary.remainingCredits, null);
-      assert.equal(summary.autonomyQuenched, false);
-    } finally {
-      if (server) await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+        const summary = await ky.get(`http://127.0.0.1:${started.port}/api/summary`).json<any>();
+        assert.equal(summary.geminiPercent, 87);
+        assert.equal(summary.claudePercent, 25);
+        assert.equal(summary.agyVersion, '1.5.11');
+        assert.equal(summary.geminiResetTime, resetTime);
+        assert.equal(summary.claudeResetTime, resetTime);
+        assert.equal(summary.nextResetTime, resetTime);
+        assert.ok(summary.nextResetHours > 23.5 && summary.nextResetHours <= 24);
+        assert.equal(summary.runnersOnline, 0);
+        assert.equal(summary.tasksActive, 0);
+        assert.equal(summary.backlogPending, 0);
+        assert.equal(summary.remainingCredits, null);
+        assert.equal(summary.autonomyQuenched, false);
+      } finally {
+        if (server) await closeWebServer(server);
+
+        store.close();
+      }
+    });
   });
 
   it('reports runner, queue, credit and autonomy metrics on GET /api/summary', async () => {
-    const { dir, cleanup } = makeTempDir('web_summary_metrics_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {
-      coordinatorEnabled: true,
-      routinesEnabled: true,
-    });
-    const coordinator = new Coordinator({ configStore: store });
-    const queue = coordinator.queue;
-    queue.runners.registerRunnerHeartbeat({
-      runnerId: 'r-online',
-      name: 'online',
-      status: 'busy',
-      activeTaskId: 'task-x',
-    });
-    queue.runners.registerRunnerHeartbeat({ runnerId: 'r-idle', name: 'idle', status: 'idle' });
-    queue.runners.registerRunnerHeartbeat({
-      runnerId: 'r-offline',
-      name: 'offline',
-      status: 'offline',
-    });
-    const enqueue = (prompt: string) =>
-      queue.enqueue({
-        repositoryName: 'agylity',
-        repositoryPath: '/repos/agylity',
-        prompt,
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        prPolicy: 'all',
-        pushBranch: false,
-        autoCreatePr: false,
+    return withTempDir('web_summary_metrics_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        routinesEnabled: true,
       });
-    const claimed = enqueue('claimed');
-    const executing = enqueue('executing');
-    enqueue('queued');
-    const rawDb = store.getDatabase().getRawDb();
-    rawDb.prepare("UPDATE swarm_tasks SET status = 'claimed' WHERE id = ?").run(claimed.id);
-    rawDb.prepare("UPDATE swarm_tasks SET status = 'executing' WHERE id = ?").run(executing.id);
-    queue.createBacklogTask({ title: 'Pending item', prompt: 'p', repositoryId: 'agylity' });
-    const paused = queue.createBacklogTask({
-      title: 'Paused item',
-      prompt: 'p',
-      repositoryId: 'agylity',
-    });
-    queue.updateBacklogTask(paused.id, { status: 'paused' });
-    coordinator.setLastManualDispatchAt(Date.now());
-    const resetTime = new Date(Date.now() + 5 * 3600 * 1000).toISOString();
-    const quotaClient: QuotaClient = {
-      fetchQuota: async () => [],
-      getCachedSnapshots: () => [
-        {
-          poolId: 'gemini',
-          poolGroup: 'gemini',
-          displayName: 'Gemini Models',
-          remainingFraction: 0.5,
-          resetTime,
-          hoursUntilReset: 5,
-          models: ['gemini-4-hydrogen'],
-          remainingCredits: 17,
-        },
-      ],
-    };
-    let server: http.Server | undefined;
-
-    try {
-      const started = await startWebServer({
-        configStore: store,
-        coordinator,
-        quotaClient,
-        host: '127.0.0.1',
-        port: 0,
+      const coordinator = new Coordinator({ configStore: store });
+      const queue = coordinator.queue;
+      queue.runners.registerRunnerHeartbeat({
+        runnerId: 'r-online',
+        name: 'online',
+        status: 'busy',
+        activeTaskId: 'task-x',
       });
-      server = started.server;
+      queue.runners.registerRunnerHeartbeat({ runnerId: 'r-idle', name: 'idle', status: 'idle' });
+      queue.runners.registerRunnerHeartbeat({
+        runnerId: 'r-offline',
+        name: 'offline',
+        status: 'offline',
+      });
+      const enqueue = (prompt: string) =>
+        queue.enqueue({
+          repositoryName: 'agylity',
+          repositoryPath: '/repos/agylity',
+          prompt,
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          prPolicy: 'all',
+          pushBranch: false,
+          autoCreatePr: false,
+        });
+      const claimed = enqueue('claimed');
+      const executing = enqueue('executing');
+      enqueue('queued');
+      const rawDb = store.getDatabase().getRawDb();
+      rawDb.prepare("UPDATE swarm_tasks SET status = 'claimed' WHERE id = ?").run(claimed.id);
+      rawDb.prepare("UPDATE swarm_tasks SET status = 'executing' WHERE id = ?").run(executing.id);
+      queue.createBacklogTask({ title: 'Pending item', prompt: 'p', repositoryId: 'agylity' });
+      const paused = queue.createBacklogTask({
+        title: 'Paused item',
+        prompt: 'p',
+        repositoryId: 'agylity',
+      });
+      queue.updateBacklogTask(paused.id, { status: 'paused' });
+      coordinator.setLastManualDispatchAt(Date.now());
+      const resetTime = new Date(Date.now() + 5 * 3600 * 1000).toISOString();
+      const quotaClient: QuotaClient = {
+        fetchQuota: async () => [],
+        getCachedSnapshots: () => [
+          {
+            poolId: 'gemini',
+            poolGroup: 'gemini',
+            displayName: 'Gemini Models',
+            remainingFraction: 0.5,
+            resetTime,
+            hoursUntilReset: 5,
+            models: ['gemini-4-hydrogen'],
+            remainingCredits: 17,
+          },
+        ],
+      };
+      let server: http.Server | undefined;
 
-      const summary = await ky.get(`http://127.0.0.1:${started.port}/api/summary`).json<any>();
-      assert.equal(summary.runnersOnline, 2);
-      assert.equal(summary.runnersBusy, 1);
-      assert.equal(summary.runnersTotal, 3);
-      assert.equal(summary.tasksActive, 2);
-      assert.equal(summary.tasksQueued, 1);
-      assert.equal(summary.backlogPending, 1);
-      assert.equal(summary.backlogPaused, 1);
-      assert.equal(summary.remainingCredits, 17);
-      assert.equal(summary.coordinatorEnabled, true);
-      assert.equal(summary.routinesEnabled, true);
-      assert.equal(summary.autonomyQuenched, true);
-      assert.ok(summary.autonomyRemainingMs > 0);
-    } finally {
-      if (server) await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+      try {
+        const started = await startWebServer({
+          configStore: store,
+          coordinator,
+          quotaClient,
+          host: '127.0.0.1',
+          port: 0,
+        });
+        server = started.server;
+
+        const summary = await ky.get(`http://127.0.0.1:${started.port}/api/summary`).json<any>();
+        assert.equal(summary.runnersOnline, 2);
+        assert.equal(summary.runnersBusy, 1);
+        assert.equal(summary.runnersTotal, 3);
+        assert.equal(summary.tasksActive, 2);
+        assert.equal(summary.tasksQueued, 1);
+        assert.equal(summary.backlogPending, 1);
+        assert.equal(summary.backlogPaused, 1);
+        assert.equal(summary.remainingCredits, 17);
+        assert.equal(summary.coordinatorEnabled, true);
+        assert.equal(summary.routinesEnabled, true);
+        assert.equal(summary.autonomyQuenched, true);
+        assert.ok(summary.autonomyRemainingMs > 0);
+      } finally {
+        if (server) await closeWebServer(server);
+
+        store.close();
+      }
+    });
   });
 
   it('serves the synthesized dispatch forecast on GET /api/dispatch/forecast', async () => {
-    const { dir, cleanup } = makeTempDir('web_forecast_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-    let server: http.Server | undefined;
-    try {
-      const started = await startWebServer({
-        configStore: store,
-        host: '127.0.0.1',
-        port: 0,
-      });
-      server = started.server;
-
-      const forecast = await ky
-        .get(`http://127.0.0.1:${started.port}/api/dispatch/forecast`)
-        .json<any>();
-      assert.equal(typeof forecast.headline, 'string');
-      assert.equal(forecast.state, 'holding');
-      assert.equal(forecast.tone, 'holding');
-      assert.deepEqual(Object.keys(forecast.gates).sort(), ['backlog', 'manual', 'routines']);
-      assert.equal(typeof forecast.gates.manual.reason, 'string');
-      assert.equal(forecast.overageAllowed, false);
-      assert.ok(Array.isArray(forecast.warnings));
-      assert.ok(forecast.warnings.includes('0 runners online'));
-    } finally {
-      if (server) await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    return withWebServer(
+      'web_forecast_',
+      { config: { coordinatorEnabled: true } },
+      async ({ started }) => {
+        const forecast = await ky
+          .get(`http://127.0.0.1:${started.port}/api/dispatch/forecast`)
+          .json<any>();
+        assert.equal(typeof forecast.headline, 'string');
+        assert.equal(forecast.state, 'holding');
+        assert.equal(forecast.tone, 'holding');
+        assert.deepEqual(Object.keys(forecast.gates).sort(), ['backlog', 'manual', 'routines']);
+        assert.equal(typeof forecast.gates.manual.reason, 'string');
+        assert.equal(forecast.overageAllowed, false);
+        assert.ok(Array.isArray(forecast.warnings));
+        assert.ok(forecast.warnings.includes('0 runners online'));
+      }
+    );
   });
 
   describe('GitHub Backlog Sync (#14)', () => {
@@ -5876,352 +5392,344 @@ describe('Web: Antigravity CLI version reporting', () => {
     });
 
     it('reports unresolvable repos in failedRepos via POST /api/backlog/sync-github', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_sync_unresolvable_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        repositories: [
-          {
-            id: 'local-only',
-            name: 'local-only',
-            path: path.join(dir, 'missing'),
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_backlog_sync_unresolvable_',
+        {
+          config: (dir) => ({
+            coordinatorEnabled: true,
+            repositories: [
+              {
+                id: 'local-only',
+                name: 'local-only',
+                path: path.join(dir, 'missing'),
+                defaultBranch: 'main',
+              },
+            ],
+          }),
+        },
+        async ({ started }) => {
+          const body = await ky
+            .post(`http://127.0.0.1:${started.port}/api/backlog/sync-github`, { retry: 0 })
+            .json<any>();
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-
-        const body = await ky
-          .post(`http://127.0.0.1:${started.port}/api/backlog/sync-github`, { retry: 0 })
-          .json<any>();
-
-        assert.equal(body.success, false);
-        assert.equal(body.importedCount, 0);
-        assert.deepEqual(body.failedRepos, ['local-only']);
-        assert.equal(body.failures.length, 1);
-        assert.equal(body.failures[0].repositoryId, 'local-only');
-        assert.match(body.failures[0].reason, /cannot resolve GitHub owner\/repo/);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          assert.equal(body.success, false);
+          assert.equal(body.importedCount, 0);
+          assert.deepEqual(body.failedRepos, ['local-only']);
+          assert.equal(body.failures.length, 1);
+          assert.equal(body.failures[0].repositoryId, 'local-only');
+          assert.match(body.failures[0].reason, /cannot resolve GitHub owner\/repo/);
+        }
+      );
     });
 
     it('imports issues via repo.name / git origin and re-imports previously canceled issues', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_sync_canceled_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        githubBacklogLabel: 'backlog',
-        repositories: [
-          {
-            id: 'repo-by-name',
-            name: 'OtterBoops/repo-one',
-            path: path.join(dir, 'one'),
-            defaultBranch: 'main',
-          },
-          {
-            id: 'repo-by-git',
-            name: 'repo-two',
-            path: path.join(dir, 'two'),
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const coordinator = new Coordinator({ configStore: store });
-
-      try {
-        const canceledRow = coordinator.queue.createBacklogTask({
-          title: '[GH #10] Previously canceled',
-          prompt: 'Old prompt',
-          repositoryId: 'repo-by-name',
-          githubIssueNumber: 10,
+      return withTempDir('web_backlog_sync_canceled_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          githubBacklogLabel: 'backlog',
+          repositories: [
+            {
+              id: 'repo-by-name',
+              name: 'OtterBoops/repo-one',
+              path: path.join(dir, 'one'),
+              defaultBranch: 'main',
+            },
+            {
+              id: 'repo-by-git',
+              name: 'repo-two',
+              path: path.join(dir, 'two'),
+              defaultBranch: 'main',
+            },
+          ],
         });
-        coordinator.queue.updateBacklogTask(canceledRow.id, { status: 'canceled' });
+        const coordinator = new Coordinator({ configStore: store });
 
-        coordinator.queue.createBacklogTask({
-          title: '[GH #11] Still pending',
-          prompt: 'Active prompt',
-          repositoryId: 'repo-by-name',
-          githubIssueNumber: 11,
-        });
+        try {
+          const canceledRow = coordinator.queue.createBacklogTask({
+            title: '[GH #10] Previously canceled',
+            prompt: 'Old prompt',
+            repositoryId: 'repo-by-name',
+            githubIssueNumber: 10,
+          });
+          coordinator.queue.updateBacklogTask(canceledRow.id, { status: 'canceled' });
 
-        const requestedSlugs: string[] = [];
-        const mockRes = createMockResponse();
-        await handleSyncGithubBacklog(
-          {} as http.IncomingMessage,
-          mockRes.res,
-          { configStore: store, coordinator },
-          'POST',
-          {
-            execFileAsync: async () => ({
-              stdout: 'git@github.com:OtterBoops/repo-two.git\n',
-              stderr: '',
-            }),
-            listOpenIssues: async (slug) => {
-              requestedSlugs.push(slug);
-              if (slug === 'OtterBoops/repo-one') {
+          coordinator.queue.createBacklogTask({
+            title: '[GH #11] Still pending',
+            prompt: 'Active prompt',
+            repositoryId: 'repo-by-name',
+            githubIssueNumber: 11,
+          });
+
+          const requestedSlugs: string[] = [];
+          const mockRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            {} as http.IncomingMessage,
+            mockRes.res,
+            { configStore: store, coordinator },
+            'POST',
+            {
+              execFileAsync: async () => ({
+                stdout: 'git@github.com:OtterBoops/repo-two.git\n',
+                stderr: '',
+              }),
+              listOpenIssues: async (slug) => {
+                requestedSlugs.push(slug);
+                if (slug === 'OtterBoops/repo-one') {
+                  return {
+                    ok: true,
+                    truncated: false,
+                    issues: [
+                      { number: 10, title: 'Reopened issue', body: 'Should re-import' },
+                      { number: 11, title: 'Already active', body: 'Should skip' },
+                    ],
+                  };
+                }
                 return {
                   ok: true,
                   truncated: false,
-                  issues: [
-                    { number: 10, title: 'Reopened issue', body: 'Should re-import' },
-                    { number: 11, title: 'Already active', body: 'Should skip' },
-                  ],
+                  issues: [{ number: 20, title: 'From git origin', body: 'Origin body' }],
                 };
-              }
-              return {
-                ok: true,
-                truncated: false,
-                issues: [{ number: 20, title: 'From git origin', body: 'Origin body' }],
-              };
-            },
-          }
-        );
+              },
+            }
+          );
 
-        assert.equal(mockRes.getStatus(), 200);
-        assert.deepEqual(requestedSlugs, ['OtterBoops/repo-one', 'OtterBoops/repo-two']);
-        assert.deepEqual(mockRes.getBody(), {
-          success: true,
-          importedCount: 2,
-          canceledCount: 0,
-          label: 'backlog',
-          failedRepos: [],
-          failures: [],
-        });
+          assert.equal(mockRes.getStatus(), 200);
+          assert.deepEqual(requestedSlugs, ['OtterBoops/repo-one', 'OtterBoops/repo-two']);
+          assert.deepEqual(mockRes.getBody(), {
+            success: true,
+            importedCount: 2,
+            canceledCount: 0,
+            label: 'backlog',
+            failedRepos: [],
+            failures: [],
+          });
 
-        const tasks = coordinator.queue.listBacklogTasks();
-        const reimported = tasks.filter(
-          (t) =>
-            t.repositoryId === 'repo-by-name' &&
-            t.githubIssueNumber === 10 &&
-            t.status === 'pending'
-        );
-        assert.equal(reimported.length, 1);
-        assert.equal(reimported[0]?.title, '[GH #10] Reopened issue');
+          const tasks = coordinator.queue.listBacklogTasks();
+          const reimported = tasks.filter(
+            (t) =>
+              t.repositoryId === 'repo-by-name' &&
+              t.githubIssueNumber === 10 &&
+              t.status === 'pending'
+          );
+          assert.equal(reimported.length, 1);
+          assert.equal(reimported[0]?.title, '[GH #10] Reopened issue');
 
-        const activeDuplicates = tasks.filter(
-          (t) => t.repositoryId === 'repo-by-name' && t.githubIssueNumber === 11
-        );
-        assert.equal(activeDuplicates.length, 1);
+          const activeDuplicates = tasks.filter(
+            (t) => t.repositoryId === 'repo-by-name' && t.githubIssueNumber === 11
+          );
+          assert.equal(activeDuplicates.length, 1);
 
-        const fromOrigin = tasks.filter(
-          (t) => t.repositoryId === 'repo-by-git' && t.githubIssueNumber === 20
-        );
-        assert.equal(fromOrigin.length, 1);
-      } finally {
-        store.close();
-        cleanup();
-      }
+          const fromOrigin = tasks.filter(
+            (t) => t.repositoryId === 'repo-by-git' && t.githubIssueNumber === 20
+          );
+          assert.equal(fromOrigin.length, 1);
+        } finally {
+          store.close();
+        }
+      });
     });
 
     it('carries issue relationships into the imported prompt and drops a stale directive on refresh', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_sync_relations_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        repositories: [
-          {
-            id: 'repo-one',
-            name: 'OtterBoops/agylity',
-            path: path.join(dir, 'one'),
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const coordinator = new Coordinator({ configStore: store });
-
-      try {
-        const stale = coordinator.queue.createBacklogTask({
-          title: '[GH #31] Waited on a blocker',
-          prompt:
-            'Base body\n\n[Relationships: #31 is blocked by #49 ("old", open). Treat this as context only: nothing.]',
-          repositoryId: 'repo-one',
-          githubIssueNumber: 31,
-        });
-        const unread = coordinator.queue.createBacklogTask({
-          title: '[GH #32] Relationship read fails',
-          prompt:
-            'Other body\n\n[Relationships: #32 is blocked by #50 ("kept", open). Treat this as context only: nothing.]',
-          repositoryId: 'repo-one',
-          githubIssueNumber: 32,
-        });
-
-        const mockRes = createMockResponse();
-        await handleSyncGithubBacklog(
-          {} as http.IncomingMessage,
-          mockRes.res,
-          { configStore: store, coordinator },
-          'POST',
-          {
-            listOpenIssues: async () => ({
-              ok: true,
-              truncated: false,
-              issues: [
-                { number: 30, title: 'Relationships', body: 'Body 30' },
-                { number: 31, title: 'Waited on a blocker', body: 'Base body' },
-                { number: 32, title: 'Relationship read fails', body: 'Other body' },
-              ],
-            }),
-            listIssueRelations: async (_slug: string, issueNumber: number) => {
-              if (issueNumber === 32) return { ok: false, reason: 'dependency read exploded' };
-              if (issueNumber === 31) {
-                return { ok: true, relations: { blockedBy: [], blocking: [], subIssues: [] } };
-              }
-              return {
-                ok: true,
-                relations: {
-                  blockedBy: [{ number: 49, title: 'Credential leak', state: 'open' }],
-                  blocking: [{ number: 53, title: 'Mirror race', state: 'open' }],
-                  parent: { number: 40, title: 'Runner hardening', state: 'open' },
-                  subIssues: [{ number: 60, title: 'Sibling', state: 'closed' }],
-                },
-              };
+      return withTempDir('web_backlog_sync_relations_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          repositories: [
+            {
+              id: 'repo-one',
+              name: 'OtterBoops/agylity',
+              path: path.join(dir, 'one'),
+              defaultBranch: 'main',
             },
-          }
-        );
+          ],
+        });
+        const coordinator = new Coordinator({ configStore: store });
 
-        assert.equal(mockRes.getStatus(), 200);
-        const tasks = coordinator.queue.listBacklogTasks();
+        try {
+          const stale = coordinator.queue.createBacklogTask({
+            title: '[GH #31] Waited on a blocker',
+            prompt:
+              'Base body\n\n[Relationships: #31 is blocked by #49 ("old", open). Treat this as context only: nothing.]',
+            repositoryId: 'repo-one',
+            githubIssueNumber: 31,
+          });
+          const unread = coordinator.queue.createBacklogTask({
+            title: '[GH #32] Relationship read fails',
+            prompt:
+              'Other body\n\n[Relationships: #32 is blocked by #50 ("kept", open). Treat this as context only: nothing.]',
+            repositoryId: 'repo-one',
+            githubIssueNumber: 32,
+          });
 
-        const imported = tasks.find((task) => task.githubIssueNumber === 30);
-        assert.ok(imported, 'expected the issue to be imported');
-        assert.ok(imported.prompt.startsWith('Body 30'));
-        assert.match(imported.prompt, /#30 is blocked by #49 \("Credential leak", open\)/);
-        assert.match(imported.prompt, /blocking #53 \("Mirror race", open\)/);
-        assert.match(imported.prompt, /a sub-issue of #40 \("Runner hardening", open\)/);
-        assert.match(imported.prompt, /the parent of #60 \("Sibling", closed\)/);
+          const mockRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            {} as http.IncomingMessage,
+            mockRes.res,
+            { configStore: store, coordinator },
+            'POST',
+            {
+              listOpenIssues: async () => ({
+                ok: true,
+                truncated: false,
+                issues: [
+                  { number: 30, title: 'Relationships', body: 'Body 30' },
+                  { number: 31, title: 'Waited on a blocker', body: 'Base body' },
+                  { number: 32, title: 'Relationship read fails', body: 'Other body' },
+                ],
+              }),
+              listIssueRelations: async (_slug: string, issueNumber: number) => {
+                if (issueNumber === 32) return { ok: false, reason: 'dependency read exploded' };
+                if (issueNumber === 31) {
+                  return { ok: true, relations: { blockedBy: [], blocking: [], subIssues: [] } };
+                }
+                return {
+                  ok: true,
+                  relations: {
+                    blockedBy: [{ number: 49, title: 'Credential leak', state: 'open' }],
+                    blocking: [{ number: 53, title: 'Mirror race', state: 'open' }],
+                    parent: { number: 40, title: 'Runner hardening', state: 'open' },
+                    subIssues: [{ number: 60, title: 'Sibling', state: 'closed' }],
+                  },
+                };
+              },
+            }
+          );
 
-        assert.equal(
-          tasks.find((task) => task.id === stale.id)?.prompt,
-          'Base body',
-          'a row whose relationships are gone must not keep a stale directive'
-        );
+          assert.equal(mockRes.getStatus(), 200);
+          const tasks = coordinator.queue.listBacklogTasks();
 
-        assert.match(
-          tasks.find((task) => task.id === unread.id)?.prompt ?? '',
-          /#32 is blocked by #50/,
-          'a failed relationship read must leave the stored directive intact'
-        );
-      } finally {
-        store.close();
-        cleanup();
-      }
+          const imported = tasks.find((task) => task.githubIssueNumber === 30);
+          assert.ok(imported, 'expected the issue to be imported');
+          assert.ok(imported.prompt.startsWith('Body 30'));
+          assert.match(imported.prompt, /#30 is blocked by #49 \("Credential leak", open\)/);
+          assert.match(imported.prompt, /blocking #53 \("Mirror race", open\)/);
+          assert.match(imported.prompt, /a sub-issue of #40 \("Runner hardening", open\)/);
+          assert.match(imported.prompt, /the parent of #60 \("Sibling", closed\)/);
+
+          assert.equal(
+            tasks.find((task) => task.id === stale.id)?.prompt,
+            'Base body',
+            'a row whose relationships are gone must not keep a stale directive'
+          );
+
+          assert.match(
+            tasks.find((task) => task.id === unread.id)?.prompt ?? '',
+            /#32 is blocked by #50/,
+            'a failed relationship read must leave the stored directive intact'
+          );
+        } finally {
+          store.close();
+        }
+      });
     });
 
     it('POST /api/backlog/sync-github passes the coordinator config token to the issue listing', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_sync_config_token_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        repositories: [
-          {
-            id: 'OtterBoops/agylity',
-            name: 'OtterBoops/agylity',
-            path: path.join(dir, 'agylity'),
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      store.setOverride('githubToken', 'ghp_coordinator_token');
-      const coordinator = new Coordinator({ configStore: store });
-      const savedEnvToken = process.env.GITHUB_TOKEN;
-      delete process.env.GITHUB_TOKEN;
-
-      try {
-        const receivedTokens: Array<string | undefined> = [];
-        const mockRes = createMockResponse();
-        await handleSyncGithubBacklog(
-          {} as http.IncomingMessage,
-          mockRes.res,
-          { configStore: store, coordinator },
-          'POST',
-          {
-            listOpenIssues: async (_slug, _label, ghToken) => {
-              receivedTokens.push(ghToken);
-              return { ok: true, truncated: false, issues: [] };
+      return withTempDir('web_backlog_sync_config_token_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          repositories: [
+            {
+              id: 'OtterBoops/agylity',
+              name: 'OtterBoops/agylity',
+              path: path.join(dir, 'agylity'),
+              defaultBranch: 'main',
             },
-          }
-        );
+          ],
+        });
+        store.setOverride('githubToken', 'ghp_coordinator_token');
+        const coordinator = new Coordinator({ configStore: store });
+        const savedEnvToken = process.env.GITHUB_TOKEN;
+        delete process.env.GITHUB_TOKEN;
 
-        assert.equal(mockRes.getStatus(), 200);
-        assert.deepEqual(receivedTokens, ['ghp_coordinator_token']);
-      } finally {
-        if (savedEnvToken === undefined) delete process.env.GITHUB_TOKEN;
-        else process.env.GITHUB_TOKEN = savedEnvToken;
-        store.close();
-        cleanup();
-      }
+        try {
+          const receivedTokens: Array<string | undefined> = [];
+          const mockRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            {} as http.IncomingMessage,
+            mockRes.res,
+            { configStore: store, coordinator },
+            'POST',
+            {
+              listOpenIssues: async (_slug, _label, ghToken) => {
+                receivedTokens.push(ghToken);
+                return { ok: true, truncated: false, issues: [] };
+              },
+            }
+          );
+
+          assert.equal(mockRes.getStatus(), 200);
+          assert.deepEqual(receivedTokens, ['ghp_coordinator_token']);
+        } finally {
+          if (savedEnvToken === undefined) delete process.env.GITHUB_TOKEN;
+          else process.env.GITHUB_TOKEN = savedEnvToken;
+
+          store.close();
+        }
+      });
     });
 
     it('cancels only active rows when an issue leaves the open listing', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_sync_closed_issue_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        githubBacklogLabel: 'backlog',
-        repositories: [
-          {
-            id: 'OtterBoops/repo-closed',
-            name: 'repo-closed',
-            path: path.join(dir, 'closed'),
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const coordinator = new Coordinator({ configStore: store });
-
-      try {
-        const create = (title: string, githubIssueNumber: number) =>
-          coordinator.queue.createBacklogTask({
-            title,
-            prompt: 'P',
-            repositoryId: 'OtterBoops/repo-closed',
-            githubIssueNumber,
-          });
-
-        const completedRow = create('[GH #10] Completed', 10);
-        coordinator.queue.updateBacklogTask(completedRow.id, {
-          status: 'completed',
-          lastError: 'settled attempt output',
+      return withTempDir('web_backlog_sync_closed_issue_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          githubBacklogLabel: 'backlog',
+          repositories: [
+            {
+              id: 'OtterBoops/repo-closed',
+              name: 'repo-closed',
+              path: path.join(dir, 'closed'),
+              defaultBranch: 'main',
+            },
+          ],
         });
-        const canceledRow = create('[GH #11] Canceled', 11);
-        coordinator.queue.updateBacklogTask(canceledRow.id, { status: 'canceled' });
-        const pendingRow = create('[GH #12] Pending', 12);
+        const coordinator = new Coordinator({ configStore: store });
 
-        const mockRes = createMockResponse();
-        const { logger, infos } = makeLoggerStub();
-        await handleSyncGithubBacklog(
-          {} as http.IncomingMessage,
-          mockRes.res,
-          { configStore: store, coordinator, logger },
-          'POST',
-          {
-            listOpenIssues: async () => ({ ok: true, truncated: false, issues: [] }),
-          }
-        );
+        try {
+          const create = (title: string, githubIssueNumber: number) =>
+            coordinator.queue.createBacklogTask({
+              title,
+              prompt: 'P',
+              repositoryId: 'OtterBoops/repo-closed',
+              githubIssueNumber,
+            });
 
-        assert.equal(mockRes.getStatus(), 200);
-        assert.equal(mockRes.getBody().canceledCount, 1);
-        assert.equal(infos.length, 1);
-        assert.match(String(infos[0]?.[0]), /GitHub backlog sync/);
-        // printf args: imported, canceled, failed repos.
-        assert.equal(infos[0]?.[2], 1);
+          const completedRow = create('[GH #10] Completed', 10);
+          coordinator.queue.updateBacklogTask(completedRow.id, {
+            status: 'completed',
+            lastError: 'settled attempt output',
+          });
+          const canceledRow = create('[GH #11] Canceled', 11);
+          coordinator.queue.updateBacklogTask(canceledRow.id, { status: 'canceled' });
+          const pendingRow = create('[GH #12] Pending', 12);
 
-        const completedAfter = coordinator.queue.getBacklogTask(completedRow.id);
-        assert.equal(completedAfter?.status, 'completed');
-        assert.equal(completedAfter?.lastError, 'settled attempt output');
-        assert.equal(coordinator.queue.getBacklogTask(canceledRow.id)?.status, 'canceled');
+          const mockRes = createMockResponse();
+          const { logger, infos } = makeLoggerStub();
+          await handleSyncGithubBacklog(
+            {} as http.IncomingMessage,
+            mockRes.res,
+            { configStore: store, coordinator, logger },
+            'POST',
+            {
+              listOpenIssues: async () => ({ ok: true, truncated: false, issues: [] }),
+            }
+          );
 
-        const pendingAfter = coordinator.queue.getBacklogTask(pendingRow.id);
-        assert.equal(pendingAfter?.status, 'canceled');
-        assert.equal(pendingAfter?.lastError, undefined);
-      } finally {
-        store.close();
-        cleanup();
-      }
+          assert.equal(mockRes.getStatus(), 200);
+          assert.equal(mockRes.getBody().canceledCount, 1);
+          assert.equal(infos.length, 1);
+          assert.match(String(infos[0]?.[0]), /GitHub backlog sync/);
+          // printf args: imported, canceled, failed repos.
+          assert.equal(infos[0]?.[2], 1);
+
+          const completedAfter = coordinator.queue.getBacklogTask(completedRow.id);
+          assert.equal(completedAfter?.status, 'completed');
+          assert.equal(completedAfter?.lastError, 'settled attempt output');
+          assert.equal(coordinator.queue.getBacklogTask(canceledRow.id)?.status, 'canceled');
+
+          const pendingAfter = coordinator.queue.getBacklogTask(pendingRow.id);
+          assert.equal(pendingAfter?.status, 'canceled');
+          assert.equal(pendingAfter?.lastError, undefined);
+        } finally {
+          store.close();
+        }
+      });
     });
 
     const makeLoggerStub = () => {
@@ -6396,72 +5904,72 @@ describe('Web: Antigravity CLI version reporting', () => {
     });
 
     it('surfaces per-repo failure reasons from POST /api/backlog/sync-github', async () => {
-      const { dir, cleanup } = makeTempDir('web_backlog_sync_failures_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), {
-        coordinatorEnabled: true,
-        githubBacklogLabel: 'backlog',
-        repositories: [
-          {
-            id: 'OtterBoops/broken',
-            name: 'OtterBoops/broken',
-            path: path.join(dir, 'broken'),
-            defaultBranch: 'main',
-          },
-          {
-            id: 'local-only',
-            name: 'local-only',
-            path: path.join(dir, 'missing'),
-            defaultBranch: 'main',
-          },
-        ],
-      });
-      const coordinator = new Coordinator({ configStore: store });
-      const { logger, warns } = makeLoggerStub();
-
-      try {
-        const mockRes = createMockResponse();
-        await handleSyncGithubBacklog(
-          {} as http.IncomingMessage,
-          mockRes.res,
-          { configStore: store, coordinator, logger },
-          'POST',
-          {
-            execFileAsync: async () => {
-              throw new Error('not a git repo');
-            },
-            listOpenIssues: async () => ({
-              ok: false,
-              reason:
-                'no GitHub token is configured on the coordinator and the gh CLI is unavailable (spawn gh ENOENT)',
-            }),
-          }
-        );
-
-        assert.equal(mockRes.getStatus(), 200);
-        assert.deepEqual(mockRes.getBody(), {
-          success: false,
-          importedCount: 0,
-          canceledCount: 0,
-          label: 'backlog',
-          failedRepos: ['OtterBoops/broken', 'local-only'],
-          failures: [
+      return withTempDir('web_backlog_sync_failures_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          githubBacklogLabel: 'backlog',
+          repositories: [
             {
-              repositoryId: 'OtterBoops/broken',
-              reason:
-                'no GitHub token is configured on the coordinator and the gh CLI is unavailable (spawn gh ENOENT)',
+              id: 'OtterBoops/broken',
+              name: 'OtterBoops/broken',
+              path: path.join(dir, 'broken'),
+              defaultBranch: 'main',
             },
             {
-              repositoryId: 'local-only',
-              reason:
-                'cannot resolve GitHub owner/repo from repository name, clone URL, or git origin remote',
+              id: 'local-only',
+              name: 'local-only',
+              path: path.join(dir, 'missing'),
+              defaultBranch: 'main',
             },
           ],
         });
-        assert.ok(warns.length >= 1, 'slug resolution failures must be logged at warn level');
-      } finally {
-        store.close();
-        cleanup();
-      }
+        const coordinator = new Coordinator({ configStore: store });
+        const { logger, warns } = makeLoggerStub();
+
+        try {
+          const mockRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            {} as http.IncomingMessage,
+            mockRes.res,
+            { configStore: store, coordinator, logger },
+            'POST',
+            {
+              execFileAsync: async () => {
+                throw new Error('not a git repo');
+              },
+              listOpenIssues: async () => ({
+                ok: false,
+                reason:
+                  'no GitHub token is configured on the coordinator and the gh CLI is unavailable (spawn gh ENOENT)',
+              }),
+            }
+          );
+
+          assert.equal(mockRes.getStatus(), 200);
+          assert.deepEqual(mockRes.getBody(), {
+            success: false,
+            importedCount: 0,
+            canceledCount: 0,
+            label: 'backlog',
+            failedRepos: ['OtterBoops/broken', 'local-only'],
+            failures: [
+              {
+                repositoryId: 'OtterBoops/broken',
+                reason:
+                  'no GitHub token is configured on the coordinator and the gh CLI is unavailable (spawn gh ENOENT)',
+              },
+              {
+                repositoryId: 'local-only',
+                reason:
+                  'cannot resolve GitHub owner/repo from repository name, clone URL, or git origin remote',
+              },
+            ],
+          });
+          assert.ok(warns.length >= 1, 'slug resolution failures must be logged at warn level');
+        } finally {
+          store.close();
+        }
+      });
     });
   });
 });
@@ -6560,147 +6068,121 @@ describe('Shared: build channel helpers', () => {
 
 describe('Control plane: every documented setting is writable', () => {
   it('accepts its own default for every registry key', async () => {
-    const { dir, cleanup } = makeTempDir('web_settings_matrix_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-    const { server, port } = await startWebServer({
-      configStore: store,
-      host: '127.0.0.1',
-      port: 0,
-    });
+    return withWebServer(
+      'web_settings_matrix_',
+      { config: { coordinatorEnabled: true } },
+      async ({ port }) => {
+        const base = `http://127.0.0.1:${port}`;
+        const refused: string[] = [];
 
-    try {
-      const base = `http://127.0.0.1:${port}`;
-      const refused: string[] = [];
-
-      for (const entry of CONFIG_REGISTRY) {
-        if (entry.key === undefined) continue;
-        const res = await ky.post(`${base}/api/config`, {
-          json: { [entry.key]: entry.value },
-          retry: 0,
-          throwHttpErrors: false,
-          timeout: 10000,
-        });
-        if (res.status !== 200) {
-          refused.push(`${entry.key} (${entry.group}) -> ${res.status} ${await res.text()}`);
+        for (const entry of CONFIG_REGISTRY) {
+          if (entry.key === undefined) continue;
+          const res = await ky.post(`${base}/api/config`, {
+            json: { [entry.key]: entry.value },
+            retry: 0,
+            throwHttpErrors: false,
+            timeout: 10000,
+          });
+          if (res.status !== 200) {
+            refused.push(`${entry.key} (${entry.group}) -> ${res.status} ${await res.text()}`);
+          }
         }
-      }
 
-      assert.deepEqual(refused, [], `settings the API refuses: ${refused.join(' | ')}`);
-    } finally {
-      await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+        assert.deepEqual(refused, [], `settings the API refuses: ${refused.join(' | ')}`);
+      }
+    );
   });
 });
 
 describe('Control plane: malformed bodies never crash a route', () => {
   it('answers every state-changing route with a 4xx, never a 500', async () => {
-    const { dir, cleanup } = makeTempDir('web_body_matrix_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-    const { server, port } = await startWebServer({
-      configStore: store,
-      host: '127.0.0.1',
-      port: 0,
-    });
+    return withWebServer(
+      'web_body_matrix_',
+      { config: { coordinatorEnabled: true } },
+      async ({ port }) => {
+        try {
+          const base = `http://127.0.0.1:${port}`;
+          const bodies = [
+            '{}',
+            '[]',
+            '"hello"',
+            '42',
+            'null',
+            '{"title":5,"prompt":[],"cascade":"x","status":1,"enabled":"yes","ids":{},"action":9}',
+            '{"__proto__":{"polluted":true},"constructor":{"prototype":{"x":1}}}',
+          ];
+          const targets: Array<[string, string]> = [
+            ['POST', '/api/config'],
+            ['POST', '/api/dispatch'],
+            ['POST', '/api/backlog'],
+            ['PATCH', '/api/backlog/probe-id'],
+            ['POST', '/api/backlog/bulk'],
+            ['POST', '/api/routines'],
+            ['PATCH', '/api/routines/probe-id'],
+            ['POST', '/api/alerts/early-reset/dismiss'],
+            ['POST', '/api/notify/test'],
+            ['POST', '/api/tasks/probe-id/cancel'],
+            ['POST', '/api/tasks/probe-id/retry'],
+            ['POST', '/api/tasks/poll'],
+            ['POST', '/api/runners/register'],
+            ['PATCH', '/api/runners/probe-id'],
+            ['POST', '/api/routines/probe-id/dispatch'],
+          ];
 
-    try {
-      const base = `http://127.0.0.1:${port}`;
-      const bodies = [
-        '{}',
-        '[]',
-        '"hello"',
-        '42',
-        'null',
-        '{"title":5,"prompt":[],"cascade":"x","status":1,"enabled":"yes","ids":{},"action":9}',
-        '{"__proto__":{"polluted":true},"constructor":{"prototype":{"x":1}}}',
-      ];
-      const targets: Array<[string, string]> = [
-        ['POST', '/api/config'],
-        ['POST', '/api/dispatch'],
-        ['POST', '/api/backlog'],
-        ['PATCH', '/api/backlog/probe-id'],
-        ['POST', '/api/backlog/bulk'],
-        ['POST', '/api/routines'],
-        ['PATCH', '/api/routines/probe-id'],
-        ['POST', '/api/alerts/early-reset/dismiss'],
-        ['POST', '/api/notify/test'],
-        ['POST', '/api/tasks/probe-id/cancel'],
-        ['POST', '/api/tasks/probe-id/retry'],
-        ['POST', '/api/tasks/poll'],
-        ['POST', '/api/runners/register'],
-        ['PATCH', '/api/runners/probe-id'],
-        ['POST', '/api/routines/probe-id/dispatch'],
-      ];
+          for (const [method, path] of targets) {
+            for (const body of bodies) {
+              const res = await ky(`${base}${path}`, {
+                method,
+                body,
+                headers: { 'Content-Type': 'application/json' },
+                retry: 0,
+                throwHttpErrors: false,
+                timeout: 10000,
+              });
+              assert.notEqual(res.status, 500, `${method} ${path} crashed on ${body.slice(0, 40)}`);
+            }
+          }
+        } finally {
+          // The runner targets above count as auth failures, so clear the lockout the matrix earned.
+          clearAuthFailures('127.0.0.1', 'runner');
 
-      for (const [method, path] of targets) {
-        for (const body of bodies) {
-          const res = await ky(`${base}${path}`, {
-            method,
-            body,
-            headers: { 'Content-Type': 'application/json' },
-            retry: 0,
-            throwHttpErrors: false,
-            timeout: 10000,
-          });
-          assert.notEqual(res.status, 500, `${method} ${path} crashed on ${body.slice(0, 40)}`);
+          clearAuthFailures('127.0.0.1', 'control');
         }
       }
-    } finally {
-      // The runner targets above count as auth failures, so clear the lockout the matrix earned.
-      clearAuthFailures('127.0.0.1', 'runner');
-      clearAuthFailures('127.0.0.1', 'control');
-      await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    );
   });
 });
 
 describe('Control plane: GET /api/config masks legacy credential clone URLs', () => {
   it('does not echo embedded clone URL credentials in resolved or override repositories', async () => {
-    const { dir, cleanup } = makeTempDir('web_config_clone_cred_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {
-      repositories: [
-        {
-          id: 'legacy',
-          name: 'legacy',
-          path: path.join(dir, 'legacy'),
-          cloneUrl: 'https://user:secret@github.com/OtterBoops/agylity.git',
-          defaultBranch: 'main',
-        },
-      ],
-    });
-    const { server, port } = await startWebServer({
-      configStore: store,
-      host: '127.0.0.1',
-      port: 0,
-    });
-
-    try {
-      const res = await ky.get(`http://127.0.0.1:${port}/api/config`);
-      const text = await res.text();
-      assert.equal(text.includes('user:secret'), false);
-      assert.equal(text.includes('https://***@github.com/OtterBoops/agylity.git'), true);
-    } finally {
-      await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    return withWebServer(
+      'web_config_clone_cred_',
+      {
+        config: (dir) => ({
+          repositories: [
+            {
+              id: 'legacy',
+              name: 'legacy',
+              path: path.join(dir, 'legacy'),
+              cloneUrl: 'https://user:secret@github.com/OtterBoops/agylity.git',
+              defaultBranch: 'main',
+            },
+          ],
+        }),
+      },
+      async ({ port }) => {
+        const res = await ky.get(`http://127.0.0.1:${port}/api/config`);
+        const text = await res.text();
+        assert.equal(text.includes('user:secret'), false);
+        assert.equal(text.includes('https://***@github.com/OtterBoops/agylity.git'), true);
+      }
+    );
   });
 });
 
 describe('Control plane: malformed request target', () => {
   it('answers 400 instead of 500 for an unparsable request target', async () => {
-    const { dir, cleanup } = makeTempDir('web_bad_target_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    const { server, port } = await startWebServer({
-      configStore: store,
-      host: '127.0.0.1',
-      port: 0,
-    });
-
-    try {
+    return withWebServer('web_bad_target_', { config: {} }, async ({ port }) => {
       const response = await new Promise<string>((resolve, reject) => {
         const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
           socket.write('GET http://[ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
@@ -6713,57 +6195,46 @@ describe('Control plane: malformed request target', () => {
         socket.on('error', reject);
       });
       assert.match(response, /^HTTP\/1\.1 400/);
-    } finally {
-      await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    });
   });
 });
 
 describe('Control plane: /api/models never probes on the request path', () => {
   it('answers with unquotad models instead of spawning a quota probe', async () => {
-    const { dir, cleanup } = makeTempDir('web_models_no_probe_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-    let probes = 0;
-    const quotaClient: QuotaClient = {
-      fetchQuota: async () => {
-        probes += 1;
-        return [];
-      },
-    };
-    const { server, port } = await startWebServer({
-      configStore: store,
-      quotaClient,
-      host: '127.0.0.1',
-      port: 0,
-    });
+    return withTempDir('web_models_no_probe_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      let probes = 0;
+      const quotaClient: QuotaClient = {
+        fetchQuota: async () => {
+          probes += 1;
+          return [];
+        },
+      };
+      const { server, port } = await startWebServer({
+        configStore: store,
+        quotaClient,
+        host: '127.0.0.1',
+        port: 0,
+      });
 
-    try {
-      const res = await ky.get(`http://127.0.0.1:${port}/api/models`);
-      assert.equal(res.status, 200);
-      const body = await res.json<any>();
-      assert.ok(Array.isArray(body.models) && body.models.length > 0);
-      assert.equal(probes, 0, 'the request path must not call fetchQuota');
-    } finally {
-      await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+      try {
+        const res = await ky.get(`http://127.0.0.1:${port}/api/models`);
+        assert.equal(res.status, 200);
+        const body = await res.json<any>();
+        assert.ok(Array.isArray(body.models) && body.models.length > 0);
+        assert.equal(probes, 0, 'the request path must not call fetchQuota');
+      } finally {
+        await closeWebServer(server);
+
+        store.close();
+      }
+    });
   });
 });
 
 describe('Control plane: cross-site write protection', () => {
   it('refuses a browser write from another origin but serves same-origin and non-browser clients', async () => {
-    const { dir, cleanup } = makeTempDir('web_csrf_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    const { server, port } = await startWebServer({
-      configStore: store,
-      host: '127.0.0.1',
-      port: 0,
-    });
-
-    try {
+    return withWebServer('web_csrf_', { config: {} }, async ({ store, port }) => {
       const base = `http://127.0.0.1:${port}`;
       const post = (headers: Record<string, string>) =>
         ky.post(`${base}/api/config`, {
@@ -6798,11 +6269,7 @@ describe('Control plane: cross-site write protection', () => {
 
       const nonBrowser = await post({});
       assert.notEqual(nonBrowser.status, 403);
-    } finally {
-      await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    });
   });
 });
 
@@ -6810,13 +6277,7 @@ describe('Route registry: advertised verbs match the handlers', () => {
   const PROBED_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'] as const;
 
   it('serves every registered method and refuses every other one', async () => {
-    const { dir, cleanup } = makeTempDir('web_test_route_verbs_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    let server: http.Server | undefined;
-
-    try {
-      const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-      server = started.server;
+    return withWebServer('web_test_route_verbs_', { config: {} }, async ({ started }) => {
       const base = `http://127.0.0.1:${started.port}`;
 
       for (const route of ROUTES) {
@@ -6845,11 +6306,7 @@ describe('Route registry: advertised verbs match the handlers', () => {
           }
         }
       }
-    } finally {
-      if (server) await closeWebServer(server);
-      store.close();
-      cleanup();
-    }
+    });
   });
 });
 
@@ -6884,263 +6341,263 @@ describe('Request body reading', () => {
 
 describe('Control plane: audited regressions', () => {
   it('aborts active runner long-polls on shutdown without stalling for the 5s grace window', async () => {
-    const { dir, cleanup } = makeTempDir('web_shutdown_longpoll_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {
-      coordinatorEnabled: true,
-      runnerSharedSecret: 'runner-secret',
-    });
-    const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-    let closed = false;
+    return withTempDir('web_shutdown_longpoll_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        runnerSharedSecret: 'runner-secret',
+      });
+      const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
+      let closed = false;
 
-    try {
-      let settled = false;
-      const pollPromise = ky
-        .post(`http://127.0.0.1:${started.port}/api/tasks/poll`, {
-          headers: { Authorization: 'Bearer runner-secret' },
-          json: { runnerId: 'r-shutdown', timeoutMs: 25_000 },
-          retry: 0,
-          throwHttpErrors: false,
-        })
-        .then((res) => {
-          settled = true;
-          return res;
-        })
-        .catch(() => {
-          settled = true;
-          return null;
-        });
+      try {
+        let settled = false;
+        const pollPromise = ky
+          .post(`http://127.0.0.1:${started.port}/api/tasks/poll`, {
+            headers: { Authorization: 'Bearer runner-secret' },
+            json: { runnerId: 'r-shutdown', timeoutMs: 25_000 },
+            retry: 0,
+            throwHttpErrors: false,
+          })
+          .then((res) => {
+            settled = true;
+            return res;
+          })
+          .catch(() => {
+            settled = true;
+            return null;
+          });
 
-      await new Promise((resolve) => setTimeout(resolve, 120));
-      assert.equal(settled, false, 'long-poll must still be waiting before shutdown');
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        assert.equal(settled, false, 'long-poll must still be waiting before shutdown');
 
-      const t0 = Date.now();
-      await closeWebServer(started.server);
-      closed = true;
-      const elapsedMs = Date.now() - t0;
-      const pollRes = await pollPromise;
+        const t0 = Date.now();
+        await closeWebServer(started.server);
+        closed = true;
+        const elapsedMs = Date.now() - t0;
+        const pollRes = await pollPromise;
 
-      assert.ok(elapsedMs < 1500, `expected fast shutdown, took ${elapsedMs}ms`);
-      if (pollRes) {
-        assert.equal(pollRes.status, 200);
+        assert.ok(elapsedMs < 1500, `expected fast shutdown, took ${elapsedMs}ms`);
+        if (pollRes) {
+          assert.equal(pollRes.status, 200);
+        }
+      } finally {
+        if (!closed) await closeWebServer(started.server).catch(() => {});
+
+        store.close();
       }
-    } finally {
-      if (!closed) await closeWebServer(started.server).catch(() => {});
-      store.close();
-      cleanup();
-    }
+    });
   });
 
   it('refuses DELETE /api/backlog/{id} with 409 when a run is in flight', async () => {
-    const { dir, cleanup } = makeTempDir('web_backlog_delete_guard_');
-    const dbPath = path.join(dir, 'test.db');
-    const store = new ConfigStore(dbPath, {});
-    const coordinator = new Coordinator({ configStore: store });
-    const started = await startWebServer({
-      configStore: store,
-      coordinator,
-      host: '127.0.0.1',
-      port: 0,
+    return withTempDir('web_backlog_delete_guard_', async (dir) => {
+      const dbPath = path.join(dir, 'test.db');
+      const store = new ConfigStore(dbPath, {});
+      const coordinator = new Coordinator({ configStore: store });
+      const started = await startWebServer({
+        configStore: store,
+        coordinator,
+        host: '127.0.0.1',
+        port: 0,
+      });
+
+      try {
+        const base = `http://127.0.0.1:${started.port}`;
+        const dispatchedItem = coordinator.queue.createBacklogTask({
+          title: 'Dispatched item',
+          prompt: 'Work',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        });
+        coordinator.queue.updateBacklogTask(dispatchedItem.id, { status: 'dispatched' });
+
+        const pausedWithLiveRun = coordinator.queue.createBacklogTask({
+          title: 'Paused with live run',
+          prompt: 'Work',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        });
+        const liveTask = coordinator.queue.enqueue({
+          repositoryId: 'agylity',
+          repositoryName: 'agylity',
+          repositoryPath: '/repos/agylity',
+          prompt: 'Work',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          prPolicy: 'all',
+          tier: 'backlog',
+          originId: pausedWithLiveRun.id,
+        });
+        coordinator.queue.updateBacklogTask(pausedWithLiveRun.id, {
+          status: 'paused',
+          swarmTaskId: liveTask.id,
+        });
+
+        const r1 = await ky.delete(`${base}/api/backlog/${dispatchedItem.id}`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(r1.status, 409);
+        assert.ok(coordinator.queue.getBacklogTask(dispatchedItem.id));
+
+        const r2 = await ky.delete(`${base}/api/backlog/${pausedWithLiveRun.id}`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(r2.status, 409);
+        assert.ok(coordinator.queue.getBacklogTask(pausedWithLiveRun.id));
+
+        coordinator.queue.updateTaskStatus(liveTask.id, { status: 'completed' });
+        const r3 = await ky.delete(`${base}/api/backlog/${pausedWithLiveRun.id}`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(r3.status, 200);
+        assert.equal(coordinator.queue.getBacklogTask(pausedWithLiveRun.id), undefined);
+      } finally {
+        await closeWebServer(started.server);
+
+        store.close();
+      }
     });
-
-    try {
-      const base = `http://127.0.0.1:${started.port}`;
-      const dispatchedItem = coordinator.queue.createBacklogTask({
-        title: 'Dispatched item',
-        prompt: 'Work',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-      });
-      coordinator.queue.updateBacklogTask(dispatchedItem.id, { status: 'dispatched' });
-
-      const pausedWithLiveRun = coordinator.queue.createBacklogTask({
-        title: 'Paused with live run',
-        prompt: 'Work',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-      });
-      const liveTask = coordinator.queue.enqueue({
-        repositoryId: 'agylity',
-        repositoryName: 'agylity',
-        repositoryPath: '/repos/agylity',
-        prompt: 'Work',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        prPolicy: 'all',
-        tier: 'backlog',
-        originId: pausedWithLiveRun.id,
-      });
-      coordinator.queue.updateBacklogTask(pausedWithLiveRun.id, {
-        status: 'paused',
-        swarmTaskId: liveTask.id,
-      });
-
-      const r1 = await ky.delete(`${base}/api/backlog/${dispatchedItem.id}`, {
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(r1.status, 409);
-      assert.ok(coordinator.queue.getBacklogTask(dispatchedItem.id));
-
-      const r2 = await ky.delete(`${base}/api/backlog/${pausedWithLiveRun.id}`, {
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(r2.status, 409);
-      assert.ok(coordinator.queue.getBacklogTask(pausedWithLiveRun.id));
-
-      coordinator.queue.updateTaskStatus(liveTask.id, { status: 'completed' });
-      const r3 = await ky.delete(`${base}/api/backlog/${pausedWithLiveRun.id}`, {
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(r3.status, 200);
-      assert.equal(coordinator.queue.getBacklogTask(pausedWithLiveRun.id), undefined);
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
   });
 
   it('validates priorityOrder and maxAttempts on PATCH /api/backlog/{id}', async () => {
-    const { dir, cleanup } = makeTempDir('web_backlog_patch_nums_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    const coordinator = new Coordinator({ configStore: store });
-    const started = await startWebServer({
-      configStore: store,
-      coordinator,
-      host: '127.0.0.1',
-      port: 0,
-    });
-
-    try {
-      const base = `http://127.0.0.1:${started.port}`;
-      const item = coordinator.queue.createBacklogTask({
-        title: 'Patch target',
-        prompt: 'Prompt',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+    return withTempDir('web_backlog_patch_nums_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const coordinator = new Coordinator({ configStore: store });
+      const started = await startWebServer({
+        configStore: store,
+        coordinator,
+        host: '127.0.0.1',
+        port: 0,
       });
 
-      for (const badPatch of [
-        { priorityOrder: 'not-a-number' },
-        { priorityOrder: null },
-        { maxAttempts: '3' },
-        { maxAttempts: null },
-      ]) {
-        const res = await ky.patch(`${base}/api/backlog/${item.id}`, {
-          json: badPatch,
-          retry: 0,
-          throwHttpErrors: false,
+      try {
+        const base = `http://127.0.0.1:${started.port}`;
+        const item = coordinator.queue.createBacklogTask({
+          title: 'Patch target',
+          prompt: 'Prompt',
+          repositoryId: 'agylity',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
         });
-        assert.equal(res.status, 400);
-      }
 
-      const ok = await ky
-        .patch(`${base}/api/backlog/${item.id}`, {
-          json: { priorityOrder: 5, maxAttempts: 4 },
-          retry: 0,
-        })
-        .json<any>();
-      assert.equal(ok.priorityOrder, 5);
-      assert.equal(ok.maxAttempts, 4);
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
+        for (const badPatch of [
+          { priorityOrder: 'not-a-number' },
+          { priorityOrder: null },
+          { maxAttempts: '3' },
+          { maxAttempts: null },
+        ]) {
+          const res = await ky.patch(`${base}/api/backlog/${item.id}`, {
+            json: badPatch,
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 400);
+        }
+
+        const ok = await ky
+          .patch(`${base}/api/backlog/${item.id}`, {
+            json: { priorityOrder: 5, maxAttempts: 4 },
+            retry: 0,
+          })
+          .json<any>();
+        assert.equal(ok.priorityOrder, 5);
+        assert.equal(ok.maxAttempts, 4);
+      } finally {
+        await closeWebServer(started.server);
+
+        store.close();
+      }
+    });
   });
 
   it('rejects unconfigured repositoryPath with 400 and maps ORIGIN_NOT_DISPATCHABLE to 409 on POST /api/dispatch', async () => {
-    const { dir, cleanup } = makeTempDir('web_dispatch_guards_');
-    const configuredPath = path.join(dir, 'configured-repo');
-    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-    store.setOverride('repositories', [{ id: 'agylity', name: 'agylity', path: configuredPath }]);
-    const coordinator = new Coordinator({ configStore: store });
-    const started = await startWebServer({
-      configStore: store,
-      coordinator,
-      host: '127.0.0.1',
-      port: 0,
-    });
+    return withTempDir('web_dispatch_guards_', async (dir) => {
+      const configuredPath = path.join(dir, 'configured-repo');
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      store.setOverride('repositories', [{ id: 'agylity', name: 'agylity', path: configuredPath }]);
+      const coordinator = new Coordinator({ configStore: store });
+      const started = await startWebServer({
+        configStore: store,
+        coordinator,
+        host: '127.0.0.1',
+        port: 0,
+      });
 
-    try {
-      const base = `http://127.0.0.1:${started.port}`;
+      try {
+        const base = `http://127.0.0.1:${started.port}`;
 
-      for (const badPath of ['/etc', '/repos/../../foo']) {
-        const res = await ky.post(`${base}/api/dispatch`, {
-          json: { repositoryId: 'agylity', repositoryPath: badPath, prompt: 'Inspect' },
+        for (const badPath of ['/etc', '/repos/../../foo']) {
+          const res = await ky.post(`${base}/api/dispatch`, {
+            json: { repositoryId: 'agylity', repositoryPath: badPath, prompt: 'Inspect' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 400);
+        }
+
+        for (const badCloneUrl of [
+          'file:///etc/passwd',
+          '/repos/local-secret',
+          'ext::sh -c id',
+          'http://github.com/OtterBoops/agylity.git',
+        ]) {
+          const res = await ky.post(`${base}/api/dispatch`, {
+            json: { repositoryId: 'agylity', cloneUrl: badCloneUrl, prompt: 'Inspect' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 400, badCloneUrl);
+          const body = await res.json<Record<string, unknown>>();
+          assert.equal(body.success, false);
+          assert.equal(body.code, 'EXECUTION_FAILED');
+          assert.equal(typeof body.error, 'string');
+        }
+
+        // Configured repositoryPath passes validation (allowOverage bypasses telemetry gate).
+        const okRes = await ky.post(`${base}/api/dispatch`, {
+          json: {
+            repositoryId: 'agylity',
+            repositoryPath: configuredPath,
+            prompt: 'Inspect',
+            allowOverage: true,
+          },
           retry: 0,
           throwHttpErrors: false,
         });
-        assert.equal(res.status, 400);
-      }
+        assert.equal(okRes.status, 200);
 
-      for (const badCloneUrl of [
-        'file:///etc/passwd',
-        '/repos/local-secret',
-        'ext::sh -c id',
-        'http://github.com/OtterBoops/agylity.git',
-      ]) {
-        const res = await ky.post(`${base}/api/dispatch`, {
-          json: { repositoryId: 'agylity', cloneUrl: badCloneUrl, prompt: 'Inspect' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(res.status, 400, badCloneUrl);
-        const body = await res.json<Record<string, unknown>>();
-        assert.equal(body.success, false);
-        assert.equal(body.code, 'EXECUTION_FAILED');
-        assert.equal(typeof body.error, 'string');
-      }
-
-      // Configured repositoryPath passes validation (allowOverage bypasses telemetry gate).
-      const okRes = await ky.post(`${base}/api/dispatch`, {
-        json: {
-          repositoryId: 'agylity',
-          repositoryPath: configuredPath,
-          prompt: 'Inspect',
-          allowOverage: true,
-        },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(okRes.status, 200);
-
-      const backlogItem = coordinator.queue.createBacklogTask({
-        title: 'Already completed',
-        prompt: 'Work',
-        repositoryId: 'agylity',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-      });
-      coordinator.queue.updateBacklogTask(backlogItem.id, { status: 'completed' });
-
-      const conflictRes = await ky.post(`${base}/api/dispatch`, {
-        json: {
-          repositoryId: 'agylity',
+        const backlogItem = coordinator.queue.createBacklogTask({
+          title: 'Already completed',
           prompt: 'Work',
-          tier: 'backlog',
-          originId: backlogItem.id,
-          allowOverage: true,
-        },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(conflictRes.status, 409);
-      const conflictBody = await conflictRes.json<{ code?: string }>();
-      assert.equal(conflictBody.code, 'ORIGIN_NOT_DISPATCHABLE');
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
+          repositoryId: 'agylity',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        });
+        coordinator.queue.updateBacklogTask(backlogItem.id, { status: 'completed' });
+
+        const conflictRes = await ky.post(`${base}/api/dispatch`, {
+          json: {
+            repositoryId: 'agylity',
+            prompt: 'Work',
+            tier: 'backlog',
+            originId: backlogItem.id,
+            allowOverage: true,
+          },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(conflictRes.status, 409);
+        const conflictBody = await conflictRes.json<{ code?: string }>();
+        assert.equal(conflictBody.code, 'ORIGIN_NOT_DISPATCHABLE');
+      } finally {
+        await closeWebServer(started.server);
+
+        store.close();
+      }
+    });
   });
 
   it('serves AGYLITY_VERSION on /api/openapi.json and returns JSON 405 with security headers', async () => {
-    const { dir, cleanup } = makeTempDir('web_openapi_live_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-
-    try {
+    return withWebServer('web_openapi_live_', { config: {} }, async ({ started }) => {
       const base = `http://127.0.0.1:${started.port}`;
       const doc = await ky.get(`${base}/api/openapi.json`, { retry: 0 }).json<any>();
       assert.equal(doc.info.version, AGYLITY_VERSION);
@@ -7154,19 +6611,11 @@ describe('Control plane: audited regressions', () => {
       assert.equal(badMethod.headers.get('x-content-type-options'), 'nosniff');
       assert.equal(badMethod.headers.get('content-type'), 'application/json');
       assert.deepEqual(await badMethod.json(), { error: 'Method Not Allowed' });
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
+    });
   });
 
   it('normalizes explicit default ports (:80/:443) in Origin vs Host cross-site checks', async () => {
-    const { dir, cleanup } = makeTempDir('web_csrf_default_ports_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    const started = await startWebServer({ configStore: store, host: '127.0.0.1', port: 0 });
-
-    try {
+    return withWebServer('web_csrf_default_ports_', { config: {} }, async ({ started }) => {
       const body = '{"quotaAlertThresholdPercent": 45}';
       const httpsDefault = await sendRawRequest(
         started.port,
@@ -7206,528 +6655,478 @@ describe('Control plane: audited regressions', () => {
         body
       );
       assert.equal(portMismatch.status, 403);
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
+    });
   });
 
   describe('Multi-repository routine targeting', () => {
     it('accepts repositoryIds with a repoStrategy and reports both back', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_multi_repo_post_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_routine_multi_repo_post_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        const res = await ky.post(`${base}/api/routines`, {
-          json: {
-            title: 'Parallel sweep',
-            prompt: 'Sweep every repository',
-            repositoryIds: ['agylity', 'repo-b'],
-            repoStrategy: 'parallel',
-          },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(res.status, 201);
-        const body = await res.json<any>();
-        assert.equal(body.repositoryId, 'agylity');
-        assert.deepEqual(body.repositoryIds, ['agylity', 'repo-b']);
-        assert.equal(body.repoStrategy, 'parallel');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
-    });
-
-    it('folds a legacy repositoryId into a one-element list with the first_only default', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_multi_repo_legacy_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        const res = await ky.post(`${base}/api/routines`, {
-          json: { title: 'Legacy', prompt: 'Sweep one repository', repositoryId: 'agylity' },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(res.status, 201);
-        const body = await res.json<any>();
-        assert.equal(body.repositoryId, 'agylity');
-        assert.deepEqual(body.repositoryIds, ['agylity']);
-        assert.equal(body.repoStrategy, 'first_only');
-        assert.equal(body.repoCursor, 0);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
-    });
-
-    it('rejects an empty or non-string repositoryIds and an unknown repoStrategy', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_multi_repo_reject_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
-
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
-
-        const rejected: Array<Record<string, unknown>> = [
-          { title: 'Empty list', prompt: 'P', repositoryIds: [] },
-          { title: 'Mixed list', prompt: 'P', repositoryIds: ['ok', 5] },
-          { title: 'Bad strategy', prompt: 'P', repositoryId: 'agylity', repoStrategy: 'bogus' },
-        ];
-        for (const body of rejected) {
           const res = await ky.post(`${base}/api/routines`, {
-            json: body,
+            json: {
+              title: 'Parallel sweep',
+              prompt: 'Sweep every repository',
+              repositoryIds: ['agylity', 'repo-b'],
+              repoStrategy: 'parallel',
+            },
             retry: 0,
             throwHttpErrors: false,
           });
-          assert.equal(
-            res.status,
-            400,
-            `POST ${JSON.stringify(body)} must be a 400, got ${res.status}`
-          );
+          assert.equal(res.status, 201);
+          const body = await res.json<any>();
+          assert.equal(body.repositoryId, 'agylity');
+          assert.deepEqual(body.repositoryIds, ['agylity', 'repo-b']);
+          assert.equal(body.repoStrategy, 'parallel');
         }
+      );
+    });
 
-        const list = await ky.get(`${base}/api/routines`, { retry: 0 }).json<any[]>();
-        assert.deepEqual(list, [], 'a rejected POST must not leave a routine row behind');
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+    it('folds a legacy repositoryId into a one-element list with the first_only default', async () => {
+      return withWebServer(
+        'web_routine_multi_repo_legacy_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
+
+          const res = await ky.post(`${base}/api/routines`, {
+            json: { title: 'Legacy', prompt: 'Sweep one repository', repositoryId: 'agylity' },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(res.status, 201);
+          const body = await res.json<any>();
+          assert.equal(body.repositoryId, 'agylity');
+          assert.deepEqual(body.repositoryIds, ['agylity']);
+          assert.equal(body.repoStrategy, 'first_only');
+          assert.equal(body.repoCursor, 0);
+        }
+      );
+    });
+
+    it('rejects an empty or non-string repositoryIds and an unknown repoStrategy', async () => {
+      return withWebServer(
+        'web_routine_multi_repo_reject_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
+
+          const rejected: Array<Record<string, unknown>> = [
+            { title: 'Empty list', prompt: 'P', repositoryIds: [] },
+            { title: 'Mixed list', prompt: 'P', repositoryIds: ['ok', 5] },
+            { title: 'Bad strategy', prompt: 'P', repositoryId: 'agylity', repoStrategy: 'bogus' },
+          ];
+          for (const body of rejected) {
+            const res = await ky.post(`${base}/api/routines`, {
+              json: body,
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(
+              res.status,
+              400,
+              `POST ${JSON.stringify(body)} must be a 400, got ${res.status}`
+            );
+          }
+
+          const list = await ky.get(`${base}/api/routines`, { retry: 0 }).json<any[]>();
+          assert.deepEqual(list, [], 'a rejected POST must not leave a routine row behind');
+        }
+      );
     });
 
     it('retargets an existing routine through a PATCH and refuses an empty repositoryIds', async () => {
-      const { dir, cleanup } = makeTempDir('web_routine_multi_repo_patch_');
-      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-      let server: http.Server | undefined;
+      return withWebServer(
+        'web_routine_multi_repo_patch_',
+        { config: { coordinatorEnabled: true } },
+        async ({ started }) => {
+          const base = `http://127.0.0.1:${started.port}`;
 
-      try {
-        const started = await startWebServer({
-          configStore: store,
-          host: '127.0.0.1',
-          port: 0,
-        });
-        server = started.server;
-        const base = `http://127.0.0.1:${started.port}`;
+          const created = await ky
+            .post(`${base}/api/routines`, {
+              json: { title: 'Retarget', prompt: 'P', repositoryId: 'agylity' },
+              retry: 0,
+            })
+            .json<any>();
+          const url = `${base}/api/routines/${created.id}`;
 
-        const created = await ky
-          .post(`${base}/api/routines`, {
-            json: { title: 'Retarget', prompt: 'P', repositoryId: 'agylity' },
+          const patchedRes = await ky.patch(url, {
+            json: { repositoryIds: ['repo-b', 'repo-c'] },
             retry: 0,
-          })
-          .json<any>();
-        const url = `${base}/api/routines/${created.id}`;
+            throwHttpErrors: false,
+          });
+          assert.equal(patchedRes.status, 200);
+          const patched = await patchedRes.json<any>();
+          assert.equal(patched.repositoryId, 'repo-b');
+          assert.deepEqual(patched.repositoryIds, ['repo-b', 'repo-c']);
 
-        const patchedRes = await ky.patch(url, {
-          json: { repositoryIds: ['repo-b', 'repo-c'] },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(patchedRes.status, 200);
-        const patched = await patchedRes.json<any>();
-        assert.equal(patched.repositoryId, 'repo-b');
-        assert.deepEqual(patched.repositoryIds, ['repo-b', 'repo-c']);
+          const emptyRes = await ky.patch(url, {
+            json: { repositoryIds: [] },
+            retry: 0,
+            throwHttpErrors: false,
+          });
+          assert.equal(emptyRes.status, 400);
 
-        const emptyRes = await ky.patch(url, {
-          json: { repositoryIds: [] },
-          retry: 0,
-          throwHttpErrors: false,
-        });
-        assert.equal(emptyRes.status, 400);
-
-        const unchanged = await ky.get(url, { retry: 0 }).json<any>();
-        assert.deepEqual(unchanged.repositoryIds, ['repo-b', 'repo-c']);
-      } finally {
-        if (server) await closeWebServer(server);
-        store.close();
-        cleanup();
-      }
+          const unchanged = await ky.get(url, { retry: 0 }).json<any>();
+          assert.deepEqual(unchanged.repositoryIds, ['repo-b', 'repo-c']);
+        }
+      );
     });
   });
 });
 
 describe('Web hardening', () => {
   it('refuses the loopback auth exemption when Host is not a loopback name', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_loopback_host_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {
-      webUiAuthToken: 'secret-token-12345',
-    });
-    const started = await startWebServer({
-      configStore: store,
-      host: '127.0.0.1',
-      port: 0,
-    });
+    return withWebServer(
+      'hardening_loopback_host_',
+      {
+        config: {
+          webUiAuthToken: 'secret-token-12345',
+        },
+      },
+      async ({ started }) => {
+        const rebinding = await sendRawRequest(started.port, 'GET', '/api/config', {
+          Host: 'attacker.example',
+        });
+        assert.equal(rebinding.status, 401);
 
-    try {
-      const rebinding = await sendRawRequest(started.port, 'GET', '/api/config', {
-        Host: 'attacker.example',
-      });
-      assert.equal(rebinding.status, 401);
+        const loopback = await sendRawRequest(started.port, 'GET', '/api/config', {
+          Host: `127.0.0.1:${started.port}`,
+        });
+        assert.equal(loopback.status, 200);
 
-      const loopback = await sendRawRequest(started.port, 'GET', '/api/config', {
-        Host: `127.0.0.1:${started.port}`,
-      });
-      assert.equal(loopback.status, 200);
-
-      const localhost = await sendRawRequest(started.port, 'GET', '/api/config', {
-        Host: `localhost:${started.port}`,
-      });
-      assert.equal(localhost.status, 200);
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
+        const localhost = await sendRawRequest(started.port, 'GET', '/api/config', {
+          Host: `localhost:${started.port}`,
+        });
+        assert.equal(localhost.status, 200);
+      }
+    );
   });
 
   it('refuses clearing or placeholder-setting webUiAuthToken on a non-loopback listener', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_nonloopback_token_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {
-      webUiAuthToken: 'bound-secret-token',
-    });
-    const started = await startWebServer({
-      configStore: store,
-      host: '0.0.0.0',
-      port: 0,
-    });
+    return withWebServer(
+      'hardening_nonloopback_token_',
+      {
+        config: {
+          webUiAuthToken: 'bound-secret-token',
+        },
+        server: { host: '0.0.0.0' },
+      },
+      async ({ store, started }) => {
+        const base = `http://127.0.0.1:${started.port}`;
+        const headers = { Authorization: 'Bearer bound-secret-token' };
 
-    try {
-      const base = `http://127.0.0.1:${started.port}`;
-      const headers = { Authorization: 'Bearer bound-secret-token' };
+        const clearEnvelope = await ky.post(`${base}/api/config`, {
+          headers,
+          json: { clear: ['webUiAuthToken'] },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(clearEnvelope.status, 400);
 
-      const clearEnvelope = await ky.post(`${base}/api/config`, {
-        headers,
-        json: { clear: ['webUiAuthToken'] },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(clearEnvelope.status, 400);
+        const placeholder = await ky.post(`${base}/api/config`, {
+          headers,
+          json: { webUiAuthToken: 'your_web_ui_auth_token_here' },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(placeholder.status, 400);
 
-      const placeholder = await ky.post(`${base}/api/config`, {
-        headers,
-        json: { webUiAuthToken: 'your_web_ui_auth_token_here' },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(placeholder.status, 400);
+        const deleted = await ky.delete(`${base}/api/config/webUiAuthToken`, {
+          headers,
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(deleted.status, 400);
 
-      const deleted = await ky.delete(`${base}/api/config/webUiAuthToken`, {
-        headers,
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(deleted.status, 400);
+        // Env-var alias WEB_UI_AUTH_TOKEN must also be blocked on every POST and DELETE form.
+        const clearAliasEnvelope = await ky.post(`${base}/api/config`, {
+          headers,
+          json: { clear: ['WEB_UI_AUTH_TOKEN'] },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(clearAliasEnvelope.status, 400);
 
-      // Env-var alias WEB_UI_AUTH_TOKEN must also be blocked on every POST and DELETE form.
-      const clearAliasEnvelope = await ky.post(`${base}/api/config`, {
-        headers,
-        json: { clear: ['WEB_UI_AUTH_TOKEN'] },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(clearAliasEnvelope.status, 400);
+        const emptyAliasKv = await ky.post(`${base}/api/config`, {
+          headers,
+          json: { key: 'WEB_UI_AUTH_TOKEN', value: '' },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(emptyAliasKv.status, 400);
 
-      const emptyAliasKv = await ky.post(`${base}/api/config`, {
-        headers,
-        json: { key: 'WEB_UI_AUTH_TOKEN', value: '' },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(emptyAliasKv.status, 400);
+        const nullAliasPatch = await ky.post(`${base}/api/config`, {
+          headers,
+          json: { WEB_UI_AUTH_TOKEN: null },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(nullAliasPatch.status, 400);
 
-      const nullAliasPatch = await ky.post(`${base}/api/config`, {
-        headers,
-        json: { WEB_UI_AUTH_TOKEN: null },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(nullAliasPatch.status, 400);
+        const placeholderAliasPatch = await ky.post(`${base}/api/config`, {
+          headers,
+          json: { WEB_UI_AUTH_TOKEN: 'your_web_ui_auth_token_here' },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(placeholderAliasPatch.status, 400);
 
-      const placeholderAliasPatch = await ky.post(`${base}/api/config`, {
-        headers,
-        json: { WEB_UI_AUTH_TOKEN: 'your_web_ui_auth_token_here' },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(placeholderAliasPatch.status, 400);
+        const deletedAlias = await ky.delete(`${base}/api/config/WEB_UI_AUTH_TOKEN`, {
+          headers,
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(deletedAlias.status, 400);
 
-      const deletedAlias = await ky.delete(`${base}/api/config/WEB_UI_AUTH_TOKEN`, {
-        headers,
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(deletedAlias.status, 400);
-
-      assert.equal(store.resolveConfig().webUiAuthToken, 'bound-secret-token');
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
+        assert.equal(store.resolveConfig().webUiAuthToken, 'bound-secret-token');
+      }
+    );
   });
 
   it('rejects a dispatch whose repositoryPath does not belong to the resolved repositoryId', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_dispatch_path_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-    const pathA = path.join(dir, 'repo-a');
-    const pathB = path.join(dir, 'repo-b');
-    store.setOverride('repositories', [
-      { id: 'repo-a', name: 'Repo A', path: pathA, defaultBranch: 'main' },
-      { id: 'repo-b', name: 'Repo B', path: pathB, defaultBranch: 'main' },
-    ]);
-    const coordinator = new Coordinator({ configStore: store });
-    const started = await startWebServer({
-      configStore: store,
-      coordinator,
-      host: '127.0.0.1',
-      port: 0,
+    return withTempDir('hardening_dispatch_path_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      const pathA = path.join(dir, 'repo-a');
+      const pathB = path.join(dir, 'repo-b');
+      store.setOverride('repositories', [
+        { id: 'repo-a', name: 'Repo A', path: pathA, defaultBranch: 'main' },
+        { id: 'repo-b', name: 'Repo B', path: pathB, defaultBranch: 'main' },
+      ]);
+      const coordinator = new Coordinator({ configStore: store });
+      const started = await startWebServer({
+        configStore: store,
+        coordinator,
+        host: '127.0.0.1',
+        port: 0,
+      });
+
+      try {
+        const base = `http://127.0.0.1:${started.port}`;
+        const mismatched = await ky.post(`${base}/api/dispatch`, {
+          json: {
+            repositoryId: 'repo-a',
+            repositoryPath: pathB,
+            prompt: 'Inspect',
+            allowOverage: true,
+          },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(mismatched.status, 400);
+        const body = await mismatched.json<{ success: boolean; error?: string }>();
+        assert.equal(body.success, false);
+        assert.match(String(body.error), /repositoryPath/);
+
+        const borrowed = await ky.post(`${base}/api/dispatch`, {
+          json: {
+            repositoryId: 'unconfigured-slug',
+            repositoryPath: pathA,
+            prompt: 'Inspect',
+            allowOverage: true,
+          },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(borrowed.status, 400);
+
+        assert.equal(coordinator.queue.listTasks({ limit: 10 }).length, 0);
+      } finally {
+        await closeWebServer(started.server);
+
+        store.close();
+      }
     });
-
-    try {
-      const base = `http://127.0.0.1:${started.port}`;
-      const mismatched = await ky.post(`${base}/api/dispatch`, {
-        json: {
-          repositoryId: 'repo-a',
-          repositoryPath: pathB,
-          prompt: 'Inspect',
-          allowOverage: true,
-        },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(mismatched.status, 400);
-      const body = await mismatched.json<{ success: boolean; error?: string }>();
-      assert.equal(body.success, false);
-      assert.match(String(body.error), /repositoryPath/);
-
-      const borrowed = await ky.post(`${base}/api/dispatch`, {
-        json: {
-          repositoryId: 'unconfigured-slug',
-          repositoryPath: pathA,
-          prompt: 'Inspect',
-          allowOverage: true,
-        },
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(borrowed.status, 400);
-
-      assert.equal(coordinator.queue.listTasks({ limit: 10 }).length, 0);
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
   });
 
   it('rejects a concurrent duplicate retry for the same task id', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_retry_race_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {});
-    const task = { id: 'task-dup', status: 'completed' };
-    let releaseRetry: () => void = () => {};
-    const retryGate = new Promise<void>((resolve) => {
-      releaseRetry = resolve;
+    return withTempDir('hardening_retry_race_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {});
+      const task = { id: 'task-dup', status: 'completed' };
+      let releaseRetry: () => void = () => {};
+      const retryGate = new Promise<void>((resolve) => {
+        releaseRetry = resolve;
+      });
+      let retryCalls = 0;
+      const fakeCoordinator = {
+        queue: {
+          getTask: (id: string) => (id === task.id ? task : undefined),
+        },
+        retryTask: async () => {
+          retryCalls += 1;
+          await retryGate;
+          return { success: true, taskId: 'task-retried' };
+        },
+      } as unknown as Coordinator;
+      const started = await startWebServer({
+        configStore: store,
+        coordinator: fakeCoordinator,
+        host: '127.0.0.1',
+        port: 0,
+      });
+
+      try {
+        const base = `http://127.0.0.1:${started.port}`;
+        const firstPromise = ky.post(`${base}/api/tasks/${task.id}/retry`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+
+        while (retryCalls === 0) await sleep(5);
+
+        const second = await ky.post(`${base}/api/tasks/${task.id}/retry`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(second.status, 409);
+        assert.equal(retryCalls, 1);
+
+        releaseRetry();
+        const first = await firstPromise;
+        assert.equal(first.status, 200);
+
+        const third = await ky.post(`${base}/api/tasks/${task.id}/retry`, {
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(third.status, 200);
+        assert.equal(retryCalls, 2, 'the in-flight guard must clear after a retry finishes');
+      } finally {
+        releaseRetry();
+
+        await closeWebServer(started.server);
+
+        store.close();
+      }
     });
-    let retryCalls = 0;
-    const fakeCoordinator = {
-      queue: {
-        getTask: (id: string) => (id === task.id ? task : undefined),
-      },
-      retryTask: async () => {
-        retryCalls += 1;
-        await retryGate;
-        return { success: true, taskId: 'task-retried' };
-      },
-    } as unknown as Coordinator;
-    const started = await startWebServer({
-      configStore: store,
-      coordinator: fakeCoordinator,
-      host: '127.0.0.1',
-      port: 0,
-    });
-
-    try {
-      const base = `http://127.0.0.1:${started.port}`;
-      const firstPromise = ky.post(`${base}/api/tasks/${task.id}/retry`, {
-        retry: 0,
-        throwHttpErrors: false,
-      });
-
-      while (retryCalls === 0) await sleep(5);
-
-      const second = await ky.post(`${base}/api/tasks/${task.id}/retry`, {
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(second.status, 409);
-      assert.equal(retryCalls, 1);
-
-      releaseRetry();
-      const first = await firstPromise;
-      assert.equal(first.status, 200);
-
-      const third = await ky.post(`${base}/api/tasks/${task.id}/retry`, {
-        retry: 0,
-        throwHttpErrors: false,
-      });
-      assert.equal(third.status, 200);
-      assert.equal(retryCalls, 2, 'the in-flight guard must clear after a retry finishes');
-    } finally {
-      releaseRetry();
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
   });
 
   it('bulk resume skips a paused row that still has an in-flight run', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_bulk_resume_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
-    const coordinator = new Coordinator({ configStore: store });
-    const started = await startWebServer({
-      configStore: store,
-      coordinator,
-      host: '127.0.0.1',
-      port: 0,
-    });
-
-    try {
-      const base = `http://127.0.0.1:${started.port}`;
-      const row = coordinator.queue.createBacklogTask({
-        title: 'Paused live run',
-        prompt: 'Work',
-        repositoryId: 'agylity',
+    return withTempDir('hardening_bulk_resume_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      const coordinator = new Coordinator({ configStore: store });
+      const started = await startWebServer({
+        configStore: store,
+        coordinator,
+        host: '127.0.0.1',
+        port: 0,
       });
-      const run = coordinator.queue.enqueue({
-        repositoryId: 'agylity',
-        repositoryName: 'agylity',
-        repositoryPath: path.join(dir, 'repo'),
-        prompt: 'Work',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        prPolicy: 'all',
-        tier: 'backlog',
-        originId: row.id,
-      });
-      coordinator.queue.updateBacklogTask(row.id, { status: 'paused', swarmTaskId: run.id });
 
-      const blocked = await ky.patch(`${base}/api/backlog/bulk`, {
-        json: { ids: [row.id], action: 'resume' },
-        retry: 0,
-      });
-      const blockedBody = await blocked.json<{ updated: number; skipped: string[] }>();
-      assert.equal(blockedBody.updated, 0);
-      assert.deepEqual(blockedBody.skipped, [row.id]);
-      assert.equal(coordinator.queue.getBacklogTask(row.id)?.status, 'paused');
+      try {
+        const base = `http://127.0.0.1:${started.port}`;
+        const row = coordinator.queue.createBacklogTask({
+          title: 'Paused live run',
+          prompt: 'Work',
+          repositoryId: 'agylity',
+        });
+        const run = coordinator.queue.enqueue({
+          repositoryId: 'agylity',
+          repositoryName: 'agylity',
+          repositoryPath: path.join(dir, 'repo'),
+          prompt: 'Work',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          prPolicy: 'all',
+          tier: 'backlog',
+          originId: row.id,
+        });
+        coordinator.queue.updateBacklogTask(row.id, { status: 'paused', swarmTaskId: run.id });
 
-      coordinator.queue.updateTaskStatus(run.id, { status: 'completed' });
-      const resumed = await ky
-        .patch(`${base}/api/backlog/bulk`, {
+        const blocked = await ky.patch(`${base}/api/backlog/bulk`, {
           json: { ids: [row.id], action: 'resume' },
           retry: 0,
-        })
-        .json<{ updated: number; items: Array<{ status: string }> }>();
-      assert.equal(resumed.updated, 1);
-      assert.equal(resumed.items[0]?.status, 'pending');
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
+        });
+        const blockedBody = await blocked.json<{ updated: number; skipped: string[] }>();
+        assert.equal(blockedBody.updated, 0);
+        assert.deepEqual(blockedBody.skipped, [row.id]);
+        assert.equal(coordinator.queue.getBacklogTask(row.id)?.status, 'paused');
+
+        coordinator.queue.updateTaskStatus(run.id, { status: 'completed' });
+        const resumed = await ky
+          .patch(`${base}/api/backlog/bulk`, {
+            json: { ids: [row.id], action: 'resume' },
+            retry: 0,
+          })
+          .json<{ updated: number; items: Array<{ status: string }> }>();
+        assert.equal(resumed.updated, 1);
+        assert.equal(resumed.items[0]?.status, 'pending');
+      } finally {
+        await closeWebServer(started.server);
+
+        store.close();
+      }
+    });
   });
 
   it('gates on_reset cycle seeding on the updated trigger mode when cascade changes too', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_routine_seed_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), {
-      coordinatorEnabled: true,
-      defaultDispatchModel: 'claude-sonnet-5-5',
-    });
-    const sentryState = new SentryStateManager({ db: store.getDatabase() });
-    const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
-    sentryState.setState({
-      version: 1,
-      lastProbeAt: new Date().toISOString(),
-      lastProbeSource: 'connect_rpc',
-      pools: {
-        claude: {
-          resetTime,
-          remainingFraction: 0.8,
-          firedMilestones: [],
-          lastAlertSentAt: null,
+    return withTempDir('hardening_routine_seed_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        defaultDispatchModel: 'claude-sonnet-5-5',
+      });
+      const sentryState = new SentryStateManager({ db: store.getDatabase() });
+      const resetTime = new Date(Date.now() + 4 * 24 * 3_600_000).toISOString();
+      sentryState.setState({
+        version: 1,
+        lastProbeAt: new Date().toISOString(),
+        lastProbeSource: 'connect_rpc',
+        pools: {
+          claude: {
+            resetTime,
+            remainingFraction: 0.8,
+            firedMilestones: [],
+            lastAlertSentAt: null,
+          },
         },
-      },
-    });
-    const coordinator = new Coordinator({ configStore: store, sentryState });
-    const started = await startWebServer({
-      configStore: store,
-      coordinator,
-      sentryState,
-      host: '127.0.0.1',
-      port: 0,
-    });
+      });
+      const coordinator = new Coordinator({ configStore: store, sentryState });
+      const started = await startWebServer({
+        configStore: store,
+        coordinator,
+        sentryState,
+        host: '127.0.0.1',
+        port: 0,
+      });
 
-    try {
-      const base = `http://127.0.0.1:${started.port}`;
-      const created = await ky
-        .post(`${base}/api/routines`, {
-          json: {
-            title: 'On-reset routine',
-            prompt: 'Run',
-            repositoryId: 'agylity',
-            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-            triggerMode: 'on_reset',
-          },
-          retry: 0,
-        })
-        .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
-      assert.equal(created.lastTriggeredCycles.claude, resetTime);
+      try {
+        const base = `http://127.0.0.1:${started.port}`;
+        const created = await ky
+          .post(`${base}/api/routines`, {
+            json: {
+              title: 'On-reset routine',
+              prompt: 'Run',
+              repositoryId: 'agylity',
+              cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+              triggerMode: 'on_reset',
+            },
+            retry: 0,
+          })
+          .json<{ id: string; lastTriggeredCycles: Record<string, string> }>();
+        assert.equal(created.lastTriggeredCycles.claude, resetTime);
 
-      const patched = await ky
-        .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
-          json: {
-            triggerMode: 'pre_reset',
-            cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
-          },
-          retry: 0,
-        })
-        .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
-      assert.equal(patched.triggerMode, 'pre_reset');
-      assert.deepEqual(
-        patched.lastTriggeredCycles,
-        {},
-        'a pre_reset routine must not keep on_reset cycle stamps'
-      );
-    } finally {
-      await closeWebServer(started.server);
-      store.close();
-      cleanup();
-    }
+        const patched = await ky
+          .patch(`${base}/api/routines/${encodeURIComponent(created.id)}`, {
+            json: {
+              triggerMode: 'pre_reset',
+              cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+            },
+            retry: 0,
+          })
+          .json<{ triggerMode: string; lastTriggeredCycles: Record<string, string> }>();
+        assert.equal(patched.triggerMode, 'pre_reset');
+        assert.deepEqual(
+          patched.lastTriggeredCycles,
+          {},
+          'a pre_reset routine must not keep on_reset cycle stamps'
+        );
+      } finally {
+        await closeWebServer(started.server);
+
+        store.close();
+      }
+    });
   });
 });
 
@@ -7746,170 +7145,173 @@ describe('Backlog GitHub sync hardening', () => {
   });
 
   it('preserves a paused row whose run is still live when its issue closes', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_sync_paused_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
-    const coordinator = new Coordinator({ configStore: store });
+    return withTempDir('hardening_sync_paused_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
+      const coordinator = new Coordinator({ configStore: store });
 
-    try {
-      const row = coordinator.queue.createBacklogTask({
-        title: '[GH #7] Paused',
-        prompt: 'Work',
-        repositoryId: 'OtterBoops/repo',
-        githubIssueNumber: 7,
-      });
-      const run = coordinator.queue.enqueue({
-        repositoryId: 'OtterBoops/repo',
-        repositoryName: 'repo',
-        repositoryPath: path.join(dir, 'repo'),
-        prompt: 'Work',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        prPolicy: 'all',
-        tier: 'backlog',
-        originId: row.id,
-      });
-      coordinator.queue.updateBacklogTask(row.id, { status: 'paused', swarmTaskId: run.id });
+      try {
+        const row = coordinator.queue.createBacklogTask({
+          title: '[GH #7] Paused',
+          prompt: 'Work',
+          repositoryId: 'OtterBoops/repo',
+          githubIssueNumber: 7,
+        });
+        const run = coordinator.queue.enqueue({
+          repositoryId: 'OtterBoops/repo',
+          repositoryName: 'repo',
+          repositoryPath: path.join(dir, 'repo'),
+          prompt: 'Work',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          prPolicy: 'all',
+          tier: 'backlog',
+          originId: row.id,
+        });
+        coordinator.queue.updateBacklogTask(row.id, { status: 'paused', swarmTaskId: run.id });
 
-      const mockRes = createMockResponse();
-      await handleSyncGithubBacklog(
-        {} as http.IncomingMessage,
-        mockRes.res,
-        { configStore: store, coordinator },
-        'POST',
-        { listOpenIssues: async () => ({ ok: true, truncated: false, issues: [] }) }
-      );
+        const mockRes = createMockResponse();
+        await handleSyncGithubBacklog(
+          {} as http.IncomingMessage,
+          mockRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          { listOpenIssues: async () => ({ ok: true, truncated: false, issues: [] }) }
+        );
 
-      assert.equal(mockRes.getStatus(), 200);
-      assert.equal(mockRes.getBody().canceledCount, 0);
-      assert.equal(coordinator.queue.getBacklogTask(row.id)?.status, 'paused');
-    } finally {
-      store.close();
-      cleanup();
-    }
+        assert.equal(mockRes.getStatus(), 200);
+        assert.equal(mockRes.getBody().canceledCount, 0);
+        assert.equal(coordinator.queue.getBacklogTask(row.id)?.status, 'paused');
+      } finally {
+        store.close();
+      }
+    });
   });
 
   it('re-reads a pending row before rewriting its prompt after an async relationship fetch', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_sync_reread_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
-    const coordinator = new Coordinator({ configStore: store });
-    let releaseRelations: () => void = () => {};
-    const relationsGate = new Promise<void>((resolve) => {
-      releaseRelations = resolve;
-    });
-    let relationsStarted = false;
-
-    try {
-      const row = coordinator.queue.createBacklogTask({
-        title: '[GH #9] Pending',
-        prompt: 'Base body',
-        repositoryId: 'OtterBoops/repo',
-        githubIssueNumber: 9,
+    return withTempDir('hardening_sync_reread_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
+      const coordinator = new Coordinator({ configStore: store });
+      let releaseRelations: () => void = () => {};
+      const relationsGate = new Promise<void>((resolve) => {
+        releaseRelations = resolve;
       });
-      const mockRes = createMockResponse();
-      const syncPromise = handleSyncGithubBacklog(
-        {} as http.IncomingMessage,
-        mockRes.res,
-        { configStore: store, coordinator },
-        'POST',
-        {
-          listOpenIssues: async () => ({
-            ok: true,
-            truncated: false,
-            issues: [{ number: 9, title: 'Pending', body: 'Base body' }],
-          }),
-          listIssueRelations: async () => {
-            relationsStarted = true;
-            await relationsGate;
-            return {
+      let relationsStarted = false;
+
+      try {
+        const row = coordinator.queue.createBacklogTask({
+          title: '[GH #9] Pending',
+          prompt: 'Base body',
+          repositoryId: 'OtterBoops/repo',
+          githubIssueNumber: 9,
+        });
+        const mockRes = createMockResponse();
+        const syncPromise = handleSyncGithubBacklog(
+          {} as http.IncomingMessage,
+          mockRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            listOpenIssues: async () => ({
               ok: true,
-              relations: {
-                blockedBy: [{ number: 12, title: 'Blocker', state: 'open' }],
-                blocking: [],
-                subIssues: [],
-              },
-            };
-          },
-        }
-      );
+              truncated: false,
+              issues: [{ number: 9, title: 'Pending', body: 'Base body' }],
+            }),
+            listIssueRelations: async () => {
+              relationsStarted = true;
+              await relationsGate;
+              return {
+                ok: true,
+                relations: {
+                  blockedBy: [{ number: 12, title: 'Blocker', state: 'open' }],
+                  blocking: [],
+                  subIssues: [],
+                },
+              };
+            },
+          }
+        );
 
-      while (!relationsStarted) await sleep(5);
-      coordinator.queue.updateBacklogTask(row.id, {
-        status: 'paused',
-        prompt: 'User edit during sync',
-      });
-      releaseRelations();
-      await syncPromise;
+        while (!relationsStarted) await sleep(5);
+        coordinator.queue.updateBacklogTask(row.id, {
+          status: 'paused',
+          prompt: 'User edit during sync',
+        });
+        releaseRelations();
+        await syncPromise;
 
-      const after = coordinator.queue.getBacklogTask(row.id);
-      assert.equal(after?.status, 'paused');
-      assert.equal(after?.prompt, 'User edit during sync');
-    } finally {
-      releaseRelations();
-      store.close();
-      cleanup();
-    }
+        const after = coordinator.queue.getBacklogTask(row.id);
+        assert.equal(after?.status, 'paused');
+        assert.equal(after?.prompt, 'User edit during sync');
+      } finally {
+        releaseRelations();
+
+        store.close();
+      }
+    });
   });
 
   it('serializes concurrent GitHub backlog syncs into one in-flight run', async () => {
-    const { dir, cleanup } = makeTempDir('hardening_sync_concurrent_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
-    const coordinator = new Coordinator({ configStore: store });
-    let releaseIssues: () => void = () => {};
-    const issuesGate = new Promise<void>((resolve) => {
-      releaseIssues = resolve;
-    });
-    let issueCalls = 0;
+    return withTempDir('hardening_sync_concurrent_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
+      const coordinator = new Coordinator({ configStore: store });
+      let releaseIssues: () => void = () => {};
+      const issuesGate = new Promise<void>((resolve) => {
+        releaseIssues = resolve;
+      });
+      let issueCalls = 0;
 
-    try {
-      const deps = {
-        listOpenIssues: async () => {
-          issueCalls += 1;
-          await issuesGate;
-          return {
+      try {
+        const deps = {
+          listOpenIssues: async () => {
+            issueCalls += 1;
+            await issuesGate;
+            return {
+              ok: true as const,
+              truncated: false,
+              issues: [{ number: 1, title: 'One', body: 'Body' }],
+            };
+          },
+          listIssueRelations: async () => ({
             ok: true as const,
-            truncated: false,
-            issues: [{ number: 1, title: 'One', body: 'Body' }],
-          };
-        },
-        listIssueRelations: async () => ({
-          ok: true as const,
-          relations: { blockedBy: [], blocking: [], subIssues: [] },
-        }),
-      };
-      const options = { configStore: store, coordinator };
-      const res1 = createMockResponse();
-      const res2 = createMockResponse();
-      const first = handleSyncGithubBacklog(
-        {} as http.IncomingMessage,
-        res1.res,
-        options,
-        'POST',
-        deps
-      );
+            relations: { blockedBy: [], blocking: [], subIssues: [] },
+          }),
+        };
+        const options = { configStore: store, coordinator };
+        const res1 = createMockResponse();
+        const res2 = createMockResponse();
+        const first = handleSyncGithubBacklog(
+          {} as http.IncomingMessage,
+          res1.res,
+          options,
+          'POST',
+          deps
+        );
 
-      while (issueCalls === 0) await sleep(5);
+        while (issueCalls === 0) await sleep(5);
 
-      const second = handleSyncGithubBacklog(
-        {} as http.IncomingMessage,
-        res2.res,
-        options,
-        'POST',
-        deps
-      );
-      await sleep(20);
-      releaseIssues();
-      await Promise.all([first, second]);
+        const second = handleSyncGithubBacklog(
+          {} as http.IncomingMessage,
+          res2.res,
+          options,
+          'POST',
+          deps
+        );
+        await sleep(20);
+        releaseIssues();
+        await Promise.all([first, second]);
 
-      assert.equal(issueCalls, 1, 'a concurrent sync must join the in-flight run');
-      assert.equal(res1.getBody().importedCount, 1);
-      assert.equal(res2.getBody().importedCount, 1);
-      assert.equal(
-        coordinator.queue.listBacklogTasks().filter((task) => task.githubIssueNumber === 1).length,
-        1
-      );
-    } finally {
-      releaseIssues();
-      store.close();
-      cleanup();
-    }
+        assert.equal(issueCalls, 1, 'a concurrent sync must join the in-flight run');
+        assert.equal(res1.getBody().importedCount, 1);
+        assert.equal(res2.getBody().importedCount, 1);
+        assert.equal(
+          coordinator.queue.listBacklogTasks().filter((task) => task.githubIssueNumber === 1)
+            .length,
+          1
+        );
+      } finally {
+        releaseIssues();
+
+        store.close();
+      }
+    });
   });
 });

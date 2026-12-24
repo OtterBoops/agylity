@@ -33,7 +33,7 @@ export interface ConfigWriteResult extends ConfigData {
   cleared?: string[];
 }
 
-interface PoolPolicy {
+export interface PoolPolicy {
   alertsEnabled: boolean;
   dispatchEnabled: boolean;
 }
@@ -42,10 +42,14 @@ const FIELD_INDEX = new Map(ALL_SETTINGS_FIELDS.map((field) => [field.key, field
 
 const SECRET_MASKS = new Set(['••••••••', '********']);
 
+/** A stored secret arrives as the mask; the input stays empty and the placeholder says so. */
+export const editableSecretValue = (value: string): string =>
+  SECRET_MASKS.has(value.trim()) ? '' : value;
+
 const POOL_GROUPS: readonly PoolGroup[] = ['gemini', 'claude'];
 
-// Mirrors POLICY_DEFAULTS in PoolGroupPoliciesCard: a drift here would save a policy the card never drew.
-const POOL_POLICY_DEFAULTS: Record<PoolGroup, PoolPolicy> = {
+// Gemini ships on out of the box; the Claude bucket stays off so it cannot drain credits unattended.
+export const POOL_POLICY_DEFAULTS: Record<PoolGroup, PoolPolicy> = {
   gemini: { alertsEnabled: true, dispatchEnabled: true },
   claude: { alertsEnabled: false, dispatchEnabled: false },
 };

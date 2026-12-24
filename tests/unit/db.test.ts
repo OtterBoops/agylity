@@ -32,7 +32,7 @@ describe('AppDatabase (node:sqlite Native Storage)', () => {
   it('creates required tables and sets synchronous NORMAL pragma', () => {
     const raw = db.getRawDb();
     const syncPragma = raw.prepare('PRAGMA synchronous;').get() as { synchronous: number };
-    assert.equal(syncPragma.synchronous, 1); // 1 = NORMAL
+    assert.equal(syncPragma.synchronous, 1);
 
     const tableCheck = raw
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='settings';")

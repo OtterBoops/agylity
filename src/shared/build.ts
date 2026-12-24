@@ -26,7 +26,7 @@ export const formatBuildLabel = (
   commit: string | null
 ): string => (channel === 'main' && commit ? `main · ${commit}` : `v${version}`);
 
-// Main moves per commit, so there is no ordering to compare — a different short SHA is the signal.
+// Main moves per commit, so there is no ordering to compare: a different short SHA is the signal.
 export const isNewerMainCommit = (current?: string | null, latest?: string | null): boolean => {
   const currentSha = normalizeBuildCommit(current);
   const latestSha = normalizeBuildCommit(latest);

@@ -63,7 +63,6 @@ export interface TaskExecutorOptions {
   cascade?: CascadeHop[];
   mirrorCacheDir?: string;
   useMirrorCache?: boolean;
-  /** Optional hook for resolving git author identity from a leased GitHub token (overridable in tests). */
   resolveGithubIdentityFn?: (token: string) => Promise<{ name: string; email: string } | undefined>;
 }
 

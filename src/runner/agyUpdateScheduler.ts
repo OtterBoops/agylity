@@ -1,5 +1,6 @@
 import type { Logger } from '../logs/logger.js';
 import type { AgyUpdaterLike } from '../agy/updater.js';
+import { clampTimerDelayMs } from '../shared/timers.js';
 
 const AGY_UPDATE_RETRY_MAX_MS = 30_000;
 
@@ -35,8 +36,7 @@ export class AgyUpdateScheduler {
     }
     if (this.intervalHours <= 0) return;
 
-    // setTimeout overflows above 2^31-1 ms and fires immediately, so the delay is clamped.
-    const intervalMs = Math.min(this.intervalHours * 3600 * 1000, 2_147_483_647);
+    const intervalMs = clampTimerDelayMs(this.intervalHours * 3600 * 1000);
     const retryMs = Math.max(1, Math.min(intervalMs, AGY_UPDATE_RETRY_MAX_MS));
     const arm = (delayMs: number): void => {
       if (!isCurrentGeneration()) return;

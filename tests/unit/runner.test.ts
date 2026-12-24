@@ -18,7 +18,7 @@ import http from 'node:http';
 import type net from 'node:net';
 import type { ChildProcess } from 'node:child_process';
 import path from 'node:path';
-import { createMemorySink, makeTempDir } from '../e2e/harness/index.js';
+import { createMemorySink, makeTempDir, withTempDir } from '../e2e/harness/index.js';
 import { createLogger } from '../../src/logs/logger.js';
 import { AppDatabase } from '../../src/storage/db.js';
 import { TaskQueue, type SwarmTask } from '../../src/coordinator/queue.js';
@@ -63,6 +63,14 @@ import {
 import { HEARTBEAT_TAIL_BYTES } from '../../src/shared/contracts.js';
 
 const TELEMETRY_LINE = '{"num_turns":4,"usage":{"total_tokens":1234,"thinking_tokens":321}}';
+
+const createBarrier = (): { promise: Promise<void>; resolve: () => void } => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
 
 const stripRunnerGitConfig = (args: readonly string[]): string[] => {
   const result: string[] = [];
@@ -121,93 +129,93 @@ const createBranchTrackingExec = (
 describe('Unit Tests: Runner telemetry preservation (Workstream 2)', () => {
   describe('1. Zero-diff TaskExecutor result', () => {
     it('reports telemetry on the noChanges path instead of dropping the cost of the run', async () => {
-      const { dir, cleanup } = makeTempDir('runner_nochanges_');
-      const db = new AppDatabase(path.join(dir, 'test.db'));
+      return withTempDir('runner_nochanges_', async (dir) => {
+        const db = new AppDatabase(path.join(dir, 'test.db'));
 
-      try {
-        const queue = new TaskQueue(db);
-        const task = queue.enqueue({
-          repositoryName: 'agylity',
-          repositoryPath: dir,
-          prompt: 'Answer a question without touching files',
-          cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
-        });
+        try {
+          const queue = new TaskQueue(db);
+          const task = queue.enqueue({
+            repositoryName: 'agylity',
+            repositoryPath: dir,
+            prompt: 'Answer a question without touching files',
+            cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+          });
 
-        const executor = new TaskExecutor({
-          agyBinPath: 'agy',
-          dirExistsFn: () => true,
-          execFileFn: createBranchTrackingExec(async (file, args) => {
-            if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
-            if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-            if (file === 'agy') return { stdout: `${TELEMETRY_LINE}\n`, stderr: '' };
-            return { stdout: '', stderr: '' };
-          }),
-        });
+          const executor = new TaskExecutor({
+            agyBinPath: 'agy',
+            dirExistsFn: () => true,
+            execFileFn: createBranchTrackingExec(async (file, args) => {
+              if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
+              if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+              if (file === 'agy') return { stdout: `${TELEMETRY_LINE}\n`, stderr: '' };
+              return { stdout: '', stderr: '' };
+            }),
+          });
 
-        const result = await executor.execute(task);
+          const result = await executor.execute(task);
 
-        assert.equal(result.success, true);
-        assert.equal(result.noChanges, true);
-        assert.equal(result.branchName, null);
-        assert.deepEqual(
-          {
-            numTurns: result.numTurns,
-            totalTokens: result.totalTokens,
-            thinkingTokens: result.thinkingTokens,
-          },
-          { numTurns: 4, totalTokens: 1234, thinkingTokens: 321 }
-        );
-      } finally {
-        db.close();
-        cleanup();
-      }
+          assert.equal(result.success, true);
+          assert.equal(result.noChanges, true);
+          assert.equal(result.branchName, null);
+          assert.deepEqual(
+            {
+              numTurns: result.numTurns,
+              totalTokens: result.totalTokens,
+              thinkingTokens: result.thinkingTokens,
+            },
+            { numTurns: 4, totalTokens: 1234, thinkingTokens: 321 }
+          );
+        } finally {
+          db.close();
+        }
+      });
     });
 
     it('fails the run and keeps the branch when the commit itself fails', async () => {
-      const { dir, cleanup } = makeTempDir('runner_commit_fail_');
-      const { task, db } = enqueueTask(dir);
-      const gitCalls: string[][] = [];
+      return withTempDir('runner_commit_fail_', async (dir) => {
+        const { task, db } = enqueueTask(dir);
+        const gitCalls: string[][] = [];
 
-      try {
-        const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'work done\n'));
+        try {
+          const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'work done\n'));
 
-        const executor = new TaskExecutor({
-          agyBinPath: 'agy',
-          dirExistsFn: () => true,
-          spawnFn,
-          killProcessTreeFn: async () => {},
-          execFileFn: createBranchTrackingExec(async (file, args) => {
-            if (file !== 'git') return { stdout: '', stderr: '' };
-            gitCalls.push([...args]);
-            if (args[0] === 'status') return { stdout: ' M src/app.ts', stderr: '' };
-            if (args[0] === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {
-              throw Object.assign(new Error('staged changes'), { code: 1 });
-            }
-            if (args[0] === 'commit') {
-              const err: any = new Error('git commit failed');
-              err.stderr = 'fatal: pre-commit hook declined';
-              throw err;
-            }
-            if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-            return { stdout: '', stderr: '' };
-          }),
-        });
+          const executor = new TaskExecutor({
+            agyBinPath: 'agy',
+            dirExistsFn: () => true,
+            spawnFn,
+            killProcessTreeFn: async () => {},
+            execFileFn: createBranchTrackingExec(async (file, args) => {
+              if (file !== 'git') return { stdout: '', stderr: '' };
+              gitCalls.push([...args]);
+              if (args[0] === 'status') return { stdout: ' M src/app.ts', stderr: '' };
+              if (args[0] === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {
+                throw Object.assign(new Error('staged changes'), { code: 1 });
+              }
+              if (args[0] === 'commit') {
+                const err: any = new Error('git commit failed');
+                err.stderr = 'fatal: pre-commit hook declined';
+                throw err;
+              }
+              if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+              return { stdout: '', stderr: '' };
+            }),
+          });
 
-        const result = await executor.execute(task);
+          const result = await executor.execute(task);
 
-        assert.equal(result.success, false);
-        assert.equal(result.noChanges, undefined);
-        assert.match(result.error ?? '', /pre-commit hook declined/);
-        assert.ok(result.branchName, 'the branch holding the uncommitted work must be kept');
-        assert.equal(
-          gitCalls.some((args) => args[0] === 'branch' && args.includes('-D')),
-          false,
-          'a failed commit must not discard the branch'
-        );
-      } finally {
-        db.close();
-        cleanup();
-      }
+          assert.equal(result.success, false);
+          assert.equal(result.noChanges, undefined);
+          assert.match(result.error ?? '', /pre-commit hook declined/);
+          assert.ok(result.branchName, 'the branch holding the uncommitted work must be kept');
+          assert.equal(
+            gitCalls.some((args) => args[0] === 'branch' && args.includes('-D')),
+            false,
+            'a failed commit must not discard the branch'
+          );
+        } finally {
+          db.close();
+        }
+      });
     });
   });
 
@@ -353,207 +361,212 @@ const enqueueTask = (
 
 describe('Runner: process-group subprocess control', () => {
   it('kills the child process tree and fails the run without committing when aborted', async () => {
-    const { dir, cleanup } = makeTempDir('runner_abort_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_abort_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const gitCalls: string[][] = [];
-      const killedPids: number[] = [];
-      const { spawnFn, calls } = recordSpawn();
+      try {
+        const gitCalls: string[][] = [];
+        const killedPids: number[] = [];
+        const { spawnFn, calls } = recordSpawn();
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async (pid) => {
-          killedPids.push(pid);
-        },
-        execFileFn: createGitExecFile({ status: () => '' }, gitCalls),
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async (pid) => {
+            killedPids.push(pid);
+          },
+          execFileFn: createGitExecFile({ status: () => '' }, gitCalls),
+        });
 
-      const controller = new AbortController();
-      const run = executor.execute(task, { signal: controller.signal });
+        const controller = new AbortController();
+        const run = executor.execute(task, { signal: controller.signal });
 
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      controller.abort();
-      const result = await run;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        controller.abort();
+        const result = await run;
 
-      assert.equal(result.success, false);
-      assert.match(String(result.error), /abort/i);
-      assert.equal(killedPids.length > 0, true);
-      assert.equal(killedPids[0], calls[0]?.child.pid);
-      assert.equal(
-        gitCalls.some((args) => args[0] === 'commit' || args[0] === 'push'),
-        false
-      );
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, false);
+        assert.match(String(result.error), /abort/i);
+        assert.equal(killedPids.length > 0, true);
+        assert.equal(killedPids[0], calls[0]?.child.pid);
+        assert.equal(
+          gitCalls.some((args) => args[0] === 'commit' || args[0] === 'push'),
+          false
+        );
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('caps the streamed onOutput tail at 16 KB and keeps the newest bytes', async () => {
-    const { dir, cleanup } = makeTempDir('runner_tail_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_tail_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const payload = `${'a'.repeat(20000)}${'b'.repeat(20000)}NEWEST_BYTES`;
-      const { spawnFn } = recordSpawn((call) => {
-        finishChild(call.child, 0, payload);
-      });
+      try {
+        const payload = `${'a'.repeat(20000)}${'b'.repeat(20000)}NEWEST_BYTES`;
+        const { spawnFn } = recordSpawn((call) => {
+          finishChild(call.child, 0, payload);
+        });
 
-      const tails: string[] = [];
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '' }),
-      });
+        const tails: string[] = [];
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '' }),
+        });
 
-      const result = await executor.execute(task, {
-        onOutput: (tail) => {
-          tails.push(tail);
-        },
-      });
+        const result = await executor.execute(task, {
+          onOutput: (tail) => {
+            tails.push(tail);
+          },
+        });
 
-      assert.equal(result.success, true);
-      assert.equal(tails.length > 0, true);
-      assert.equal(
-        tails.every((tail) => tail.length <= 16384),
-        true
-      );
-      assert.equal(tails.at(-1)?.endsWith('NEWEST_BYTES'), true);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, true);
+        assert.equal(tails.length > 0, true);
+        assert.equal(
+          tails.every((tail) => tail.length <= 16384),
+          true
+        );
+        assert.equal(tails.at(-1)?.endsWith('NEWEST_BYTES'), true);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('rejects a hung command by killing its tree instead of leaking it', async () => {
-    const { dir, cleanup } = makeTempDir('runner_timeout_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_timeout_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const killedPids: number[] = [];
-      // Never closes: only the timeout can end this run.
-      const { spawnFn } = recordSpawn();
+      try {
+        const killedPids: number[] = [];
+        // Never closes: only the timeout can end this run.
+        const { spawnFn } = recordSpawn();
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        timeoutMs: 40,
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async (pid) => {
-          killedPids.push(pid);
-        },
-        execFileFn: createGitExecFile({ status: () => '' }),
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          timeoutMs: 40,
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async (pid) => {
+            killedPids.push(pid);
+          },
+          execFileFn: createGitExecFile({ status: () => '' }),
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(result.success, false);
-      assert.match(String(result.error), /timed out/i);
-      assert.equal(killedPids.length, 1);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, false);
+        assert.match(String(result.error), /timed out/i);
+        assert.equal(killedPids.length, 1);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('rejects a nonzero exit as a failed run', async () => {
-    const { dir, cleanup } = makeTempDir('runner_exit_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_exit_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const { spawnFn } = recordSpawn((call) => {
-        finishChild(call.child, 3, 'partial work', 'boom: agent crashed');
-      });
+      try {
+        const { spawnFn } = recordSpawn((call) => {
+          finishChild(call.child, 3, 'partial work', 'boom: agent crashed');
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '' }),
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '' }),
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(result.success, false);
-      assert.match(String(result.error), /boom: agent crashed/);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, false);
+        assert.match(String(result.error), /boom: agent crashed/);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('reaps the process group even when the child exited cleanly', async () => {
-    const { dir, cleanup } = makeTempDir('runner_clean_exit_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_clean_exit_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const killedPids: number[] = [];
-      const { spawnFn } = recordSpawn((call) => {
-        finishChild(call.child, 0, 'done\n');
-      });
+      try {
+        const killedPids: number[] = [];
+        const { spawnFn } = recordSpawn((call) => {
+          finishChild(call.child, 0, 'done\n');
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async (pid) => {
-          killedPids.push(pid);
-        },
-        execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async (pid) => {
+            killedPids.push(pid);
+          },
+          execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(result.success, true);
-      assert.equal(killedPids.length, 1, 'a clean exit still reaps descendants left in the group');
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, true);
+        assert.equal(
+          killedPids.length,
+          1,
+          'a clean exit still reaps descendants left in the group'
+        );
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('redacts a credential that surfaces on the failure path before it is logged or returned', async () => {
-    const { dir, cleanup } = makeTempDir('runner_failure_redact_');
-    const { task, db } = enqueueTask(dir);
-    const previousToken = process.env.GITHUB_TOKEN;
-    process.env.GITHUB_TOKEN = 'ghp_failurepathsecret123';
+    return withTempDir('runner_failure_redact_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const previousToken = process.env.GITHUB_TOKEN;
+      process.env.GITHUB_TOKEN = 'ghp_failurepathsecret123';
 
-    try {
-      const { spawnFn } = recordSpawn((call) => {
-        finishChild(
-          call.child,
-          1,
-          '',
-          'fatal: https://x-access-token:ghp_failurepathsecret123@github.com/OtterBoops/agylity.git'
-        );
-      });
+      try {
+        const { spawnFn } = recordSpawn((call) => {
+          finishChild(
+            call.child,
+            1,
+            '',
+            'fatal: https://x-access-token:ghp_failurepathsecret123@github.com/OtterBoops/agylity.git'
+          );
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '' }),
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '' }),
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(result.success, false);
-      assert.equal(String(result.error).includes('ghp_failurepathsecret123'), false);
-      assert.equal(String(result.output).includes('ghp_failurepathsecret123'), false);
-      assert.equal(String(result.error).includes('[redacted]'), true);
-    } finally {
-      if (previousToken === undefined) delete process.env.GITHUB_TOKEN;
-      else process.env.GITHUB_TOKEN = previousToken;
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, false);
+        assert.equal(String(result.error).includes('ghp_failurepathsecret123'), false);
+        assert.equal(String(result.output).includes('ghp_failurepathsecret123'), false);
+        assert.equal(String(result.error).includes('[redacted]'), true);
+      } finally {
+        if (previousToken === undefined) delete process.env.GITHUB_TOKEN;
+        else process.env.GITHUB_TOKEN = previousToken;
+
+        db.close();
+      }
+    });
   });
 });
 
@@ -588,344 +601,344 @@ describe('Runner: capacity-exhaustion detection', () => {
 
 describe('Runner: effortless models', () => {
   it('omits --effort for a model that advertises no effort variants', async () => {
-    const { dir, cleanup } = makeTempDir('runner_effortless_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [{ model: 'gemini-pro-orchestrator-argon', effort: 'high' }],
+    return withTempDir('runner_effortless_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [{ model: 'gemini-pro-orchestrator-argon', effort: 'high' }],
+      });
+
+      try {
+        const { spawnFn, calls } = recordSpawn((call) => {
+          finishChild(call.child, 0, 'done\n');
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
+        });
+
+        const result = await executor.execute(task);
+
+        assert.equal(result.success, true);
+        assert.equal(modelOf(calls[0]), 'gemini-pro-orchestrator-argon');
+        assert.equal(calls[0]?.args.includes('--effort'), false);
+        assert.equal(promptOf(calls[0]).includes('(high reasoning)'), false);
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      const { spawnFn, calls } = recordSpawn((call) => {
-        finishChild(call.child, 0, 'done\n');
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
-      });
-
-      const result = await executor.execute(task);
-
-      assert.equal(result.success, true);
-      assert.equal(modelOf(calls[0]), 'gemini-pro-orchestrator-argon');
-      assert.equal(calls[0]?.args.includes('--effort'), false);
-      assert.equal(promptOf(calls[0]).includes('(high reasoning)'), false);
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 
   it('still passes --effort for a model that advertises variants', async () => {
-    const { dir, cleanup } = makeTempDir('runner_effort_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+    return withTempDir('runner_effort_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+      });
+
+      try {
+        const { spawnFn, calls } = recordSpawn((call) => {
+          finishChild(call.child, 0, 'done\n');
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
+        });
+
+        const result = await executor.execute(task);
+
+        assert.equal(result.success, true);
+        const args = calls[0]?.args ?? [];
+        const effortIndex = args.indexOf('--effort');
+        assert.equal(effortIndex === -1 ? '' : args[effortIndex + 1], 'high');
+        assert.ok(promptOf(calls[0]).includes('(high reasoning)'));
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      const { spawnFn, calls } = recordSpawn((call) => {
-        finishChild(call.child, 0, 'done\n');
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
-      });
-
-      const result = await executor.execute(task);
-
-      assert.equal(result.success, true);
-      const args = calls[0]?.args ?? [];
-      const effortIndex = args.indexOf('--effort');
-      assert.equal(effortIndex === -1 ? '' : args[effortIndex + 1], 'high');
-      assert.ok(promptOf(calls[0]).includes('(high reasoning)'));
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 });
 
 describe('Runner: capacity fallback with continuation context', () => {
   it('re-runs a clean tree with the next candidate model and the original prompt', async () => {
-    const { dir, cleanup } = makeTempDir('runner_fallback_clean_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
+    return withTempDir('runner_fallback_clean_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+      });
+
+      try {
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(call.child, 1, 'MODEL_CAPACITY_EXHAUSTED\n');
+            return;
+          }
+          finishChild(call.child, 0, 'done\n');
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
+        });
+
+        const result = await executor.execute(task);
+
+        assert.equal(result.success, true);
+        assert.equal(calls.length, 2);
+        assert.equal(modelOf(calls[0]), 'gemini-4-argon');
+        assert.equal(modelOf(calls[1]), 'gemini-4-hydrogen');
+        assert.ok(promptOf(calls[1]).includes(task.prompt));
+        assert.equal(promptOf(calls[1]).includes('[CONTINUATION CONTEXT]'), false);
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(call.child, 1, 'MODEL_CAPACITY_EXHAUSTED\n');
-          return;
-        }
-        finishChild(call.child, 0, 'done\n');
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
-      });
-
-      const result = await executor.execute(task);
-
-      assert.equal(result.success, true);
-      assert.equal(calls.length, 2);
-      assert.equal(modelOf(calls[0]), 'gemini-4-argon');
-      assert.equal(modelOf(calls[1]), 'gemini-4-hydrogen');
-      assert.ok(promptOf(calls[1]).includes(task.prompt));
-      assert.equal(promptOf(calls[1]).includes('[CONTINUATION CONTEXT]'), false);
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 
   it('hands dirty partial work over with git status, diff stat and a 2000-char tail', async () => {
-    const { dir, cleanup } = makeTempDir('runner_fallback_dirty_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
-    });
-
-    try {
-      let statusCalls = 0;
-      const gitCalls: string[][] = [];
-      const firstOutput = `START_MARKER${'x'.repeat(2500)}MODEL_CAPACITY_EXHAUSTED TAIL_MARKER_END`;
-
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(call.child, 1, firstOutput);
-          return;
-        }
-        finishChild(call.child, 0, 'done\n');
+    return withTempDir('runner_fallback_dirty_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
       });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile(
-          {
-            status: () => {
-              statusCalls += 1;
-              return statusCalls === 1 ? '' : ' M src/a.ts\n';
+      try {
+        let statusCalls = 0;
+        const gitCalls: string[][] = [];
+        const firstOutput = `START_MARKER${'x'.repeat(2500)}MODEL_CAPACITY_EXHAUSTED TAIL_MARKER_END`;
+
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(call.child, 1, firstOutput);
+            return;
+          }
+          finishChild(call.child, 0, 'done\n');
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile(
+            {
+              status: () => {
+                statusCalls += 1;
+                return statusCalls === 1 ? '' : ' M src/a.ts\n';
+              },
+              revList: () => '0\n',
+              diffStat: ' src/a.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n',
             },
-            revList: () => '0\n',
-            diffStat: ' src/a.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n',
-          },
-          gitCalls
-        ),
-      });
+            gitCalls
+          ),
+        });
 
-      const result = await executor.execute(task);
-      const prompt = promptOf(calls[1]);
+        const result = await executor.execute(task);
+        const prompt = promptOf(calls[1]);
 
-      assert.equal(result.success, true);
-      assert.equal(calls.length, 2);
-      assert.equal(modelOf(calls[1]), 'gemini-4-hydrogen');
-      assert.ok(prompt.startsWith('[CONTINUATION CONTEXT]'));
-      assert.ok(prompt.includes('A previous attempt with model gemini-4-argon'));
-      assert.ok(prompt.includes('Current git status:'));
-      assert.ok(prompt.includes(' M src/a.ts'));
-      assert.ok(prompt.includes('Diff summary:'));
-      assert.ok(prompt.includes('src/a.ts | 2 +-'));
-      assert.ok(prompt.includes('TAIL_MARKER_END'));
-      assert.equal(prompt.includes('START_MARKER'), false);
-      assert.ok(prompt.includes(task.prompt));
-      assert.equal(
-        gitCalls.some((args) => args[0] === 'stash' || args[0] === 'reset'),
-        false
-      );
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, true);
+        assert.equal(calls.length, 2);
+        assert.equal(modelOf(calls[1]), 'gemini-4-hydrogen');
+        assert.ok(prompt.startsWith('[CONTINUATION CONTEXT]'));
+        assert.ok(prompt.includes('A previous attempt with model gemini-4-argon'));
+        assert.ok(prompt.includes('Current git status:'));
+        assert.ok(prompt.includes(' M src/a.ts'));
+        assert.ok(prompt.includes('Diff summary:'));
+        assert.ok(prompt.includes('src/a.ts | 2 +-'));
+        assert.ok(prompt.includes('TAIL_MARKER_END'));
+        assert.equal(prompt.includes('START_MARKER'), false);
+        assert.ok(prompt.includes(task.prompt));
+        assert.equal(
+          gitCalls.some((args) => args[0] === 'stash' || args[0] === 'reset'),
+          false
+        );
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('does not fail over when only the attempt’s own transcript mentions a capacity signal', async () => {
-    const { dir, cleanup } = makeTempDir('runner_transcript_capacity_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
+    return withTempDir('runner_transcript_capacity_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+      });
+
+      try {
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(
+              call.child,
+              1,
+              [
+                JSON.stringify({ event: 'init', conversation_id: 'c1' }),
+                JSON.stringify({
+                  event: 'step_update',
+                  step_update: {
+                    step_index: 1,
+                    state: 'DONE',
+                    step_type: 'agent_response',
+                    text_delta: 'The tool returned 429 too many requests, so I retried it',
+                  },
+                }),
+              ].join('\n')
+            );
+            return;
+          }
+          finishChild(call.child, 0, 'done\n');
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
+        });
+
+        const result = await executor.execute(task);
+
+        assert.equal(calls.length, 1);
+        assert.equal(result.success, false);
+        assert.ok(String(result.output).includes('429'), String(result.output));
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(
-            call.child,
-            1,
-            [
-              JSON.stringify({ event: 'init', conversation_id: 'c1' }),
-              JSON.stringify({
-                event: 'step_update',
-                step_update: {
-                  step_index: 1,
-                  state: 'DONE',
-                  step_type: 'agent_response',
-                  text_delta: 'The tool returned 429 too many requests, so I retried it',
-                },
-              }),
-            ].join('\n')
-          );
-          return;
-        }
-        finishChild(call.child, 0, 'done\n');
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
-      });
-
-      const result = await executor.execute(task);
-
-      assert.equal(calls.length, 1);
-      assert.equal(result.success, false);
-      assert.ok(String(result.output).includes('429'), String(result.output));
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 
   it('still fails over when the CLI result event itself reports capacity exhaustion', async () => {
-    const { dir, cleanup } = makeTempDir('runner_result_status_capacity_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
+    return withTempDir('runner_result_status_capacity_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+      });
+
+      try {
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(
+              call.child,
+              1,
+              [
+                JSON.stringify({ event: 'init', conversation_id: 'c1' }),
+                JSON.stringify({ event: 'result', result: { status: 'CAPACITY_EXHAUSTED' } }),
+              ].join('\n')
+            );
+            return;
+          }
+          finishChild(call.child, 0, 'done\n');
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
+        });
+
+        const result = await executor.execute(task);
+
+        assert.equal(result.success, true);
+        assert.equal(calls.length, 2);
+        assert.equal(modelOf(calls[1]), 'gemini-4-hydrogen');
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(
-            call.child,
-            1,
-            [
-              JSON.stringify({ event: 'init', conversation_id: 'c1' }),
-              JSON.stringify({ event: 'result', result: { status: 'CAPACITY_EXHAUSTED' } }),
-            ].join('\n')
-          );
-          return;
-        }
-        finishChild(call.child, 0, 'done\n');
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
-      });
-
-      const result = await executor.execute(task);
-
-      assert.equal(result.success, true);
-      assert.equal(calls.length, 2);
-      assert.equal(modelOf(calls[1]), 'gemini-4-hydrogen');
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 
   it('sums telemetry across every attempt that ran', async () => {
-    const { dir, cleanup } = makeTempDir('runner_fallback_telemetry_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
+    return withTempDir('runner_fallback_telemetry_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+      });
+
+      try {
+        const { spawnFn } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(
+              call.child,
+              1,
+              `${TELEMETRY_LINE}\nMODEL_CAPACITY_EXHAUSTED\n`,
+              'MODEL_CAPACITY_EXHAUSTED'
+            );
+            return;
+          }
+          finishChild(call.child, 0, '{"num_turns":2,"usage":{"total_tokens":100}}\n');
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
+        });
+
+        const result = await executor.execute(task);
+
+        assert.equal(result.success, true);
+        assert.equal(result.numTurns, 6);
+        assert.equal(result.totalTokens, 1334);
+        assert.equal(result.thinkingTokens, 321);
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      const { spawnFn } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(
-            call.child,
-            1,
-            `${TELEMETRY_LINE}\nMODEL_CAPACITY_EXHAUSTED\n`,
-            'MODEL_CAPACITY_EXHAUSTED'
-          );
-          return;
-        }
-        finishChild(call.child, 0, '{"num_turns":2,"usage":{"total_tokens":100}}\n');
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '', revList: () => '0\n' }),
-      });
-
-      const result = await executor.execute(task);
-
-      assert.equal(result.success, true);
-      assert.equal(result.numTurns, 6);
-      assert.equal(result.totalTokens, 1334);
-      assert.equal(result.thinkingTokens, 321);
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 
   it('stops at the first non-capacity error without burning the remaining candidates', async () => {
-    const { dir, cleanup } = makeTempDir('runner_fallback_stop_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
+    return withTempDir('runner_fallback_stop_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+      });
+
+      try {
+        const { spawnFn, calls } = recordSpawn((call) => {
+          finishChild(call.child, 1, '', 'fatal: agent crashed on a malformed prompt');
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createGitExecFile({ status: () => '' }),
+        });
+
+        const result = await executor.execute(task);
+
+        assert.equal(result.success, false);
+        assert.equal(calls.length, 1);
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      const { spawnFn, calls } = recordSpawn((call) => {
-        finishChild(call.child, 1, '', 'fatal: agent crashed on a malformed prompt');
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createGitExecFile({ status: () => '' }),
-      });
-
-      const result = await executor.execute(task);
-
-      assert.equal(result.success, false);
-      assert.equal(calls.length, 1);
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 });
 
@@ -933,165 +946,165 @@ describe('Runner: local bare mirror and reference clone', () => {
   const CLONE_URL = 'https://github.com/OtterBoops/agylity.git';
 
   it('clones through a bare mirror and then a reference clone', async () => {
-    const { dir, cleanup } = makeTempDir('runner_mirror_');
-    const mirrorRoot = path.join(dir, 'mirrors');
-    const repoPath = path.join(dir, 'work', 'agylity');
-    const { task, db } = enqueueTask(dir, { repositoryPath: repoPath, cloneUrl: CLONE_URL });
+    return withTempDir('runner_mirror_', async (dir) => {
+      const mirrorRoot = path.join(dir, 'mirrors');
+      const repoPath = path.join(dir, 'work', 'agylity');
+      const { task, db } = enqueueTask(dir, { repositoryPath: repoPath, cloneUrl: CLONE_URL });
 
-    try {
-      const cloneCalls: string[][] = [];
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => false,
-        mirrorCacheDir: mirrorRoot,
-        spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createBranchTrackingExec(async (file, args) => {
-          if (file === 'git' && args.includes('clone')) {
-            cloneCalls.push([...args]);
-            const dest = String(args.at(-1));
-            if (args.includes('--bare')) {
-              mkdirSync(dest, { recursive: true });
-              writeFileSync(path.join(dest, 'HEAD'), 'ref: refs/heads/main\n');
+      try {
+        const cloneCalls: string[][] = [];
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => false,
+          mirrorCacheDir: mirrorRoot,
+          spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createBranchTrackingExec(async (file, args) => {
+            if (file === 'git' && args.includes('clone')) {
+              cloneCalls.push([...args]);
+              const dest = String(args.at(-1));
+              if (args.includes('--bare')) {
+                mkdirSync(dest, { recursive: true });
+                writeFileSync(path.join(dest, 'HEAD'), 'ref: refs/heads/main\n');
+              }
             }
-          }
-          if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
-          if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-          return { stdout: '', stderr: '' };
-        }),
-      });
+            if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
+            if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            return { stdout: '', stderr: '' };
+          }),
+        });
 
-      const first = await executor.execute(task);
-      assert.equal(first.success, true);
-      assert.equal(cloneCalls[0]?.includes('--bare'), true, 'first clone seeds the bare mirror');
-      assert.equal(cloneCalls[1]?.includes('--reference-if-able'), true);
-      assert.equal(cloneCalls[1]?.includes('--dissociate'), true);
-      assert.equal(cloneCalls[1]?.at(-2), CLONE_URL);
+        const first = await executor.execute(task);
+        assert.equal(first.success, true);
+        assert.equal(cloneCalls[0]?.includes('--bare'), true, 'first clone seeds the bare mirror');
+        assert.equal(cloneCalls[1]?.includes('--reference-if-able'), true);
+        assert.equal(cloneCalls[1]?.includes('--dissociate'), true);
+        assert.equal(cloneCalls[1]?.at(-2), CLONE_URL);
 
-      cloneCalls.length = 0;
-      const second = await executor.execute(task);
-      assert.equal(second.success, true);
-      assert.equal(
-        cloneCalls.filter((args) => args.includes('--bare')).length,
-        0,
-        'an existing mirror is fetched, not re-cloned'
-      );
-      assert.equal(cloneCalls[0]?.includes('--reference-if-able'), true);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        cloneCalls.length = 0;
+        const second = await executor.execute(task);
+        assert.equal(second.success, true);
+        assert.equal(
+          cloneCalls.filter((args) => args.includes('--bare')).length,
+          0,
+          'an existing mirror is fetched, not re-cloned'
+        );
+        assert.equal(cloneCalls[0]?.includes('--reference-if-able'), true);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('falls back to a plain clone when the mirror step throws', async () => {
-    const { dir, cleanup } = makeTempDir('runner_mirror_fallback_');
-    const repoPath = path.join(dir, 'work', 'agylity');
-    const { task, db } = enqueueTask(dir, { repositoryPath: repoPath, cloneUrl: CLONE_URL });
+    return withTempDir('runner_mirror_fallback_', async (dir) => {
+      const repoPath = path.join(dir, 'work', 'agylity');
+      const { task, db } = enqueueTask(dir, { repositoryPath: repoPath, cloneUrl: CLONE_URL });
 
-    try {
-      const cloneCalls: string[][] = [];
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => false,
-        mirrorCacheDir: path.join(dir, 'mirrors'),
-        spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createBranchTrackingExec(async (file, args) => {
-          if (file === 'git' && args.includes('--bare')) {
-            cloneCalls.push([...args]);
-            throw new Error('fatal: mirror is unreachable');
-          }
-          if (file === 'git' && args.includes('clone')) {
-            cloneCalls.push([...args]);
-          }
-          if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
-          if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-          return { stdout: '', stderr: '' };
-        }),
-      });
+      try {
+        const cloneCalls: string[][] = [];
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => false,
+          mirrorCacheDir: path.join(dir, 'mirrors'),
+          spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createBranchTrackingExec(async (file, args) => {
+            if (file === 'git' && args.includes('--bare')) {
+              cloneCalls.push([...args]);
+              throw new Error('fatal: mirror is unreachable');
+            }
+            if (file === 'git' && args.includes('clone')) {
+              cloneCalls.push([...args]);
+            }
+            if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
+            if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            return { stdout: '', stderr: '' };
+          }),
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(result.success, true);
-      assert.equal(cloneCalls.length, 2);
-      assert.equal(cloneCalls[0]?.includes('--bare'), true);
-      assert.equal(cloneCalls[1]?.includes('--reference-if-able'), false);
-      assert.equal(cloneCalls[1]?.at(-2), CLONE_URL);
-      assert.equal(cloneCalls[1]?.at(-1), repoPath);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, true);
+        assert.equal(cloneCalls.length, 2);
+        assert.equal(cloneCalls[0]?.includes('--bare'), true);
+        assert.equal(cloneCalls[1]?.includes('--reference-if-able'), false);
+        assert.equal(cloneCalls[1]?.at(-2), CLONE_URL);
+        assert.equal(cloneCalls[1]?.at(-1), repoPath);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('carries the leased git credentials into the mirror fetch so a private remote stays fresh', async () => {
-    const { dir, cleanup } = makeTempDir('runner_mirror_auth_');
-    const mirrorRoot = path.join(dir, 'mirrors');
-    const mirrorPath = path.join(
-      mirrorRoot,
-      `${createHash('sha256').update(CLONE_URL).digest('hex')}.git`
-    );
-    mkdirSync(mirrorPath, { recursive: true });
-    writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
-
-    const repoPath = path.join(dir, 'work', 'agylity');
-    const { task, db } = enqueueTask(dir, { repositoryPath: repoPath, cloneUrl: CLONE_URL });
-    const leasedToken = 'ghp_leased_mirror_token_123456';
-
-    try {
-      const fetchCalls: string[][] = [];
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => false,
-        mirrorCacheDir: mirrorRoot,
-        spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createBranchTrackingExec(async (file, args) => {
-          if (file === 'git' && args.includes('fetch')) fetchCalls.push([...args]);
-          if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
-          if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-          return { stdout: '', stderr: '' };
-        }),
-      });
-
-      const result = await executor.execute(task, { githubToken: leasedToken });
-
-      assert.equal(result.success, true);
-      assert.equal(fetchCalls.length, 1);
-      assert.equal(fetchCalls[0]?.includes('--prune'), true);
-      assert.equal(
-        fetchCalls[0]?.some((arg) => arg.includes('AUTHORIZATION: basic ')),
-        true,
-        'the mirror fetch ran without the credentials the clone uses'
+    return withTempDir('runner_mirror_auth_', async (dir) => {
+      const mirrorRoot = path.join(dir, 'mirrors');
+      const mirrorPath = path.join(
+        mirrorRoot,
+        `${createHash('sha256').update(CLONE_URL).digest('hex')}.git`
       );
-      const expectedBasic = Buffer.from(`x-access-token:${leasedToken}`, 'utf8').toString('base64');
-      assert.equal(
-        fetchCalls[0]?.some((arg) => arg.includes(expectedBasic)),
-        true,
-        'the mirror fetch must carry the leased token, not a runner-local one'
-      );
-    } finally {
-      db.close();
-      cleanup();
-    }
+      mkdirSync(mirrorPath, { recursive: true });
+      writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
+
+      const repoPath = path.join(dir, 'work', 'agylity');
+      const { task, db } = enqueueTask(dir, { repositoryPath: repoPath, cloneUrl: CLONE_URL });
+      const leasedToken = 'ghp_leased_mirror_token_123456';
+
+      try {
+        const fetchCalls: string[][] = [];
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => false,
+          mirrorCacheDir: mirrorRoot,
+          spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createBranchTrackingExec(async (file, args) => {
+            if (file === 'git' && args.includes('fetch')) fetchCalls.push([...args]);
+            if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
+            if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            return { stdout: '', stderr: '' };
+          }),
+        });
+
+        const result = await executor.execute(task, { githubToken: leasedToken });
+
+        assert.equal(result.success, true);
+        assert.equal(fetchCalls.length, 1);
+        assert.equal(fetchCalls[0]?.includes('--prune'), true);
+        assert.equal(
+          fetchCalls[0]?.some((arg) => arg.includes('AUTHORIZATION: basic ')),
+          true,
+          'the mirror fetch ran without the credentials the clone uses'
+        );
+        const expectedBasic = Buffer.from(`x-access-token:${leasedToken}`, 'utf8').toString(
+          'base64'
+        );
+        assert.equal(
+          fetchCalls[0]?.some((arg) => arg.includes(expectedBasic)),
+          true,
+          'the mirror fetch must carry the leased token, not a runner-local one'
+        );
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('redacts leased git credentials from mirror fetch and reference-clone debug logs', async () => {
-    const { dir, cleanup } = makeTempDir('runner_mirror_redact_');
-    const mirrorRoot = path.join(dir, 'mirrors');
-    const mirrorPath = path.join(
-      mirrorRoot,
-      `${createHash('sha256').update(CLONE_URL).digest('hex')}.git`
-    );
-    mkdirSync(mirrorPath, { recursive: true });
-    writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
+    return withTempDir('runner_mirror_redact_', async (dir) => {
+      const mirrorRoot = path.join(dir, 'mirrors');
+      const mirrorPath = path.join(
+        mirrorRoot,
+        `${createHash('sha256').update(CLONE_URL).digest('hex')}.git`
+      );
+      mkdirSync(mirrorPath, { recursive: true });
+      writeFileSync(path.join(mirrorPath, 'HEAD'), 'ref: refs/heads/main\n');
 
-    const leasedToken = 'ghp_leased_mirror_debug_987654';
-    const basicAuth = Buffer.from(`x-access-token:${leasedToken}`, 'utf8').toString('base64');
-    const sink = createMemorySink();
-    const log = createLogger({ minLevel: 'debug', sinks: [sink.sink] });
-
-    try {
+      const leasedToken = 'ghp_leased_mirror_debug_987654';
+      const basicAuth = Buffer.from(`x-access-token:${leasedToken}`, 'utf8').toString('base64');
+      const sink = createMemorySink();
+      const log = createLogger({ minLevel: 'debug', sinks: [sink.sink] });
       await cloneRepository(CLONE_URL, path.join(dir, 'work', 'agylity'), leasedToken, {
         log,
         dirExists: () => false,
@@ -1113,52 +1126,48 @@ describe('Runner: local bare mirror and reference clone', () => {
       assert.match(logged, /Mirror reference clone failed/);
       assert.equal(logged.includes(basicAuth), false);
       assert.equal(logged.includes(leasedToken), false);
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('never builds a mirror when useMirrorCache is false', async () => {
-    const { dir, cleanup } = makeTempDir('runner_mirror_off_');
-    const repoPath = path.join(dir, 'work', 'agylity');
-    const { task, db } = enqueueTask(dir, { repositoryPath: repoPath, cloneUrl: CLONE_URL });
+    return withTempDir('runner_mirror_off_', async (dir) => {
+      const repoPath = path.join(dir, 'work', 'agylity');
+      const { task, db } = enqueueTask(dir, { repositoryPath: repoPath, cloneUrl: CLONE_URL });
 
-    try {
-      const cloneCalls: string[][] = [];
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => false,
-        useMirrorCache: false,
-        spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createBranchTrackingExec(async (file, args) => {
-          if (file === 'git' && args.includes('clone')) cloneCalls.push([...args]);
-          if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
-          if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-          return { stdout: '', stderr: '' };
-        }),
-      });
+      try {
+        const cloneCalls: string[][] = [];
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => false,
+          useMirrorCache: false,
+          spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createBranchTrackingExec(async (file, args) => {
+            if (file === 'git' && args.includes('clone')) cloneCalls.push([...args]);
+            if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
+            if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            return { stdout: '', stderr: '' };
+          }),
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(result.success, true);
-      assert.equal(cloneCalls.length, 1);
-      assert.equal(cloneCalls[0]?.includes('--bare'), false);
-      assert.equal(cloneCalls[0]?.includes('--reference-if-able'), false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, true);
+        assert.equal(cloneCalls.length, 1);
+        assert.equal(cloneCalls[0]?.includes('--bare'), false);
+        assert.equal(cloneCalls[0]?.includes('--reference-if-able'), false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('clones bare mirror into a temp sibling and preserves an existing mirror on clone failure', async () => {
-    const { dir, cleanup } = makeTempDir('runner_mirror_fail_preserve_');
-    const mirrorRoot = path.join(dir, 'mirrors');
-    const mirrorPath = path.join(mirrorRoot, 'abc123.git');
-    const { sink } = createMemorySink();
-    const log = createLogger({ sinks: [sink] });
-
-    try {
+    return withTempDir('runner_mirror_fail_preserve_', async (dir) => {
+      const mirrorRoot = path.join(dir, 'mirrors');
+      const mirrorPath = path.join(mirrorRoot, 'abc123.git');
+      const { sink } = createMemorySink();
+      const log = createLogger({ sinks: [sink] });
       let clonedDest = '';
       await assert.rejects(
         () =>
@@ -1190,19 +1199,15 @@ describe('Runner: local bare mirror and reference clone', () => {
         'concurrent mirror must not be deleted on failure'
       );
       assert.deepEqual(readdirSync(mirrorRoot), ['abc123.git']);
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('discards temp mirror and succeeds when another runner wins the rename race', async () => {
-    const { dir, cleanup } = makeTempDir('runner_mirror_rename_race_');
-    const mirrorRoot = path.join(dir, 'mirrors');
-    const mirrorPath = path.join(mirrorRoot, 'abc123.git');
-    const { sink } = createMemorySink();
-    const log = createLogger({ sinks: [sink] });
-
-    try {
+    return withTempDir('runner_mirror_rename_race_', async (dir) => {
+      const mirrorRoot = path.join(dir, 'mirrors');
+      const mirrorPath = path.join(mirrorRoot, 'abc123.git');
+      const { sink } = createMemorySink();
+      const log = createLogger({ sinks: [sink] });
       await syncMirror(CLONE_URL, mirrorPath, [], {
         log,
         dirExists: existsSync,
@@ -1223,9 +1228,7 @@ describe('Runner: local bare mirror and reference clone', () => {
       assert.equal(existsSync(path.join(mirrorPath, 'winner')), true);
       assert.equal(existsSync(path.join(mirrorPath, 'loser')), false);
       assert.deepEqual(readdirSync(mirrorRoot), ['abc123.git']);
-    } finally {
-      cleanup();
-    }
+    });
   });
 });
 
@@ -1242,11 +1245,9 @@ describe('Runner: ensureRepository work-tree verification', () => {
   });
 
   it('skips cloning when repositoryPath is an existing git work-tree root', async () => {
-    const { dir, cleanup } = makeTempDir('ensure_repo_root_');
-    const repoPath = path.join(dir, 'repo');
-    mkdirSync(repoPath, { recursive: true });
-
-    try {
+    return withTempDir('ensure_repo_root_', async (dir) => {
+      const repoPath = path.join(dir, 'repo');
+      mkdirSync(repoPath, { recursive: true });
       await defaultExecFileAsync('git', ['init'], { cwd: repoPath });
       let cloned = false;
       const result = await ensureRepository(
@@ -1262,17 +1263,13 @@ describe('Runner: ensureRepository work-tree verification', () => {
 
       assert.deepEqual(result, {});
       assert.equal(cloned, false);
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('clones into an existing empty directory when cloneUrl is configured', async () => {
-    const { dir, cleanup } = makeTempDir('ensure_repo_empty_');
-    const repoPath = path.join(dir, 'mountpoint');
-    mkdirSync(repoPath, { recursive: true });
-
-    try {
+    return withTempDir('ensure_repo_empty_', async (dir) => {
+      const repoPath = path.join(dir, 'mountpoint');
+      mkdirSync(repoPath, { recursive: true });
       const cloneCalls: string[][] = [];
       const result = await ensureRepository(
         {
@@ -1293,34 +1290,26 @@ describe('Runner: ensureRepository work-tree verification', () => {
       assert.deepEqual(result, {});
       assert.equal(cloneCalls.length, 1);
       assert.equal(cloneCalls[0]?.at(-1), repoPath);
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('fails loudly naming the path for an existing empty directory without cloneUrl', async () => {
-    const { dir, cleanup } = makeTempDir('ensure_repo_empty_no_url_');
-    const repoPath = path.join(dir, 'mountpoint');
-    mkdirSync(repoPath, { recursive: true });
-
-    try {
+    return withTempDir('ensure_repo_empty_no_url_', async (dir) => {
+      const repoPath = path.join(dir, 'mountpoint');
+      mkdirSync(repoPath, { recursive: true });
       const result = await ensureRepository({ repositoryPath: repoPath }, makeRepoDeps(dir));
 
       assert.ok(result.error?.includes(repoPath));
       assert.ok(result.error?.includes('empty'));
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('fails loudly without deleting an existing non-empty non-repo directory', async () => {
-    const { dir, cleanup } = makeTempDir('ensure_repo_nonempty_');
-    const repoPath = path.join(dir, 'not-a-repo');
-    const markerFile = path.join(repoPath, 'keep.txt');
-    mkdirSync(repoPath, { recursive: true });
-    writeFileSync(markerFile, 'important');
-
-    try {
+    return withTempDir('ensure_repo_nonempty_', async (dir) => {
+      const repoPath = path.join(dir, 'not-a-repo');
+      const markerFile = path.join(repoPath, 'keep.txt');
+      mkdirSync(repoPath, { recursive: true });
+      writeFileSync(markerFile, 'important');
       let cloned = false;
       const result = await ensureRepository(
         {
@@ -1337,17 +1326,13 @@ describe('Runner: ensureRepository work-tree verification', () => {
       assert.ok(result.error?.includes('not a git repository root'));
       assert.equal(cloned, false);
       assert.equal(existsSync(markerFile), true);
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('fails loudly when repositoryPath is a regular file', async () => {
-    const { dir, cleanup } = makeTempDir('ensure_repo_file_');
-    const filePath = path.join(dir, 'repo-file');
-    writeFileSync(filePath, 'not a dir');
-
-    try {
+    return withTempDir('ensure_repo_file_', async (dir) => {
+      const filePath = path.join(dir, 'repo-file');
+      writeFileSync(filePath, 'not a dir');
       const result = await ensureRepository(
         {
           repositoryPath: filePath,
@@ -1359,19 +1344,15 @@ describe('Runner: ensureRepository work-tree verification', () => {
       assert.ok(result.error?.includes(filePath));
       assert.ok(result.error?.includes('not a directory'));
       assert.equal(existsSync(filePath), true);
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('rejects a non-empty subdirectory inside a parent git repository', async () => {
-    const { dir, cleanup } = makeTempDir('ensure_repo_nested_');
-    const parentRepo = path.join(dir, 'parent');
-    const nestedDir = path.join(parentRepo, 'nested');
-    mkdirSync(nestedDir, { recursive: true });
-    writeFileSync(path.join(nestedDir, 'file.txt'), 'nested');
-
-    try {
+    return withTempDir('ensure_repo_nested_', async (dir) => {
+      const parentRepo = path.join(dir, 'parent');
+      const nestedDir = path.join(parentRepo, 'nested');
+      mkdirSync(nestedDir, { recursive: true });
+      writeFileSync(path.join(nestedDir, 'file.txt'), 'nested');
       await defaultExecFileAsync('git', ['init'], { cwd: parentRepo });
       const result = await ensureRepository(
         {
@@ -1383,9 +1364,7 @@ describe('Runner: ensureRepository work-tree verification', () => {
 
       assert.ok(result.error?.includes(nestedDir));
       assert.ok(result.error?.includes('not a git repository root'));
-    } finally {
-      cleanup();
-    }
+    });
   });
 });
 
@@ -1515,109 +1494,109 @@ describe('Runner: git credential redaction', () => {
 
 describe('Runner: leased token redaction', () => {
   it('keeps the leased token out of the run output, the heartbeat tail and the routine PR body', async () => {
-    const { dir, cleanup } = makeTempDir('runner_token_redaction_');
-    const token = 'ghp_leased_redaction_4f7c19ab';
-    const { task, db } = enqueueTask(dir, {
-      tier: 'routine',
-      prompt: 'Summarise the open issues',
-    });
-    const agentText = `Exported GITHUB_TOKEN=${token} while checking the environment.`;
-    const ndjson = [
-      { event: 'init', conversation_id: 'c1' },
-      {
-        event: 'step_update',
-        step_update: {
-          step_index: 1,
-          state: 'DONE',
-          step_type: 'agent_response',
-          text_delta: agentText,
+    return withTempDir('runner_token_redaction_', async (dir) => {
+      const token = 'ghp_leased_redaction_4f7c19ab';
+      const { task, db } = enqueueTask(dir, {
+        tier: 'routine',
+        prompt: 'Summarise the open issues',
+      });
+      const agentText = `Exported GITHUB_TOKEN=${token} while checking the environment.`;
+      const ndjson = [
+        { event: 'init', conversation_id: 'c1' },
+        {
+          event: 'step_update',
+          step_update: {
+            step_index: 1,
+            state: 'DONE',
+            step_type: 'agent_response',
+            text_delta: agentText,
+          },
         },
-      },
-      { event: 'result', result: { status: 'SUCCESS', response: agentText, num_turns: 1 } },
-    ]
-      .map((event) => JSON.stringify(event))
-      .join('\n');
-    const tails: string[] = [];
-    const exec = createWorkspaceExecFile({
-      status: () => ' M src/a.ts\n',
-      revList: () => '1\n',
-      onGh: () => 'https://github.com/OtterBoops/agylity/pull/9\n',
-    });
-    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, `${ndjson}\n`));
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      resolveGithubIdentityFn: async () => ({ name: 'Runner', email: 'runner@example.com' }),
-      execFileFn: exec.execFileFn,
-    });
-
-    try {
-      const result = await executor.execute(task, {
-        githubToken: token,
-        onOutput: (tail) => tails.push(tail),
+        { event: 'result', result: { status: 'SUCCESS', response: agentText, num_turns: 1 } },
+      ]
+        .map((event) => JSON.stringify(event))
+        .join('\n');
+      const tails: string[] = [];
+      const exec = createWorkspaceExecFile({
+        status: () => ' M src/a.ts\n',
+        revList: () => '1\n',
+        onGh: () => 'https://github.com/OtterBoops/agylity/pull/9\n',
+      });
+      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, `${ndjson}\n`));
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        resolveGithubIdentityFn: async () => ({ name: 'Runner', email: 'runner@example.com' }),
+        execFileFn: exec.execFileFn,
       });
 
-      assert.equal(result.success, true, result.error ?? 'the run must succeed');
-      assert.equal(result.output.includes(token), false, result.output);
-      assert.ok(result.output.includes('[redacted]'), result.output);
+      try {
+        const result = await executor.execute(task, {
+          githubToken: token,
+          onOutput: (tail) => tails.push(tail),
+        });
 
-      assert.ok(tails.length > 0, 'the run emitted no heartbeat tail');
-      for (const tail of tails) assert.equal(tail.includes(token), false, tail);
+        assert.equal(result.success, true, result.error ?? 'the run must succeed');
+        assert.equal(result.output.includes(token), false, result.output);
+        assert.ok(result.output.includes('[redacted]'), result.output);
 
-      const prCall = exec.calls.find(
-        (entry) => entry[0] === 'gh' && entry[1] === 'pr' && entry[2] === 'create'
-      );
-      assert.ok(prCall, 'expected a gh pr create invocation');
-      const body = String(prCall[prCall.indexOf('--body') + 1] ?? '');
-      assert.equal(body.includes(token), false, body);
-      assert.ok(body.includes('[redacted]'), body);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.ok(tails.length > 0, 'the run emitted no heartbeat tail');
+        for (const tail of tails) assert.equal(tail.includes(token), false, tail);
+
+        const prCall = exec.calls.find(
+          (entry) => entry[0] === 'gh' && entry[1] === 'pr' && entry[2] === 'create'
+        );
+        assert.ok(prCall, 'expected a gh pr create invocation');
+        const body = String(prCall[prCall.indexOf('--body') + 1] ?? '');
+        assert.equal(body.includes(token), false, body);
+        assert.ok(body.includes('[redacted]'), body);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('keeps the leased token out of a commit subject used as task title, branch name and PR title', async () => {
-    const { dir, cleanup } = makeTempDir('runner_token_title_redaction_');
-    const token = 'ghp_leased_title_8a2f41cd';
-    const { task, db } = enqueueTask(dir, { prompt: 'Untitled run' });
-    const exec = createWorkspaceExecFile({
-      status: () => ' M src/a.ts\n',
-      revList: () => '1\n',
-      onLog: () => `Log ${token} leak\n`,
-      onGh: () => 'https://github.com/OtterBoops/agylity/pull/11\n',
-    });
-    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: exec.execFileFn,
-    });
+    return withTempDir('runner_token_title_redaction_', async (dir) => {
+      const token = 'ghp_leased_title_8a2f41cd';
+      const { task, db } = enqueueTask(dir, { prompt: 'Untitled run' });
+      const exec = createWorkspaceExecFile({
+        status: () => ' M src/a.ts\n',
+        revList: () => '1\n',
+        onLog: () => `Log ${token} leak\n`,
+        onGh: () => 'https://github.com/OtterBoops/agylity/pull/11\n',
+      });
+      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: exec.execFileFn,
+      });
 
-    try {
-      const result = await executor.execute(task, { githubToken: token });
-      assert.equal(result.success, true, result.error ?? 'the run must succeed');
-      assert.equal(String(result.branchName).includes(token), false, String(result.branchName));
-      assert.equal(String(result.branchName).includes('ghp'), false, String(result.branchName));
-      assert.equal(String(result.resolvedTitle).includes(token), false);
-      assert.ok(String(result.resolvedTitle).includes('[redacted]'));
+      try {
+        const result = await executor.execute(task, { githubToken: token });
+        assert.equal(result.success, true, result.error ?? 'the run must succeed');
+        assert.equal(String(result.branchName).includes(token), false, String(result.branchName));
+        assert.equal(String(result.branchName).includes('ghp'), false, String(result.branchName));
+        assert.equal(String(result.resolvedTitle).includes(token), false);
+        assert.ok(String(result.resolvedTitle).includes('[redacted]'));
 
-      const prCall = exec.calls.find(
-        (entry) => entry[0] === 'gh' && entry[1] === 'pr' && entry[2] === 'create'
-      );
-      assert.ok(prCall, 'expected a gh pr create invocation');
-      if (!prCall) throw new Error('expected a gh pr create invocation');
-      const titleIndex = prCall.indexOf('--title');
-      const title = String(prCall[titleIndex + 1] ?? '');
-      assert.equal(title.includes(token), false, title);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const prCall = exec.calls.find(
+          (entry) => entry[0] === 'gh' && entry[1] === 'pr' && entry[2] === 'create'
+        );
+        assert.ok(prCall, 'expected a gh pr create invocation');
+        if (!prCall) throw new Error('expected a gh pr create invocation');
+        const titleIndex = prCall.indexOf('--title');
+        const title = String(prCall[titleIndex + 1] ?? '');
+        assert.equal(title.includes(token), false, title);
+      } finally {
+        db.close();
+      }
+    });
   });
 });
 
@@ -1819,101 +1798,105 @@ const quietLogger = createLogger({ minLevel: 'error' });
 
 describe('Runner: process control edge cases', () => {
   it('treats a zero timeout as no timeout instead of killing the child on the next tick', async () => {
-    const { dir, cleanup } = makeTempDir('runner_no_timeout_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_no_timeout_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const { spawnFn } = recordSpawn((call) => {
-        setTimeout(() => finishChild(call.child, 0, 'completed\n'), 25);
-      });
+      try {
+        const { spawnFn } = recordSpawn((call) => {
+          setTimeout(() => finishChild(call.child, 0, 'completed\n'), 25);
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        timeoutMs: 0,
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createWorkspaceExecFile({ status: () => '' }).execFileFn,
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          timeoutMs: 0,
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createWorkspaceExecFile({ status: () => '' }).execFileFn,
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(result.success, true);
-      assert.equal(result.error, undefined);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, true);
+        assert.equal(result.error, undefined);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('never spawns the agent when the abort signal already fired', async () => {
-    const { dir, cleanup } = makeTempDir('runner_pre_abort_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_pre_abort_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'too late\n'));
-      const gitCalls: string[][] = [];
-      const workspace = createWorkspaceExecFile({ status: () => '' });
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: async (file, args) => {
-          gitCalls.push([file, ...args]);
-          return workspace.execFileFn(file, args);
-        },
-      });
+      try {
+        const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'too late\n'));
+        const gitCalls: string[][] = [];
+        const workspace = createWorkspaceExecFile({ status: () => '' });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: async (file, args) => {
+            gitCalls.push([file, ...args]);
+            return workspace.execFileFn(file, args);
+          },
+        });
 
-      const controller = new AbortController();
-      controller.abort();
-      const result = await executor.execute(task, { signal: controller.signal });
+        const controller = new AbortController();
+        controller.abort();
+        const result = await executor.execute(task, { signal: controller.signal });
 
-      assert.equal(result.success, false);
-      assert.match(String(result.error), /abort/i);
-      assert.equal(calls.length, 0);
-      assert.deepEqual(gitCalls, [], 'an aborted run must not touch the checkout before refusing');
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.success, false);
+        assert.match(String(result.error), /abort/i);
+        assert.equal(calls.length, 0);
+        assert.deepEqual(
+          gitCalls,
+          [],
+          'an aborted run must not touch the checkout before refusing'
+        );
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('removes a half-written clone so the next attempt clones again', async () => {
-    const { dir, cleanup } = makeTempDir('runner_clone_cleanup_');
-    const repoPath = path.join(dir, 'work', 'agylity');
-    const { task, db } = enqueueTask(dir, {
-      repositoryPath: repoPath,
-      cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+    return withTempDir('runner_clone_cleanup_', async (dir) => {
+      const repoPath = path.join(dir, 'work', 'agylity');
+      const { task, db } = enqueueTask(dir, {
+        repositoryPath: repoPath,
+        cloneUrl: 'https://github.com/OtterBoops/agylity.git',
+      });
+
+      try {
+        const exec = createWorkspaceExecFile({
+          onClone: () => {
+            throw new Error('fatal: repository not found');
+          },
+        });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          useMirrorCache: false,
+          dirExistsFn: () => false,
+          spawnFn: recordSpawn().spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: exec.execFileFn,
+        });
+
+        const first = await executor.execute(task);
+        assert.equal(first.success, false);
+        assert.match(String(first.error), /repository not found/);
+        assert.equal(existsSync(repoPath), false);
+
+        const second = await executor.execute(task);
+        assert.equal(second.success, false);
+        assert.equal(exec.calls.filter((call) => call[1] === 'clone').length, 2);
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      const exec = createWorkspaceExecFile({
-        onClone: () => {
-          throw new Error('fatal: repository not found');
-        },
-      });
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        useMirrorCache: false,
-        dirExistsFn: () => false,
-        spawnFn: recordSpawn().spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: exec.execFileFn,
-      });
-
-      const first = await executor.execute(task);
-      assert.equal(first.success, false);
-      assert.match(String(first.error), /repository not found/);
-      assert.equal(existsSync(repoPath), false);
-
-      const second = await executor.execute(task);
-      assert.equal(second.success, false);
-      assert.equal(exec.calls.filter((call) => call[1] === 'clone').length, 2);
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 });
 
@@ -2110,231 +2093,235 @@ describe('Runner: push, pull request and policy guards', () => {
     exec.calls.find((entry) => entry[0] === 'gh' && entry[1] === 'pr' && entry[2] === 'create');
 
   it('asks agy for stream-json and renders its progress instead of raw NDJSON', async () => {
-    const { dir, cleanup } = makeTempDir('runner_stream_json_');
-    const { task, db } = enqueueTask(dir);
-    const ndjson = [
-      { event: 'init', conversation_id: 'c1', init: { model: 'gemini-4-argon' } },
-      {
-        event: 'step_update',
-        step_update: {
-          step_index: 1,
-          state: 'ACTIVE',
-          step_type: 'tool',
-          tool_name: 'run_command',
-          tool_info: { parameters: { CommandLine: 'npm test' } },
+    return withTempDir('runner_stream_json_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const ndjson = [
+        { event: 'init', conversation_id: 'c1', init: { model: 'gemini-4-argon' } },
+        {
+          event: 'step_update',
+          step_update: {
+            step_index: 1,
+            state: 'ACTIVE',
+            step_type: 'tool',
+            tool_name: 'run_command',
+            tool_info: { parameters: { CommandLine: 'npm test' } },
+          },
         },
-      },
-      {
-        event: 'step_update',
-        step_update: {
-          step_index: 1,
-          state: 'DONE',
-          step_type: 'tool',
-          tool_name: 'run_command',
-          duration_seconds: 2.5,
+        {
+          event: 'step_update',
+          step_update: {
+            step_index: 1,
+            state: 'DONE',
+            step_type: 'tool',
+            tool_name: 'run_command',
+            duration_seconds: 2.5,
+          },
         },
-      },
-      {
-        event: 'result',
-        result: {
-          status: 'SUCCESS',
-          response: 'All green\n',
-          num_turns: 1,
-          usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 },
+        {
+          event: 'result',
+          result: {
+            status: 'SUCCESS',
+            response: 'All green\n',
+            num_turns: 1,
+            usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 },
+          },
         },
-      },
-    ]
-      .map((event) => JSON.stringify(event))
-      .join('\n');
-    const tails: string[] = [];
-    const exec = createWorkspaceExecFile({ status: () => '', revList: () => '0\n' });
-    const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, ndjson));
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: exec.execFileFn,
-    });
+      ]
+        .map((event) => JSON.stringify(event))
+        .join('\n');
+      const tails: string[] = [];
+      const exec = createWorkspaceExecFile({ status: () => '', revList: () => '0\n' });
+      const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, ndjson));
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: exec.execFileFn,
+      });
 
-    try {
-      const result = await executor.execute(task, { onOutput: (tail) => tails.push(tail) });
-      const args = calls[0]!.args;
-      assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json');
-      const tail = tails.at(-1) ?? '';
-      assert.ok(tail.includes('[tool] run_command: npm test'), tail);
-      assert.equal(tail.includes('"event"'), false);
-      assert.equal(result.output.trim(), 'All green');
-      assert.equal(result.totalTokens, 110);
-      assert.equal(result.numTurns, 1);
-    } finally {
-      db.close();
-      cleanup();
-    }
+      try {
+        const result = await executor.execute(task, { onOutput: (tail) => tails.push(tail) });
+        const args = calls[0]!.args;
+        assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json');
+        const tail = tails.at(-1) ?? '';
+        assert.ok(tail.includes('[tool] run_command: npm test'), tail);
+        assert.equal(tail.includes('"event"'), false);
+        assert.equal(result.output.trim(), 'All green');
+        assert.equal(result.totalTokens, 110);
+        assert.equal(result.numTurns, 1);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('re-runs the attempt in text mode when agy rejects --output-format', async () => {
-    const { dir, cleanup } = makeTempDir('runner_stream_fallback_');
-    const { task, db } = enqueueTask(dir);
-    const exec = createWorkspaceExecFile({ status: () => '', revList: () => '0\n' });
-    const { spawnFn, calls } = recordSpawn((call, index) =>
-      index === 0
-        ? finishChild(call.child, 1, '', 'unknown flag: --output-format\n')
-        : finishChild(call.child, 0, 'plain text output\n')
-    );
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: exec.execFileFn,
-    });
+    return withTempDir('runner_stream_fallback_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const exec = createWorkspaceExecFile({ status: () => '', revList: () => '0\n' });
+      const { spawnFn, calls } = recordSpawn((call, index) =>
+        index === 0
+          ? finishChild(call.child, 1, '', 'unknown flag: --output-format\n')
+          : finishChild(call.child, 0, 'plain text output\n')
+      );
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: exec.execFileFn,
+      });
 
-    try {
-      const result = await executor.execute(task);
-      assert.equal(calls.length, 2);
-      assert.equal(calls[0]!.args.includes('--output-format'), true);
-      assert.equal(calls[1]!.args.includes('--output-format'), false);
-      assert.equal(result.output.trim(), 'plain text output');
-    } finally {
-      db.close();
-      cleanup();
-    }
+      try {
+        const result = await executor.execute(task);
+        assert.equal(calls.length, 2);
+        assert.equal(calls[0]!.args.includes('--output-format'), true);
+        assert.equal(calls[1]!.args.includes('--output-format'), false);
+        assert.equal(result.output.trim(), 'plain text output');
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('keeps a failed attempt instead of re-running it when its own output prints an invalid argument', async () => {
-    const { dir, cleanup } = makeTempDir('runner_flag_reject_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_flag_reject_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(call.child, 1, 'step 3 failed: invalid argument in the tool payload\n');
-          return;
-        }
-        finishChild(call.child, 0, 'retried\n');
-      });
+      try {
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(call.child, 1, 'step 3 failed: invalid argument in the tool payload\n');
+            return;
+          }
+          finishChild(call.child, 0, 'retried\n');
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' }).execFileFn,
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' })
+            .execFileFn,
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(calls.length, 1);
-      assert.equal(result.success, false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(calls.length, 1);
+        assert.equal(result.success, false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('does not re-run a failure whose stderr echoes the phrase inside a long transcript', async () => {
-    const { dir, cleanup } = makeTempDir('runner_flag_reject_long_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_flag_reject_long_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(call.child, 1, '', `unknown flag: --output-format\n${'x'.repeat(2000)}`);
-          return;
-        }
-        finishChild(call.child, 0, 'retried\n');
-      });
+      try {
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(call.child, 1, '', `unknown flag: --output-format\n${'x'.repeat(2000)}`);
+            return;
+          }
+          finishChild(call.child, 0, 'retried\n');
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' }).execFileFn,
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' })
+            .execFileFn,
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(calls.length, 1);
-      assert.equal(result.success, false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(calls.length, 1);
+        assert.equal(result.success, false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('does not re-run once the stream formatter has seen a stream-json event', async () => {
-    const { dir, cleanup } = makeTempDir('runner_flag_reject_stream_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_flag_reject_stream_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(
-            call.child,
-            1,
-            [
-              JSON.stringify({ event: 'init', conversation_id: 'c1' }),
-              JSON.stringify({ event: 'result', result: { status: 'ERROR' } }),
-            ].join('\n'),
-            'invalid argument: --output-format\n'
-          );
-          return;
-        }
-        finishChild(call.child, 0, 'retried\n');
-      });
+      try {
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(
+              call.child,
+              1,
+              [
+                JSON.stringify({ event: 'init', conversation_id: 'c1' }),
+                JSON.stringify({ event: 'result', result: { status: 'ERROR' } }),
+              ].join('\n'),
+              'invalid argument: --output-format\n'
+            );
+            return;
+          }
+          finishChild(call.child, 0, 'retried\n');
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' }).execFileFn,
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' })
+            .execFileFn,
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(calls.length, 1);
-      assert.equal(result.success, false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(calls.length, 1);
+        assert.equal(result.success, false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('decodes stdout chunks split across a multi-byte character boundary', async () => {
-    const { dir, cleanup } = makeTempDir('runner_utf8_split_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_utf8_split_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      const payload = Buffer.from('done ✅ 中文 end', 'utf8');
-      const { spawnFn } = recordSpawn((call) => {
-        setImmediate(() => {
-          call.child.stdout.emit('data', payload.subarray(0, 4));
-          call.child.stdout.emit('data', payload.subarray(4, 7));
-          call.child.stdout.emit('data', payload.subarray(7, 11));
-          call.child.stdout.emit('data', payload.subarray(11));
-          call.child.emit('close', 0, null);
+      try {
+        const payload = Buffer.from('done ✅ 中文 end', 'utf8');
+        const { spawnFn } = recordSpawn((call) => {
+          setImmediate(() => {
+            call.child.stdout.emit('data', payload.subarray(0, 4));
+            call.child.stdout.emit('data', payload.subarray(4, 7));
+            call.child.stdout.emit('data', payload.subarray(7, 11));
+            call.child.stdout.emit('data', payload.subarray(11));
+            call.child.emit('close', 0, null);
+          });
         });
-      });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' }).execFileFn,
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' })
+            .execFileFn,
+        });
 
-      const result = await executor.execute(task);
+        const result = await executor.execute(task);
 
-      assert.equal(result.output, 'done ✅ 中文 end');
-      assert.equal(result.output.includes('�'), false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.output, 'done ✅ 中文 end');
+        assert.equal(result.output.includes('�'), false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('pushes the branch and reports the pull request URL the CLI printed', async () => {
@@ -2571,47 +2558,47 @@ describe('Runner: push, pull request and policy guards', () => {
   });
 
   it('footers the pull request with the cascade hop that actually executed', async () => {
-    const { dir, cleanup } = makeTempDir('runner_pr_footer_');
-    const { task, db } = enqueueTask(dir, {
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
-    });
-    const { spawnFn } = recordSpawn((call, index) => {
-      if (index === 0) finishChild(call.child, 1, 'MODEL_CAPACITY_EXHAUSTED\n');
-      else finishChild(call.child, 0, 'done\n');
-    });
-    const bodies: string[] = [];
-    const exec = createWorkspaceExecFile({
-      status: () => ' M src/a.ts\n',
-      revList: () => '1\n',
-      onGh: (args) => {
-        const bodyIndex = args.indexOf('--body');
-        if (bodyIndex !== -1) bodies.push(String(args[bodyIndex + 1] ?? ''));
-        return 'https://github.com/OtterBoops/agylity/pull/7\n';
-      },
-    });
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: exec.execFileFn,
-    });
+    return withTempDir('runner_pr_footer_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+      });
+      const { spawnFn } = recordSpawn((call, index) => {
+        if (index === 0) finishChild(call.child, 1, 'MODEL_CAPACITY_EXHAUSTED\n');
+        else finishChild(call.child, 0, 'done\n');
+      });
+      const bodies: string[] = [];
+      const exec = createWorkspaceExecFile({
+        status: () => ' M src/a.ts\n',
+        revList: () => '1\n',
+        onGh: (args) => {
+          const bodyIndex = args.indexOf('--body');
+          if (bodyIndex !== -1) bodies.push(String(args[bodyIndex + 1] ?? ''));
+          return 'https://github.com/OtterBoops/agylity/pull/7\n';
+        },
+      });
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: exec.execFileFn,
+      });
 
-    try {
-      const result = await executor.execute(task);
-      const footer = bodies[0]?.split('\n').at(-1) ?? '';
+      try {
+        const result = await executor.execute(task);
+        const footer = bodies[0]?.split('\n').at(-1) ?? '';
 
-      assert.equal(result.prUrl, 'https://github.com/OtterBoops/agylity/pull/7');
-      assert.equal(footer.includes('`gemini-4-hydrogen`'), true, `footer was: ${footer}`);
-      assert.equal(footer.includes('(medium reasoning)'), true);
-      assert.equal(footer.includes('`gemini-4-argon`'), false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        assert.equal(result.prUrl, 'https://github.com/OtterBoops/agylity/pull/7');
+        assert.equal(footer.includes('`gemini-4-hydrogen`'), true, `footer was: ${footer}`);
+        assert.equal(footer.includes('(medium reasoning)'), true);
+        assert.equal(footer.includes('`gemini-4-argon`'), false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('suppresses an autonomous branch outright under the none policy', async () => {
@@ -3039,50 +3026,50 @@ describe('Runner: policy directives', () => {
 
 describe('Runner: capacity handoff prompt', () => {
   it('keeps the issues_only policy and attribution suffixes on the continuation prompt', async () => {
-    const { dir, cleanup } = makeTempDir('runner_handoff_policy_');
-    const { task, db } = enqueueTask(dir, {
-      tier: 'backlog',
-      prPolicy: 'issues_only',
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
+    return withTempDir('runner_handoff_policy_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        tier: 'backlog',
+        prPolicy: 'issues_only',
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+      });
+
+      try {
+        let statusCalls = 0;
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) finishChild(call.child, 1, 'MODEL_CAPACITY_EXHAUSTED\n');
+          else finishChild(call.child, 0, 'done\n');
+        });
+        const exec = createWorkspaceExecFile({
+          status: () => {
+            statusCalls += 1;
+            return statusCalls === 1 ? '' : ' M src/a.ts\n';
+          },
+          revList: () => '0\n',
+          diffStat: ' src/a.ts | 1 +\n',
+        });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: exec.execFileFn,
+        });
+
+        const result = await executor.execute(task);
+        const handoff = promptOf(calls[1]);
+
+        assert.equal(result.success, true);
+        assert.equal(calls.length, 2);
+        assert.ok(handoff.startsWith('[CONTINUATION CONTEXT]'));
+        assert.ok(handoff.includes('[Policy: Issues Only'));
+        assert.ok(handoff.includes('Dispatched via Agylity'));
+      } finally {
+        db.close();
+      }
     });
-
-    try {
-      let statusCalls = 0;
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) finishChild(call.child, 1, 'MODEL_CAPACITY_EXHAUSTED\n');
-        else finishChild(call.child, 0, 'done\n');
-      });
-      const exec = createWorkspaceExecFile({
-        status: () => {
-          statusCalls += 1;
-          return statusCalls === 1 ? '' : ' M src/a.ts\n';
-        },
-        revList: () => '0\n',
-        diffStat: ' src/a.ts | 1 +\n',
-      });
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: exec.execFileFn,
-      });
-
-      const result = await executor.execute(task);
-      const handoff = promptOf(calls[1]);
-
-      assert.equal(result.success, true);
-      assert.equal(calls.length, 2);
-      assert.ok(handoff.startsWith('[CONTINUATION CONTEXT]'));
-      assert.ok(handoff.includes('[Policy: Issues Only'));
-      assert.ok(handoff.includes('Dispatched via Agylity'));
-    } finally {
-      db.close();
-      cleanup();
-    }
   });
 });
 
@@ -3102,11 +3089,9 @@ describe('Runner: persisted identity', () => {
     );
 
   it('lets an explicit id and token outrank the state file', () => {
-    const { dir, cleanup } = makeTempDir('runner_state_override_');
-    const statePath = path.join(dir, 'runner.json');
-    writeState(statePath);
-
-    try {
+    return withTempDir('runner_state_override_', (dir) => {
+      const statePath = path.join(dir, 'runner.json');
+      writeState(statePath);
       const runner = new RemoteSwarmRunner({
         coordinatorUrl: 'http://127.0.0.1:8484',
         runnerId: 'cli-id',
@@ -3118,17 +3103,13 @@ describe('Runner: persisted identity', () => {
 
       assert.equal(runner.getRunnerId(), 'cli-id');
       assert.equal(runner.getRunnerToken(), 'agyr_run_cli');
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('inherits the persisted identity when nothing was passed in', () => {
-    const { dir, cleanup } = makeTempDir('runner_state_inherit_');
-    const statePath = path.join(dir, 'runner.json');
-    writeState(statePath);
-
-    try {
+    return withTempDir('runner_state_inherit_', (dir) => {
+      const statePath = path.join(dir, 'runner.json');
+      writeState(statePath);
       const runner = new RemoteSwarmRunner({
         coordinatorUrl: 'http://127.0.0.1:8484',
         runnerName: 'untouched-name',
@@ -3138,25 +3119,21 @@ describe('Runner: persisted identity', () => {
 
       assert.equal(runner.getRunnerId(), 'persisted-id');
       assert.equal(runner.getRunnerToken(), 'agyr_run_persisted');
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('atomically replaces runner state, enforces 0600 permissions, and leaves no temp files', () => {
-    const { dir, cleanup } = makeTempDir('runner_state_atomic_');
-    const statePath = path.join(dir, 'runner.json');
-    const initialState: PersistedRunnerState = {
-      runnerId: 'persisted-id',
-      runnerName: 'persisted-name',
-      labels: ['a'],
-      repositories: [],
-      runnerToken: 'agyr_run_initial',
-      coordinatorUrl: 'http://127.0.0.1:8484',
-      registeredAt: '2026-01-01T00:00:00.000Z',
-    };
-
-    try {
+    return withTempDir('runner_state_atomic_', (dir) => {
+      const statePath = path.join(dir, 'runner.json');
+      const initialState: PersistedRunnerState = {
+        runnerId: 'persisted-id',
+        runnerName: 'persisted-name',
+        labels: ['a'],
+        repositories: [],
+        runnerToken: 'agyr_run_initial',
+        coordinatorUrl: 'http://127.0.0.1:8484',
+        registeredAt: '2026-01-01T00:00:00.000Z',
+      };
       writeFileSync(statePath, JSON.stringify(initialState), { mode: 0o644 });
       chmodSync(statePath, 0o644);
 
@@ -3172,29 +3149,25 @@ describe('Runner: persisted identity', () => {
         assert.equal(statSync(statePath).mode & 0o777, 0o600);
       }
       assert.deepEqual(readdirSync(dir), ['runner.json']);
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('preserves the previous state file and cleans up the temp file if writing or renaming fails', () => {
-    const { dir, cleanup } = makeTempDir('runner_state_fail_');
-    const statePath = path.join(dir, 'runner.json');
-    const initialState: PersistedRunnerState = {
-      runnerId: 'persisted-id',
-      runnerName: 'persisted-name',
-      labels: [],
-      repositories: [],
-      runnerToken: 'agyr_run_initial',
-      coordinatorUrl: 'http://127.0.0.1:8484',
-      registeredAt: '2026-01-01T00:00:00.000Z',
-    };
-    const nextState: PersistedRunnerState = {
-      ...initialState,
-      runnerToken: 'agyr_run_new',
-    };
-
-    try {
+    return withTempDir('runner_state_fail_', (dir) => {
+      const statePath = path.join(dir, 'runner.json');
+      const initialState: PersistedRunnerState = {
+        runnerId: 'persisted-id',
+        runnerName: 'persisted-name',
+        labels: [],
+        repositories: [],
+        runnerToken: 'agyr_run_initial',
+        coordinatorUrl: 'http://127.0.0.1:8484',
+        registeredAt: '2026-01-01T00:00:00.000Z',
+      };
+      const nextState: PersistedRunnerState = {
+        ...initialState,
+        runnerToken: 'agyr_run_new',
+      };
       writeFileSync(statePath, JSON.stringify(initialState), { mode: 0o600 });
 
       assert.throws(() => {
@@ -3225,9 +3198,7 @@ describe('Runner: persisted identity', () => {
       }, /EACCES/);
       assert.deepEqual(JSON.parse(readFileSync(statePath, 'utf8')), initialState);
       assert.deepEqual(readdirSync(dir), ['runner.json']);
-    } finally {
-      cleanup();
-    }
+    });
   });
 });
 
@@ -3320,97 +3291,98 @@ const startCoordinatorStub = async (options: {
 
 describe('Runner: coordinator request contract', () => {
   it('fits an oversized terminal report into the coordinator body limit', async () => {
-    const { dir, cleanup } = makeTempDir('runner_contract_report_');
-    const { task, db } = enqueueTask(dir);
-    const stub = await startCoordinatorStub({ task });
+    return withTempDir('runner_contract_report_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const stub = await startCoordinatorStub({ task });
 
-    try {
-      const executor = {
-        execute: async () => ({
-          success: true,
-          branchName: 'agy/abc123-work',
-          output: `HEAD_MARKER\n${'y'.repeat(200 * 1024)}\nTAIL_MARKER`,
-          durationMs: 25,
-          numTurns: 2,
-          totalTokens: 500,
-          thinkingTokens: 50,
-        }),
-      } as unknown as TaskExecutor;
+      try {
+        const executor = {
+          execute: async () => ({
+            success: true,
+            branchName: 'agy/abc123-work',
+            output: `HEAD_MARKER\n${'y'.repeat(200 * 1024)}\nTAIL_MARKER`,
+            durationMs: 25,
+            numTurns: 2,
+            totalTokens: 500,
+            thinkingTokens: 50,
+          }),
+        } as unknown as TaskExecutor;
 
-      const runner = new RemoteSwarmRunner({
-        coordinatorUrl: stub.baseUrl,
-        runnerToken: 'agyr_run_test',
-        runnerStatePath: path.join(dir, 'runner.json'),
-        executor,
-        execFileFn: async () => ({ stdout: '', stderr: '' }),
-        logger: quietLogger,
-      });
+        const runner = new RemoteSwarmRunner({
+          coordinatorUrl: stub.baseUrl,
+          runnerToken: 'agyr_run_test',
+          runnerStatePath: path.join(dir, 'runner.json'),
+          executor,
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
+          logger: quietLogger,
+        });
 
-      const claimed = await runner.pollOnce();
-      assert.equal(claimed?.id, task.id);
+        const claimed = await runner.pollOnce();
+        assert.equal(claimed?.id, task.id);
 
-      assert.deepEqual(
-        stub.requests.filter((request) => request.rejected),
-        [],
-        'the runner sent a body the coordinator refuses'
-      );
+        assert.deepEqual(
+          stub.requests.filter((request) => request.rejected),
+          [],
+          'the runner sent a body the coordinator refuses'
+        );
 
-      const reported = stub.requests.find(
-        (request) =>
-          request.path.endsWith(`/${encodeURIComponent(task.id)}/status`) &&
-          request.body?.status === 'completed'
-      );
-      assert.ok(reported, 'no accepted terminal status report reached the coordinator');
-      assert.ok(reported.bytes <= 64 * 1024);
-      assert.equal(reported.body.numTurns, 2);
-      assert.equal(String(reported.body.output).includes('TAIL_MARKER'), true);
-      assert.equal(String(reported.body.output).includes('HEAD_MARKER'), true);
-    } finally {
-      await closeStubServer(stub.server);
-      db.close();
-      cleanup();
-    }
+        const reported = stub.requests.find(
+          (request) =>
+            request.path.endsWith(`/${encodeURIComponent(task.id)}/status`) &&
+            request.body?.status === 'completed'
+        );
+        assert.ok(reported, 'no accepted terminal status report reached the coordinator');
+        assert.ok(reported.bytes <= 64 * 1024);
+        assert.equal(reported.body.numTurns, 2);
+        assert.equal(String(reported.body.output).includes('TAIL_MARKER'), true);
+        assert.equal(String(reported.body.output).includes('HEAD_MARKER'), true);
+      } finally {
+        await closeStubServer(stub.server);
+
+        db.close();
+      }
+    });
   });
 
   it('does not execute a task whose executing claim the coordinator refused', async () => {
-    const { dir, cleanup } = makeTempDir('runner_claim_refused_');
-    const { task, db } = enqueueTask(dir);
-    const stub = await startCoordinatorStub({ task, refuseExecutingClaim: true });
-    let executeCalls = 0;
+    return withTempDir('runner_claim_refused_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const stub = await startCoordinatorStub({ task, refuseExecutingClaim: true });
+      let executeCalls = 0;
 
-    try {
-      const runner = new RemoteSwarmRunner({
-        coordinatorUrl: stub.baseUrl,
-        runnerToken: 'agyr_run_test',
-        runnerStatePath: path.join(dir, 'runner.json'),
-        executor: {
-          execute: async () => {
-            executeCalls += 1;
-            return { success: true, output: '', durationMs: 1 };
-          },
-        } as unknown as TaskExecutor,
-        execFileFn: async () => ({ stdout: '', stderr: '' }),
-        logger: quietLogger,
-      });
+      try {
+        const runner = new RemoteSwarmRunner({
+          coordinatorUrl: stub.baseUrl,
+          runnerToken: 'agyr_run_test',
+          runnerStatePath: path.join(dir, 'runner.json'),
+          executor: {
+            execute: async () => {
+              executeCalls += 1;
+              return { success: true, output: '', durationMs: 1 };
+            },
+          } as unknown as TaskExecutor,
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
+          logger: quietLogger,
+        });
 
-      const claimed = await runner.pollOnce();
-      assert.equal(claimed?.id, task.id);
-      assert.equal(executeCalls, 0, 'a refused claim must never run the task');
-      assert.equal(
-        stub.requests.some((request) => request.body?.status === 'failed'),
-        false,
-        'a refused claim must not report a failure for a task we no longer own'
-      );
-    } finally {
-      await closeStubServer(stub.server);
-      db.close();
-      cleanup();
-    }
+        const claimed = await runner.pollOnce();
+        assert.equal(claimed?.id, task.id);
+        assert.equal(executeCalls, 0, 'a refused claim must never run the task');
+        assert.equal(
+          stub.requests.some((request) => request.body?.status === 'failed'),
+          false,
+          'a refused claim must not report a failure for a task we no longer own'
+        );
+      } finally {
+        await closeStubServer(stub.server);
+
+        db.close();
+      }
+    });
   });
 
   it('does not revive a stopped runner loop after a stop/start restart', async () => {
-    const { dir, cleanup } = makeTempDir('runner_restart_loop_');
-    try {
+    return withTempDir('runner_restart_loop_', async (dir) => {
       const runner = new RemoteSwarmRunner({
         coordinatorUrl: 'http://127.0.0.1:9',
         runnerToken: 'agyr_run_test',
@@ -3422,17 +3394,18 @@ describe('Runner: coordinator request contract', () => {
       });
 
       let calls = 0;
-      let releaseFirst!: () => void;
-      const firstGate = new Promise<void>((resolve) => {
-        releaseFirst = resolve;
-      });
+      const firstEntered = createBarrier();
+      const secondEntered = createBarrier();
+      const firstGate = createBarrier();
       runner.pollOnce = async () => {
         calls += 1;
         if (calls === 1) {
-          await firstGate;
+          firstEntered.resolve();
+          await firstGate.promise;
           return null;
         }
         if (calls === 2) {
+          secondEntered.resolve();
           await new Promise((resolve) => setTimeout(resolve, 300));
           return null;
         }
@@ -3440,11 +3413,11 @@ describe('Runner: coordinator request contract', () => {
       };
 
       const firstRun = runner.start();
-      while (calls < 1) await new Promise((resolve) => setTimeout(resolve, 5));
+      await firstEntered.promise;
       runner.stop();
       const secondRun = runner.start();
-      while (calls < 2) await new Promise((resolve) => setTimeout(resolve, 5));
-      releaseFirst();
+      await secondEntered.promise;
+      firstGate.resolve();
       await new Promise((resolve) => setTimeout(resolve, 160));
       const callsAfterRelease = calls;
 
@@ -3455,49 +3428,48 @@ describe('Runner: coordinator request contract', () => {
         2,
         `the stopped loop kept polling after restart (calls=${callsAfterRelease})`
       );
-    } finally {
-      cleanup();
-    }
+    });
   });
 
   it('backs off after a rejected credential instead of polling on in a tight loop', async () => {
-    const { dir, cleanup } = makeTempDir('runner_contract_401_');
-    const { task, db } = enqueueTask(dir);
-    const stub = await startCoordinatorStub({ task, pollStatus: 401 });
+    return withTempDir('runner_contract_401_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const stub = await startCoordinatorStub({ task, pollStatus: 401 });
 
-    try {
-      const runner = new RemoteSwarmRunner({
-        coordinatorUrl: stub.baseUrl,
-        runnerToken: 'agyr_run_revoked',
-        runnerStatePath: path.join(dir, 'runner.json'),
-        executor: {
-          execute: async () => {
-            throw new Error('a task must never be claimed with a rejected credential');
-          },
-        } as unknown as TaskExecutor,
-        execFileFn: async () => ({ stdout: '', stderr: '' }),
-        logger: quietLogger,
-      });
+      try {
+        const runner = new RemoteSwarmRunner({
+          coordinatorUrl: stub.baseUrl,
+          runnerToken: 'agyr_run_revoked',
+          runnerStatePath: path.join(dir, 'runner.json'),
+          executor: {
+            execute: async () => {
+              throw new Error('a task must never be claimed with a rejected credential');
+            },
+          } as unknown as TaskExecutor,
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
+          logger: quietLogger,
+        });
 
-      await assert.rejects(async () => {
-        await runner.pollOnce();
-      });
-      const pollsAfterRejection = stub.requests.filter(
-        (request) => request.path === '/api/tasks/poll'
-      ).length;
-      assert.equal(pollsAfterRejection, 1);
+        await assert.rejects(async () => {
+          await runner.pollOnce();
+        });
+        const pollsAfterRejection = stub.requests.filter(
+          (request) => request.path === '/api/tasks/poll'
+        ).length;
+        assert.equal(pollsAfterRejection, 1);
 
-      assert.equal(await runner.pollOnce(), null);
-      assert.equal(
-        stub.requests.filter((request) => request.path === '/api/tasks/poll').length,
-        1,
-        'the backoff window must not send another poll'
-      );
-    } finally {
-      await closeStubServer(stub.server);
-      db.close();
-      cleanup();
-    }
+        assert.equal(await runner.pollOnce(), null);
+        assert.equal(
+          stub.requests.filter((request) => request.path === '/api/tasks/poll').length,
+          1,
+          'the backoff window must not send another poll'
+        );
+      } finally {
+        await closeStubServer(stub.server);
+
+        db.close();
+      }
+    });
   });
 });
 
@@ -3550,123 +3522,114 @@ describe('Runner CLI: argument and environment precedence', () => {
   });
 });
 
-const waitForCondition = async (predicate: () => boolean, label: string): Promise<void> => {
-  // The stub records on request end, so a loaded suite can take well past a second to see it.
-  for (let attempt = 0; attempt < 500; attempt++) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-};
-
 describe('Runner: idle-only agy update', () => {
   it('defers the scheduled update while a task is executing', async () => {
-    const { dir, cleanup } = makeTempDir('runner_agy_idle_');
-    const { task, db } = enqueueTask(dir);
-    const stub = await startCoordinatorStub({ task });
+    return withTempDir('runner_agy_idle_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const stub = await startCoordinatorStub({ task });
 
-    let releaseTask = (): void => {};
-    const taskStarted = new Promise<void>((resolve) => {
-      releaseTask = resolve;
-    });
-    const updates: string[] = [];
+      const executeEntered = createBarrier();
+      const taskGate = createBarrier();
+      const updates: string[] = [];
 
-    const runner = new RemoteSwarmRunner({
-      coordinatorUrl: stub.baseUrl,
-      runnerToken: 'agyr_run_test',
-      runnerStatePath: path.join(dir, 'runner.json'),
-      executor: {
-        execute: async () => {
-          await taskStarted;
-          return { success: true, output: '', durationMs: 1 };
+      const runner = new RemoteSwarmRunner({
+        coordinatorUrl: stub.baseUrl,
+        runnerToken: 'agyr_run_test',
+        runnerStatePath: path.join(dir, 'runner.json'),
+        executor: {
+          execute: async () => {
+            executeEntered.resolve();
+            await taskGate.promise;
+            return { success: true, output: '', durationMs: 1 };
+          },
+        } as unknown as TaskExecutor,
+        execFileFn: async () => ({ stdout: '', stderr: '' }),
+        agyUpdater: {
+          getVersion: async () => null,
+          getCachedVersion: () => null,
+          invalidate: () => {},
+          update: async () => {
+            updates.push('update');
+            return { before: null, after: null, updated: false };
+          },
         },
-      } as unknown as TaskExecutor,
-      execFileFn: async () => ({ stdout: '', stderr: '' }),
-      agyUpdater: {
-        getVersion: async () => null,
-        getCachedVersion: () => null,
-        invalidate: () => {},
-        update: async () => {
-          updates.push('update');
-          return { before: null, after: null, updated: false };
-        },
-      },
-      logger: quietLogger,
+        logger: quietLogger,
+      });
+
+      try {
+        const polling = runner.pollOnce();
+        await executeEntered.promise;
+
+        assert.equal(await runner.runScheduledAgyUpdate(), false);
+        assert.deepEqual(updates, [], 'a running task owns the binary');
+
+        taskGate.resolve();
+        await polling;
+
+        assert.equal(await runner.runScheduledAgyUpdate(), true);
+        assert.deepEqual(updates, ['update']);
+      } finally {
+        taskGate.resolve();
+
+        await closeStubServer(stub.server);
+
+        db.close();
+      }
     });
-
-    try {
-      const polling = runner.pollOnce();
-      await waitForCondition(
-        () => stub.requests.some((request) => request.body?.status === 'executing'),
-        'the executing claim'
-      );
-
-      assert.equal(await runner.runScheduledAgyUpdate(), false);
-      assert.deepEqual(updates, [], 'a running task owns the binary');
-
-      releaseTask();
-      await polling;
-
-      assert.equal(await runner.runScheduledAgyUpdate(), true);
-      assert.deepEqual(updates, ['update']);
-    } finally {
-      releaseTask();
-      await closeStubServer(stub.server);
-      db.close();
-      cleanup();
-    }
   });
 });
 
 describe('Runner: agy update gate', () => {
   it('claims nothing while the update is replacing the binary', async () => {
-    const { dir, cleanup } = makeTempDir('runner_agy_update_gate_');
-    const { task, db } = enqueueTask(dir);
-    const stub = await startCoordinatorStub({ task });
+    return withTempDir('runner_agy_update_gate_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const stub = await startCoordinatorStub({ task });
 
-    let releaseUpdate = (): void => {};
-    const updateGate = new Promise<void>((resolve) => {
-      releaseUpdate = resolve;
-    });
+      let releaseUpdate = (): void => {};
+      const updateGate = new Promise<void>((resolve) => {
+        releaseUpdate = resolve;
+      });
 
-    const runner = new RemoteSwarmRunner({
-      coordinatorUrl: stub.baseUrl,
-      runnerToken: 'agyr_run_test',
-      runnerStatePath: path.join(dir, 'runner.json'),
-      executor: {
-        execute: async () => ({ success: true, output: '', durationMs: 1 }),
-      } as unknown as TaskExecutor,
-      execFileFn: async () => ({ stdout: '', stderr: '' }),
-      agyUpdater: {
-        getVersion: async () => null,
-        getCachedVersion: () => null,
-        invalidate: () => {},
-        update: async () => {
-          await updateGate;
-          return { before: null, after: null, updated: false };
+      const runner = new RemoteSwarmRunner({
+        coordinatorUrl: stub.baseUrl,
+        runnerToken: 'agyr_run_test',
+        runnerStatePath: path.join(dir, 'runner.json'),
+        executor: {
+          execute: async () => ({ success: true, output: '', durationMs: 1 }),
+        } as unknown as TaskExecutor,
+        execFileFn: async () => ({ stdout: '', stderr: '' }),
+        agyUpdater: {
+          getVersion: async () => null,
+          getCachedVersion: () => null,
+          invalidate: () => {},
+          update: async () => {
+            await updateGate;
+            return { before: null, after: null, updated: false };
+          },
         },
-      },
-      logger: quietLogger,
+        logger: quietLogger,
+      });
+
+      try {
+        const updating = runner.runScheduledAgyUpdate();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        assert.equal(await runner.pollOnce(), null);
+        assert.deepEqual(
+          stub.requests.filter((request) => request.body?.status === 'executing'),
+          []
+        );
+
+        releaseUpdate();
+        assert.equal(await updating, true);
+      } finally {
+        releaseUpdate();
+
+        await closeStubServer(stub.server);
+
+        db.close();
+      }
     });
-
-    try {
-      const updating = runner.runScheduledAgyUpdate();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-
-      assert.equal(await runner.pollOnce(), null);
-      assert.deepEqual(
-        stub.requests.filter((request) => request.body?.status === 'executing'),
-        []
-      );
-
-      releaseUpdate();
-      assert.equal(await updating, true);
-    } finally {
-      releaseUpdate();
-      await closeStubServer(stub.server);
-      db.close();
-      cleanup();
-    }
   });
 });
 
@@ -3701,82 +3664,86 @@ describe('Runner: PR body selection', () => {
 
 describe('Runner: automatic GitHub commit identity & no-co-authoring directive', () => {
   it('resolves git author identity from the leased GitHub token, caches it, and forbids Co-authored-by trailers', async () => {
-    const { dir, cleanup } = makeTempDir('runner_gh_identity_');
-    const db = new AppDatabase(path.join(dir, 'test.db'));
-    const prevAuthorName = process.env.GIT_AUTHOR_NAME;
-    const prevAuthorEmail = process.env.GIT_AUTHOR_EMAIL;
-    const prevCommitterName = process.env.GIT_COMMITTER_NAME;
-    const prevCommitterEmail = process.env.GIT_COMMITTER_EMAIL;
-    delete process.env.GIT_AUTHOR_NAME;
-    delete process.env.GIT_AUTHOR_EMAIL;
-    delete process.env.GIT_COMMITTER_NAME;
-    delete process.env.GIT_COMMITTER_EMAIL;
+    return withTempDir('runner_gh_identity_', async (dir) => {
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+      const prevAuthorName = process.env.GIT_AUTHOR_NAME;
+      const prevAuthorEmail = process.env.GIT_AUTHOR_EMAIL;
+      const prevCommitterName = process.env.GIT_COMMITTER_NAME;
+      const prevCommitterEmail = process.env.GIT_COMMITTER_EMAIL;
+      delete process.env.GIT_AUTHOR_NAME;
+      delete process.env.GIT_AUTHOR_EMAIL;
+      delete process.env.GIT_COMMITTER_NAME;
+      delete process.env.GIT_COMMITTER_EMAIL;
 
-    try {
-      const queue = new TaskQueue(db);
-      let resolveCalls = 0;
-      const capturedAgyEnvs: Array<Record<string, string | undefined>> = [];
-      const capturedPrompts: string[] = [];
+      try {
+        const queue = new TaskQueue(db);
+        let resolveCalls = 0;
+        const capturedAgyEnvs: Array<Record<string, string | undefined>> = [];
+        const capturedPrompts: string[] = [];
 
-      const executor = new TaskExecutor({
-        dirExistsFn: () => true,
-        resolveGithubIdentityFn: async () => {
-          resolveCalls += 1;
-          return { name: 'OtterBoops', email: '12345+OtterBoops@users.noreply.github.com' };
-        },
-        execFileFn: createBranchTrackingExec(async (file, args, opts) => {
-          if (file === 'agy') {
-            capturedAgyEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
-            const pIdx = args.indexOf('-p');
-            if (pIdx >= 0) capturedPrompts.push(String(args[pIdx + 1] ?? ''));
-            return { stdout: 'Done.', stderr: '' };
-          }
-          if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
-          if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-          return { stdout: '', stderr: '' };
-        }),
-      });
+        const executor = new TaskExecutor({
+          dirExistsFn: () => true,
+          resolveGithubIdentityFn: async () => {
+            resolveCalls += 1;
+            return { name: 'OtterBoops', email: '12345+OtterBoops@users.noreply.github.com' };
+          },
+          execFileFn: createBranchTrackingExec(async (file, args, opts) => {
+            if (file === 'agy') {
+              capturedAgyEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
+              const pIdx = args.indexOf('-p');
+              if (pIdx >= 0) capturedPrompts.push(String(args[pIdx + 1] ?? ''));
+              return { stdout: 'Done.', stderr: '' };
+            }
+            if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
+            if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            return { stdout: '', stderr: '' };
+          }),
+        });
 
-      const task1 = queue.enqueue({
-        repositoryName: 'agylity',
-        repositoryPath: dir,
-        prompt: 'Fix a bug',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        pushBranch: false,
-        autoCreatePr: false,
-      });
-      const task2 = queue.enqueue({
-        repositoryName: 'agylity',
-        repositoryPath: dir,
-        prompt: 'Fix another bug',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        pushBranch: false,
-        autoCreatePr: false,
-      });
+        const task1 = queue.enqueue({
+          repositoryName: 'agylity',
+          repositoryPath: dir,
+          prompt: 'Fix a bug',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          pushBranch: false,
+          autoCreatePr: false,
+        });
+        const task2 = queue.enqueue({
+          repositoryName: 'agylity',
+          repositoryPath: dir,
+          prompt: 'Fix another bug',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          pushBranch: false,
+          autoCreatePr: false,
+        });
 
-      await executor.execute(task1, { githubToken: 'ghp_test_token_123' });
-      await executor.execute(task2, { githubToken: 'ghp_test_token_123' });
+        await executor.execute(task1, { githubToken: 'ghp_test_token_123' });
+        await executor.execute(task2, { githubToken: 'ghp_test_token_123' });
 
-      assert.equal(resolveCalls, 1, 'GitHub identity lookup should be cached per token');
-      assert.equal(capturedAgyEnvs[0]?.GIT_AUTHOR_NAME, 'OtterBoops');
-      assert.equal(
-        capturedAgyEnvs[0]?.GIT_AUTHOR_EMAIL,
-        '12345+OtterBoops@users.noreply.github.com'
-      );
-      assert.equal(capturedAgyEnvs[0]?.GIT_COMMITTER_NAME, 'OtterBoops');
-      assert.equal(
-        capturedAgyEnvs[0]?.GIT_COMMITTER_EMAIL,
-        '12345+OtterBoops@users.noreply.github.com'
-      );
-      assert.match(capturedPrompts[0] ?? '', /Do NOT add Co-authored-by trailers/);
-    } finally {
-      if (prevAuthorName !== undefined) process.env.GIT_AUTHOR_NAME = prevAuthorName;
-      if (prevAuthorEmail !== undefined) process.env.GIT_AUTHOR_EMAIL = prevAuthorEmail;
-      if (prevCommitterName !== undefined) process.env.GIT_COMMITTER_NAME = prevCommitterName;
-      if (prevCommitterEmail !== undefined) process.env.GIT_COMMITTER_EMAIL = prevCommitterEmail;
-      db.close();
-      cleanup();
-    }
+        assert.equal(resolveCalls, 1, 'GitHub identity lookup should be cached per token');
+        assert.equal(capturedAgyEnvs[0]?.GIT_AUTHOR_NAME, 'OtterBoops');
+        assert.equal(
+          capturedAgyEnvs[0]?.GIT_AUTHOR_EMAIL,
+          '12345+OtterBoops@users.noreply.github.com'
+        );
+        assert.equal(capturedAgyEnvs[0]?.GIT_COMMITTER_NAME, 'OtterBoops');
+        assert.equal(
+          capturedAgyEnvs[0]?.GIT_COMMITTER_EMAIL,
+          '12345+OtterBoops@users.noreply.github.com'
+        );
+        assert.match(capturedPrompts[0] ?? '', /Do NOT add Co-authored-by trailers/);
+      } finally {
+        if (prevAuthorName !== undefined) process.env.GIT_AUTHOR_NAME = prevAuthorName;
+
+        if (prevAuthorEmail !== undefined) process.env.GIT_AUTHOR_EMAIL = prevAuthorEmail;
+
+        if (prevCommitterName !== undefined) process.env.GIT_COMMITTER_NAME = prevCommitterName;
+
+        if (prevCommitterEmail !== undefined) process.env.GIT_COMMITTER_EMAIL = prevCommitterEmail;
+
+        db.close();
+      }
+    });
   });
 });
 
@@ -3878,146 +3845,149 @@ describe('Runner: branch attribution guard', () => {
   });
 
   it('strips trailers and rewrites a placeholder identity before the branch reaches the remote', async () => {
-    const { dir, cleanup } = makeTempDir('runner_attribution_');
-    const work = path.join(dir, 'work');
-    const remote = path.join(dir, 'remote.git');
-    const saved = {
-      name: process.env.GIT_AUTHOR_NAME,
-      email: process.env.GIT_AUTHOR_EMAIL,
-      committerName: process.env.GIT_COMMITTER_NAME,
-      committerEmail: process.env.GIT_COMMITTER_EMAIL,
-    };
-    delete process.env.GIT_AUTHOR_NAME;
-    delete process.env.GIT_AUTHOR_EMAIL;
-    delete process.env.GIT_COMMITTER_NAME;
-    delete process.env.GIT_COMMITTER_EMAIL;
+    return withTempDir('runner_attribution_', async (dir) => {
+      const work = path.join(dir, 'work');
+      const remote = path.join(dir, 'remote.git');
+      const saved = {
+        name: process.env.GIT_AUTHOR_NAME,
+        email: process.env.GIT_AUTHOR_EMAIL,
+        committerName: process.env.GIT_COMMITTER_NAME,
+        committerEmail: process.env.GIT_COMMITTER_EMAIL,
+      };
+      delete process.env.GIT_AUTHOR_NAME;
+      delete process.env.GIT_AUTHOR_EMAIL;
+      delete process.env.GIT_COMMITTER_NAME;
+      delete process.env.GIT_COMMITTER_EMAIL;
 
-    const git = async (
-      cwd: string,
-      args: string[],
-      env?: Record<string, string>
-    ): Promise<string> =>
-      (
-        await defaultExecFileAsync('git', args, {
-          cwd,
-          timeout: 30000,
-          env: { ...process.env, ...env },
-        })
-      ).stdout;
+      const git = async (
+        cwd: string,
+        args: string[],
+        env?: Record<string, string>
+      ): Promise<string> =>
+        (
+          await defaultExecFileAsync('git', args, {
+            cwd,
+            timeout: 30000,
+            env: { ...process.env, ...env },
+          })
+        ).stdout;
 
-    const lease = { name: 'OtterBoops', email: '12345+OtterBoops@users.noreply.github.com' };
-    const leased = {
-      GIT_AUTHOR_NAME: lease.name,
-      GIT_AUTHOR_EMAIL: lease.email,
-      GIT_COMMITTER_NAME: lease.name,
-      GIT_COMMITTER_EMAIL: lease.email,
-    };
-    let cleanSha = '';
-    let baseSha = '';
+      const lease = { name: 'OtterBoops', email: '12345+OtterBoops@users.noreply.github.com' };
+      const leased = {
+        GIT_AUTHOR_NAME: lease.name,
+        GIT_AUTHOR_EMAIL: lease.email,
+        GIT_COMMITTER_NAME: lease.name,
+        GIT_COMMITTER_EMAIL: lease.email,
+      };
+      let cleanSha = '';
+      let baseSha = '';
 
-    try {
-      const db = new AppDatabase(path.join(dir, 'test.db'));
       try {
-        await git(dir, ['init', '-q', '-b', 'main', work]);
-        await git(dir, ['init', '-q', '--bare', remote]);
-        await git(work, ['remote', 'add', 'origin', remote.split(path.sep).join('/')]);
-        writeFileSync(path.join(work, 'README.md'), 'base\n');
-        await git(work, ['add', '-A']);
-        await git(work, ['commit', '-q', '-m', 'chore: base'], {
-          GIT_AUTHOR_NAME: 'Human',
-          GIT_AUTHOR_EMAIL: 'human@example.com',
-          GIT_COMMITTER_NAME: 'Human',
-          GIT_COMMITTER_EMAIL: 'human@example.com',
-        });
-        baseSha = (await git(work, ['rev-parse', 'HEAD'])).trim();
+        const db = new AppDatabase(path.join(dir, 'test.db'));
+        try {
+          await git(dir, ['init', '-q', '-b', 'main', work]);
+          await git(dir, ['init', '-q', '--bare', remote]);
+          await git(work, ['remote', 'add', 'origin', remote.split(path.sep).join('/')]);
+          writeFileSync(path.join(work, 'README.md'), 'base\n');
+          await git(work, ['add', '-A']);
+          await git(work, ['commit', '-q', '-m', 'chore: base'], {
+            GIT_AUTHOR_NAME: 'Human',
+            GIT_AUTHOR_EMAIL: 'human@example.com',
+            GIT_COMMITTER_NAME: 'Human',
+            GIT_COMMITTER_EMAIL: 'human@example.com',
+          });
+          baseSha = (await git(work, ['rev-parse', 'HEAD'])).trim();
 
-        const executor = new TaskExecutor({
-          agyBinPath: 'agy',
-          dirExistsFn: () => true,
-          prPolicy: 'all',
-          resolveGithubIdentityFn: async () => lease,
-          execFileFn: async (file, args, opts) => {
-            if (file === 'agy') {
-              writeFileSync(path.join(work, 'a.txt'), 'a\n');
-              await git(work, ['add', '-A']);
-              await git(work, ['commit', '-q', '-m', 'feat: add a'], leased);
-              cleanSha = (await git(work, ['rev-parse', 'HEAD'])).trim();
+          const executor = new TaskExecutor({
+            agyBinPath: 'agy',
+            dirExistsFn: () => true,
+            prPolicy: 'all',
+            resolveGithubIdentityFn: async () => lease,
+            execFileFn: async (file, args, opts) => {
+              if (file === 'agy') {
+                writeFileSync(path.join(work, 'a.txt'), 'a\n');
+                await git(work, ['add', '-A']);
+                await git(work, ['commit', '-q', '-m', 'feat: add a'], leased);
+                cleanSha = (await git(work, ['rev-parse', 'HEAD'])).trim();
 
-              writeFileSync(path.join(work, 'b.txt'), 'b\n');
-              await git(work, ['add', '-A']);
-              await git(
-                work,
-                [
-                  'commit',
-                  '-q',
-                  '-m',
-                  'feat: add b\n\nCo-authored-by: Stranger <999+stranger@users.noreply.github.com>',
-                ],
-                {
-                  GIT_AUTHOR_NAME: 'User',
-                  GIT_AUTHOR_EMAIL: 'user@users.noreply.github.com',
-                  GIT_COMMITTER_NAME: 'User',
-                  GIT_COMMITTER_EMAIL: 'user@users.noreply.github.com',
-                }
-              );
-              return { stdout: 'Done.', stderr: '' };
-            }
-            if (file === 'gh') throw new Error('no pull request may be opened for this task');
-            return defaultExecFileAsync(file, args, opts);
-          },
-        });
+                writeFileSync(path.join(work, 'b.txt'), 'b\n');
+                await git(work, ['add', '-A']);
+                await git(
+                  work,
+                  [
+                    'commit',
+                    '-q',
+                    '-m',
+                    'feat: add b\n\nCo-authored-by: Stranger <999+stranger@users.noreply.github.com>',
+                  ],
+                  {
+                    GIT_AUTHOR_NAME: 'User',
+                    GIT_AUTHOR_EMAIL: 'user@users.noreply.github.com',
+                    GIT_COMMITTER_NAME: 'User',
+                    GIT_COMMITTER_EMAIL: 'user@users.noreply.github.com',
+                  }
+                );
+                return { stdout: 'Done.', stderr: '' };
+              }
+              if (file === 'gh') throw new Error('no pull request may be opened for this task');
+              return defaultExecFileAsync(file, args, opts);
+            },
+          });
 
-        const task = new TaskQueue(db).enqueue({
-          repositoryName: 'agylity',
-          repositoryPath: work,
-          prompt: 'Add a and b',
-          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-          prPolicy: 'all',
-          pushBranch: true,
-          autoCreatePr: false,
-        });
+          const task = new TaskQueue(db).enqueue({
+            repositoryName: 'agylity',
+            repositoryPath: work,
+            prompt: 'Add a and b',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+            prPolicy: 'all',
+            pushBranch: true,
+            autoCreatePr: false,
+          });
 
-        const result = await executor.execute(task, { githubToken: 'ghp_test_token_123' });
-        assert.equal(result.success, true, result.error ?? 'the run must succeed');
-        assert.ok(result.branchName, 'the pushed branch must be reported');
+          const result = await executor.execute(task, { githubToken: 'ghp_test_token_123' });
+          assert.equal(result.success, true, result.error ?? 'the run must succeed');
+          assert.ok(result.branchName, 'the pushed branch must be reported');
 
-        const pushed = await git(remote, [
-          'log',
-          '--reverse',
-          `-z`,
-          `--format=%H%x00%T%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B`,
-          result.branchName,
-          `^${baseSha}`,
-        ]);
-        const commits = parseBranchCommitLog(pushed);
+          const pushed = await git(remote, [
+            'log',
+            '--reverse',
+            `-z`,
+            `--format=%H%x00%T%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B`,
+            result.branchName,
+            `^${baseSha}`,
+          ]);
+          const commits = parseBranchCommitLog(pushed);
 
-        assert.equal(commits.length, 2);
-        assert.equal(commits[0]?.sha, cleanSha, 'a clean commit keeps its own id');
-        assert.equal(commits[0]?.authorEmail, lease.email);
+          assert.equal(commits.length, 2);
+          assert.equal(commits[0]?.sha, cleanSha, 'a clean commit keeps its own id');
+          assert.equal(commits[0]?.authorEmail, lease.email);
 
-        const offending = commits[1];
-        assert.equal(offending?.authorEmail, lease.email);
-        assert.equal(offending?.authorName, lease.name);
-        assert.equal(offending?.committerEmail, lease.email);
-        assert.equal(offending?.committerName, lease.name);
-        assert.doesNotMatch(offending?.message ?? '', /co-authored-by/i);
-        assert.match(offending?.message ?? '', /^feat: add b/);
-        assert.equal(pushed.includes('user@users.noreply.github.com'), false);
-        assert.equal(pushed.includes('stranger@users.noreply.github.com'), false);
+          const offending = commits[1];
+          assert.equal(offending?.authorEmail, lease.email);
+          assert.equal(offending?.authorName, lease.name);
+          assert.equal(offending?.committerEmail, lease.email);
+          assert.equal(offending?.committerName, lease.name);
+          assert.doesNotMatch(offending?.message ?? '', /co-authored-by/i);
+          assert.match(offending?.message ?? '', /^feat: add b/);
+          assert.equal(pushed.includes('user@users.noreply.github.com'), false);
+          assert.equal(pushed.includes('stranger@users.noreply.github.com'), false);
 
-        assert.equal(await git(remote, ['show', `${result.branchName}:a.txt`]), 'a\n');
-        assert.equal(await git(remote, ['show', `${result.branchName}:b.txt`]), 'b\n');
+          assert.equal(await git(remote, ['show', `${result.branchName}:a.txt`]), 'a\n');
+          assert.equal(await git(remote, ['show', `${result.branchName}:b.txt`]), 'b\n');
+        } finally {
+          db.close();
+        }
       } finally {
-        db.close();
+        if (saved.name !== undefined) process.env.GIT_AUTHOR_NAME = saved.name;
+
+        if (saved.email !== undefined) process.env.GIT_AUTHOR_EMAIL = saved.email;
+
+        if (saved.committerName !== undefined) process.env.GIT_COMMITTER_NAME = saved.committerName;
+
+        if (saved.committerEmail !== undefined)
+          process.env.GIT_COMMITTER_EMAIL = saved.committerEmail;
       }
-    } finally {
-      if (saved.name !== undefined) process.env.GIT_AUTHOR_NAME = saved.name;
-      if (saved.email !== undefined) process.env.GIT_AUTHOR_EMAIL = saved.email;
-      if (saved.committerName !== undefined) process.env.GIT_COMMITTER_NAME = saved.committerName;
-      if (saved.committerEmail !== undefined)
-        process.env.GIT_COMMITTER_EMAIL = saved.committerEmail;
-      cleanup();
-    }
+    });
   });
 });
 
@@ -4039,499 +4009,509 @@ describe('Runner: audited bug regressions', () => {
   };
 
   it('Bug 1: skips the commit cleanly when the agent already committed its own work', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug1_clean_tree_');
-    const work = path.join(dir, 'work');
-    const db = new AppDatabase(path.join(dir, 'test.db'));
+    return withTempDir('runner_bug1_clean_tree_', async (dir) => {
+      const work = path.join(dir, 'work');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
 
-    try {
-      await git(dir, ['init', '-q', '-b', 'main', work]);
-      writeFileSync(path.join(work, 'README.md'), 'base\n');
-      await git(work, ['add', '-A']);
-      await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
+      try {
+        await git(dir, ['init', '-q', '-b', 'main', work]);
+        writeFileSync(path.join(work, 'README.md'), 'base\n');
+        await git(work, ['add', '-A']);
+        await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
 
-      const { spawnFn } = recordSpawn((call) => {
-        writeFileSync(path.join(work, 'feature.ts'), 'export const x = 1;\n');
-        void git(work, ['add', '-A'])
-          .then(() => git(work, ['commit', '-q', '-m', 'feat: add feature'], baseCommitEnv))
-          .then(() => finishChild(call.child, 0, 'Committed.\n'));
-      });
+        const { spawnFn } = recordSpawn((call) => {
+          writeFileSync(path.join(work, 'feature.ts'), 'export const x = 1;\n');
+          void git(work, ['add', '-A'])
+            .then(() => git(work, ['commit', '-q', '-m', 'feat: add feature'], baseCommitEnv))
+            .then(() => finishChild(call.child, 0, 'Committed.\n'));
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: async (file, args, opts) => defaultExecFileAsync(file, args, opts),
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: async (file, args, opts) => defaultExecFileAsync(file, args, opts),
+        });
 
-      const task = new TaskQueue(db).enqueue({
-        repositoryName: 'agylity',
-        repositoryPath: work,
-        prompt: 'Add feature',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        prPolicy: 'all',
-        pushBranch: false,
-        autoCreatePr: false,
-      });
+        const task = new TaskQueue(db).enqueue({
+          repositoryName: 'agylity',
+          repositoryPath: work,
+          prompt: 'Add feature',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          prPolicy: 'all',
+          pushBranch: false,
+          autoCreatePr: false,
+        });
 
-      const result = await executor.execute(task);
-      assert.equal(result.success, true, result.error ?? 'must not fail with nothing to commit');
-      assert.equal(result.noChanges, undefined);
-      const committed = (await git(work, ['ls-tree', '-r', '--name-only', 'HEAD']))
-        .split('\n')
-        .filter(Boolean);
-      assert.ok(committed.includes('feature.ts'));
-      const count = (await git(work, ['rev-list', '--count', 'HEAD'])).trim();
-      assert.equal(count, '2', 'an already-committed tree must not earn a second empty commit');
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const result = await executor.execute(task);
+        assert.equal(result.success, true, result.error ?? 'must not fail with nothing to commit');
+        assert.equal(result.noChanges, undefined);
+        const committed = (await git(work, ['ls-tree', '-r', '--name-only', 'HEAD']))
+          .split('\n')
+          .filter(Boolean);
+        assert.ok(committed.includes('feature.ts'));
+        const count = (await git(work, ['rev-list', '--count', 'HEAD'])).trim();
+        assert.equal(count, '2', 'an already-committed tree must not earn a second empty commit');
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('Bug 2: stages remaining untracked files in a batch when one vanished before commit', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug2_vanished_');
-    const work = path.join(dir, 'work');
-    const db = new AppDatabase(path.join(dir, 'test.db'));
+    return withTempDir('runner_bug2_vanished_', async (dir) => {
+      const work = path.join(dir, 'work');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
 
-    try {
-      await git(dir, ['init', '-q', '-b', 'main', work]);
-      writeFileSync(path.join(work, 'README.md'), 'base\n');
-      await git(work, ['add', '-A']);
-      await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
+      try {
+        await git(dir, ['init', '-q', '-b', 'main', work]);
+        writeFileSync(path.join(work, 'README.md'), 'base\n');
+        await git(work, ['add', '-A']);
+        await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
 
-      const { spawnFn } = recordSpawn((call) => {
-        writeFileSync(path.join(work, 'keep.ts'), 'export const keep = true;\n');
-        writeFileSync(path.join(work, 'temp.tmp'), 'ephemeral\n');
-        finishChild(call.child, 0, 'Done.\n');
-      });
+        const { spawnFn } = recordSpawn((call) => {
+          writeFileSync(path.join(work, 'keep.ts'), 'export const keep = true;\n');
+          writeFileSync(path.join(work, 'temp.tmp'), 'ephemeral\n');
+          finishChild(call.child, 0, 'Done.\n');
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        // The file disappears after listUntracked captured it and before the batch `git add --`.
-        execFileFn: async (file, args, opts) => {
-          const out = await defaultExecFileAsync(file, args, opts);
-          const gitArgs = stripRunnerGitConfig(args);
-          if (file === 'git' && gitArgs[0] === 'status' && gitArgs.includes('-z')) {
-            rmSync(path.join(work, 'temp.tmp'), { force: true });
-          }
-          return out;
-        },
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          // The file disappears after listUntracked captured it and before the batch `git add --`.
+          execFileFn: async (file, args, opts) => {
+            const out = await defaultExecFileAsync(file, args, opts);
+            const gitArgs = stripRunnerGitConfig(args);
+            if (file === 'git' && gitArgs[0] === 'status' && gitArgs.includes('-z')) {
+              rmSync(path.join(work, 'temp.tmp'), { force: true });
+            }
+            return out;
+          },
+        });
 
-      const task = new TaskQueue(db).enqueue({
-        repositoryName: 'agylity',
-        repositoryPath: work,
-        prompt: 'Add keep.ts',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        prPolicy: 'all',
-        pushBranch: false,
-        autoCreatePr: false,
-      });
+        const task = new TaskQueue(db).enqueue({
+          repositoryName: 'agylity',
+          repositoryPath: work,
+          prompt: 'Add keep.ts',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          prPolicy: 'all',
+          pushBranch: false,
+          autoCreatePr: false,
+        });
 
-      const result = await executor.execute(task);
-      assert.equal(result.success, true, result.error ?? 'must succeed');
-      const committed = (await git(work, ['ls-tree', '-r', '--name-only', 'HEAD']))
-        .split('\n')
-        .filter(Boolean);
-      assert.ok(
-        committed.includes('keep.ts'),
-        'keep.ts must not be dropped when temp.tmp vanished'
-      );
-      assert.equal(committed.includes('temp.tmp'), false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const result = await executor.execute(task);
+        assert.equal(result.success, true, result.error ?? 'must succeed');
+        const committed = (await git(work, ['ls-tree', '-r', '--name-only', 'HEAD']))
+          .split('\n')
+          .filter(Boolean);
+        assert.ok(
+          committed.includes('keep.ts'),
+          'keep.ts must not be dropped when temp.tmp vanished'
+        );
+        assert.equal(committed.includes('temp.tmp'), false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('Bug 3: stages a file inside a directory the agent created', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug3_uall_');
-    const work = path.join(dir, 'work');
-    const db = new AppDatabase(path.join(dir, 'test.db'));
+    return withTempDir('runner_bug3_uall_', async (dir) => {
+      const work = path.join(dir, 'work');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
 
-    try {
-      await git(dir, ['init', '-q', '-b', 'main', work]);
-      writeFileSync(path.join(work, 'README.md'), 'base\n');
-      await git(work, ['add', '-A']);
-      await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
+      try {
+        await git(dir, ['init', '-q', '-b', 'main', work]);
+        writeFileSync(path.join(work, 'README.md'), 'base\n');
+        await git(work, ['add', '-A']);
+        await git(work, ['commit', '-q', '-m', 'chore: base'], baseCommitEnv);
 
-      const { spawnFn } = recordSpawn((call) => {
-        mkdirSync(path.join(work, 'newdir'), { recursive: true });
-        writeFileSync(path.join(work, 'newdir', 'agent.ts'), 'export const a = 1;\n');
-        finishChild(call.child, 0, 'Done.\n');
-      });
+        const { spawnFn } = recordSpawn((call) => {
+          mkdirSync(path.join(work, 'newdir'), { recursive: true });
+          writeFileSync(path.join(work, 'newdir', 'agent.ts'), 'export const a = 1;\n');
+          finishChild(call.child, 0, 'Done.\n');
+        });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: async (file, args, opts) => defaultExecFileAsync(file, args, opts),
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: async (file, args, opts) => defaultExecFileAsync(file, args, opts),
+        });
 
-      const task = new TaskQueue(db).enqueue({
-        repositoryName: 'agylity',
-        repositoryPath: work,
-        prompt: 'Create newdir/agent.ts',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        prPolicy: 'all',
-        pushBranch: false,
-        autoCreatePr: false,
-      });
+        const task = new TaskQueue(db).enqueue({
+          repositoryName: 'agylity',
+          repositoryPath: work,
+          prompt: 'Create newdir/agent.ts',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          prPolicy: 'all',
+          pushBranch: false,
+          autoCreatePr: false,
+        });
 
-      const result = await executor.execute(task);
-      assert.equal(result.success, true, result.error ?? 'must succeed');
-      const committed = (await git(work, ['ls-tree', '-r', '--name-only', 'HEAD']))
-        .split('\n')
-        .filter(Boolean);
-      assert.ok(committed.includes('newdir/agent.ts'));
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const result = await executor.execute(task);
+        assert.equal(result.success, true, result.error ?? 'must succeed');
+        const committed = (await git(work, ['ls-tree', '-r', '--name-only', 'HEAD']))
+          .split('\n')
+          .filter(Boolean);
+        assert.ok(committed.includes('newdir/agent.ts'));
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('Bug 3b: listUntracked skips the source path of a rename entry in -z output', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug3_rename_');
-    const { task, db } = enqueueTask(dir, { pushBranch: false, autoCreatePr: false });
-    const addedBatches: string[][] = [];
+    return withTempDir('runner_bug3_rename_', async (dir) => {
+      const { task, db } = enqueueTask(dir, { pushBranch: false, autoCreatePr: false });
+      const addedBatches: string[][] = [];
 
-    try {
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn: recordSpawn((call) => finishChild(call.child, 0, 'Done.\n')).spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createBranchTrackingExec(async (file, args) => {
-          if (file !== 'git') return { stdout: '', stderr: '' };
-          if (args[0] === 'status' && args.includes('-z')) {
-            assert.equal(args.includes('-uall'), true, 'listUntracked must pass -uall');
-            // Rename source literally starts with `?? ` to catch naive filtering.
-            return { stdout: 'R  new.ts\u0000?? old-source.ts\u0000?? real.ts\u0000', stderr: '' };
-          }
-          if (args[0] === 'status') return { stdout: '?? real.ts\n', stderr: '' };
-          if (args[0] === '--literal-pathspecs' && args[1] === 'add') {
-            addedBatches.push([...args.slice(3)]);
+      try {
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn: recordSpawn((call) => finishChild(call.child, 0, 'Done.\n')).spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createBranchTrackingExec(async (file, args) => {
+            if (file !== 'git') return { stdout: '', stderr: '' };
+            if (args[0] === 'status' && args.includes('-z')) {
+              assert.equal(args.includes('-uall'), true, 'listUntracked must pass -uall');
+              // Rename source literally starts with `?? ` to catch naive filtering.
+              return {
+                stdout: 'R  new.ts\u0000?? old-source.ts\u0000?? real.ts\u0000',
+                stderr: '',
+              };
+            }
+            if (args[0] === 'status') return { stdout: '?? real.ts\n', stderr: '' };
+            if (args[0] === '--literal-pathspecs' && args[1] === 'add') {
+              addedBatches.push([...args.slice(3)]);
+              return { stdout: '', stderr: '' };
+            }
+            if (args[0] === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {
+              throw Object.assign(new Error('staged'), { code: 1 });
+            }
             return { stdout: '', stderr: '' };
-          }
-          if (args[0] === 'diff' && args[1] === '--cached' && args[2] === '--quiet') {
-            throw Object.assign(new Error('staged'), { code: 1 });
-          }
-          return { stdout: '', stderr: '' };
-        }),
-      });
+          }),
+        });
 
-      const result = await executor.execute(task);
-      assert.equal(result.success, true, result.error ?? 'must succeed');
-      assert.deepEqual(addedBatches, [['real.ts']]);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const result = await executor.execute(task);
+        assert.equal(result.success, true, result.error ?? 'must succeed');
+        assert.deepEqual(addedBatches, [['real.ts']]);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('Bug 4: stripUntrustedAttribution uses --topo-order and resets to rewritten HEAD on skewed-timestamp merges', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug4_topo_');
-    const work = path.join(dir, 'work');
-    const remote = path.join(dir, 'remote.git');
-    const db = new AppDatabase(path.join(dir, 'test.db'));
+    return withTempDir('runner_bug4_topo_', async (dir) => {
+      const work = path.join(dir, 'work');
+      const remote = path.join(dir, 'remote.git');
+      const db = new AppDatabase(path.join(dir, 'test.db'));
 
-    try {
-      await git(dir, ['init', '-q', '-b', 'main', work]);
-      await git(dir, ['init', '-q', '--bare', remote]);
-      await git(work, ['remote', 'add', 'origin', remote.split(path.sep).join('/')]);
-      writeFileSync(path.join(work, 'README.md'), 'base\n');
-      await git(work, ['add', '-A']);
-      await git(work, ['commit', '-q', '-m', 'chore: base'], {
-        ...baseCommitEnv,
-        GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
-        GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
-      });
-      const baseSha = (await git(work, ['rev-parse', 'HEAD'])).trim();
+      try {
+        await git(dir, ['init', '-q', '-b', 'main', work]);
+        await git(dir, ['init', '-q', '--bare', remote]);
+        await git(work, ['remote', 'add', 'origin', remote.split(path.sep).join('/')]);
+        writeFileSync(path.join(work, 'README.md'), 'base\n');
+        await git(work, ['add', '-A']);
+        await git(work, ['commit', '-q', '-m', 'chore: base'], {
+          ...baseCommitEnv,
+          GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+          GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+        });
+        const baseSha = (await git(work, ['rev-parse', 'HEAD'])).trim();
 
-      const lease = { name: 'OtterBoops', email: '12345+OtterBoops@users.noreply.github.com' };
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        prPolicy: 'all',
-        resolveGithubIdentityFn: async () => lease,
-        execFileFn: async (file, args, opts) => {
-          if (file === 'agy') {
-            // Without --topo-order, `git log --reverse` can place the merge before its parent.
-            await git(work, ['checkout', '-q', '-b', 'side']);
-            writeFileSync(path.join(work, 'side.txt'), 'side\n');
-            await git(work, ['add', '-A']);
-            await git(
-              work,
-              ['commit', '-q', '-m', 'feat: side\n\nCo-authored-by: Bot <bot@example.com>'],
-              {
-                GIT_AUTHOR_NAME: 'Stranger',
-                GIT_AUTHOR_EMAIL: 'stranger@example.com',
-                GIT_COMMITTER_NAME: 'Stranger',
-                GIT_COMMITTER_EMAIL: 'stranger@example.com',
-                GIT_AUTHOR_DATE: '2027-06-01T00:00:00Z',
-                GIT_COMMITTER_DATE: '2027-06-01T00:00:00Z',
-              }
-            );
-            await git(work, ['checkout', '-q', '-']);
-            writeFileSync(path.join(work, 'mainline.txt'), 'mainline\n');
-            await git(work, ['add', '-A']);
-            await git(work, ['commit', '-q', '-m', 'feat: mainline'], {
-              GIT_AUTHOR_NAME: lease.name,
-              GIT_AUTHOR_EMAIL: lease.email,
-              GIT_COMMITTER_NAME: lease.name,
-              GIT_COMMITTER_EMAIL: lease.email,
-              GIT_AUTHOR_DATE: '2026-02-01T00:00:00Z',
-              GIT_COMMITTER_DATE: '2026-02-01T00:00:00Z',
-            });
-            await git(work, ['merge', '-q', '--no-ff', 'side', '-m', 'merge: side'], {
-              GIT_AUTHOR_NAME: lease.name,
-              GIT_AUTHOR_EMAIL: lease.email,
-              GIT_COMMITTER_NAME: lease.name,
-              GIT_COMMITTER_EMAIL: lease.email,
-              GIT_AUTHOR_DATE: '2026-03-01T00:00:00Z',
-              GIT_COMMITTER_DATE: '2026-03-01T00:00:00Z',
-            });
-            return { stdout: 'Done.', stderr: '' };
-          }
-          if (file === 'gh') throw new Error('no PR');
-          return defaultExecFileAsync(file, args, opts);
-        },
-      });
+        const lease = { name: 'OtterBoops', email: '12345+OtterBoops@users.noreply.github.com' };
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          prPolicy: 'all',
+          resolveGithubIdentityFn: async () => lease,
+          execFileFn: async (file, args, opts) => {
+            if (file === 'agy') {
+              // Without --topo-order, `git log --reverse` can place the merge before its parent.
+              await git(work, ['checkout', '-q', '-b', 'side']);
+              writeFileSync(path.join(work, 'side.txt'), 'side\n');
+              await git(work, ['add', '-A']);
+              await git(
+                work,
+                ['commit', '-q', '-m', 'feat: side\n\nCo-authored-by: Bot <bot@example.com>'],
+                {
+                  GIT_AUTHOR_NAME: 'Stranger',
+                  GIT_AUTHOR_EMAIL: 'stranger@example.com',
+                  GIT_COMMITTER_NAME: 'Stranger',
+                  GIT_COMMITTER_EMAIL: 'stranger@example.com',
+                  GIT_AUTHOR_DATE: '2027-06-01T00:00:00Z',
+                  GIT_COMMITTER_DATE: '2027-06-01T00:00:00Z',
+                }
+              );
+              await git(work, ['checkout', '-q', '-']);
+              writeFileSync(path.join(work, 'mainline.txt'), 'mainline\n');
+              await git(work, ['add', '-A']);
+              await git(work, ['commit', '-q', '-m', 'feat: mainline'], {
+                GIT_AUTHOR_NAME: lease.name,
+                GIT_AUTHOR_EMAIL: lease.email,
+                GIT_COMMITTER_NAME: lease.name,
+                GIT_COMMITTER_EMAIL: lease.email,
+                GIT_AUTHOR_DATE: '2026-02-01T00:00:00Z',
+                GIT_COMMITTER_DATE: '2026-02-01T00:00:00Z',
+              });
+              await git(work, ['merge', '-q', '--no-ff', 'side', '-m', 'merge: side'], {
+                GIT_AUTHOR_NAME: lease.name,
+                GIT_AUTHOR_EMAIL: lease.email,
+                GIT_COMMITTER_NAME: lease.name,
+                GIT_COMMITTER_EMAIL: lease.email,
+                GIT_AUTHOR_DATE: '2026-03-01T00:00:00Z',
+                GIT_COMMITTER_DATE: '2026-03-01T00:00:00Z',
+              });
+              return { stdout: 'Done.', stderr: '' };
+            }
+            if (file === 'gh') throw new Error('no PR');
+            return defaultExecFileAsync(file, args, opts);
+          },
+        });
 
-      const task = new TaskQueue(db).enqueue({
-        repositoryName: 'agylity',
-        repositoryPath: work,
-        prompt: 'Merge side',
-        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        prPolicy: 'all',
-        pushBranch: true,
-        autoCreatePr: false,
-      });
+        const task = new TaskQueue(db).enqueue({
+          repositoryName: 'agylity',
+          repositoryPath: work,
+          prompt: 'Merge side',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          prPolicy: 'all',
+          pushBranch: true,
+          autoCreatePr: false,
+        });
 
-      const result = await executor.execute(task, { githubToken: 'ghp_test_token_123' });
-      assert.equal(result.success, true, result.error ?? 'must succeed');
-      assert.ok(result.branchName);
+        const result = await executor.execute(task, { githubToken: 'ghp_test_token_123' });
+        assert.equal(result.success, true, result.error ?? 'must succeed');
+        assert.ok(result.branchName);
 
-      assert.equal(await git(remote, ['show', `${result.branchName}:side.txt`]), 'side\n');
-      assert.equal(await git(remote, ['show', `${result.branchName}:mainline.txt`]), 'mainline\n');
-      const tipSubject = (
-        await git(remote, ['log', '-1', '--format=%s', result.branchName])
-      ).trim();
-      assert.equal(tipSubject, 'merge: side');
+        assert.equal(await git(remote, ['show', `${result.branchName}:side.txt`]), 'side\n');
+        assert.equal(
+          await git(remote, ['show', `${result.branchName}:mainline.txt`]),
+          'mainline\n'
+        );
+        const tipSubject = (
+          await git(remote, ['log', '-1', '--format=%s', result.branchName])
+        ).trim();
+        assert.equal(tipSubject, 'merge: side');
 
-      const pushedLog = await git(remote, [
-        'log',
-        '-z',
-        '--topo-order',
-        '--reverse',
-        `--format=%H%x00%T%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B`,
-        result.branchName,
-        `^${baseSha}`,
-      ]);
-      const commits = parseBranchCommitLog(pushedLog);
-      for (const c of commits) {
-        assert.equal(c.authorEmail, lease.email);
-        assert.equal(c.committerEmail, lease.email);
-        assert.doesNotMatch(c.message, /co-authored-by/i);
+        const pushedLog = await git(remote, [
+          'log',
+          '-z',
+          '--topo-order',
+          '--reverse',
+          `--format=%H%x00%T%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B`,
+          result.branchName,
+          `^${baseSha}`,
+        ]);
+        const commits = parseBranchCommitLog(pushedLog);
+        for (const c of commits) {
+          assert.equal(c.authorEmail, lease.email);
+          assert.equal(c.committerEmail, lease.email);
+          assert.doesNotMatch(c.message, /co-authored-by/i);
+        }
+      } finally {
+        db.close();
       }
-    } finally {
-      db.close();
-      cleanup();
-    }
+    });
   });
 
   it('Bug 5: ambient GIT_COMMITTER_EMAIL does not override leaseIdentity and skips token lookup when lease provides both', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug5_committer_');
-    const { task, db } = enqueueTask(dir, { pushBranch: false, autoCreatePr: false });
-    const prevCommitterName = process.env.GIT_COMMITTER_NAME;
-    const prevCommitterEmail = process.env.GIT_COMMITTER_EMAIL;
-    process.env.GIT_COMMITTER_NAME = 'Ambient Host';
-    process.env.GIT_COMMITTER_EMAIL = 'ambient@host.local';
+    return withTempDir('runner_bug5_committer_', async (dir) => {
+      const { task, db } = enqueueTask(dir, { pushBranch: false, autoCreatePr: false });
+      const prevCommitterName = process.env.GIT_COMMITTER_NAME;
+      const prevCommitterEmail = process.env.GIT_COMMITTER_EMAIL;
+      process.env.GIT_COMMITTER_NAME = 'Ambient Host';
+      process.env.GIT_COMMITTER_EMAIL = 'ambient@host.local';
 
-    try {
-      let resolveCalls = 0;
-      const capturedEnvs: Array<Record<string, string | undefined>> = [];
+      try {
+        let resolveCalls = 0;
+        const capturedEnvs: Array<Record<string, string | undefined>> = [];
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        resolveGithubIdentityFn: async () => {
-          resolveCalls += 1;
-          return { name: 'TokenUser', email: 'token@users.noreply.github.com' };
-        },
-        execFileFn: createBranchTrackingExec(async (file, args, opts) => {
-          if (file === 'agy') {
-            capturedEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
-            return { stdout: 'Done.', stderr: '' };
-          }
-          if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
-          if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-          return { stdout: '', stderr: '' };
-        }),
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          resolveGithubIdentityFn: async () => {
+            resolveCalls += 1;
+            return { name: 'TokenUser', email: 'token@users.noreply.github.com' };
+          },
+          execFileFn: createBranchTrackingExec(async (file, args, opts) => {
+            if (file === 'agy') {
+              capturedEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
+              return { stdout: 'Done.', stderr: '' };
+            }
+            if (file === 'git' && args[0] === 'status') return { stdout: '', stderr: '' };
+            if (file === 'git' && args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            return { stdout: '', stderr: '' };
+          }),
+        });
 
-      await executor.execute(task, {
-        githubToken: 'ghp_test_token_123',
-        gitIdentity: { name: 'Lease User', email: 'lease@example.com' },
-      });
+        await executor.execute(task, {
+          githubToken: 'ghp_test_token_123',
+          gitIdentity: { name: 'Lease User', email: 'lease@example.com' },
+        });
 
-      assert.equal(resolveCalls, 0, 'must skip GitHub identity lookup when lease provides both');
-      assert.equal(capturedEnvs[0]?.GIT_AUTHOR_NAME, 'Lease User');
-      assert.equal(capturedEnvs[0]?.GIT_AUTHOR_EMAIL, 'lease@example.com');
-      assert.equal(capturedEnvs[0]?.GIT_COMMITTER_NAME, 'Lease User');
-      assert.equal(capturedEnvs[0]?.GIT_COMMITTER_EMAIL, 'lease@example.com');
-    } finally {
-      if (prevCommitterName === undefined) delete process.env.GIT_COMMITTER_NAME;
-      else process.env.GIT_COMMITTER_NAME = prevCommitterName;
-      if (prevCommitterEmail === undefined) delete process.env.GIT_COMMITTER_EMAIL;
-      else process.env.GIT_COMMITTER_EMAIL = prevCommitterEmail;
-      db.close();
-      cleanup();
-    }
+        assert.equal(resolveCalls, 0, 'must skip GitHub identity lookup when lease provides both');
+        assert.equal(capturedEnvs[0]?.GIT_AUTHOR_NAME, 'Lease User');
+        assert.equal(capturedEnvs[0]?.GIT_AUTHOR_EMAIL, 'lease@example.com');
+        assert.equal(capturedEnvs[0]?.GIT_COMMITTER_NAME, 'Lease User');
+        assert.equal(capturedEnvs[0]?.GIT_COMMITTER_EMAIL, 'lease@example.com');
+      } finally {
+        if (prevCommitterName === undefined) delete process.env.GIT_COMMITTER_NAME;
+        else process.env.GIT_COMMITTER_NAME = prevCommitterName;
+
+        if (prevCommitterEmail === undefined) delete process.env.GIT_COMMITTER_EMAIL;
+        else process.env.GIT_COMMITTER_EMAIL = prevCommitterEmail;
+
+        db.close();
+      }
+    });
   });
 
   it('Bug 6: redacts leased githubToken from cascade continuation prompt and gh error logs', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug6_redaction_');
-    const token = 'ghp_secret_cascade_token_987654321';
-    const { task, db } = enqueueTask(dir, {
-      repositoryName: 'OtterBoops/agylity',
-      prPolicy: 'all',
-      pushBranch: true,
-      autoCreatePr: true,
-      cascade: [
-        { model: 'gemini-4-argon', effort: 'high' },
-        { model: 'gemini-4-hydrogen', effort: 'medium' },
-      ],
-    });
-    const logs: string[] = [];
-    const testLogger = createLogger({
-      minLevel: 'warn',
-      sinks: [(record) => logs.push(record.formatted)],
-    });
+    return withTempDir('runner_bug6_redaction_', async (dir) => {
+      const token = 'ghp_secret_cascade_token_987654321';
+      const { task, db } = enqueueTask(dir, {
+        repositoryName: 'OtterBoops/agylity',
+        prPolicy: 'all',
+        pushBranch: true,
+        autoCreatePr: true,
+        cascade: [
+          { model: 'gemini-4-argon', effort: 'high' },
+          { model: 'gemini-4-hydrogen', effort: 'medium' },
+        ],
+      });
+      const logs: string[] = [];
+      const testLogger = createLogger({
+        minLevel: 'warn',
+        sinks: [(record) => logs.push(record.formatted)],
+      });
 
-    try {
-      let statusCalls = 0;
-      const { spawnFn, calls } = recordSpawn((call, index) => {
-        if (index === 0) {
-          finishChild(call.child, 1, `TOKEN=${token}\nMODEL_CAPACITY_EXHAUSTED\n`);
-        } else {
-          finishChild(call.child, 0, 'finished\n');
+      try {
+        let statusCalls = 0;
+        const { spawnFn, calls } = recordSpawn((call, index) => {
+          if (index === 0) {
+            finishChild(call.child, 1, `TOKEN=${token}\nMODEL_CAPACITY_EXHAUSTED\n`);
+          } else {
+            finishChild(call.child, 0, 'finished\n');
+          }
+        });
+
+        const exec = createWorkspaceExecFile({
+          status: () => {
+            statusCalls += 1;
+            return statusCalls === 1 ? '' : ' M src/a.ts\n';
+          },
+          revList: () => '1\n',
+          diffStat: ' src/a.ts | 1 +\n',
+          onGh: () => {
+            throw new Error(`gh failed with token ${token}`);
+          },
+        });
+
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          resolveGithubIdentityFn: async () => ({ name: 'Bot', email: 'bot@example.com' }),
+          execFileFn: exec.execFileFn,
+          logger: testLogger,
+        });
+
+        const result = await executor.execute(task, { githubToken: token });
+        assert.equal(result.success, false);
+        assert.match(String(result.error), /could not open a pull request/);
+        assert.equal(String(result.error).includes(token), false, 'the PR error must be redacted');
+        assert.equal(calls.length, 2);
+        const handoff = promptOf(calls[1]);
+        assert.equal(handoff.includes(token), false, 'continuation prompt must redact githubToken');
+        assert.ok(handoff.includes('[redacted]'));
+
+        assert.ok(logs.some((line) => line.includes('Auto PR creation failed')));
+        for (const line of logs) {
+          assert.equal(line.includes(token), false, `log leaked token: ${line}`);
         }
-      });
-
-      const exec = createWorkspaceExecFile({
-        status: () => {
-          statusCalls += 1;
-          return statusCalls === 1 ? '' : ' M src/a.ts\n';
-        },
-        revList: () => '1\n',
-        diffStat: ' src/a.ts | 1 +\n',
-        onGh: () => {
-          throw new Error(`gh failed with token ${token}`);
-        },
-      });
-
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        resolveGithubIdentityFn: async () => ({ name: 'Bot', email: 'bot@example.com' }),
-        execFileFn: exec.execFileFn,
-        logger: testLogger,
-      });
-
-      const result = await executor.execute(task, { githubToken: token });
-      assert.equal(result.success, false);
-      assert.match(String(result.error), /could not open a pull request/);
-      assert.equal(String(result.error).includes(token), false, 'the PR error must be redacted');
-      assert.equal(calls.length, 2);
-      const handoff = promptOf(calls[1]);
-      assert.equal(handoff.includes(token), false, 'continuation prompt must redact githubToken');
-      assert.ok(handoff.includes('[redacted]'));
-
-      assert.ok(logs.some((line) => line.includes('Auto PR creation failed')));
-      for (const line of logs) {
-        assert.equal(line.includes(token), false, `log leaked token: ${line}`);
+      } finally {
+        db.close();
       }
-    } finally {
-      db.close();
-      cleanup();
-    }
+    });
   });
 
   it('Bug 7: runScheduledAgyUpdate defers while pollOnce is actively long-polling', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug7_poll_toctou_');
-    const db = new AppDatabase(path.join(dir, 'test.db'));
-    let releasePoll: (() => void) | null = null;
-    const finishPoll = (): void => {
-      const fn = releasePoll;
-      releasePoll = null;
-      fn?.();
-    };
-    let pollArrived = false;
-    const server = http.createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on('data', (c: Buffer) => chunks.push(c));
-      req.on('end', () => {
-        if (req.url === '/api/tasks/poll') {
-          pollArrived = true;
-          releasePoll = () => {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ task: null }));
-          };
-          return;
-        }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true }));
+    return withTempDir('runner_bug7_poll_toctou_', async (dir) => {
+      const db = new AppDatabase(path.join(dir, 'test.db'));
+      let releasePoll: (() => void) | null = null;
+      const finishPoll = (): void => {
+        const fn = releasePoll;
+        releasePoll = null;
+        fn?.();
+      };
+      const pollArrived = createBarrier();
+      const server = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          if (req.url === '/api/tasks/poll') {
+            pollArrived.resolve();
+            releasePoll = () => {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ task: null }));
+            };
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true }));
+        });
       });
-    });
 
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-    const port = (server.address() as net.AddressInfo).port;
-    const updates: string[] = [];
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      const port = (server.address() as net.AddressInfo).port;
+      const updates: string[] = [];
 
-    try {
-      const runner = new RemoteSwarmRunner({
-        coordinatorUrl: `http://127.0.0.1:${port}`,
-        runnerToken: 'agyr_run_test',
-        runnerStatePath: path.join(dir, 'runner.json'),
-        execFileFn: async () => ({ stdout: '', stderr: '' }),
-        agyUpdater: {
-          getVersion: async () => null,
-          getCachedVersion: () => null,
-          invalidate: () => {},
-          update: async () => {
-            updates.push('update');
-            return { before: null, after: null, updated: false };
+      try {
+        const runner = new RemoteSwarmRunner({
+          coordinatorUrl: `http://127.0.0.1:${port}`,
+          runnerToken: 'agyr_run_test',
+          runnerStatePath: path.join(dir, 'runner.json'),
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
+          agyUpdater: {
+            getVersion: async () => null,
+            getCachedVersion: () => null,
+            invalidate: () => {},
+            update: async () => {
+              updates.push('update');
+              return { before: null, after: null, updated: false };
+            },
           },
-        },
-        logger: quietLogger,
-      });
+          logger: quietLogger,
+        });
 
-      const polling = runner.pollOnce();
-      await waitForCondition(() => pollArrived, 'long-poll request to arrive');
+        const polling = runner.pollOnce();
+        await pollArrived.promise;
 
-      // While pollOnce is waiting on /api/tasks/poll, scheduled update must defer.
-      assert.equal(await runner.runScheduledAgyUpdate(), false);
-      assert.deepEqual(updates, []);
+        // While pollOnce is waiting on /api/tasks/poll, scheduled update must defer.
+        assert.equal(await runner.runScheduledAgyUpdate(), false);
+        assert.deepEqual(updates, []);
 
-      finishPoll();
-      await polling;
+        finishPoll();
+        await polling;
 
-      assert.equal(await runner.runScheduledAgyUpdate(), true);
-      assert.deepEqual(updates, ['update']);
-    } finally {
-      finishPoll();
-      await closeStubServer(server);
-      db.close();
-      cleanup();
-    }
+        assert.equal(await runner.runScheduledAgyUpdate(), true);
+        assert.deepEqual(updates, ['update']);
+      } finally {
+        finishPoll();
+
+        await closeStubServer(server);
+
+        db.close();
+      }
+    });
   });
 
   it('Bug 8: fitStatusPayload bounds JSON-escaped byte length and does not mutate issueUrls', () => {
@@ -4567,36 +4547,37 @@ describe('Runner: audited bug regressions', () => {
   });
 
   it('Bug 10: runStreamedCommand flushes trailing decoder bytes before constructing commandError', async () => {
-    const { dir, cleanup } = makeTempDir('runner_bug10_decoder_');
-    const { task, db } = enqueueTask(dir, { pushBranch: false, autoCreatePr: false });
+    return withTempDir('runner_bug10_decoder_', async (dir) => {
+      const { task, db } = enqueueTask(dir, { pushBranch: false, autoCreatePr: false });
 
-    try {
-      const { spawnFn } = recordSpawn((call) => {
-        setImmediate(() => {
-          // StringDecoder buffers the incomplete 0xc3 byte until .end() flushes U+FFFD.
-          call.child.stderr.emit('data', Buffer.from([0x65, 0x72, 0x72, 0xc3]));
-          call.child.emit('close', 1, null);
+      try {
+        const { spawnFn } = recordSpawn((call) => {
+          setImmediate(() => {
+            // StringDecoder buffers the incomplete 0xc3 byte until .end() flushes U+FFFD.
+            call.child.stderr.emit('data', Buffer.from([0x65, 0x72, 0x72, 0xc3]));
+            call.child.emit('close', 1, null);
+          });
         });
-      });
 
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' }).execFileFn,
-      });
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createWorkspaceExecFile({ status: () => '', revList: () => '0\n' })
+            .execFileFn,
+        });
 
-      const result = await executor.execute(task);
-      assert.equal(result.success, false);
-      assert.ok(
-        result.output.includes('err\ufffd') || (result.error ?? '').includes('err\ufffd'),
-        'flushed UTF-8 tail must appear in the command error / output'
-      );
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const result = await executor.execute(task);
+        assert.equal(result.success, false);
+        assert.ok(
+          result.output.includes('err\ufffd') || (result.error ?? '').includes('err\ufffd'),
+          'flushed UTF-8 tail must appear in the command error / output'
+        );
+      } finally {
+        db.close();
+      }
+    });
   });
 });
 
@@ -4777,201 +4758,206 @@ describe('Runner: discardBranch outcome verification (#47)', () => {
   });
 
   it('TaskExecutor keeps a surviving branch when a docs_only rejection cannot discard it', async () => {
-    const { dir, cleanup } = makeTempDir('runner_docs_reject_discard_fail_');
-    const { task, db } = enqueueTask(dir, { prPolicy: 'docs_only' });
+    return withTempDir('runner_docs_reject_discard_fail_', async (dir) => {
+      const { task, db } = enqueueTask(dir, { prPolicy: 'docs_only' });
 
-    try {
-      let discardCheckout = false;
-      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createBranchTrackingExec(async (file, args) => {
-          if (file !== 'git') return { stdout: '', stderr: '' };
-          if (args[0] === 'status') return { stdout: ' M src/evil.ts\n', stderr: '' };
-          if (args[0] === 'rev-list') return { stdout: '1\n', stderr: '' };
-          if (args[0] === 'log') return { stdout: 'Touch code\n', stderr: '' };
-          if (args[0] === 'diff' && args[1] === '--name-only') {
-            return { stdout: 'src/evil.ts\0', stderr: '' };
-          }
-          if (args[0] === 'checkout' && args[1] === 'main' && discardCheckout) {
-            throw new Error('error: Your local changes would be overwritten by checkout');
-          }
-          if (args[0] === 'checkout' && args[1] === 'main') discardCheckout = true;
-          if (args[0] === 'branch' && args[1] === '-D') {
-            throw new Error('error: Cannot delete branch checked out');
-          }
-          return { stdout: '', stderr: '' };
-        }),
-      });
+      try {
+        let discardCheckout = false;
+        const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createBranchTrackingExec(async (file, args) => {
+            if (file !== 'git') return { stdout: '', stderr: '' };
+            if (args[0] === 'status') return { stdout: ' M src/evil.ts\n', stderr: '' };
+            if (args[0] === 'rev-list') return { stdout: '1\n', stderr: '' };
+            if (args[0] === 'log') return { stdout: 'Touch code\n', stderr: '' };
+            if (args[0] === 'diff' && args[1] === '--name-only') {
+              return { stdout: 'src/evil.ts\0', stderr: '' };
+            }
+            if (args[0] === 'checkout' && args[1] === 'main' && discardCheckout) {
+              throw new Error('error: Your local changes would be overwritten by checkout');
+            }
+            if (args[0] === 'checkout' && args[1] === 'main') discardCheckout = true;
+            if (args[0] === 'branch' && args[1] === '-D') {
+              throw new Error('error: Cannot delete branch checked out');
+            }
+            return { stdout: '', stderr: '' };
+          }),
+        });
 
-      const result = await executor.execute(task);
-      assert.equal(result.success, false);
-      assert.equal(typeof result.branchName, 'string');
-      assert.ok(result.branchName, 'surviving branch name is retained');
-      assert.match(result.error ?? '', /Failed to discard branch/);
-      assert.equal((result.error ?? '').includes('The branch was discarded'), false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const result = await executor.execute(task);
+        assert.equal(result.success, false);
+        assert.equal(typeof result.branchName, 'string');
+        assert.ok(result.branchName, 'surviving branch name is retained');
+        assert.match(result.error ?? '', /Failed to discard branch/);
+        assert.equal((result.error ?? '').includes('The branch was discarded'), false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('TaskExecutor fails instead of settling noChanges when discardBranch fails on zero-diff run', async () => {
-    const { dir, cleanup } = makeTempDir('runner_discard_fail_');
-    const { task, db } = enqueueTask(dir);
+    return withTempDir('runner_discard_fail_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
 
-    try {
-      let discardCheckout = false;
-      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'nothing to change\n'));
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => true,
-        spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: createBranchTrackingExec(async (file, args) => {
-          if (file !== 'git') return { stdout: '', stderr: '' };
-          if (args[0] === 'checkout' && args[1] === 'main' && discardCheckout) {
-            throw new Error('error: Your local changes would be overwritten by checkout');
-          }
-          if (args[0] === 'checkout' && args[1] === 'main') discardCheckout = true;
-          if (args[0] === 'branch' && args[1] === '-D') {
-            throw new Error('error: Cannot delete branch checked out');
-          }
-          if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-          return { stdout: '', stderr: '' };
-        }),
-      });
+      try {
+        let discardCheckout = false;
+        const { spawnFn } = recordSpawn((call) =>
+          finishChild(call.child, 0, 'nothing to change\n')
+        );
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: createBranchTrackingExec(async (file, args) => {
+            if (file !== 'git') return { stdout: '', stderr: '' };
+            if (args[0] === 'checkout' && args[1] === 'main' && discardCheckout) {
+              throw new Error('error: Your local changes would be overwritten by checkout');
+            }
+            if (args[0] === 'checkout' && args[1] === 'main') discardCheckout = true;
+            if (args[0] === 'branch' && args[1] === '-D') {
+              throw new Error('error: Cannot delete branch checked out');
+            }
+            if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+            return { stdout: '', stderr: '' };
+          }),
+        });
 
-      const result = await executor.execute(task);
-      assert.equal(result.success, false);
-      assert.equal(result.noChanges, undefined);
-      assert.ok(result.branchName, 'surviving branch name is retained on discard failure');
-      assert.match(result.error ?? '', /Failed to discard branch/);
-    } finally {
-      db.close();
-      cleanup();
-    }
+        const result = await executor.execute(task);
+        assert.equal(result.success, false);
+        assert.equal(result.noChanges, undefined);
+        assert.ok(result.branchName, 'surviving branch name is retained on discard failure');
+        assert.match(result.error ?? '', /Failed to discard branch/);
+      } finally {
+        db.close();
+      }
+    });
   });
 });
 
 describe('Runner: diagnostic logging on coordinator status responses', () => {
   it('logs debug with the task id when a 200 status response body is not JSON', async () => {
-    const { dir, cleanup } = makeTempDir('runner_status_parse_');
-    const { task, db } = enqueueTask(dir);
-    const sink = createMemorySink();
-    const log = createLogger({ minLevel: 'debug' });
-    const detach = log.addSink(sink.sink);
+    return withTempDir('runner_status_parse_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const sink = createMemorySink();
+      const log = createLogger({ minLevel: 'debug' });
+      const detach = log.addSink(sink.sink);
 
-    const server = http.createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on('data', (chunk: Buffer) => chunks.push(chunk));
-      req.on('end', () => {
-        const send = (status: number, payload: string): void => {
-          res.writeHead(status, { 'Content-Type': 'application/json' });
-          res.end(payload);
-        };
-        if (req.url === '/api/runners/register') {
-          send(
-            200,
-            JSON.stringify({
-              runner: {
-                runnerId: 'runner-1',
-                name: 'runner-1',
-                labels: [],
-                repositories: [],
-                systemInfo: {},
-                enabled: true,
-                status: 'idle',
-                registeredAt: new Date().toISOString(),
-              },
-              runnerToken: 'agyr_run_exchanged',
-            })
-          );
-          return;
-        }
-        if (req.url === '/api/tasks/poll') {
-          send(200, JSON.stringify({ task }));
-          return;
-        }
-        if (req.url?.endsWith(`/api/tasks/${encodeURIComponent(task.id)}/status`)) {
-          // HTTP 200 with a body that is not JSON: the parse is swallowed but diagnosed.
-          send(200, '{not valid json');
-          return;
-        }
-        send(404, 'not found');
+      const server = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          const send = (status: number, payload: string): void => {
+            res.writeHead(status, { 'Content-Type': 'application/json' });
+            res.end(payload);
+          };
+          if (req.url === '/api/runners/register') {
+            send(
+              200,
+              JSON.stringify({
+                runner: {
+                  runnerId: 'runner-1',
+                  name: 'runner-1',
+                  labels: [],
+                  repositories: [],
+                  systemInfo: {},
+                  enabled: true,
+                  status: 'idle',
+                  registeredAt: new Date().toISOString(),
+                },
+                runnerToken: 'agyr_run_exchanged',
+              })
+            );
+            return;
+          }
+          if (req.url === '/api/tasks/poll') {
+            send(200, JSON.stringify({ task }));
+            return;
+          }
+          if (req.url?.endsWith(`/api/tasks/${encodeURIComponent(task.id)}/status`)) {
+            // HTTP 200 with a body that is not JSON: the parse is swallowed but diagnosed.
+            send(200, '{not valid json');
+            return;
+          }
+          send(404, 'not found');
+        });
       });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const port = (server.address() as net.AddressInfo).port;
+      const baseUrl = `http://127.0.0.1:${port}`;
+
+      try {
+        const runner = new RemoteSwarmRunner({
+          coordinatorUrl: baseUrl,
+          runnerToken: 'agyr_run_test',
+          runnerStatePath: path.join(dir, 'runner.json'),
+          executor: {
+            execute: async () => ({ success: true, output: '', durationMs: 1 }),
+          } as unknown as TaskExecutor,
+          execFileFn: async () => ({ stdout: '', stderr: '' }),
+          logger: log,
+        });
+        const claimed = await runner.pollOnce();
+        assert.equal(claimed?.id, task.id);
+        const debugs = sink.records.filter((record) => record.level === 'debug');
+        assert.ok(
+          debugs.some(
+            (record) =>
+              record.formatted.includes(task.id) && record.formatted.includes('no parseable JSON')
+          ),
+          'expected a debug record naming the task and the unparseable body'
+        );
+        assert.equal(
+          !debugs.some((record) => record.formatted.includes('{not valid json')),
+          true,
+          'the response body itself must never be logged'
+        );
+      } finally {
+        detach();
+
+        server.closeAllConnections?.();
+
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+
+        db.close();
+      }
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as net.AddressInfo).port;
-    const baseUrl = `http://127.0.0.1:${port}`;
-
-    try {
-      const runner = new RemoteSwarmRunner({
-        coordinatorUrl: baseUrl,
-        runnerToken: 'agyr_run_test',
-        runnerStatePath: path.join(dir, 'runner.json'),
-        executor: {
-          execute: async () => ({ success: true, output: '', durationMs: 1 }),
-        } as unknown as TaskExecutor,
-        execFileFn: async () => ({ stdout: '', stderr: '' }),
-        logger: log,
-      });
-      const claimed = await runner.pollOnce();
-      assert.equal(claimed?.id, task.id);
-      const debugs = sink.records.filter((record) => record.level === 'debug');
-      assert.ok(
-        debugs.some(
-          (record) =>
-            record.formatted.includes(task.id) && record.formatted.includes('no parseable JSON')
-        ),
-        'expected a debug record naming the task and the unparseable body'
-      );
-      assert.equal(
-        !debugs.some((record) => record.formatted.includes('{not valid json')),
-        true,
-        'the response body itself must never be logged'
-      );
-    } finally {
-      detach();
-      server.closeAllConnections?.();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      db.close();
-      cleanup();
-    }
   });
 
   it('refuses disallowed cloneUrl schemes in ensureRepository without invoking git', async () => {
-    const { dir, cleanup } = makeTempDir('runner_clone_url_guard_');
-    const repoPath = path.join(dir, 'work', 'repo');
-    const { task, db } = enqueueTask(dir, {
-      repositoryPath: repoPath,
-      cloneUrl: 'file:///etc/passwd',
-    });
-
-    try {
-      let gitCalled = false;
-      const executor = new TaskExecutor({
-        agyBinPath: 'agy',
-        dirExistsFn: () => false,
-        spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
-        killProcessTreeFn: async () => {},
-        execFileFn: async (file) => {
-          if (file === 'git') gitCalled = true;
-          return { stdout: '', stderr: '' };
-        },
+    return withTempDir('runner_clone_url_guard_', async (dir) => {
+      const repoPath = path.join(dir, 'work', 'repo');
+      const { task, db } = enqueueTask(dir, {
+        repositoryPath: repoPath,
+        cloneUrl: 'file:///etc/passwd',
       });
 
-      const result = await executor.execute(task);
-      assert.equal(result.success, false);
-      assert.match(result.error ?? '', /Refusing to clone repository from disallowed URL/);
-      assert.equal(gitCalled, false);
-    } finally {
-      db.close();
-      cleanup();
-    }
+      try {
+        let gitCalled = false;
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => false,
+          spawnFn: recordSpawn((call) => finishChild(call.child, 0)).spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: async (file) => {
+            if (file === 'git') gitCalled = true;
+            return { stdout: '', stderr: '' };
+          },
+        });
+
+        const result = await executor.execute(task);
+        assert.equal(result.success, false);
+        assert.match(result.error ?? '', /Refusing to clone repository from disallowed URL/);
+        assert.equal(gitCalled, false);
+      } finally {
+        db.close();
+      }
+    });
   });
 });
 
@@ -5114,24 +5100,22 @@ describe('Runner hardening: repo-local git config', () => {
   });
 
   it('commits despite a failing repo hook and required commit signing', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_hooks_');
-    const work = path.join(dir, 'work');
-    const runGit = async (cwd: string, args: string[]): Promise<string> =>
-      (
-        await defaultExecFileAsync('git', args, {
-          cwd,
-          timeout: 30000,
-          env: {
-            ...process.env,
-            GIT_AUTHOR_NAME: 'Human',
-            GIT_AUTHOR_EMAIL: 'human@example.com',
-            GIT_COMMITTER_NAME: 'Human',
-            GIT_COMMITTER_EMAIL: 'human@example.com',
-          },
-        })
-      ).stdout;
-
-    try {
+    return withTempDir('runner_hardening_hooks_', async (dir) => {
+      const work = path.join(dir, 'work');
+      const runGit = async (cwd: string, args: string[]): Promise<string> =>
+        (
+          await defaultExecFileAsync('git', args, {
+            cwd,
+            timeout: 30000,
+            env: {
+              ...process.env,
+              GIT_AUTHOR_NAME: 'Human',
+              GIT_AUTHOR_EMAIL: 'human@example.com',
+              GIT_COMMITTER_NAME: 'Human',
+              GIT_COMMITTER_EMAIL: 'human@example.com',
+            },
+          })
+        ).stdout;
       await runGit(dir, ['init', '-q', '-b', 'main', work]);
       writeFileSync(path.join(work, 'README.md'), 'base\n');
       await runGit(work, ['add', '-A']);
@@ -5168,309 +5152,313 @@ describe('Runner hardening: repo-local git config', () => {
       assert.equal(result.commitsProduced, true, result.commitError ?? 'commit failed');
       assert.equal(existsSync(path.join(work, 'hook-ran.txt')), false);
       assert.equal((await runGit(work, ['rev-list', '--count', 'HEAD'])).trim(), '2');
-    } finally {
-      cleanup();
-    }
+    });
   });
 });
 
 describe('Runner hardening: base pinning and branch isolation', () => {
   it('fails the run when the base branch cannot be checked out', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_base_checkout_');
-    const { task, db } = enqueueTask(dir);
-    const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
-    const execFile = createBranchTrackingExec(async (file, args) => {
-      if (file !== 'git') return { stdout: '', stderr: '' };
-      if (args[0] === 'status') return { stdout: '', stderr: '' };
-      if (args[0] === 'checkout' && args[1] === 'main') {
-        throw Object.assign(new Error('checkout failed'), {
-          stderr: 'fatal: base branch is unavailable',
-        });
-      }
-      return { stdout: '', stderr: '' };
-    });
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: execFile,
-    });
+    return withTempDir('runner_hardening_base_checkout_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+      const execFile = createBranchTrackingExec(async (file, args) => {
+        if (file !== 'git') return { stdout: '', stderr: '' };
+        if (args[0] === 'status') return { stdout: '', stderr: '' };
+        if (args[0] === 'checkout' && args[1] === 'main') {
+          throw Object.assign(new Error('checkout failed'), {
+            stderr: 'fatal: base branch is unavailable',
+          });
+        }
+        return { stdout: '', stderr: '' };
+      });
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: execFile,
+      });
 
-    try {
-      const result = await executor.execute(task);
-      assert.equal(result.success, false);
-      assert.match(String(result.error), /base branch is unavailable/);
-      assert.equal(calls.length, 0, 'agy must not run when the base checkout failed');
-    } finally {
-      db.close();
-      cleanup();
-    }
+      try {
+        const result = await executor.execute(task);
+        assert.equal(result.success, false);
+        assert.match(String(result.error), /base branch is unavailable/);
+        assert.equal(calls.length, 0, 'agy must not run when the base checkout failed');
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('still runs when only the fast-forward pull fails', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_pull_');
-    const { task, db } = enqueueTask(dir);
-    const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
-    const execFile = createBranchTrackingExec(async (file, args) => {
-      if (file !== 'git') return { stdout: '', stderr: '' };
-      if (args[0] === 'pull') throw new Error('fatal: no remote');
-      if (args[0] === 'status') return { stdout: '', stderr: '' };
-      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-      return { stdout: '', stderr: '' };
-    });
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: execFile,
-    });
+    return withTempDir('runner_hardening_pull_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+      const execFile = createBranchTrackingExec(async (file, args) => {
+        if (file !== 'git') return { stdout: '', stderr: '' };
+        if (args[0] === 'pull') throw new Error('fatal: no remote');
+        if (args[0] === 'status') return { stdout: '', stderr: '' };
+        if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+        return { stdout: '', stderr: '' };
+      });
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: execFile,
+      });
 
-    try {
-      const result = await executor.execute(task);
-      assert.equal(result.success, true, result.error ?? 'pull failure must not cancel the run');
-      assert.equal(calls.length, 1);
-    } finally {
-      db.close();
-      cleanup();
-    }
+      try {
+        const result = await executor.execute(task);
+        assert.equal(result.success, true, result.error ?? 'pull failure must not cancel the run');
+        assert.equal(calls.length, 1);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('pins the resolved base SHA across commit, attribution and docs_only guards', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_base_sha_');
-    const { task, db } = enqueueTask(dir, {
-      prPolicy: 'docs_only',
-      pushBranch: true,
-      autoCreatePr: false,
-      title: 'Update docs',
-      prompt: 'Update docs',
-    });
-    const baseSha = 'b'.repeat(40);
-    const gitCalls: string[][] = [];
-    let currentBranch = '';
-    const execFile: ExecFileAsyncFn = async (file, args) => {
-      if (file === 'agy') return { stdout: 'Done.\n', stderr: '' };
-      if (file !== 'git') return { stdout: '', stderr: '' };
-      const gitArgs = stripRunnerGitConfig(args);
-      gitCalls.push(gitArgs);
-      const cmd = gitArgs[0];
-      if (cmd === 'checkout') {
-        if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
-        else if (gitArgs[1]) currentBranch = gitArgs[1];
+    return withTempDir('runner_hardening_base_sha_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        prPolicy: 'docs_only',
+        pushBranch: true,
+        autoCreatePr: false,
+        title: 'Update docs',
+        prompt: 'Update docs',
+      });
+      const baseSha = 'b'.repeat(40);
+      const gitCalls: string[][] = [];
+      let currentBranch = '';
+      const execFile: ExecFileAsyncFn = async (file, args) => {
+        if (file === 'agy') return { stdout: 'Done.\n', stderr: '' };
+        if (file !== 'git') return { stdout: '', stderr: '' };
+        const gitArgs = stripRunnerGitConfig(args);
+        gitCalls.push(gitArgs);
+        const cmd = gitArgs[0];
+        if (cmd === 'checkout') {
+          if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
+          else if (gitArgs[1]) currentBranch = gitArgs[1];
+          return { stdout: '', stderr: '' };
+        }
+        if (cmd === 'rev-parse') {
+          if (gitArgs.includes('--abbrev-ref')) return { stdout: `${currentBranch}\n`, stderr: '' };
+          if (gitArgs.includes('--verify')) return { stdout: `${baseSha}\n`, stderr: '' };
+          return { stdout: '', stderr: '' };
+        }
+        if (cmd === 'status') return { stdout: ' M docs/guide.md\n', stderr: '' };
+        if (cmd === 'diff' && gitArgs[1] === '--cached') {
+          throw Object.assign(new Error('staged'), { code: 1 });
+        }
+        if (cmd === 'diff' && gitArgs[1] === '--name-only') {
+          return { stdout: 'docs/guide.md\0', stderr: '' };
+        }
+        if (cmd === 'log') return { stdout: 'Update docs\n', stderr: '' };
+        if (cmd === 'rev-list') return { stdout: '1\n', stderr: '' };
         return { stdout: '', stderr: '' };
-      }
-      if (cmd === 'rev-parse') {
-        if (gitArgs.includes('--abbrev-ref')) return { stdout: `${currentBranch}\n`, stderr: '' };
-        if (gitArgs.includes('--verify')) return { stdout: `${baseSha}\n`, stderr: '' };
-        return { stdout: '', stderr: '' };
-      }
-      if (cmd === 'status') return { stdout: ' M docs/guide.md\n', stderr: '' };
-      if (cmd === 'diff' && gitArgs[1] === '--cached') {
-        throw Object.assign(new Error('staged'), { code: 1 });
-      }
-      if (cmd === 'diff' && gitArgs[1] === '--name-only') {
-        return { stdout: 'docs/guide.md\0', stderr: '' };
-      }
-      if (cmd === 'log') return { stdout: 'Update docs\n', stderr: '' };
-      if (cmd === 'rev-list') return { stdout: '1\n', stderr: '' };
-      return { stdout: '', stderr: '' };
-    };
-    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'Done.\n'));
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: execFile,
-    });
+      };
+      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'Done.\n'));
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: execFile,
+      });
 
-    try {
-      const result = await executor.execute(task);
-      assert.equal(result.success, true, result.error ?? 'docs-only run must succeed');
-      const guarded = gitCalls.filter(
-        (call) =>
-          (call[0] === 'rev-list' || call[0] === 'log' || call[0] === 'diff') &&
-          call.some((arg) => arg.endsWith('..HEAD'))
-      );
-      assert.ok(guarded.length >= 2, guarded.map((call) => call.join(' ')).join('\n'));
-      for (const call of guarded) {
-        assert.ok(call.includes(`${baseSha}..HEAD`), call.join(' '));
-        assert.equal(call.includes('main..HEAD'), false, call.join(' '));
+      try {
+        const result = await executor.execute(task);
+        assert.equal(result.success, true, result.error ?? 'docs-only run must succeed');
+        const guarded = gitCalls.filter(
+          (call) =>
+            (call[0] === 'rev-list' || call[0] === 'log' || call[0] === 'diff') &&
+            call.some((arg) => arg.endsWith('..HEAD'))
+        );
+        assert.ok(guarded.length >= 2, guarded.map((call) => call.join(' ')).join('\n'));
+        for (const call of guarded) {
+          assert.ok(call.includes(`${baseSha}..HEAD`), call.join(' '));
+          assert.equal(call.includes('main..HEAD'), false, call.join(' '));
+        }
+        const docsDiff = gitCalls.find((call) => call[0] === 'diff' && call[1] === '--name-only');
+        assert.ok(docsDiff);
+        assert.equal(docsDiff.includes('--no-renames'), true);
+        assert.equal(docsDiff.includes(`${baseSha}..HEAD`), true);
+      } finally {
+        db.close();
       }
-      const docsDiff = gitCalls.find((call) => call[0] === 'diff' && call[1] === '--name-only');
-      assert.ok(docsDiff);
-      assert.equal(docsDiff.includes('--no-renames'), true);
-      assert.equal(docsDiff.includes(`${baseSha}..HEAD`), true);
-    } finally {
-      db.close();
-      cleanup();
-    }
+    });
   });
 
   it('refuses to commit when HEAD no longer equals the task branch', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_head_');
-    const { task, db } = enqueueTask(dir);
-    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
-    const gitCalls: string[][] = [];
-    const execFile = createBranchTrackingExec(async (file, args) => {
-      if (file !== 'git') return { stdout: '', stderr: '' };
-      gitCalls.push([...args]);
-      if (args[0] === 'status') return { stdout: ' M src/a.ts\n', stderr: '' };
-      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-      if (args[0] === 'diff' && args[1] === '--cached') {
-        throw Object.assign(new Error('staged'), { code: 1 });
-      }
-      return { stdout: '', stderr: '' };
-    });
-    const fixedExec: ExecFileAsyncFn = async (file, args, opts) => {
-      const result = await execFile(file, args, opts);
-      if (file === 'git' && stripRunnerGitConfig(args).includes('--abbrev-ref')) {
-        return { stdout: 'other-branch\n', stderr: '' };
-      }
-      return result;
-    };
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: fixedExec,
-    });
+    return withTempDir('runner_hardening_head_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+      const gitCalls: string[][] = [];
+      const execFile = createBranchTrackingExec(async (file, args) => {
+        if (file !== 'git') return { stdout: '', stderr: '' };
+        gitCalls.push([...args]);
+        if (args[0] === 'status') return { stdout: ' M src/a.ts\n', stderr: '' };
+        if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+        if (args[0] === 'diff' && args[1] === '--cached') {
+          throw Object.assign(new Error('staged'), { code: 1 });
+        }
+        return { stdout: '', stderr: '' };
+      });
+      const fixedExec: ExecFileAsyncFn = async (file, args, opts) => {
+        const result = await execFile(file, args, opts);
+        if (file === 'git' && stripRunnerGitConfig(args).includes('--abbrev-ref')) {
+          return { stdout: 'other-branch\n', stderr: '' };
+        }
+        return result;
+      };
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: fixedExec,
+      });
 
-    try {
-      const result = await executor.execute(task);
-      assert.equal(result.success, false);
-      assert.match(String(result.error), /Branch isolation invariant violation/);
-      assert.equal(
-        gitCalls.some((call) => call[0] === 'commit' || call[0] === 'push'),
-        false
-      );
-    } finally {
-      db.close();
-      cleanup();
-    }
+      try {
+        const result = await executor.execute(task);
+        assert.equal(result.success, false);
+        assert.match(String(result.error), /Branch isolation invariant violation/);
+        assert.equal(
+          gitCalls.some((call) => call[0] === 'commit' || call[0] === 'push'),
+          false
+        );
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('keeps the renamed branch name when the rename command errors after succeeding', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_rename_');
-    const { task, db } = enqueueTask(dir, { pushBranch: true, autoCreatePr: false });
-    const expectedFinal = buildContinuationBranchName(task.id, 'Add the lease reaper');
-    let currentBranch = '';
-    const pushes: string[][] = [];
-    const execFile: ExecFileAsyncFn = async (file, args) => {
-      if (file === 'agy') return { stdout: 'Done.\n', stderr: '' };
-      if (file !== 'git') return { stdout: '', stderr: '' };
-      const gitArgs = stripRunnerGitConfig(args);
-      const cmd = gitArgs[0];
-      if (cmd === 'checkout') {
-        if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
-        else if (gitArgs[1]) currentBranch = gitArgs[1];
+    return withTempDir('runner_hardening_rename_', async (dir) => {
+      const { task, db } = enqueueTask(dir, { pushBranch: true, autoCreatePr: false });
+      const expectedFinal = buildContinuationBranchName(task.id, 'Add the lease reaper');
+      let currentBranch = '';
+      const pushes: string[][] = [];
+      const execFile: ExecFileAsyncFn = async (file, args) => {
+        if (file === 'agy') return { stdout: 'Done.\n', stderr: '' };
+        if (file !== 'git') return { stdout: '', stderr: '' };
+        const gitArgs = stripRunnerGitConfig(args);
+        const cmd = gitArgs[0];
+        if (cmd === 'checkout') {
+          if (gitArgs[1] === '-B' && gitArgs[2]) currentBranch = gitArgs[2];
+          else if (gitArgs[1]) currentBranch = gitArgs[1];
+          return { stdout: '', stderr: '' };
+        }
+        if (cmd === 'branch' && gitArgs[1] === '-m' && gitArgs[2] && gitArgs[3]) {
+          currentBranch = gitArgs[3];
+          throw new Error('warning: rename reported an error');
+        }
+        if (cmd === 'push') {
+          pushes.push(gitArgs);
+          return { stdout: '', stderr: '' };
+        }
+        if (cmd === 'rev-parse') {
+          if (gitArgs.includes('--abbrev-ref')) return { stdout: `${currentBranch}\n`, stderr: '' };
+          if (gitArgs.includes('--verify')) return { stdout: `${'c'.repeat(40)}\n`, stderr: '' };
+          return { stdout: '', stderr: '' };
+        }
+        if (cmd === 'status') return { stdout: ' M src/a.ts\n', stderr: '' };
+        if (cmd === 'diff' && gitArgs[1] === '--cached') {
+          throw Object.assign(new Error('staged'), { code: 1 });
+        }
+        if (cmd === 'log') return { stdout: 'Add the lease reaper\n', stderr: '' };
+        if (cmd === 'rev-list') return { stdout: '1\n', stderr: '' };
         return { stdout: '', stderr: '' };
-      }
-      if (cmd === 'branch' && gitArgs[1] === '-m' && gitArgs[2] && gitArgs[3]) {
-        currentBranch = gitArgs[3];
-        throw new Error('warning: rename reported an error');
-      }
-      if (cmd === 'push') {
-        pushes.push(gitArgs);
-        return { stdout: '', stderr: '' };
-      }
-      if (cmd === 'rev-parse') {
-        if (gitArgs.includes('--abbrev-ref')) return { stdout: `${currentBranch}\n`, stderr: '' };
-        if (gitArgs.includes('--verify')) return { stdout: `${'c'.repeat(40)}\n`, stderr: '' };
-        return { stdout: '', stderr: '' };
-      }
-      if (cmd === 'status') return { stdout: ' M src/a.ts\n', stderr: '' };
-      if (cmd === 'diff' && gitArgs[1] === '--cached') {
-        throw Object.assign(new Error('staged'), { code: 1 });
-      }
-      if (cmd === 'log') return { stdout: 'Add the lease reaper\n', stderr: '' };
-      if (cmd === 'rev-list') return { stdout: '1\n', stderr: '' };
-      return { stdout: '', stderr: '' };
-    };
-    const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'Done.\n'));
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      spawnFn,
-      killProcessTreeFn: async () => {},
-      execFileFn: execFile,
-    });
+      };
+      const { spawnFn } = recordSpawn((call) => finishChild(call.child, 0, 'Done.\n'));
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        spawnFn,
+        killProcessTreeFn: async () => {},
+        execFileFn: execFile,
+      });
 
-    try {
-      const result = await executor.execute(task);
-      assert.equal(result.success, true, result.error ?? 'run must succeed');
-      assert.equal(result.branchName, expectedFinal);
-      assert.equal(pushes.length, 1);
-      assert.equal(pushes[0]?.includes(expectedFinal), true);
-    } finally {
-      db.close();
-      cleanup();
-    }
+      try {
+        const result = await executor.execute(task);
+        assert.equal(result.success, true, result.error ?? 'run must succeed');
+        assert.equal(result.branchName, expectedFinal);
+        assert.equal(pushes.length, 1);
+        assert.equal(pushes[0]?.includes(expectedFinal), true);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('retries a transient GitHub identity lookup failure on the next run', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_identity_');
-    const { task, db } = enqueueTask(dir, {
-      pushBranch: false,
-      autoCreatePr: false,
-      requestedBy: 'Fallback',
-    });
-    const saved = {
-      name: process.env.GIT_AUTHOR_NAME,
-      email: process.env.GIT_AUTHOR_EMAIL,
-      committerName: process.env.GIT_COMMITTER_NAME,
-      committerEmail: process.env.GIT_COMMITTER_EMAIL,
-    };
-    delete process.env.GIT_AUTHOR_NAME;
-    delete process.env.GIT_AUTHOR_EMAIL;
-    delete process.env.GIT_COMMITTER_NAME;
-    delete process.env.GIT_COMMITTER_EMAIL;
-    const capturedEnvs: Array<Record<string, string | undefined>> = [];
-    let resolveCalls = 0;
-    const execFile = createBranchTrackingExec(async (file, args, opts) => {
-      if (file === 'agy') {
-        capturedEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
-        return { stdout: 'Done.', stderr: '' };
-      }
-      if (args[0] === 'status') return { stdout: '', stderr: '' };
-      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
-      return { stdout: '', stderr: '' };
-    });
-    const executor = new TaskExecutor({
-      agyBinPath: 'agy',
-      dirExistsFn: () => true,
-      killProcessTreeFn: async () => {},
-      execFileFn: execFile,
-      resolveGithubIdentityFn: async () => {
-        resolveCalls += 1;
-        return resolveCalls === 1
-          ? undefined
-          : { name: 'Recovered', email: '123+recovered@users.noreply.github.com' };
-      },
-    });
+    return withTempDir('runner_hardening_identity_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        pushBranch: false,
+        autoCreatePr: false,
+        requestedBy: 'Fallback',
+      });
+      const saved = {
+        name: process.env.GIT_AUTHOR_NAME,
+        email: process.env.GIT_AUTHOR_EMAIL,
+        committerName: process.env.GIT_COMMITTER_NAME,
+        committerEmail: process.env.GIT_COMMITTER_EMAIL,
+      };
+      delete process.env.GIT_AUTHOR_NAME;
+      delete process.env.GIT_AUTHOR_EMAIL;
+      delete process.env.GIT_COMMITTER_NAME;
+      delete process.env.GIT_COMMITTER_EMAIL;
+      const capturedEnvs: Array<Record<string, string | undefined>> = [];
+      let resolveCalls = 0;
+      const execFile = createBranchTrackingExec(async (file, args, opts) => {
+        if (file === 'agy') {
+          capturedEnvs.push({ ...(opts?.env as Record<string, string | undefined>) });
+          return { stdout: 'Done.', stderr: '' };
+        }
+        if (args[0] === 'status') return { stdout: '', stderr: '' };
+        if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '' };
+        return { stdout: '', stderr: '' };
+      });
+      const executor = new TaskExecutor({
+        agyBinPath: 'agy',
+        dirExistsFn: () => true,
+        killProcessTreeFn: async () => {},
+        execFileFn: execFile,
+        resolveGithubIdentityFn: async () => {
+          resolveCalls += 1;
+          return resolveCalls === 1
+            ? undefined
+            : { name: 'Recovered', email: '123+recovered@users.noreply.github.com' };
+        },
+      });
 
-    try {
-      const first = await executor.execute(task, { githubToken: 'ghp_identity_cache_token_123' });
-      const second = await executor.execute(task, { githubToken: 'ghp_identity_cache_token_123' });
-      assert.equal(first.success, true, first.error ?? 'first run must succeed');
-      assert.equal(second.success, true, second.error ?? 'second run must succeed');
-      assert.equal(resolveCalls, 2, 'a failed identity lookup must not be cached forever');
-      assert.equal(capturedEnvs[0]?.GIT_AUTHOR_NAME, 'Fallback');
-      assert.equal(capturedEnvs[1]?.GIT_AUTHOR_NAME, 'Recovered');
-    } finally {
-      if (saved.name === undefined) delete process.env.GIT_AUTHOR_NAME;
-      else process.env.GIT_AUTHOR_NAME = saved.name;
-      if (saved.email === undefined) delete process.env.GIT_AUTHOR_EMAIL;
-      else process.env.GIT_AUTHOR_EMAIL = saved.email;
-      if (saved.committerName === undefined) delete process.env.GIT_COMMITTER_NAME;
-      else process.env.GIT_COMMITTER_NAME = saved.committerName;
-      if (saved.committerEmail === undefined) delete process.env.GIT_COMMITTER_EMAIL;
-      else process.env.GIT_COMMITTER_EMAIL = saved.committerEmail;
-      db.close();
-      cleanup();
-    }
+      try {
+        const first = await executor.execute(task, { githubToken: 'ghp_identity_cache_token_123' });
+        const second = await executor.execute(task, {
+          githubToken: 'ghp_identity_cache_token_123',
+        });
+        assert.equal(first.success, true, first.error ?? 'first run must succeed');
+        assert.equal(second.success, true, second.error ?? 'second run must succeed');
+        assert.equal(resolveCalls, 2, 'a failed identity lookup must not be cached forever');
+        assert.equal(capturedEnvs[0]?.GIT_AUTHOR_NAME, 'Fallback');
+        assert.equal(capturedEnvs[1]?.GIT_AUTHOR_NAME, 'Recovered');
+      } finally {
+        if (saved.name === undefined) delete process.env.GIT_AUTHOR_NAME;
+        else process.env.GIT_AUTHOR_NAME = saved.name;
+
+        if (saved.email === undefined) delete process.env.GIT_AUTHOR_EMAIL;
+        else process.env.GIT_AUTHOR_EMAIL = saved.email;
+
+        if (saved.committerName === undefined) delete process.env.GIT_COMMITTER_NAME;
+        else process.env.GIT_COMMITTER_NAME = saved.committerName;
+
+        if (saved.committerEmail === undefined) delete process.env.GIT_COMMITTER_EMAIL;
+        else process.env.GIT_COMMITTER_EMAIL = saved.committerEmail;
+
+        db.close();
+      }
+    });
   });
 });
 
@@ -5519,8 +5507,7 @@ describe('Runner hardening: publish and repository errors', () => {
   });
 
   it('surfaces clone stderr instead of the generic message', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_clone_');
-    try {
+    return withTempDir('runner_hardening_clone_', async (dir) => {
       const result = await ensureRepository(
         {
           repositoryPath: path.join(dir, 'missing', 'repo'),
@@ -5541,9 +5528,7 @@ describe('Runner hardening: publish and repository errors', () => {
       assert.ok(result.error);
       assert.match(result.error, /fatal: clone stderr detail/);
       assert.equal(result.error.includes('generic clone message'), false);
-    } finally {
-      cleanup();
-    }
+    });
   });
 });
 
@@ -5627,96 +5612,103 @@ const startStubServer = async (options: {
 
 describe('Runner hardening: remote loop failure handling', () => {
   it('reports a terminal failure when executor.execute rejects', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_exec_reject_');
-    const { task, db } = enqueueTask(dir);
-    const token = 'ghp_remote_reject_secret_123456';
-    const stub = await startStubServer({ task, githubToken: token });
-    const runner = new RemoteSwarmRunner({
-      coordinatorUrl: stub.baseUrl,
-      runnerToken: 'agyr_run_test',
-      runnerStatePath: path.join(dir, 'runner.json'),
-      executor: {
-        execute: async () => {
-          throw new Error(`executor exploded with ${token}`);
-        },
-      } as unknown as TaskExecutor,
-      execFileFn: async () => ({ stdout: '', stderr: '' }),
-      logger: quietLogger,
-    });
+    return withTempDir('runner_hardening_exec_reject_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const token = 'ghp_remote_reject_secret_123456';
+      const stub = await startStubServer({ task, githubToken: token });
+      const runner = new RemoteSwarmRunner({
+        coordinatorUrl: stub.baseUrl,
+        runnerToken: 'agyr_run_test',
+        runnerStatePath: path.join(dir, 'runner.json'),
+        executor: {
+          execute: async () => {
+            throw new Error(`executor exploded with ${token}`);
+          },
+        } as unknown as TaskExecutor,
+        execFileFn: async () => ({ stdout: '', stderr: '' }),
+        logger: quietLogger,
+      });
 
-    try {
-      const claimed = await runner.pollOnce();
-      assert.equal(claimed?.id, task.id);
-      const failed = stub.requests.find(
-        (request) => request.path.endsWith('/status') && request.body?.status === 'failed'
-      );
-      assert.ok(failed, 'executor rejection must be reported as a terminal failure');
-      assert.match(String(failed.body?.error), /Task execution failed/);
-      assert.match(String(failed.body?.error), /executor exploded/);
-      assert.equal(String(failed.body?.error).includes(token), false);
-      assert.ok(String(failed.body?.error).includes('[redacted]'));
-    } finally {
-      await stub.close();
-      db.close();
-      cleanup();
-    }
+      try {
+        const claimed = await runner.pollOnce();
+        assert.equal(claimed?.id, task.id);
+        const failed = stub.requests.find(
+          (request) => request.path.endsWith('/status') && request.body?.status === 'failed'
+        );
+        assert.ok(failed, 'executor rejection must be reported as a terminal failure');
+        assert.match(String(failed.body?.error), /Task execution failed/);
+        assert.match(String(failed.body?.error), /executor exploded/);
+        assert.equal(String(failed.body?.error).includes(token), false);
+        assert.ok(String(failed.body?.error).includes('[redacted]'));
+      } finally {
+        await stub.close();
+
+        db.close();
+      }
+    });
   });
 
   it('retries a busy-skipped scheduled update shortly instead of waiting a full interval', async () => {
-    const { dir, cleanup } = makeTempDir('runner_hardening_update_retry_');
-    const { task, db } = enqueueTask(dir);
-    const stub = await startStubServer({ task });
-    let releaseTask = (): void => {};
-    const taskGate = new Promise<void>((resolve) => {
-      releaseTask = resolve;
-    });
-    let taskStarted = false;
-    const updates: string[] = [];
-    const runner = new RemoteSwarmRunner({
-      coordinatorUrl: stub.baseUrl,
-      runnerToken: 'agyr_run_test',
-      runnerStatePath: path.join(dir, 'runner.json'),
-      idlePollIntervalMs: 10,
-      agyUpdateIntervalHours: 20 / 3_600_000,
-      executor: {
-        execute: async () => {
-          taskStarted = true;
-          await taskGate;
-          return { success: true, output: '', durationMs: 1 };
+    return withTempDir('runner_hardening_update_retry_', async (dir) => {
+      const { task, db } = enqueueTask(dir);
+      const stub = await startStubServer({ task });
+      let releaseTask = (): void => {};
+      const taskGate = new Promise<void>((resolve) => {
+        releaseTask = resolve;
+      });
+      const updates: string[] = [];
+      const taskStarted = createBarrier();
+      const updateRan = createBarrier();
+      const runner = new RemoteSwarmRunner({
+        coordinatorUrl: stub.baseUrl,
+        runnerToken: 'agyr_run_test',
+        runnerStatePath: path.join(dir, 'runner.json'),
+        idlePollIntervalMs: 10,
+        agyUpdateIntervalHours: 20 / 3_600_000,
+        executor: {
+          execute: async () => {
+            taskStarted.resolve();
+            await taskGate;
+            return { success: true, output: '', durationMs: 1 };
+          },
+        } as unknown as TaskExecutor,
+        agyUpdater: {
+          getVersion: async () => null,
+          getCachedVersion: () => null,
+          invalidate: () => {},
+          update: async () => {
+            updates.push('update');
+            updateRan.resolve();
+            return { before: null, after: null, updated: false };
+          },
         },
-      } as unknown as TaskExecutor,
-      agyUpdater: {
-        getVersion: async () => null,
-        getCachedVersion: () => null,
-        invalidate: () => {},
-        update: async () => {
-          updates.push('update');
-          return { before: null, after: null, updated: false };
-        },
-      },
-      execFileFn: async () => ({ stdout: '', stderr: '' }),
-      logger: quietLogger,
-    });
+        execFileFn: async () => ({ stdout: '', stderr: '' }),
+        logger: quietLogger,
+      });
 
-    let run: Promise<void> | null = null;
-    try {
-      run = runner.start();
-      await waitForCondition(() => taskStarted, 'task to start');
-      await new Promise((resolve) => setTimeout(resolve, 80));
-      assert.deepEqual(updates, [], 'the update must not run while a task owns the binary');
-      releaseTask();
-      await waitForCondition(() => updates.length > 0, 'scheduled update retry');
-      assert.deepEqual(updates, ['update']);
-      runner.stop();
-      await run;
-    } finally {
-      releaseTask();
-      runner.stop();
-      if (run) await run;
-      await stub.close();
-      db.close();
-      cleanup();
-    }
+      let run: Promise<void> | null = null;
+      try {
+        run = runner.start();
+        await taskStarted.promise;
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        assert.deepEqual(updates, [], 'the update must not run while a task owns the binary');
+        releaseTask();
+        await updateRan.promise;
+        assert.deepEqual(updates, ['update']);
+        runner.stop();
+        await run;
+      } finally {
+        releaseTask();
+
+        runner.stop();
+
+        if (run) await run;
+
+        await stub.close();
+
+        db.close();
+      }
+    });
   });
 });
 
