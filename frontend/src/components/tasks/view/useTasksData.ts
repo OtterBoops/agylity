@@ -16,14 +16,20 @@ import {
   TASK_PAGE_SIZE,
   taskFilterParams,
 } from './constants';
+import { activeRunsFrom } from './derived';
 
 type ShowNotification = (tone: ToastTone, title: string, message?: string) => void;
 
+const SEARCH_DEBOUNCE_MS = 250;
+const ACTIVE_RUNS_STATUS_PARAM = 'queued,claimed,executing';
+
 export const useTasksData = (showNotification: ShowNotification) => {
   const [tasks, setTasks] = useState<SwarmTask[]>([]);
+  const [activeRuns, setActiveRuns] = useState<SwarmTask[]>([]);
   const [executionsInitialLoaded, setExecutionsInitialLoaded] = useState(false);
   const [bucket, setBucket] = useState<StatusBucketId>(initialStatusBucket);
   const [query, setQuery] = useState('');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [totalTasks, setTotalTasks] = useState(0);
   const [bucketTotal, setBucketTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -49,11 +55,23 @@ export const useTasksData = (showNotification: ShowNotification) => {
   const loadedTasksLimit = useRef(TASK_PAGE_SIZE);
   const executionsRequest = useRef(0);
   const searchTermRef = useRef('');
+  const bucketRef = useRef<StatusBucketId>(bucket);
   // Tracks in-flight routine toggle requests so 4s polls never flicker the switch back.
   const pendingRoutineToggles = useRef<Map<string, boolean>>(new Map());
 
-  const searchTerm = query.trim();
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed === '') {
+      setDebouncedSearchTerm('');
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearchTerm(trimmed), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const searchTerm = debouncedSearchTerm;
   searchTermRef.current = searchTerm;
+  bucketRef.current = bucket;
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -67,22 +85,32 @@ export const useTasksData = (showNotification: ShowNotification) => {
   const loadExecutions = useCallback(() => {
     const request = ++executionsRequest.current;
     const limit = Math.min(MAX_VISIBLE_TASKS, Math.max(TASK_PAGE_SIZE, loadedTasksLimit.current));
-    const filters = taskFilterParams(searchTermRef.current);
-    const status = bucketStatusParam(bucket);
+    const currentSearch = searchTermRef.current;
+    const filters = taskFilterParams(currentSearch);
+    const status = bucketStatusParam(bucketRef.current);
     const page = getTasks({ ...filters, limit, offset: 0 });
-    // The rows stay unfiltered so Active Runs and backlog linking see every status; the server
-    // count query supplies the filtered total for the bucket header.
+    // The rows stay unfiltered by status so Active Runs and backlog linking see every status; the
+    // server count query supplies the filtered total for the bucket header. When a search term is
+    // active, fetch unfiltered active runs separately so the Active Runs banner and backlog stay intact.
     const counted = status
       ? getTasks({ ...filters, status, limit: 1, offset: 0 })
       : Promise.resolve(null);
-    Promise.all([page, counted])
-      .then(([res, countRes]) => {
+    const active = currentSearch
+      ? getTasks({ status: ACTIVE_RUNS_STATUS_PARAM, limit: 200, offset: 0 }).catch(() => null)
+      : Promise.resolve(null);
+    Promise.all([page, counted, active])
+      .then(([res, countRes, activeRes]) => {
         if (request !== executionsRequest.current) return;
         loadedTasksLimit.current = Math.min(
           MAX_VISIBLE_TASKS,
           Math.max(TASK_PAGE_SIZE, res.tasks.length)
         );
         setTasks(res.tasks);
+        if (!currentSearch) {
+          setActiveRuns(activeRunsFrom(res.tasks));
+        } else if (activeRes) {
+          setActiveRuns(activeRunsFrom(activeRes.tasks));
+        }
         setTotalTasks(res.total);
         setBucketTotal(countRes ? countRes.total : res.total);
         setExecutionsError(null);
@@ -94,7 +122,7 @@ export const useTasksData = (showNotification: ShowNotification) => {
         setExecutionsError(err?.message || String(err));
         setExecutionsInitialLoaded(true);
       });
-  }, [bucket]);
+  }, []);
 
   const handleLoadMore = async () => {
     if (loadingMore) return;
@@ -193,12 +221,14 @@ export const useTasksData = (showNotification: ShowNotification) => {
   useEffect(() => {
     if (appliedSearchTerm.current === searchTerm && appliedBucket.current === bucket) return;
     appliedSearchTerm.current = searchTerm;
+    appliedBucket.current = bucket;
     loadedTasksLimit.current = TASK_PAGE_SIZE;
     loadExecutions();
   }, [searchTerm, bucket, loadExecutions]);
 
   return {
     tasks,
+    activeRuns,
     executionsInitialLoaded,
     executionsError,
     bucket,

@@ -7437,6 +7437,46 @@ describe('Queue and runner registry regressions', () => {
     });
   });
 
+  it('does not double-refund attemptCount or clobber lastError when deleting an already-aborted unclaimed backlog run', () => {
+    withQueue('queue_delete_aborted_unclaimed_backlog_', (queue) => {
+      const origin = queue.createBacklogTask({
+        title: 'Already aborted unclaimed',
+        prompt: 'Ship it',
+        repositoryId: 'agylity',
+        cascade: [...cascade],
+        maxAttempts: 3,
+      });
+      // Simulate an earlier failed claimed run so attemptCount is 1, then a second spawn bumps it to 2.
+      queue.updateBacklogTask(origin.id, { attemptCount: 1, lastError: 'Prior failure' });
+      const task = queue.spawnBacklogTask(
+        {
+          repositoryName: 'agylity',
+          prompt: 'Ship it',
+          tier: 'backlog',
+          originId: origin.id,
+          cascade: [...cascade],
+          expiresAt: new Date(Date.now() - 1000).toISOString(),
+        },
+        { id: origin.id, attemptCount: 2 }
+      );
+
+      // Reaping the expired queued task aborts it and refunds the second attempt (2 -> 1).
+      const reaped = queue.reapExpiredQueuedTasks(Date.now());
+      assert.equal(reaped.length, 1);
+      const afterAbort = queue.getBacklogTask(origin.id);
+      assert.equal(afterAbort?.status, 'pending');
+      assert.equal(afterAbort?.attemptCount, 1);
+      assert.match(afterAbort?.lastError ?? '', /Expired/);
+
+      // Deleting that already-aborted unclaimed run must NOT refund again (1 -> 0) or clobber lastError.
+      assert.equal(queue.deleteTask(task.id).deleted, true);
+      const afterDelete = queue.getBacklogTask(origin.id);
+      assert.equal(afterDelete?.status, 'pending');
+      assert.equal(afterDelete?.attemptCount, 1);
+      assert.equal(afterDelete?.lastError, afterAbort?.lastError);
+    });
+  });
+
   it('invalidates a bound unconsumed registration token when its runner is revoked', () => {
     withQueue('registry_token_revoke_', (queue) => {
       const token = queue.runners.createRegistrationToken({});

@@ -144,7 +144,7 @@ export const SwarmRunnersGrid = ({
 
                     {r.activeTaskId && (
                       <a
-                        href="#tasks"
+                        href={`/tasks?tab=executions&id=${encodeURIComponent(r.activeTaskId)}`}
                         class="rounded-sm border border-pine-gold/40 bg-pine-gold/20 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-gold hover:underline"
                       >
                         task:{r.activeTaskId.slice(-6)}

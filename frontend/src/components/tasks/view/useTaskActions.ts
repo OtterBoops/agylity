@@ -53,7 +53,6 @@ export const useTaskActions = ({
   const [pendingAbortId, setPendingAbortId] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [bulkNote, setBulkNote] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [syncingGithub, setSyncingGithub] = useState(false);
@@ -135,7 +134,6 @@ export const useTaskActions = ({
     const targets = visibleTasks.filter((task) => selectedIds.has(task.id));
     if (targets.length === 0 || bulkBusy) return;
     setBulkBusy(true);
-    setBulkNote(null);
     let deleted = 0;
     let skipped = 0;
     for (const task of targets) {
@@ -208,7 +206,6 @@ export const useTaskActions = ({
   };
 
   const clearSelection = () => {
-    setBulkNote(null);
     setSelectedIds(new Set());
   };
 
@@ -237,11 +234,21 @@ export const useTaskActions = ({
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
-    setBulkNote(`${ok} retried · ${refused} refused · ${gone} gone`);
     setBulkBusy(false);
     setSelectedIds(new Set());
     loadExecutions();
     onRefresh?.();
+    const skippedDetails = [
+      refused > 0 ? `${refused} refused` : null,
+      gone > 0 ? `${gone} gone` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    showNotification(
+      ok === 0 && (refused > 0 || gone > 0) ? 'error' : 'success',
+      `Retried ${ok} run${ok === 1 ? '' : 's'}`,
+      skippedDetails || undefined
+    );
   };
 
   // Stop pauses only backlog-tier origins, then aborts each live run independently. A backlog run
@@ -285,13 +292,18 @@ export const useTaskActions = ({
       } catch {}
     }
     const paused = pausedOrigins.size;
-    setBulkNote(`${aborted} aborted · ${paused} backlog paused`);
     if (pauseError) {
       pushErrorToast(
         failedOrigins.size > 0
           ? 'Some backlog origins could not be paused; their runs were left active'
           : 'Could not pause backlog origins',
         pauseError
+      );
+    } else {
+      showNotification(
+        'success',
+        `Aborted ${aborted} run${aborted === 1 ? '' : 's'}`,
+        paused > 0 ? `${paused} backlog item${paused === 1 ? '' : 's'} paused` : undefined
       );
     }
     setBulkBusy(false);
@@ -442,7 +454,6 @@ export const useTaskActions = ({
     pendingDeleteTaskId,
     pendingDelete,
     setPendingDelete,
-    bulkNote,
     bulkBusy,
     backlogActionId,
     routineActionId,

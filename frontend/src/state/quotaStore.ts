@@ -11,7 +11,6 @@ import type {
 import { POOL_GROUPS } from '../../../src/shared/models.ts';
 
 const QUOTA_CACHE_KEY = 'agylity.quotaCache.v1';
-const VERDICT_CACHE_KEY = 'agylity.verdictCache.v1';
 const FORECAST_CACHE_KEY = 'agylity.forecastCache.v1';
 const RUNNERS_CACHE_KEY = 'agylity.runnersCache.v1';
 
@@ -38,7 +37,6 @@ export const clearOverviewUiCache = (): void => {
   if (typeof localStorage === 'undefined') return;
   try {
     localStorage.removeItem(QUOTA_CACHE_KEY);
-    localStorage.removeItem(VERDICT_CACHE_KEY);
     localStorage.removeItem(FORECAST_CACHE_KEY);
     localStorage.removeItem(RUNNERS_CACHE_KEY);
   } catch {

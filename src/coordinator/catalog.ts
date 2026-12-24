@@ -157,6 +157,7 @@ interface DynamicModelCatalogOptions {
   timeoutMs?: number;
   logger?: Logger;
   initialCatalog?: readonly AgyModelCatalogEntry[];
+  isUpdateInFlight?: () => boolean;
 }
 
 export class DynamicModelCatalog implements ModelCatalogProvider {
@@ -169,6 +170,7 @@ export class DynamicModelCatalog implements ModelCatalogProvider {
   private readonly ttlMs: number;
   private readonly timeoutMs: number;
   private readonly log: Logger;
+  private readonly isUpdateInFlight: () => boolean;
   private cached: AgyModelCatalogEntry[];
   private unattributed: string[] = [];
   private lastFetchedAt = 0;
@@ -182,12 +184,17 @@ export class DynamicModelCatalog implements ModelCatalogProvider {
     this.ttlMs = options.ttlMs ?? DynamicModelCatalog.DEFAULT_TTL_MS;
     this.timeoutMs = options.timeoutMs ?? DynamicModelCatalog.DEFAULT_TIMEOUT_MS;
     this.log = options.logger ?? logger.child('catalog');
+    this.isUpdateInFlight = options.isUpdateInFlight ?? (() => false);
     this.cached = [...(options.initialCatalog ?? CANONICAL_AGY_MODELS)];
   }
 
   public getModels(): AgyModelCatalogEntry[] {
     const now = Date.now();
-    if (now >= this.nextAttemptAt && now - this.lastFetchedAt >= this.ttlMs) {
+    if (
+      !this.isUpdateInFlight() &&
+      now >= this.nextAttemptAt &&
+      now - this.lastFetchedAt >= this.ttlMs
+    ) {
       void this.refreshModels();
     }
     return this.cached;
@@ -199,6 +206,7 @@ export class DynamicModelCatalog implements ModelCatalogProvider {
 
   public async refreshModels(): Promise<AgyModelCatalogEntry[]> {
     if (this.inFlight) return this.inFlight;
+    if (this.isUpdateInFlight()) return this.cached;
 
     this.inFlight = this.query()
       .catch((err: unknown) => {

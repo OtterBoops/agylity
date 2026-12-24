@@ -5576,6 +5576,40 @@ describe('Web: Antigravity CLI version reporting', () => {
     }
   });
 
+  it('keeps /api/health strictly cache-only without calling agyUpdater.getVersion()', async () => {
+    const { dir, cleanup } = makeTempDir('web_agy_health_cache_only_');
+    const store = new ConfigStore(path.join(dir, 'test.db'), {});
+    let server: http.Server | undefined;
+    let getVersionCalls = 0;
+
+    try {
+      const started = await startWebServer({
+        configStore: store,
+        host: '127.0.0.1',
+        port: 0,
+        agyUpdater: {
+          getVersion: async () => {
+            getVersionCalls += 1;
+            return '0.9.9';
+          },
+          getCachedVersion: () => '0.4.2',
+          invalidate: () => {},
+          update: async () => ({ before: '0.4.2', after: '0.4.2', updated: false }),
+        },
+      });
+      server = started.server;
+
+      const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
+      assert.equal(health.status, 'ok');
+      assert.equal(health.agyVersion, '0.4.2');
+      assert.equal(getVersionCalls, 0);
+    } finally {
+      if (server) await closeWebServer(server);
+      store.close();
+      cleanup();
+    }
+  });
+
   it('answers /api/health with a null version when agy could not be probed', async () => {
     const { dir, cleanup } = makeTempDir('web_agy_version_unknown_');
     const store = new ConfigStore(path.join(dir, 'test.db'), {});
@@ -7410,6 +7444,46 @@ describe('Web hardening', () => {
         throwHttpErrors: false,
       });
       assert.equal(deleted.status, 400);
+
+      // Env-var alias WEB_UI_AUTH_TOKEN must also be blocked on every POST and DELETE form.
+      const clearAliasEnvelope = await ky.post(`${base}/api/config`, {
+        headers,
+        json: { clear: ['WEB_UI_AUTH_TOKEN'] },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(clearAliasEnvelope.status, 400);
+
+      const emptyAliasKv = await ky.post(`${base}/api/config`, {
+        headers,
+        json: { key: 'WEB_UI_AUTH_TOKEN', value: '' },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(emptyAliasKv.status, 400);
+
+      const nullAliasPatch = await ky.post(`${base}/api/config`, {
+        headers,
+        json: { WEB_UI_AUTH_TOKEN: null },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(nullAliasPatch.status, 400);
+
+      const placeholderAliasPatch = await ky.post(`${base}/api/config`, {
+        headers,
+        json: { WEB_UI_AUTH_TOKEN: 'your_web_ui_auth_token_here' },
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(placeholderAliasPatch.status, 400);
+
+      const deletedAlias = await ky.delete(`${base}/api/config/WEB_UI_AUTH_TOKEN`, {
+        headers,
+        retry: 0,
+        throwHttpErrors: false,
+      });
+      assert.equal(deletedAlias.status, 400);
 
       assert.equal(store.resolveConfig().webUiAuthToken, 'bound-secret-token');
     } finally {

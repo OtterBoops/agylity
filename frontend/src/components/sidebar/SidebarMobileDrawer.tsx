@@ -201,7 +201,10 @@ export const SidebarMobileDrawer = ({
           <Card class="mt-auto flex shrink-0 flex-col gap-2 p-3 text-xs">
             <button
               type="button"
-              onClick={onOpenInspector}
+              onClick={() => {
+                closeMobileNav();
+                onOpenInspector();
+              }}
               aria-label="Connection telemetry"
               class="flex cursor-pointer items-center justify-between gap-2 text-left transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
             >

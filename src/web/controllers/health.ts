@@ -14,7 +14,6 @@ export const handleHealth = (
     methodNotAllowed(res);
     return;
   }
-  void options.agyUpdater?.getVersion();
   sendJson(res, 200, {
     status: 'ok',
     uptime: process.uptime(),

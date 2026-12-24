@@ -66,6 +66,9 @@ const isSecretSet = (value: unknown): boolean => {
   return Boolean(value && typeof value === 'object' && Object.keys(value).length > 0);
 };
 
+const normalizeConfigKey = (key: string): string =>
+  Object.hasOwn(ENV_TO_CONFIG_KEY, key) ? ENV_TO_CONFIG_KEY[key]! : key;
+
 const isWritableConfigKey = (key: string): boolean => {
   // Own-property lookup only: `ENV_TO_CONFIG_KEY['__proto__']` would answer with Object.prototype.
   const alias = Object.hasOwn(ENV_TO_CONFIG_KEY, key) ? ENV_TO_CONFIG_KEY[key] : undefined;
@@ -219,7 +222,8 @@ export const handleConfigEndpoint = async (
     const keysToValidate: Record<string, unknown> = Object.create(null);
     for (const [k, v] of Object.entries(patchToValidate)) {
       if (isSecretKey(k) && (isSecretMask(v) || v === null || v === '')) {
-        // A masked or cleared secret keeps its stored value, but the key still has to be real.
+        // A masked secret keeps its stored value and null/empty clears it; either skips schema
+        // validation, so the key still has to be real.
         if (!isWritableConfigKey(k)) {
           return sendJson(res, 400, { error: `Unknown configuration key: ${k}` });
         }
@@ -262,16 +266,24 @@ export const handleConfigEndpoint = async (
     }
 
     if (isBoundToNonLoopback(options)) {
-      const hasSetEntry = Object.hasOwn(patchToValidate, 'webUiAuthToken');
-      const setValue = hasSetEntry
-        ? Object.hasOwn(validatedPatch, 'webUiAuthToken')
-          ? validatedPatch.webUiAuthToken
-          : patchToValidate.webUiAuthToken
-        : undefined;
-      const clearRequested = keysToClear.includes('webUiAuthToken');
-      const dropsToken = hasSetEntry
-        ? removesAuthToken('webUiAuthToken', setValue) || (clearRequested && isSecretMask(setValue))
-        : clearRequested;
+      const authSetEntries = Object.entries(patchToValidate).filter(
+        ([k]) => normalizeConfigKey(k) === 'webUiAuthToken'
+      );
+      const clearRequested = keysToClear.some((k) => normalizeConfigKey(k) === 'webUiAuthToken');
+      const dropsToken =
+        authSetEntries.length > 0
+          ? authSetEntries.some(([k, rawValue]) => {
+              const effectiveValue = Object.hasOwn(validatedPatch, 'webUiAuthToken')
+                ? validatedPatch.webUiAuthToken
+                : Object.hasOwn(validatedPatch, k)
+                  ? validatedPatch[k]
+                  : rawValue;
+              return (
+                removesAuthToken('webUiAuthToken', effectiveValue) ||
+                (clearRequested && isSecretMask(effectiveValue))
+              );
+            })
+          : clearRequested;
       if (dropsToken) {
         return sendJson(res, 400, {
           error:
@@ -360,7 +372,7 @@ export const handleDeleteConfigOverride = (
   if (!isWritableConfigKey(decodedKey)) {
     return sendJson(res, 400, { error: `Unknown configuration key: ${decodedKey}` });
   }
-  if (decodedKey === 'webUiAuthToken' && isBoundToNonLoopback(options)) {
+  if (normalizeConfigKey(decodedKey) === 'webUiAuthToken' && isBoundToNonLoopback(options)) {
     return sendJson(res, 400, {
       error:
         'webUiAuthToken cannot be cleared while the web server is bound to a non-loopback address',

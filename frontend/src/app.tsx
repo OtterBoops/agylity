@@ -88,28 +88,6 @@ export const App = () => {
     typeof window === 'undefined' ? '/' : `${window.location.pathname}${window.location.search}`
   );
 
-  useLayoutEffect(() => {
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = 0;
-    }
-    window.scrollTo(0, 0);
-    setShowBackToTop(false);
-  }, [currentUrl]);
-
-  useEffect(() => {
-    const update = () => {
-      const containerTop = scrollContainerRef.current?.scrollTop ?? 0;
-      setShowBackToTop(containerTop > 300 || window.scrollY > 300);
-    };
-    const el = scrollContainerRef.current;
-    el?.addEventListener('scroll', update, { passive: true });
-    window.addEventListener('scroll', update, { passive: true });
-    return () => {
-      el?.removeEventListener('scroll', update);
-      window.removeEventListener('scroll', update);
-    };
-  }, []);
-
   const scrollToTop = () => {
     const el = scrollContainerRef.current;
     const startEl = el?.scrollTop ?? 0;
@@ -156,6 +134,30 @@ export const App = () => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [pendingInspection, setPendingInspection] = useState<PendingTaskInspection | null>(null);
+
+  useLayoutEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    window.scrollTo(0, 0);
+    setShowBackToTop(false);
+  }, [currentUrl]);
+
+  useEffect(() => {
+    if (isCheckingAuth || isLocked) return;
+    const update = () => {
+      const containerTop = scrollContainerRef.current?.scrollTop ?? 0;
+      setShowBackToTop(containerTop > 300 || window.scrollY > 300);
+    };
+    const el = scrollContainerRef.current;
+    update();
+    el?.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('scroll', update, { passive: true });
+    return () => {
+      el?.removeEventListener('scroll', update);
+      window.removeEventListener('scroll', update);
+    };
+  }, [isCheckingAuth, isLocked]);
 
   const openComposer = useCallback((initial: { backlog?: any; routine?: any } = {}) => {
     setComposerError(null);

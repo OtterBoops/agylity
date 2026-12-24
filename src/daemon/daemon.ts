@@ -100,6 +100,7 @@ export class AgylityDaemon {
     this.logger = loggerInstance ?? logger.child('daemon');
     this.modelCatalog = new DynamicModelCatalog({
       logger: this.logger.child('catalog'),
+      isUpdateInFlight: () => this.agyUpdateInFlight,
     });
     this.coordinator =
       coordinatorInstance ??

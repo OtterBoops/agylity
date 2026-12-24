@@ -6,7 +6,7 @@ import { STATUS_BUCKETS, statusMatchesBucket } from './tasks/statusLabels';
 import { TaskOriginLabel, type TaskOriginLists } from './tasks/TaskOrigin';
 import { ActiveRunsPanel } from './tasks/view/ActiveRunsPanel';
 import { BacklogPanel } from './tasks/view/BacklogPanel';
-import { activeRunsFrom, linkedRunFor } from './tasks/view/derived';
+import { linkedRunFor } from './tasks/view/derived';
 import { ExecutionsPanel } from './tasks/view/ExecutionsPanel';
 import { RoutinesPanel } from './tasks/view/RoutinesPanel';
 import { TaskFinishedDrawer } from './tasks/view/TaskFinishedDrawer';
@@ -47,6 +47,7 @@ export const TasksView = ({
 
   const {
     tasks,
+    activeRuns,
     executionsInitialLoaded,
     executionsError,
     bucket,
@@ -101,6 +102,10 @@ export const TasksView = ({
   });
 
   const visibleTasks = tasks.filter((task) => statusMatchesBucket(task.status, bucket));
+  const allKnownTasks =
+    activeRuns.length > 0
+      ? [...activeRuns, ...tasks.filter((t) => !activeRuns.some((a) => a.id === t.id))]
+      : tasks;
 
   const {
     selectedIds,
@@ -111,7 +116,6 @@ export const TasksView = ({
     pendingDeleteTaskId,
     pendingDelete,
     setPendingDelete,
-    bulkNote,
     bulkBusy,
     backlogActionId,
     routineActionId,
@@ -130,7 +134,7 @@ export const TasksView = ({
     handleTriggerRoutineNow,
     handleDeleteRoutine,
   } = useTaskActions({
-    tasks,
+    tasks: allKnownTasks,
     visibleTasks,
     searchTerm,
     bucket,
@@ -164,7 +168,6 @@ export const TasksView = ({
     setQuery('');
   };
 
-  const activeRuns = activeRunsFrom(tasks);
   const runningBacklog = backlogTasks.filter(
     (item) => linkedRunFor(item, activeRuns) !== undefined
   );
@@ -268,7 +271,6 @@ export const TasksView = ({
           bulk={{
             selectedIds,
             busy: bulkBusy,
-            note: bulkNote,
             onToggleSelected: toggleSelected,
             onToggleAll: toggleAllVisible,
             onStopAndPause: () => void handleStopAndPause(),

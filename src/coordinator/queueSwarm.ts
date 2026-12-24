@@ -351,8 +351,9 @@ export const deleteTask = (
     if (row.status === 'claimed' || row.status === 'executing') {
       return { deleted: false, reason: 'active' };
     }
-    // An unclaimed run never spent its backlog attempt; settle its origin before the row is gone.
-    if (row.origin_id && !row.claimed_at) {
+    // An unclaimed queued run never spent its backlog attempt; settle its origin before the row is gone.
+    // Already-terminal rows (e.g. aborted/expired) were settled on transition and must not refund again.
+    if (row.status === 'queued' && row.origin_id && !row.claimed_at) {
       settleBacklogOrigin(store, {
         originId: row.origin_id,
         taskId: id,

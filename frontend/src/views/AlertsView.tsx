@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type {
   AlertEvent,
   DeliveryChannelResult,
@@ -85,9 +85,14 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
   const [poolFilter, setPoolFilter] = useState<string>('');
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const requestIdRef = useRef(0);
+  const hasLoadedOlderRef = useRef(false);
 
   const load = useCallback(
     async (before?: string) => {
+      const reqId = ++requestIdRef.current;
+      if (before) hasLoadedOlderRef.current = true;
+      else hasLoadedOlderRef.current = false;
       setLoading(true);
       try {
         const page = await getAlertEvents({
@@ -96,14 +101,16 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
           pool: poolFilter || undefined,
           kind: kindFilter === 'all' ? undefined : kindFilter,
         });
+        if (reqId !== requestIdRef.current) return;
         setEvents((prev) => (before ? [...prev, ...page.events] : page.events));
         setNextBefore(page.nextBefore);
         setError(null);
       } catch (err: any) {
+        if (reqId !== requestIdRef.current) return;
         console.error('[agylity] could not load alert history', err);
         setError(err?.message || 'Could not load alert history');
       } finally {
-        setLoading(false);
+        if (reqId === requestIdRef.current) setLoading(false);
       }
     },
     [poolFilter, kindFilter]
@@ -111,10 +118,19 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
 
   // A delivered alert only shows up after a new probe, so the probe stamp is the refresh trigger.
   const lastProbeAt = alerts?.lastProbeAt ?? null;
+  const prevProbeAtRef = useRef(lastProbeAt);
 
   useEffect(() => {
     void load();
-  }, [load, lastProbeAt]);
+  }, [load]);
+
+  useEffect(() => {
+    if (lastProbeAt === prevProbeAtRef.current) return;
+    prevProbeAtRef.current = lastProbeAt;
+    // Do not wipe older pages while the user is paginating through delivery history.
+    if (hasLoadedOlderRef.current) return;
+    void load();
+  }, [lastProbeAt, load]);
 
   const pools = alerts?.pools ? Object.entries(alerts.pools) : [];
 

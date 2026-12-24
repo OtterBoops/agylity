@@ -331,17 +331,20 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         },
       });
 
-      assert.equal(daemon.isRunning, true);
+      try {
+        assert.equal(daemon.isRunning, true);
 
-      await stopDaemon(daemon);
+        await stopDaemon(daemon);
 
-      assert.equal(daemon.isRunning, false);
-      assert.equal(daemon.isSentryStopped, true);
-      assert.equal(daemon.isNotifierShutdown, true);
-      assert.equal(notifierShutdownCalled, true);
-      assert.equal(daemon.isDbClosed, true);
-
-      cleanup();
+        assert.equal(daemon.isRunning, false);
+        assert.equal(daemon.isSentryStopped, true);
+        assert.equal(daemon.isNotifierShutdown, true);
+        assert.equal(notifierShutdownCalled, true);
+        assert.equal(daemon.isDbClosed, true);
+      } finally {
+        await daemon.shutdown().catch(() => {});
+        cleanup();
+      }
     });
 
     it('handles idempotent shutdown() without errors or double-close exceptions', async () => {
@@ -358,14 +361,17 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         },
       });
 
-      await daemon.shutdown();
-      await daemon.shutdown();
-      await daemon.shutdown();
+      try {
+        await daemon.shutdown();
+        await daemon.shutdown();
+        await daemon.shutdown();
 
-      assert.equal(daemon.isRunning, false);
-      assert.equal(daemon.isDbClosed, true);
-
-      cleanup();
+        assert.equal(daemon.isRunning, false);
+        assert.equal(daemon.isDbClosed, true);
+      } finally {
+        await daemon.shutdown().catch(() => {});
+        cleanup();
+      }
     });
 
     it('dynamically reschedules sentry timer when quotaCheckIntervalSeconds override changes', async () => {

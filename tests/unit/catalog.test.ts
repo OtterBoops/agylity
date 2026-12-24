@@ -445,6 +445,27 @@ describe('Dynamic Model Catalog: agy models parsing, grouping & pool attribution
       assert.equal(isOrchestratorModelId('gemini-pro-orchestrator-neon'), true);
       assert.equal(isOrchestratorModelId('gemini-4-neon'), false);
     });
+
+    it('skips spawning agy models while isUpdateInFlight reports true', async () => {
+      let calls = 0;
+      let updating = true;
+      const provider = new DynamicModelCatalog({
+        ttlMs: 0,
+        isUpdateInFlight: () => updating,
+        execFileFn: async () => {
+          calls += 1;
+          return { stdout: jsonEnvelope(LIVE_MODELS), stderr: '' };
+        },
+      });
+
+      provider.getModels();
+      await provider.refreshModels();
+      assert.equal(calls, 0);
+
+      updating = false;
+      await provider.refreshModels();
+      assert.equal(calls, 1);
+    });
   });
 });
 

@@ -27,8 +27,8 @@ export const ToggleSwitch = ({
     title={label}
     disabled={disabled}
     onClick={() => onChange(!checked)}
-    class={`relative inline-flex ${TRACK[size]} shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:absolute before:-inset-2.5 before:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:ring-offset-2 focus-visible:ring-offset-pine-base disabled:opacity-50 ${
-      checked ? activeClass : 'border-pine-highlight bg-pine-overlay'
+    class={`relative inline-flex ${TRACK[size]} shrink-0 cursor-pointer rounded-full border-2 transition-colors duration-200 ease-in-out before:absolute before:-inset-2.5 before:content-[''] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:ring-offset-2 focus-visible:ring-offset-pine-base disabled:opacity-50 ${
+      checked ? `border-transparent ${activeClass}` : 'border-pine-highlight bg-pine-overlay'
     }`}
   >
     <span

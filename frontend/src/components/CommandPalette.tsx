@@ -96,6 +96,7 @@ export const CommandPalette = ({
   const [liveTasks, setLiveTasks] = useState<LiveTasks>(NO_LIVE_TASKS);
   const [executions, setExecutions] = useState<SwarmTask[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const liveRequested = useRef(false);
   const currentExecutionQuery = useRef('');
 
@@ -398,6 +399,18 @@ export const CommandPalette = ({
     return () => window.removeEventListener('keydown', onWindowKey);
   }, [isOpen, filtered, selectedIndex]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const active = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-index="${selectedIndex}"]`
+    );
+    active?.scrollIntoView({ block: 'nearest' });
+  }, [isOpen, selectedIndex]);
+
+  const activeOptionId = filtered[selectedIndex]
+    ? `command-palette-option-${filtered[selectedIndex].id}`
+    : undefined;
+
   return (
     <ModalDialog
       isOpen={isOpen}
@@ -412,6 +425,7 @@ export const CommandPalette = ({
           ref={inputRef}
           type="text"
           aria-label="Search commands or navigate views"
+          aria-activedescendant={activeOptionId}
           autoComplete="off"
           data-1p-ignore="true"
           data-lpignore="true"
@@ -425,7 +439,12 @@ export const CommandPalette = ({
         </kbd>
       </div>
 
-      <div class="max-h-80 overflow-y-auto overscroll-contain p-2">
+      <div
+        ref={listRef}
+        role="listbox"
+        aria-label="Commands"
+        class="max-h-80 overflow-y-auto overscroll-contain p-2"
+      >
         {filtered.length === 0 ? (
           <div class="px-4 py-8 text-center text-xs text-pine-muted">
             No commands matching &quot;{query}&quot;
@@ -436,7 +455,11 @@ export const CommandPalette = ({
             return (
               <button
                 key={cmd.id}
+                id={`command-palette-option-${cmd.id}`}
                 type="button"
+                role="option"
+                aria-selected={isSelected}
+                data-palette-index={idx}
                 onClick={() => cmd.action()}
                 onMouseEnter={() => setSelectedIndex(idx)}
                 class={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs transition-colors ${

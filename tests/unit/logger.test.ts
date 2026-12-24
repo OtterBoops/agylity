@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createLogger } from '../../src/logs/logger.js';
 import { createBufferSink, createMemorySink } from '../e2e/harness/index.js';
 import { LogBuffer, installConsoleTee } from '../../src/logs/buffer.js';
+import { collectConfigSecrets } from '../../src/cli/main.js';
 
 describe('Universal Logger', () => {
   it('formats messages with timestamps, levels, and argument interpolation', () => {
@@ -247,5 +248,67 @@ describe('Universal Logger', () => {
     assert.equal(captured.length, 1);
     assert.ok(!captured[0]!.includes('supersecret123'));
     assert.ok(captured[0]!.includes('[redacted]'));
+  });
+
+  it('collects and redacts v10 destination credentials in LogBuffer', () => {
+    const secrets = collectConfigSecrets(
+      {
+        destinations: [
+          {
+            id: 'discord-1',
+            type: 'discord',
+            label: 'Discord Bot',
+            enabled: true,
+            pingOwner: true,
+            config: {
+              token: 'discord-bot-secret-value-999',
+              channelId: '1234567890',
+            },
+          },
+          {
+            id: 'webhook-1',
+            type: 'webhook',
+            label: 'Webhook Obj',
+            enabled: true,
+            pingOwner: false,
+            config: {
+              url: 'https://hooks.example.test/services/hookTokenSegment123?apiKey=querySecret456',
+              secret: 'hmac-signing-secret-abc',
+              customHeaders: { 'X-Api-Key': 'header-secret-obj-789' },
+            },
+          },
+          {
+            id: 'webhook-2',
+            type: 'webhook',
+            label: 'Webhook Json',
+            enabled: true,
+            pingOwner: false,
+            config: {
+              customHeaders: JSON.stringify({ 'X-Custom-Auth': 'header-secret-json-321' }),
+            },
+          },
+        ],
+      },
+      {}
+    );
+
+    const buffer = new LogBuffer(10, () => secrets);
+    buffer.push(
+      'error',
+      'failed discord-bot-secret-value-999 hookTokenSegment123 querySecret456 hmac-signing-secret-abc header-secret-obj-789 header-secret-json-321'
+    );
+
+    const [entry] = buffer.since(0);
+    assert.ok(entry);
+    for (const leaked of [
+      'discord-bot-secret-value-999',
+      'hookTokenSegment123',
+      'querySecret456',
+      'hmac-signing-secret-abc',
+      'header-secret-obj-789',
+      'header-secret-json-321',
+    ]) {
+      assert.ok(!entry.message.includes(leaked), `expected ${leaked} to be redacted`);
+    }
   });
 });

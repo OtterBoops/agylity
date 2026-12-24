@@ -131,7 +131,8 @@ export const ExecutionInspectorContent = ({
   useEffect(() => {
     if (!polling) return;
     let cancelled = false;
-    const timer = setInterval(() => {
+    const poll = () => {
+      if (document.hidden) return;
       getTask(taskId)
         .then(({ task: fresh, fingerprint }) => {
           if (cancelled) return;
@@ -156,11 +157,14 @@ export const ExecutionInspectorContent = ({
           console.error('[agylity] live refresh failed', err);
           setError(`Live refresh failed: ${err instanceof Error ? err.message : String(err)}`);
         });
-    }, POLL_INTERVAL_MS);
+    };
+    const timer = setInterval(poll, POLL_INTERVAL_MS);
+    document.addEventListener('visibilitychange', poll);
 
     return () => {
       cancelled = true;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', poll);
     };
   }, [polling, taskId]);
 

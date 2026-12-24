@@ -8,7 +8,6 @@ interface BulkActionBarProps {
   onRetryFailed?: () => void;
   onDelete?: () => void;
   onClear: () => void;
-  note?: string | null;
 }
 
 export const BulkActionBar = ({
@@ -18,7 +17,6 @@ export const BulkActionBar = ({
   onRetryFailed,
   onDelete,
   onClear,
-  note,
 }: BulkActionBarProps) => {
   if (selectedCount <= 0) return null;
 
@@ -28,10 +26,7 @@ export const BulkActionBar = ({
       aria-label="Bulk task actions"
       class="flex h-9 max-w-md shrink-0 items-center gap-2 overflow-hidden pl-1"
     >
-      <span
-        class="font-mono text-xs whitespace-nowrap text-pine-subtle tabular-nums"
-        title={note ?? undefined}
-      >
+      <span class="font-mono text-xs whitespace-nowrap text-pine-subtle tabular-nums">
         {selectedCount} selected
       </span>
 

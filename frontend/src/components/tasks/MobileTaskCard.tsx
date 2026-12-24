@@ -37,50 +37,49 @@ export const MobileTaskCard = ({
 
   return (
     <Card as="article" id={`task-row-card-${task.id}`} class="p-3">
-      <button
-        type="button"
-        onClick={() => onOpen(task)}
-        class="flex w-full min-w-0 cursor-pointer flex-col gap-1.5 text-left"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <span class="flex items-center gap-2">
-            <label
-              class="-m-2 inline-flex cursor-pointer items-center justify-center p-2"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <Checkbox
-                ariaLabel={`Select task ${task.taskNumber}`}
-                checked={selectedIds?.has(task.id) ?? false}
-                onChange={() => onToggleSelected?.(task.id)}
-                sizeClass="size-4"
-              />
-            </label>
+      <div class="flex items-start gap-2">
+        <label class="-m-2 mt-0 inline-flex shrink-0 cursor-pointer items-center justify-center p-2">
+          <Checkbox
+            ariaLabel={`Select task ${task.taskNumber}`}
+            checked={selectedIds?.has(task.id) ?? false}
+            onChange={() => onToggleSelected?.(task.id)}
+            sizeClass="size-4"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => onOpen(task)}
+          class="flex min-w-0 flex-1 cursor-pointer flex-col gap-1.5 text-left"
+        >
+          <div class="flex items-center justify-between gap-2">
             <span class="font-mono text-xs text-pine-muted">#{task.taskNumber ?? 0}</span>
-          </span>
-          <span class="flex min-w-0 items-center gap-1.5">
-            <span class={taskDisplayDotTextClass(task)}>
-              <span class="inline-block size-[6px] rounded-full bg-current" />
+            <span class="flex min-w-0 items-center gap-1.5">
+              <span class={taskDisplayDotTextClass(task)}>
+                <span class="inline-block size-[6px] rounded-full bg-current" />
+              </span>
+              <span class="min-w-0 truncate text-xs tracking-wider text-pine-subtle uppercase">
+                {taskDisplayStatusLabel(task)}
+              </span>
             </span>
-            <span class="min-w-0 truncate text-xs tracking-wider text-pine-subtle uppercase">
-              {taskDisplayStatusLabel(task)}
+          </div>
+
+          <h3 class="line-clamp-2 text-sm font-medium text-pine-text">{title}</h3>
+
+          {task.summary && (
+            <p class="line-clamp-2 text-xs/tight text-pine-subtle">{task.summary}</p>
+          )}
+
+          <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-pine-subtle">
+            <span class="max-w-full truncate">{task.repositoryName}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span class="tabular-nums">{formatCompactDateTime(task.createdAt, timeFormat)}</span>
+            <span aria-hidden="true">&middot;</span>
+            <span class="truncate">
+              {task.model} &middot; {formatDuration(task.durationMs)}
             </span>
-          </span>
-        </div>
-
-        <h3 class="line-clamp-2 text-sm font-medium text-pine-text">{title}</h3>
-
-        {task.summary && <p class="line-clamp-2 text-xs/tight text-pine-subtle">{task.summary}</p>}
-
-        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-pine-subtle">
-          <span class="max-w-full truncate">{task.repositoryName}</span>
-          <span aria-hidden="true">&middot;</span>
-          <span class="tabular-nums">{formatCompactDateTime(task.createdAt, timeFormat)}</span>
-          <span aria-hidden="true">&middot;</span>
-          <span class="truncate">
-            {task.model} &middot; {formatDuration(task.durationMs)}
-          </span>
-        </div>
-      </button>
+          </div>
+        </button>
+      </div>
 
       <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2">
         {task.prUrl ? (

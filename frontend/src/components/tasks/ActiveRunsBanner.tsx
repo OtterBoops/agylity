@@ -63,8 +63,18 @@ export const ActiveRunCard = ({
         </a>
       )}
 
-      <h3 class="text-sm font-semibold wrap-break-word text-pine-text">
-        {run.title || `Task #${run.taskNumber || run.id}`}
+      <h3 class="text-sm font-semibold text-pine-text">
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen(run);
+          }}
+          aria-label={`Inspect ${run.title || `Task #${run.taskNumber || run.id}`}`}
+          class="w-full cursor-pointer rounded-sm text-left wrap-break-word focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+        >
+          {run.title || `Task #${run.taskNumber || run.id}`}
+        </button>
       </h3>
       {hasDistinctPrompt && (
         <p class="line-clamp-2 text-xs text-pine-subtle" title={run.prompt}>

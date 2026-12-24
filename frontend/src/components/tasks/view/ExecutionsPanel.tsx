@@ -21,7 +21,6 @@ interface ExecutionsFilter {
 interface ExecutionsBulk {
   selectedIds: Set<string>;
   busy: boolean;
-  note: string | null;
   onToggleSelected: (id: string) => void;
   onToggleAll: () => void;
   onStopAndPause: () => void;
@@ -157,7 +156,6 @@ export const ExecutionsPanel = ({
               <BulkActionBar
                 selectedCount={selectedTasks.length}
                 busy={bulk.busy}
-                note={bulk.note}
                 onStopAndPause={hasActiveSelected ? bulk.onStopAndPause : undefined}
                 onRetryFailed={hasFailedSelected ? bulk.onRetryFailed : undefined}
                 onDelete={hasDeletableSelected ? bulk.onDelete : undefined}
