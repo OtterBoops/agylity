@@ -84,7 +84,7 @@ Frontier models in Antigravity are governed by two distinct limits:
    `GET /api/quota` answers from `sentryState` unless the caller passes `?refresh=1` or no probe has
    ever completed.
 6. **Tier-withheld models**: the live `agy models` listing is the authority on what the account may run. A
-   configured model missing from it — `gemini-4-hydrogen` on an AI Plus account — resolves to the newest
+   configured model missing from it (`gemini-4-hydrogen` on an AI Plus account) resolves to the newest
    model the same pool group still serves (`gemini-3.8-flash`), never to another group's, so the
    dispatch stays charged to the pool it was budgeted against. A group with no live pool stays refused.
 
@@ -108,15 +108,15 @@ Continuation tasks are designed to be executed strictly on designated runner mac
 
 Sensitive tokens (Discord Bot Token, Language Server CSRF headers, webhook secrets) stored in SQLite are encrypted before being written to disk using native Node 26 `node:crypto` AES-256-GCM authenticated encryption (`enc:v1:<iv>:<tag>:<ciphertext>`). On all REST API routes (`GET /api/config`), secret values are masked (`••••••••`) to prevent accidental credential leakage in browser network logs or client inspection.
 
-The GitHub PAT is a coordinator secret under the same rules: `enc:v1` at rest, masked in `GET /api/config`, settable or clearable from the dashboard without a restart, and resolved as the SQLite override before the coordinator's own `GITHUB_TOKEN` environment variable. Runners never persist it — the credential is leased per task (§7.1).
+The GitHub PAT is a coordinator secret under the same rules: `enc:v1` at rest, masked in `GET /api/config`, settable or clearable from the dashboard without a restart, and resolved as the SQLite override before the coordinator's own `GITHUB_TOKEN` environment variable. Runners never persist it: the credential is leased per task (§7.1).
 
 ### 3.3. AI Overcharge & Credit Safety Floor
 
 A task is blocked from dispatch when the headroom of its chosen pool is **strictly below** `MIN_DISPATCH_HEADROOM_PERCENT` (default `10%`), protecting against billable AI overages.
 
-The check **fails closed**: headroom is also treated as below the floor when it cannot be established — no readable pool for the requested group, stale telemetry, or an unparseable fraction. An unknown quota is never assumed to be full. The refusal reaches the caller as HTTP 400 with `OVERAGE_PROTECTION_TRIGGERED` or `TELEMETRY_UNAVAILABLE`.
+The check **fails closed**: headroom is also treated as below the floor when it cannot be established (no readable pool for the requested group, stale telemetry, or an unparseable fraction). An unknown quota is never assumed to be full. The refusal reaches the caller as HTTP 400 with `OVERAGE_PROTECTION_TRIGGERED` or `TELEMETRY_UNAVAILABLE`.
 
-`allowOverage: true` is the override, and it is the honest record of your billing posture: the language server does not report whether overages are enabled, so Agylity cannot detect it for you. Note that setting the floor to `0` disables the check entirely — with overages enabled on your account that is an unbounded spend path, so only do it for flat-tier or non-metered accounts.
+`allowOverage: true` is the override, and it is the honest record of your billing posture: the language server does not report whether overages are enabled, so Agylity cannot detect it for you. Note that setting the floor to `0` disables the check entirely; with overages enabled on your account that is an unbounded spend path, so only do it for flat-tier or non-metered accounts.
 
 ### 3.4. Strict Single-User Binding (Single-Tenant Invariant)
 
@@ -143,19 +143,19 @@ Zero-dependency IPv4/IPv6 and CIDR subnet parser (`src/net/ip.ts`):
 `WEB_UI_AUTH_TOKEN` is mandatory for a non-loopback `WEB_UI_HOST`: the server refuses to start without it, and only warns for a loopback bind. When configured:
 
 - **Route Lockdown**: every `/api/*` route requires Bearer authorization, except public `GET /api/health` and the runner-credential operations (the `runnerAuth` tier in the generated contract, §3.8).
-- **Loopback Exemption**: `WEB_UI_AUTH_EXEMPT_LOCALHOST` (default `true`) skips the token requirement only when the resolved client IP and the direct peer socket address are loopback **and** the request's `Host` header names a loopback hostname (`localhost`, `127.0.0.1`, `[::1]`) — one forwarded header or a rebinding hostname is never enough.
+- **Loopback Exemption**: `WEB_UI_AUTH_EXEMPT_LOCALHOST` (default `true`) skips the token requirement only when the resolved client IP and the direct peer socket address are loopback **and** the request's `Host` header names a loopback hostname (`localhost`, `127.0.0.1`, `[::1]`); one forwarded header or a rebinding hostname is never enough.
 - **Timing-Safe Verification**: both sides are hashed with SHA-256 before `crypto.timingSafeEqual`, so the comparison runs over fixed-width digests and a wrong token cannot be distinguished by its length. Runner shared secrets are stored as SHA-256 hex (`hashRunnerToken`) and compared the same way.
-- **Anti-Brute-Force Sliding Window**: In-memory rate limiter tracks failed authentication attempts per IP _per auth domain_ — control-plane Bearer and runner credentials keep separate counters, so brute-forcing one never locks out the other. 10 failures within 60s temporarily blocks that domain for the IP with HTTP 429 (`Retry-After: 60`). The map is pruned of expired records and capped at 10,000 entries.
+- **Anti-Brute-Force Sliding Window**: In-memory rate limiter tracks failed authentication attempts per IP _per auth domain_: control-plane Bearer and runner credentials keep separate counters, so brute-forcing one never locks out the other. 10 failures within 60s temporarily blocks that domain for the IP with HTTP 429 (`Retry-After: 60`). The map is pruned of expired records and capped at 10,000 entries.
 - **Body Ceiling**: request bodies are capped at 64 KB (`MAX_BODY_BYTES`, `src/web/http.ts`); an oversized body is answered with 413 and the socket drained. Runner status reports are pre-clipped to 56 KB by `fitStatusPayload` before they are sent, so a legitimate report can never trip the ceiling.
-- **No Non-Loopback Token Downgrade**: while the listener is bound to a non-loopback address, the web API refuses to clear `webUiAuthToken` or set it to an empty/placeholder value, so an authenticated session cannot silently turn the control plane unauthenticated.
+- **No Non-Loopback Token Downgrade**: while the listener is bound to a non-loopback address, the web API normalizes incoming keys via `ENV_TO_CONFIG_KEY` (`normalizeConfigKey`) and refuses to clear or set either `webUiAuthToken` or `WEB_UI_AUTH_TOKEN` to an empty/placeholder value across all `POST /api/config` forms and `DELETE /api/config/:key`, so an authenticated session cannot silently turn the control plane unauthenticated.
 
 ### 3.8. Control-Plane HTTP Surface
 
-`src/web/routeRegistry.ts` is the single router and the only declaration of the HTTP surface: every operation the server answers, with its path, method and auth tier. The full surface is generated from that registry into `docs/openapi.json` — regenerate with `npm run docs:api`, and `tests/unit/openapi.test.ts` fails when the checked-in document drifts — and the same document is served live at `GET /api/openapi.json`, Bearer-authenticated like every other control-plane route except `GET /api/health`. Anything outside the registry and the static/SPA shell is a `404` plain-text response.
+`src/web/routeRegistry.ts` is the single router and the only declaration of the HTTP surface: every operation the server answers, with its path, method and auth tier. The full surface is generated from that registry into `docs/openapi.json` (regenerate with `npm run docs:api`, and `tests/unit/openapi.test.ts` fails when the checked-in document drifts), and the same document is served live at `GET /api/openapi.json`, Bearer-authenticated like every other control-plane route except `GET /api/health`. Anything outside the registry and the static/SPA shell is a `404` plain-text response.
 
-"Bearer" means the `WEB_UI_AUTH_TOKEN` control-plane check; "Runner" means the request carries a runner credential and is exempt from the web token. The HTML shell and hashed assets are served unauthenticated — the client-side `<ControlPlaneGate />` (§3.9) is what withholds the dashboard DOM, so no API data is reachable without the token.
+"Bearer" means the `WEB_UI_AUTH_TOKEN` control-plane check; "Runner" means the request carries a runner credential and is exempt from the web token. The HTML shell and hashed assets are served unauthenticated; the client-side `<ControlPlaneGate />` (§3.9) is what withholds the dashboard DOM, so no API data is reachable without the token.
 
-`GET /api/health` also carries **build provenance**: `buildChannel` (`release` | `main` | `dev`, failing open to `dev` when `BUILD_CHANNEL` is unset or unrecognised) and `buildCommit` (the 7-character short SHA, or `null`). Both are baked into the coordinator image as Docker build args, which CI supplies per ref — `release` on tag builds, `main` on branch builds. The dashboard reads them to label the sidebar version indicator: a `main` build renders `main · <sha>` and compares its SHA against the newest commit on `main` (a different short SHA is the update signal, since commits have no ordering to compare), while `release` and `dev` builds keep the `v{APP_VERSION}` label and the GitHub Releases semver comparison. `src/shared/build.ts` owns the validation and label rules for both sides.
+`GET /api/health` is strictly cache-only (`getCachedVersion()`) and never spawns `agy`, so unauthenticated health polls cannot fork child processes. It also carries **build provenance**: `buildChannel` (`release` | `main` | `dev`, failing open to `dev` when `BUILD_CHANNEL` is unset or unrecognised) and `buildCommit` (the 7-character short SHA, or `null`). Both are baked into the coordinator image as Docker build args, which CI supplies per ref (`release` on tag builds, `main` on branch builds). The dashboard reads them to label the sidebar version indicator: a `main` build renders `main · <sha>` and compares its SHA against the newest commit on `main` (a different short SHA is the update signal, since commits have no ordering to compare), while `release` and `dev` builds keep the `v{APP_VERSION}` label and the GitHub Releases semver comparison. `src/shared/build.ts` owns the validation and label rules for both sides.
 
 `GET /api/summary` is the flat read-only monitoring snapshot for external widgets. It keeps the original `geminiPercent`, `claudePercent` and `agyVersion` keys and adds `runnersOnline`, `runnersBusy`, `runnersTotal`, `tasksActive`, `tasksQueued`, `backlogPending`, `backlogPaused`, `remainingCredits`, `coordinatorEnabled`, `routinesEnabled`, `autonomyQuenched`, `autonomyRemainingMs`, `geminiResetTime`, `claudeResetTime`, `nextResetTime` and `nextResetHours`. It only reads state the server already holds (stored sentry state, the in-flight quota cache and the queue), so polling it never spawns an `agy` probe.
 
@@ -245,7 +245,7 @@ Agylity incorporates a lightweight, universal logging subsystem designed for pro
    - Configurable at boot via `LOG_LEVEL` environment variable.
    - Reactively syncs to new log levels at runtime via `configStore.on('change', ...)` without daemon restarts.
 6. **Secret Redaction**:
-   - High-entropy secrets (Discord bot tokens, CSRF tokens, webhook URLs/secrets, encryption keys) are masked before persistence in the ring buffer or exposure via `/api/logs`.
+   - High-entropy secrets (Discord bot tokens, CSRF tokens, webhook URLs/secrets, encryption keys) are masked before persistence in the ring buffer or exposure via `/api/logs`. `collectConfigSecrets()` feeds `LogBuffer` from both canonical secret keys and v10 `destinations[]` (`token`, `secret`, webhook URL tokens, `customHeaders`).
 
 ---
 
@@ -274,7 +274,7 @@ Coordinator (Homelab / Cloud)
    - **`pre_reset`**: opportunistic quota-burn, and the mode of an explicit manual `POST /api/dispatch` burn. The task is enqueued immediately but stays unclaimed until the reset deadline is imminent and headroom is ample, so free allowance is used rather than forfeited. Until then it reports `QUOTA_BURN_QUEUED`. A manual `pre_reset` dispatch is rejected at enqueue when no targeted eligible hop's pool reports a non-empty `resetTime`, instead of queueing an unclaimable, unsweepable zombie row; multi-pool `pre_reset` eligibility prefers the soonest active countdown over a sibling hop's `no pending reset deadline` message.
    - The gate that decides whether to dispatch runs once, at spawn, inside the autonomous evaluator. Claim time enforces only live safety: the `MIN_DISPATCH_HEADROOM_PERCENT` floor (or `allowOverage`), `poolGroupPolicies.dispatchEnabled`, the runner's `leaseGithubTasks` scope, and the task's own `expiresAt`.
 3. **Target Routing by Labels and Repository**:
-   - A task declares `requiredLabels`; a runner claims it only if it holds **all** of them, and only if the task's repository is in the runner's own scope. A runner's scope comes from its registration — the poll payload may narrow it, never widen it.
+   - A task declares `requiredLabels`; a runner claims it only if it holds **all** of them, and only if the task's repository is in the runner's own scope. A runner's scope comes from its registration: the poll payload may narrow it, never widen it.
 4. **One Active Task per Runner**:
    - `claimNext` hands out nothing while the runner's `active_task_id` still points at a task in
      `claimed`/`executing`: a second claim would overwrite the pointer and leave the first task's lease
@@ -291,7 +291,7 @@ Coordinator (Homelab / Cloud)
    - `COORDINATOR_ENABLED=false` (the default) runs Agylity in pure sentry mode: dispatch attempts cleanly return `COORDINATOR_DISABLED` and no execution resources are initialised.
 8. **Single GitHub Credential, Leased Per Task**:
    - `GITHUB_TOKEN` exists on the coordinator only, as the `githubToken` config secret. No runner is configured with a GitHub token, and no runner state file carries one.
-   - `POST /api/tasks/poll` attaches the token to the lease response in memory, for the single task that runner just claimed. It is never written to `swarm_tasks`, to `runner.json`, or to a log — there is nothing to scrub after the run.
+   - `POST /api/tasks/poll` attaches the token to the lease response in memory, for the single task that runner just claimed. It is never written to `swarm_tasks`, to `runner.json`, or to a log, so there is nothing to scrub after the run.
    - The runner passes the leased token to git auth, the `gh` CLI and the spawned `agy` child environment for that task, and to nothing else. `redactGitSecrets()` strips the token and its base64 basic-auth form from every git stdout/stderr path before it reaches a log, a heartbeat or a status report, and the streamed heartbeat withholds a trailing partial token until the rest of it arrives, so a write split across chunks cannot leak a fragment.
    - The poll and runner-list payloads carry `credentialsAvailable`, which reports the coordinator's own state rather than the runner's. While it is `false` no GitHub-remote task is leased to any runner unless `allowTokenlessRunner` is on, which is only correct for a non-GitHub remote; the dashboard badges an idle runner `NO CREDENTIALS` in the STATUS column.
    - A runner still carrying `GITHUB_TOKEN` in its own environment logs a warning that the variable is ignored, and its boot no longer depends on the variable being set.
@@ -309,7 +309,7 @@ lets the dashboard link a run back to the item that produced it.
 
 - **Runner git hardening and immutable base**: before `agy` starts, `prepareBranch` checks out the base branch (a failed checkout fails the run; only a failed `git pull --ff-only` is swallowed), resolves it to a commit SHA, and cuts the isolated branch from the explicit base start point. That SHA is used for the `commit` count, attribution rewrite and `docs_only` diff guards so a force-moved base branch cannot change the comparison mid-run. Runner-side git calls neutralize repository-local configuration (`-c core.hooksPath=<empty temp dir>`, `commit.gpgsign=false`, `core.fsmonitor=false`; commits also pass `--no-verify`), and `HEAD` must equal the task branch before commit and push.
 - **PR policy is tier-blind**: `prPolicy` (`all`, `docs_only`, `issues_only`, `none`) is applied
-  identically to all three tiers — an `immediate` dispatch is policed exactly like a `backlog` or
+  identically to all three tiers: an `immediate` dispatch is policed exactly like a `backlog` or
   `routine` run, so a human dispatch under `none`/`issues_only` also has its branch suppressed and
   `docs_only` also gates it. Every policy states its directive in the prompt: `all` implements the
   requested changes on the branch, runs the checks the repository defines (formatter, linter,
@@ -328,7 +328,7 @@ lets the dashboard link a run back to the item that produced it.
   and no diff the run reports a success carrying `no_changes` and a `[Policy Guard]` note.
 - **`docs_only` fails closed and says why**: any non-doc path in
   `git diff --name-only --no-renames -z <baseSha>..HEAD` discards the branch and settles `success: false` with an
-  `error` listing every offending path — an uninspectable diff rejects the same way — so the dashboard
+  `error` listing every offending path (an uninspectable diff rejects the same way), so the dashboard
   shows a rejection instead of a silent `no_changes`.
 - **A routine pull request is a draft**: `gh pr create` carries `--draft` for `tier: 'routine'` only,
   because a recurring autonomous run's PR waits for a human to mark it ready. Immediate and backlog
@@ -345,15 +345,15 @@ lets the dashboard link a run back to the item that produced it.
   `per_runner`: one per online enabled runner even on the same repository), counted over the queue's
   terminal-status set (`listActiveBacklogTasks`), and gated once at spawn on `COORDINATOR_ENABLED`, the
   two-hour autonomy quench, and effective headroom of at least
-  `max(BACKLOG_MIN_HEADROOM_PERCENT, MIN_DISPATCH_HEADROOM_PERCENT)` — the configurable floor defaults
-  to `40`, and the global safety floor still wins when it is higher. The spawn is ready-to-run:
+  `max(BACKLOG_MIN_HEADROOM_PERCENT, MIN_DISPATCH_HEADROOM_PERCENT)` (the configurable floor defaults
+  to `40`, and the global safety floor still wins when it is higher). The spawn is ready-to-run:
   `scheduleMode` `immediate` with a two-hour queued deadline, so an idle runner claims it straight
   away. The `swarm_tasks` insert and the origin's `dispatched` write commit in one transaction
   (`spawnBacklogTask`), so a crash between them cannot strand an origin behind a run nothing will
   settle.
 - **Tier 3 (routine)**: recurring templates with a `triggerMode` (`pre_reset` default | `on_reset`,
   migration v13; wire field `triggerMode` on `RoutineTaskRecord` and `POST`/`PATCH /api/routines`).
-  A `pre_reset` routine loops sequentially inside one pool reset cycle — it re-triggers as soon as its
+  A `pre_reset` routine loops sequentially inside one pool reset cycle: it re-triggers as soon as its
   previous run reaches `completed`, while the window and headroom still hold, with its cycle stamp keyed
   to `shortTerm.resetTime || weekly resetTime`. At most one run is
   in flight per `(origin_id, repository_id)` at any time (checked at auto-spawn through
@@ -365,8 +365,8 @@ lets the dashboard link a run back to the item that produced it.
   `max(routine.min_headroom_percent, MIN_DISPATCH_HEADROOM_PERCENT)`; the task is then enqueued
   ready-to-run (`immediate`) with `expiresAt` still bounded by the pool reset deadline. Needs
   `COORDINATOR_ENABLED` and `ROUTINES_ENABLED`.
-- **An `on_reset` routine fires once per weekly cycle on a fresh pool** — either an unopened pool
-  (`resetTime === ''`, cycle stamp `'unopened'`) or a newly reported weekly `resetTime` — ignoring
+- **An `on_reset` routine fires once per weekly cycle on a fresh pool** (either an unopened pool
+  (`resetTime === ''`, cycle stamp `'unopened'`) or a newly reported weekly `resetTime`), ignoring
   `trigger_before_reset_hours` and never looping within the cycle. It is still gated on
   `max(routine.min_headroom_percent, MIN_DISPATCH_HEADROOM_PERCENT)`, the autonomy quench and pool
   policies (a 0% 5h cooldown holds it); an unopened-pool spawn uses the bounded expiry
@@ -401,8 +401,8 @@ lets the dashboard link a run back to the item that produced it.
   `repository_id`; an unmatched vanished id is a removal, pruning it from routine targets, disabling
   routines left with none, and canceling pending/paused backlog rows on it. The response carries
   `warnings` naming each affected routine and backlog item.
-- **Burn kick notice**: the first time a pool's pre-reset window opens in a reset cycle — from a routine
-  spawn or from an opportunistic `pre_reset` task being claimed — one silent `[Notice]` is delivered
+- **Burn kick notice**: the first time a pool's pre-reset window opens in a reset cycle (from a routine
+  spawn or from an opportunistic `pre_reset` task being claimed), one silent `[Notice]` is delivered
   through every configured channel. A ready-to-run backlog spawn is not a burn and announces nothing;
   an `on_reset` routine spawn skips the burn-kick announce entirely.
   It is informational by construction: no owner mention, so it cannot page anyone. The announced cycle
@@ -439,12 +439,12 @@ lets the dashboard link a run back to the item that produced it.
   still non-terminal. A failure spends its
   attempt only when the run was actually claimed: an unclaimed queued run, and any run the operator
   cancelled, return the origin to `pending` with `attempt_count` handed back, so cancelling never burns
-  a retry — unless that count is already at the cap, which settles `failed` with the error kept. A claimed failure re-arms while `attempt_count < max_attempts`, then marks the item
+  a retry (unless that count is already at the cap, which settles `failed` with the error kept). A claimed failure re-arms while `attempt_count < max_attempts`, then marks the item
   `failed`. An item paused while its run was live records the outcome (`last_error`) and stays
   `paused`, so a pause is never undone by a background settlement. Every settlement clears
   `swarm_task_id`. Settlement runs from the runner's status report _and_ from the reconciler sweep,
-  which is what covers a reaped lease, a queued task that expired, and a user cancel — none of those
-  produce a runner report. Expiry is enforced both lazily at claim time and by a sweep inside
+  which is what covers a reaped lease, a queued task that expired, and a user cancel (none of those
+  produce a runner report). Expiry is enforced both lazily at claim time and by a sweep inside
   `reapStaleClaims`, so an offline runner or a pool dip cannot wedge the backlog tier behind a task
   nothing will claim. The two expiries read differently to the operator: an unclaimed queued task
   reports `no runner claimed the task within its queue window`, while a `pre_reset` or routine task
@@ -467,14 +467,14 @@ A runner cycle is gated in four places, and every gate fails safe rather than bu
    the operator to authenticate (`docker exec -it agylity agy`). Without this gate an unauthenticated
    CLI would be discovered only after a clone and a full agent run.
 2. **Lease heartbeat (while executing)**: `POST /api/runners/heartbeat` every 10 seconds with `taskId`,
-   `runnerId` and a tail of the live output. A `409` means the lease is gone — the task was cancelled or
-   reaped and now belongs to someone else — so the runner aborts the task immediately. Every other
+   `runnerId` and a tail of the live output. A `409` means the lease is gone (the task was cancelled or
+   reaped and now belongs to someone else), so the runner aborts the task immediately. Every other
    outcome (5xx, timeout, transport error) is logged and ignored: a coordinator hiccup must never kill
    real work. Beats do not stack; a tick is skipped while the previous one is still in flight.
 3. **Credential rejection**: a `401`/`403` from the coordinator marks the runner credential rejected and
    pauses polling for 60 seconds, with one warning to mint a new registration token. Retrying a dead
    token in a tight loop is treated as the bug it is.
-4. **Final status report**: attempted twice (one retry) on transport failures and 5xx only — a 4xx will
+4. **Final status report**: attempted twice (one retry) on transport failures and 5xx only; a 4xx will
    never get better, so it is not retried. A `409` means the task is already terminal and is treated as
    settled. The body is pre-clipped to 56 KB by `fitStatusPayload`, which shortens `output`/`error`
    tail-first, so a legitimate report always fits under the server's 64 KB ceiling.
@@ -496,7 +496,7 @@ task's repository created at or after the run's start time that carry the Agylit
 or more such issues make the run a success: the task reports those `issueUrls` and settles as `completed`
 instead of `no_changes`, and the list is persisted on the task row (`swarm_tasks.issue_urls_json`) so the
 dashboard task rows, the inspector and the completion embed's Deliverables field can show it. Issue URLs
-quoted in the agent's prose are never scraped — the deliverable comes from the API, filtered by creation
+quoted in the agent's prose are never scraped: the deliverable comes from the API, filtered by creation
 window and footer, so a mention in the output cannot be mistaken for a filed issue.
 
 The deliverable also names the task. A run that carries no human-typed title adopts one from what it
@@ -507,8 +507,8 @@ and the branch is renamed to `buildContinuationBranchName(task.id, resolvedTitle
 immediately before the push, so the branch slug, the commit subject and the PR title describe the same
 work. An explicit title typed on an immediate or backlog dispatch outranks all of it, and every routine
 run settles this way because the routine's own name is preserved on `origin_title`. A branch that is
-discarded — a zero-diff run, an `issues_only` run that filed its issues, or a policy suppression or
-rejection — reports `branchName: null`, which clears `swarm_tasks.branch_name` to `NULL` instead of
+discarded (a zero-diff run, an `issues_only` run that filed its issues, or a policy suppression or
+rejection) reports `branchName: null`, which clears `swarm_tasks.branch_name` to `NULL` instead of
 leaving the row pointing at a branch that no longer exists. A failed pull request is the exception: the
 branch was already pushed, so its name is preserved on the failed run.
 
@@ -521,8 +521,8 @@ runner replays every commit on `base..HEAD` through `git commit-tree`: lines mat
 are dropped, because a squash-merge credits each one as a real account, and any author or
 committer address the leased identity does not own (not only `@users.noreply.github.com`) is replaced
 with the identity the lease resolved (`GIT_AUTHOR_EMAIL`, else the token owner's noreply address, else
-`noreply@agylity.local`). Trees, author/committer dates and clean commits are carried over untouched —
-a commit with nothing to fix keeps its own id — so only the offending metadata and the commits
+`noreply@agylity.local`). Trees, author/committer dates and clean commits are carried over untouched
+(a commit with nothing to fix keeps its own id), so only the offending metadata and the commits
 downstream of a rewrite change, and the diff under review is byte-identical.
 
 ### 7.4. Repository Clone Strategy
@@ -557,12 +557,12 @@ directory, so a run never adopts a parent repository or a stale non-repo directo
 
 ## 8. Persistent Schema (`node:sqlite`)
 
-The whole persistent schema — `settings`, the coordinator tables and the sentry tables — is declared as
+The whole persistent schema (`settings`, the coordinator tables and the sentry tables) is declared as
 column specs and applied through one forward-only registry in `src/storage/migrations.ts`, recorded in
 `schema_migrations` (current head: `v14_routine_task_number_index`). One version per release: a schema change
 made while the head version is still unreleased folds into that head, and a new version is minted only
-once the head has shipped — a released migration is never edited, because every live database has
-already recorded it and would skip the change. `AppDatabase` owns it: opening the database creates
+once the head has shipped (a released migration is never edited, because every live database has
+already recorded it and would skip the change). `AppDatabase` owns it: opening the database creates
 `settings` and runs `applyMigrations()`, so every table reaches the head version in one place and
 `TaskQueue`/`SentryStateManager` only reuse what is already there. Each table is built with
 `ensureTableSchema()` (`CREATE TABLE IF NOT EXISTS` plus a `PRAGMA table_info` diff that
@@ -575,7 +575,7 @@ repair, which only speaks up when a genuinely un-addable column is missing.
 
 Every successful probe reconciles `pool_state` against the pools it actually reported: an entry the probe no
 longer lists (`gemini:gemini-4-argon` on a tier without that pool) is retired after three consecutive
-probes without it — one short probe must not wipe the milestone ledger — and is deleted along with its
+probes without it (one short probe must not wipe the milestone ledger) and is deleted along with its
 `pool_milestones` and `pool_samples` rows and its early-reset notice entry, so a retired pool cannot keep appearing in the offline
 fallback (`snapshotsFromSentryState`), the dashboard quota grid or the `/api/summary` percentages. A probe
 that reports nothing is not evidence of anything, so it retires nothing.
@@ -597,7 +597,7 @@ through `poolGroupOfPoolId`, so legacy aliases and `<group>:<slug>` ids obey the
 Migration v7 (`v7_gemini_pool_group`) folds every retired Gemini pool group onto the single `gemini` group.
 A pool id is either the group id or `<group>:<slug>`, so only the prefix is rewritten: each
 `gemini-hydrogen`, `gemini-argon` and `gemini-flash` id (and its bare `hydrogen`/`argon`/`flash` spelling)
-becomes `gemini`, everywhere a pool id or group key is stored — the sentry tables (`pool_state`,
+becomes `gemini`, everywhere a pool id or group key is stored: the sentry tables (`pool_state`,
 `pool_milestones`, `pool_samples`, `alert_events`), the early-reset notice, `swarm_tasks.pool_group`, the
 routine cycle stamps and the stored `poolGroupPolicies` override. A row already carrying `gemini` wins over
 the legacy duplicate, so the migration is safe to replay, and `LEGACY_POOL_GROUPS` (`src/shared/models.ts`)
@@ -612,8 +612,8 @@ Migration v10 (`v10_notification_destinations`) folds the legacy Discord, webhoo
 
 Migration v5 (`v5_pool_group`) retires the `pool_family` spelling. It renames `swarm_tasks.pool_family` to
 `pool_group` when the old column is present and the new one is not, then moves the settings row
-`poolPolicies` to `poolGroupPolicies` with its value byte-identical. Both steps are idempotent — a
-database that already carries `pool_group`, or only the new settings key, is left untouched — and they
+`poolPolicies` to `poolGroupPolicies` with its value byte-identical. Both steps are idempotent (a
+database that already carries `pool_group`, or only the new settings key, is left untouched) and they
 run inside the migration's single transaction, so a failure leaves neither half applied.
 
 Migration v6 (`v6_issue_urls`) adds `swarm_tasks.issue_urls_json` (`TEXT NOT NULL DEFAULT '[]'`), the
@@ -623,7 +623,7 @@ it over a database that already carries the column is a no-op, and existing rows
 Migration v11 (`v11_routine_multi_repo`) gives `routine_tasks` a target list. It adds
 `repository_ids_json TEXT`, `repo_strategy TEXT NOT NULL DEFAULT 'first_only'` and
 `repo_cursor INTEGER NOT NULL DEFAULT 0`, each guarded by `tableHasColumn`, then backfills every row whose
-list is still NULL with `JSON.stringify([repository_id])` — a NULL list would read as "no target" and the
+list is still NULL with `JSON.stringify([repository_id])`; a NULL list would read as "no target" and the
 routine would silently never dispatch. `repository_id` stays the source of every legacy reader and keeps
 mirroring `repository_ids_json[0]`.
 
@@ -647,7 +647,7 @@ a database left without the index by the v12 table rebuild.
 | `routine_tasks`              | `id`, `task_number`, `title`, `prompt`, `repository_id`, `repository_ids_json`, `repo_strategy`, `repo_cursor`, `models_json`, `auto_create_pr`, `pr_policy`, `enabled`, `sort_order`, `trigger_before_reset_hours`, `trigger_mode`, `min_headroom_percent`, `last_triggered_reset_time`, `last_triggered_cycles_json`, `last_task_id`, `created_at`, `updated_at`                                                                                                                                                                                                                                                                                              |
 | `swarm_runners`              | `runner_id`, `name`, `token_hash`, `labels_json`, `repositories_json`, `system_info_json`, `enabled`, `active_task_id`, `status`, `registered_at`, `last_seen_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `swarm_runner_registrations` | `id`, `token_hash`, `name_hint`, `labels_json`, `repositories_json`, `expires_at`, `created_at`, `consumed_by_runner_id`, `consumed_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `runtime_state`              | `key`, `value`, `updated_at` — quench timestamps, announced burn cycles and other cross-restart bookkeeping.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `runtime_state`              | `key`, `value`, `updated_at`: quench timestamps, announced burn cycles and other cross-restart bookkeeping.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Defaults worth knowing about: `swarm_tasks.tier` is `immediate`, `schedule_mode` is `immediate`,
 `pr_policy` is `inherit`, `effort` is `high`, `push_branch` and `auto_create_pr` are `1`,
@@ -670,7 +670,7 @@ tables, `token_hash` on registrations. Indexes: `idx_swarm_tasks_queue (status, 
 three `task_number` unique indexes.
 
 Dropped columns are not coming back: `backlog_tasks.effort` and `routine_tasks.effort` were folded into
-the cascade hops, and the old `standing_task_id` link is gone — routine lineage travels in
+the cascade hops, and the old `standing_task_id` link is gone; routine lineage travels in
 `swarm_tasks.origin_id` / `origin_number` / `origin_title` plus `routine_tasks.last_task_id`.
 
 ---
@@ -680,7 +680,9 @@ the cascade hops, and the old `standing_task_id` link is gone — routine lineag
 ```
 agylity/
 ├── .agents/
-│   └── skills/agylity/SKILL.md # Agent playbook: invariants, ToS guardrails, operational rules
+│   └── skills/
+│       ├── agylity/SKILL.md        # Agent playbook: invariants, ToS guardrails, operational rules
+│       └── prune-comments/SKILL.md # Comment audit and pruning playbook
 ├── .github/
 │   └── workflows/
 │       ├── base-image.yml      # Weekly and Dockerfile/entrypoint rebuild of the shared agylity-base image

@@ -48,7 +48,7 @@ interface ConfigEntryBase {
   group: ConfigDocGroup;
   /** The env string's type: what the operator writes, not the resolved value. */
   type: 'string' | 'number' | 'boolean';
-  /** Rendered default; an em dash means the variable has no value until one is set. */
+  /** Rendered default; a hyphen (`-`) means the variable has no value until one is set. */
   defaultLabel: string;
   description: string;
   /** Uncommented in `.env.example` only where a deployment is expected to set it. */
@@ -97,7 +97,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'set',
     key: 'destinations',
     value: undefined,
@@ -123,7 +123,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     secret: true,
     key: 'discordToken',
@@ -136,7 +136,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     key: 'discordClientId',
     value: undefined,
@@ -149,7 +149,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     key: 'discordGuildId',
     value: undefined,
@@ -162,7 +162,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     key: 'discordNotificationChannelId',
     value: undefined,
@@ -174,7 +174,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     key: 'discordOwnerUserId',
     value: undefined,
@@ -207,7 +207,7 @@ export const CONFIG_REGISTRY = [
     value: true,
     overrideSchema: z.boolean(),
     description:
-      'Whether the webhook destination mentions the owner. Only Discord webhook URLs can render `<@ID>`; every other endpoint receives the payload untouched. UI-only \u2014 no environment variable.',
+      'Whether the webhook destination mentions the owner. Only Discord webhook URLs can render `<@ID>`; every other endpoint receives the payload untouched. UI-only (no environment variable).',
   },
   {
     group: 'notifications',
@@ -255,7 +255,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     secret: true,
     key: 'notificationWebhookUrl',
@@ -268,7 +268,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     secret: true,
     key: 'webhookSecret',
@@ -282,7 +282,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     secret: true,
     key: 'webhookCustomHeaders',
@@ -296,7 +296,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'sentry',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'set',
     key: 'antigravityEndpointUrl',
     value: undefined,
@@ -309,7 +309,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'sentry',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     secret: true,
     key: 'antigravityCsrfToken',
@@ -352,7 +352,7 @@ export const CONFIG_REGISTRY = [
     env: 'AGY_UPDATE_INTERVAL_HOURS',
     envSchema: z.coerce.number().min(0),
     description:
-      'Interval, in hours, for a periodic background `agy update` run by the coordinator daemon and by swarm runners between poll cycles (never while a task is executing). `0` disables it; a refresh is skipped while a quota probe or another update is in flight, and quota probes are skipped while an update runs. Failures are logged as warnings without stopping the process; the version transition is logged at info. Independent of the one-shot container start refresh (`AGY_UPDATE_ON_BOOT`, see [deployment](./deployment.md)).',
+      'Interval, in hours, for a periodic background `agy update` run by the coordinator daemon and by swarm runners between poll cycles (never while a task is executing). `0` disables it; a refresh is skipped while a quota probe or another update is in flight, and both quota probes and model catalog refreshes are skipped while an update runs. Failures are logged as warnings without stopping the process; the version transition is logged at info. Independent of the one-shot container start refresh (`AGY_UPDATE_ON_BOOT`, see [deployment](./deployment.md)).',
   },
   {
     group: 'sentry',
@@ -451,7 +451,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'coordinator',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     secret: true,
     key: 'githubToken',
@@ -484,7 +484,7 @@ export const CONFIG_REGISTRY = [
     exampleValue: '',
     env: 'RUNNER_ID',
     description:
-      'Stable runner identity. Falls back to `RUNNER_NAME`, which itself falls back to the bare host name \u2014 a container identity that changes on every recreation and leaves a dead runner in the list.',
+      'Stable runner identity. Falls back to `RUNNER_NAME`, which itself falls back to the bare host name (a container identity that changes on every recreation and leaves a dead runner in the list).',
   },
   {
     group: 'coordinator',
@@ -520,7 +520,7 @@ export const CONFIG_REGISTRY = [
     env: 'DEFAULT_DISPATCH_EFFORT',
     envSchema: z.enum(['low', 'medium', 'high', 'xhigh']),
     description:
-      'Default reasoning effort passed to `agy --effort`. One of `low`, `medium`, `high`, `xhigh` \u2014 an unknown value is rejected.',
+      'Default reasoning effort passed to `agy --effort`. One of `low`, `medium`, `high`, `xhigh`; an unknown value is rejected.',
   },
   {
     group: 'coordinator',
@@ -538,7 +538,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'coordinator',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     secret: true,
     key: 'runnerSharedSecret',
@@ -619,7 +619,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'security',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'set',
     secret: true,
     env: 'AGYLITY_SECRET_KEY',
@@ -629,7 +629,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'security',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     secret: true,
     key: 'webUiAuthToken',
@@ -657,7 +657,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'security',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     key: 'allowedIpRanges',
     value: [],
@@ -749,7 +749,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'web',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     key: 'baseUrl',
     value: undefined,
@@ -807,7 +807,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'storage',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     env: 'REMOTE_AGY_BIN_PATH',
     description:
@@ -825,7 +825,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'runner',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     env: 'REGISTRATION_TOKEN',
     description:
@@ -834,7 +834,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'runner',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     env: 'RUNNER_TOKEN',
     description:
@@ -843,7 +843,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'runner',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     env: 'RUNNER_LABELS',
     description:
@@ -852,7 +852,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'runner',
     type: 'string',
-    defaultLabel: '\u2014',
+    defaultLabel: '-',
     example: 'comment',
     env: 'RUNNER_REPOSITORIES',
     description:

@@ -11,9 +11,9 @@
 
 ## What is this thing?
 
-Google Antigravity gives you generous rolling quotas across **Claude**, **Gemini**, and **GPT** — on aggressive 5-hour sprint throttles and weekly deadlines. Finishing the day with 80% headroom left means donating free compute back to the ether; leaving an unattended script running overnight with flex credits enabled means waking up to a surprise bill.
+Google Antigravity gives you generous rolling quotas across **Claude**, **Gemini**, and **GPT**, on aggressive 5-hour sprint throttles and weekly deadlines. Finishing the day with 80% headroom left means donating free compute back to the ether; leaving an unattended script running overnight with flex credits enabled means waking up to a surprise bill.
 
-**Agylity** solves both. Running 24/7 on a Raspberry Pi, homelab box, or VPS, it watches both quota buckets, alerts your channels before headroom expires, and acts as an emergency brake against paid overages — while coordinating backlog work and maintenance routines across isolated swarm runners.
+**Agylity** solves both. Running 24/7 on a Raspberry Pi, homelab box, or VPS, it watches both quota buckets, alerts your channels before headroom expires, and acts as an emergency brake against paid overages, while coordinating backlog work and maintenance routines across isolated swarm runners.
 
 - **Dual-Bucket Quota Sentry**: Tracks 5-hour rolling throttles and weekly budgets via the Antigravity CLI (`/usage`, with Language Server Connect-RPC support for local IDE setups).
 - **Wallet Protection Shield**: Enforces `MIN_DISPATCH_HEADROOM_PERCENT` (default `10%`, or `0%` on flat-tier accounts to burn quota down to the last drop).
@@ -23,7 +23,7 @@ Google Antigravity gives you generous rolling quotas across **Claude**, **Gemini
 
 ## Quickstart (Docker Compose)
 
-No need to clone the repo — grab the compose file and env template directly:
+No need to clone the repo: grab the compose file and env template directly:
 
 ```bash
 curl -sLO https://raw.githubusercontent.com/OtterBoops/agylity/main/docker-compose.yaml
@@ -36,15 +36,15 @@ docker compose up -d
 Dashboard: `http://localhost:8484`.
 
 > [!NOTE]
-> `GITHUB_TOKEN` belongs on the coordinator, which holds it encrypted at rest and leases it to a runner in memory for each task that runner claims — a runner needs no token of its own. Name it under `environment:` for the `agylity` service in the compose file, as the shipped `docker-compose.yaml` does: it passes only the variables it lists there into the container. Set `ALLOW_TOKENLESS_RUNNER=true` only for non-GitHub remotes.
+> `GITHUB_TOKEN` belongs on the coordinator, which holds it encrypted at rest and leases it to a runner in memory for each task that runner claims; a runner needs no token of its own. Name it under `environment:` for the `agylity` service in the compose file, as the shipped `docker-compose.yaml` does: it passes only the variables it lists there into the container. Set `ALLOW_TOKENLESS_RUNNER=true` only for non-GitHub remotes.
 
 ## Documentation
 
-- **[Architecture & Security](./docs/architecture.md)** — Connect-RPC protocols, SQLite schema, 3-tier task lifecycle, and security invariants.
-- **[HTTP API Contract](./docs/openapi.json)** — OpenAPI document generated from the route registry (`npm run docs:api`) and served live at `GET /api/openapi.json` behind the same Bearer token as the rest of the control plane.
-- **[Configuration Reference](./docs/configuration.md)** — Every `.env` variable, milestone window, and SQLite override.
-- **[Deployment Playbooks](./docs/deployment.md)** — Docker Compose, runner registration, and Node 26 systemd templates.
-- **[Testing & Verification](./docs/testing.md)** — Deterministic unit and e2e suites using Node's native test runner.
+- **[Architecture & Security](./docs/architecture.md)** - Connect-RPC protocols, SQLite schema, 3-tier task lifecycle, and security invariants.
+- **[HTTP API Contract](./docs/openapi.json)** - OpenAPI document generated from the route registry (`npm run docs:api`) and served live at `GET /api/openapi.json` behind the same Bearer token as the rest of the control plane.
+- **[Configuration Reference](./docs/configuration.md)** - Every `.env` variable, milestone window, and SQLite override.
+- **[Deployment Playbooks](./docs/deployment.md)** - Docker Compose, runner registration, and Node 26 systemd templates.
+- **[Testing & Verification](./docs/testing.md)** - Deterministic unit and e2e suites using Node's native test runner.
 - **[Security Policy & Scanning](./SECURITY.md)** - Supported versions, private vulnerability reporting, CI scan visibility, and security invariants.
 
 ## Local Development
@@ -70,7 +70,7 @@ npm run build && npm start
 
 ## Releasing
 
-1. Bump `version` in `package.json` (`npm version X.Y.Z --no-git-tag-version`), regenerate `docs/openapi.json` (`npm run docs:api`) — and `docs/configuration.md` plus `.env.example` (`npm run docs:config`) if the config registry changed — then commit and push `main`.
+1. Bump `version` in `package.json` (`npm version X.Y.Z --no-git-tag-version`), regenerate `docs/openapi.json` (`npm run docs:api`) (and `docs/configuration.md` plus `.env.example` via `npm run docs:config` if the config registry changed), then commit and push `main`.
 2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 ## Credits & License

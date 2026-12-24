@@ -40,7 +40,7 @@ const renderConfigReferenceTable = (): string => {
       rows.push([
         `\`${variableOf(entry)}\``,
         `\`${entry.type}\``,
-        entry.defaultLabel === '—' ? '—' : `\`${entry.defaultLabel}\``,
+        entry.defaultLabel === '-' ? '-' : `\`${entry.defaultLabel}\``,
         escapeCell(entry.description),
       ]);
     }
@@ -68,7 +68,7 @@ const wrap = (text: string, width: number): string[] => {
 const exampleValueOf = (entry: ConfigRegistryEntry): string => {
   if (entry.exampleValue !== undefined) return entry.exampleValue;
   const value = (entry as { value?: unknown }).value;
-  if (entry.defaultLabel === '—') return '';
+  if (entry.defaultLabel === '-') return '';
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
     return String(value);
   }
@@ -105,7 +105,7 @@ const ENTRY_RULE = '# ' + '-'.repeat(78);
 
 const renderEntry = (entry: ConfigRegistryEntry): string => {
   const lines = [...wrap(entry.description, ROW_WIDTH - 2).map((line) => `# ${line}`)];
-  if (entry.defaultLabel !== '—') lines.push(`# Default: ${entry.defaultLabel}`);
+  if (entry.defaultLabel !== '-') lines.push(`# Default: ${entry.defaultLabel}`);
   const assignment = `${variableOf(entry)}=${exampleValueOf(entry)}`;
   lines.push(entry.example === 'set' ? assignment : `# ${assignment}`);
   return lines.join('\n');

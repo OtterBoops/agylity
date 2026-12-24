@@ -40,7 +40,7 @@ Access the web dashboard at `http://localhost:8484` (when `WEB_UI_ENABLED=true`)
 
 The shipped `docker-compose.yaml` runs **both** services, so a plain `docker compose up -d` gives you a coordinator _and_ a runner. Without a runner the coordinator still polls quota and raises alerts, but every dispatched task stays `queued`.
 
-Minimum keys in `.env` for that stack: `WEB_UI_AUTH_TOKEN` (the control plane refuses to start on a non-loopback `WEB_UI_HOST` without it), `GITHUB_TOKEN` (held by the coordinator: authenticated clone and push, pull requests, issue filing and backlog sync, plus the per-task lease it hands a runner in memory), and a runner credential — `RUNNER_TOKEN`, or a registration token if you enrol the runner through the API instead. Runners need no GitHub token of their own. See `docs/configuration.md` for the full surface.
+Minimum keys in `.env` for that stack: `WEB_UI_AUTH_TOKEN` (the control plane refuses to start on a non-loopback `WEB_UI_HOST` without it), `GITHUB_TOKEN` (held by the coordinator: authenticated clone and push, pull requests, issue filing and backlog sync, plus the per-task lease it hands a runner in memory), and a runner credential (`RUNNER_TOKEN`, or a registration token if you enrol the runner through the API instead). Runners need no GitHub token of their own. See `docs/configuration.md` for the full surface.
 
 ---
 
@@ -49,7 +49,7 @@ Minimum keys in `.env` for that stack: `WEB_UI_AUTH_TOKEN` (the control plane re
 For homelabs managed via GitOps, Portainer, or Dockge:
 
 1. Store secrets in your container management stack or local environment file.
-2. In your compose stack, add the coordinator and — if you want unattended execution — the runner. They are **separate images**, so a coordinator-only stack cannot claim tasks:
+2. In your compose stack, add the coordinator and (if you want unattended execution) the runner. They are **separate images**, so a coordinator-only stack cannot claim tasks:
    ```yaml
    services:
      agylity:
@@ -129,13 +129,13 @@ Both images are built from the same multi-stage `Dockerfile`, use `node:26-slim`
 | Command            | `node --no-warnings dist/index.js`                    | `node --no-warnings dist/runner-cli.js`                              |
 | Entrypoint         | `docker/entrypoint.sh` (refreshes `agy`, then exec)   | `docker/entrypoint.sh` (refreshes `agy`, then exec)                  |
 | Baked binaries     | `agy`, `curl`, `procps`, CA certificates              | `agy`, `git`, `gh`, `openssh-client`, `curl`, `procps`               |
-| Network posture    | `EXPOSE 8484`; outbound Connect-RPC to Antigravity    | No listening port — polls the coordinator outbound                   |
+| Network posture    | `EXPOSE 8484`; outbound Connect-RPC to Antigravity    | No listening port; polls the coordinator outbound                    |
 | Healthcheck        | `curl -fsS http://127.0.0.1:8484/api/health`          | None                                                                 |
 | Boot-time defaults | `DATA_DIR=/app/data`, `AGY_UPDATE_ON_BOOT=background` | `RUNNER_STATE_PATH=/data/runner.json`, `AGY_UPDATE_ON_BOOT=blocking` |
 
-The image healthcheck runs every 30s with a 5s timeout and 3 retries, over a **120s start period**. That grace window is what covers the entrypoint's `agy` refresh, which can outlast a fast application boot. The shipped compose file shortens the start period to 5s, so a coordinator still refreshing `agy` can sit at `unhealthy` for a moment — the runner's `depends_on: service_healthy` simply holds it back until the coordinator reports healthy.
+The image healthcheck runs every 30s with a 5s timeout and 3 retries, over a **120s start period**. That grace window is what covers the entrypoint's `agy` refresh, which can outlast a fast application boot. The shipped compose file shortens the start period to 5s, so a coordinator still refreshing `agy` can sit at `unhealthy` for a moment; the runner's `depends_on: service_healthy` simply holds it back until the coordinator reports healthy.
 
-`AGY_UPDATE_ON_BOOT` drives the entrypoint: `blocking` refreshes `agy` before starting the app, `background` starts the app first and refreshes alongside. Either way the refresh is fail-soft — no network does not stop the container.
+`AGY_UPDATE_ON_BOOT` drives the entrypoint: `blocking` refreshes `agy` before starting the app, `background` starts the app first and refreshes alongside. Either way the refresh is fail-soft: no network does not stop the container.
 
 ### 2.3. Container Image Tags & Release Channels
 
@@ -143,7 +143,7 @@ Agylity container images published to GitHub Container Registry (`ghcr.io/otterb
 
 | Tag             | Channel            | Description                                                                                                                                                                        |
 | :-------------- | :----------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `latest`        | **Stable Release** | Points at the newest version tag that is not a pre-release — not `-beta`, `-rc` or `-alpha`. Recommended for production homelabs and compose stacks. A pre-release never moves it. |
+| `latest`        | **Stable Release** | Points at the newest version tag that is not a pre-release (not `-beta`, `-rc` or `-alpha`). Recommended for production homelabs and compose stacks. A pre-release never moves it. |
 | `1.2.3`         | **Fixed Version**  | Exact release version, published from its release tag.                                                                                                                             |
 | `1.2`           | **Minor Line**     | Rolling alias for the newest patch on that minor line, so `1.2` tracks `1.2.x`. Take patch fixes without taking a minor upgrade.                                                   |
 | `edge` / `main` | **Development**    | Both are published from the tip of the `main` branch on every commit. Carries intermediate changes between formal releases without touching `latest` or any version tag.           |
@@ -175,7 +175,7 @@ Every coordinator image records the channel it was built from. `docker-bake.hcl`
    npm start   # node --no-warnings --env-file-if-exists=.env dist/index.js
    ```
 
-A native install runs the **coordinator only** — no runner is started. Quota polling, alerting and the dashboard work; dispatched tasks stay queued until a runner (`dist/runner-cli.js`, on a host with an authenticated `agy` CLI) points at this coordinator through `COORDINATOR_URL` and a `RUNNER_TOKEN`.
+A native install runs the **coordinator only**: no runner is started. Quota polling, alerting and the dashboard work; dispatched tasks stay queued until a runner (`dist/runner-cli.js`, on a host with an authenticated `agy` CLI) points at this coordinator through `COORDINATOR_URL` and a `RUNNER_TOKEN`.
 
 ### 3.2. systemd Service Configuration (`/etc/systemd/system/agylity.service`)
 
@@ -220,4 +220,4 @@ node dist/runner-cli.js --url http://127.0.0.1:8484 --token agyr_reg_... --name 
 node dist/runner-cli.js --url http://127.0.0.1:8484 --state data/runner.json
 ```
 
-Flags also read from the environment as `COORDINATOR_URL`, `REGISTRATION_TOKEN` / `RUNNER_TOKEN`, `RUNNER_SHARED_SECRET` (optional shared fallback credential), `RUNNER_ID`, `RUNNER_NAME`, `RUNNER_LABELS`, `RUNNER_REPOSITORIES`, `RUNNER_STATE_PATH`, `AGY_BIN_PATH` / `REMOTE_AGY_BIN_PATH` and `PR_POLICY`, along with the tuning variables `RUNNER_POLL_TIMEOUT_MS`, `RUNNER_IDLE_INTERVAL_MS` and `AGY_UPDATE_INTERVAL_HOURS`. The state file defaults to `data/runner.json`, so give it a durable path — losing it means re-enrolling. The host must have the `agy` CLI installed and authenticated, plus `git` and `gh` for branch pushes and pull requests. The GitHub token is not part of that setup: the runner receives it with each task it leases and needs nothing in its own environment for it.
+Flags also read from the environment as `COORDINATOR_URL`, `REGISTRATION_TOKEN` / `RUNNER_TOKEN`, `RUNNER_SHARED_SECRET` (optional shared fallback credential), `RUNNER_ID`, `RUNNER_NAME`, `RUNNER_LABELS`, `RUNNER_REPOSITORIES`, `RUNNER_STATE_PATH`, `AGY_BIN_PATH` / `REMOTE_AGY_BIN_PATH` and `PR_POLICY`, along with the tuning variables `RUNNER_POLL_TIMEOUT_MS`, `RUNNER_IDLE_INTERVAL_MS` and `AGY_UPDATE_INTERVAL_HOURS`. The state file defaults to `data/runner.json`, so give it a durable path: losing it means re-enrolling. The host must have the `agy` CLI installed and authenticated, plus `git` and `gh` for branch pushes and pull requests. The GitHub token is not part of that setup: the runner receives it with each task it leases and needs nothing in its own environment for it.
