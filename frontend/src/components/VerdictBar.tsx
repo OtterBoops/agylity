@@ -1,14 +1,22 @@
-import { useEffect, useState } from 'preact/hooks';
-import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
-import type { DispatchForecast, ForecastTierStatus } from '../types';
-import { getDispatchForecast } from '../api';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import type {
+  DispatchForecast,
+  ForecastLiveDetails,
+  ForecastTierGate,
+  ForecastTierStatus,
+  PoolGroup,
+  QuotaSnapshot,
+} from '../types';
+import { getBacklogPage, getDispatchForecast, getRoutines, getRunners, getTasks } from '../api';
 import {
   FORECAST_CACHE_KEY,
   normalizeDispatchForecast,
   readForecastCache,
   writeUiCache,
 } from '../state/quotaStore';
-import { Icon } from './Icon';
+import { POOL_GROUP_SHORT_LABELS } from '../../../src/shared/models.ts';
+import { toPercentFloor } from '../../../src/shared/percent.ts';
+import { formatTime, useTimeFormat, type TimeFormat } from '../utils/time';
 import { Card } from './Card';
 
 const FORECAST_POLL_MS = 15_000;
@@ -20,11 +28,11 @@ const TONE_DOT: Record<ForecastTierStatus, string> = {
   off: 'bg-pine-muted',
 };
 
-const probeAge = (iso: string): string => {
-  const elapsed = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(elapsed) || elapsed < 0) return 'unknown';
-  const minutes = Math.floor(elapsed / 60_000);
-  return minutes < 1 ? 'just now' : `${minutes}m ago`;
+const GATE_VALUE_TONE: Record<ForecastTierStatus, string> = {
+  ready: 'text-pine-foam',
+  holding: 'text-pine-gold',
+  blocked: 'text-pine-love',
+  off: 'text-pine-muted',
 };
 
 const TIERS: Array<{ key: keyof DispatchForecast['gates']; label: string }> = [
@@ -33,18 +41,253 @@ const TIERS: Array<{ key: keyof DispatchForecast['gates']; label: string }> = [
   { key: 'routines', label: 'Routines' },
 ];
 
-type DetailKey = 'manual' | 'backlog' | 'routines' | 'overage' | 'warnings';
+const poolShortLabel = (poolGroup: PoolGroup | null | undefined): string =>
+  poolGroup ? POOL_GROUP_SHORT_LABELS[poolGroup] : '';
 
-const CHIP_BASE =
-  'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden';
+const formatDuration = (ms: number, includeSeconds: boolean): string => {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return includeSeconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  return `${seconds}s`;
+};
 
-const chipClass = (open: boolean, tone = 'text-pine-subtle') =>
-  `${CHIP_BASE} ${open ? 'bg-pine-overlay text-pine-text' : `${tone} hover:bg-pine-overlay/60 hover:text-pine-text`}`;
+const probeAge = (iso: string, nowMs: number): string => {
+  const elapsed = nowMs - Date.parse(iso);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return 'unknown';
+  const minutes = Math.floor(elapsed / 60_000);
+  return minutes < 1 ? 'just now' : `${minutes}m ago`;
+};
 
-export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
+const parseRoutineOpensInMs = (detail: string): number | null => {
+  const resetMatch = /Reset in ([\d.]+)h/i.exec(detail);
+  if (!resetMatch) return null;
+  const resetHours = Number(resetMatch[1]);
+  if (!Number.isFinite(resetHours)) return null;
+  const openAtMatch = /opens at <=([\d.]+)h/i.exec(detail);
+  const openAtHours = openAtMatch ? Number(openAtMatch[1]) : 0;
+  const waitHours = Math.max(0, resetHours - (Number.isFinite(openAtHours) ? openAtHours : 0));
+  return waitHours * 3_600_000;
+};
+
+const parseRoutineWindowThreshold = (detail: string): string | null => {
+  const match = /opens at <=([\d.]+h)/i.exec(detail);
+  return match ? `${match[1]} before reset` : null;
+};
+
+const parseBurnWaitMsFromHeadline = (headline: string): number | null => {
+  const match = /burn in (?:(\d+)h\s*)?(?:(\d+)m)?/i.exec(headline);
+  if (!match || (!match[1] && !match[2])) return null;
+  const hours = match[1] ? Number(match[1]) : 0;
+  const minutes = match[2] ? Number(match[2]) : 0;
+  return (hours * 60 + minutes) * 60_000;
+};
+
+const formatWallClockTarget = (
+  iso: string,
+  nowMs: number,
+  timeFormat: TimeFormat
+): string | null => {
+  const targetMs = Date.parse(iso);
+  if (!Number.isFinite(targetMs)) return null;
+  const target = new Date(targetMs);
+  const now = new Date(nowMs);
+  const sameDay =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
+  const clock = formatTime(target, { timeFormat });
+  if (sameDay) return clock;
+  const weekday = target.toLocaleDateString([], { weekday: 'short' });
+  return `${weekday} ${clock}`;
+};
+
+const deriveFallbackSummary = (
+  tier: keyof DispatchForecast['gates'],
+  gate: ForecastTierGate,
+  live: ForecastLiveDetails | null,
+  waitingRoutineCount: number | null
+): string => {
+  if (gate.summary) return gate.summary;
+  if (gate.status === 'off') {
+    if (tier === 'backlog') return 'Empty';
+    if (tier === 'routines') return /disabled/i.test(gate.reason) ? 'Off' : 'None';
+    return 'Off';
+  }
+  if (/auth|re-auth/i.test(gate.reason)) return 'Auth';
+  if (/0 runners/i.test(gate.reason)) return '0 runners';
+  if (/quenched/i.test(gate.reason)) return 'Quenched';
+  if (tier === 'manual') {
+    if (gate.status === 'ready') return 'Ready';
+    if (/floor/i.test(gate.reason)) return 'Low quota';
+    return 'Blocked';
+  }
+  if (tier === 'backlog') {
+    const count = live?.pendingBacklogCount;
+    if (/concurrency limit/i.test(gate.reason)) {
+      return count ? `${count} (cap)` : 'At cap';
+    }
+    if (gate.status === 'ready') return count ? `${count} queued` : 'Ready';
+    return count ? `${count} held` : 'Holding';
+  }
+  if (tier === 'routines') {
+    const ready = live?.readyRoutineCount ?? 0;
+    if (gate.status === 'ready') return ready > 0 ? `${ready} ready` : 'Ready';
+    if (/cycle/i.test(gate.reason)) return 'Cycle done';
+    if (waitingRoutineCount && waitingRoutineCount > 0) return `${waitingRoutineCount} armed`;
+    return gate.status === 'blocked' ? 'Blocked' : 'Waiting';
+  }
+  return gate.status;
+};
+
+const hydrateLegacyLive = async (
+  forecast: DispatchForecast,
+  quota: QuotaSnapshot[]
+): Promise<{ live: ForecastLiveDetails; waitingRoutineCount: number }> => {
+  const [executingRes, claimedRes, backlogRes, routinesRes, runnersRes] = await Promise.allSettled([
+    getTasks({ status: 'executing', limit: 5 }),
+    getTasks({ status: 'claimed', limit: 5 }),
+    getBacklogPage({ scope: 'active', limit: 10 }),
+    getRoutines(),
+    getRunners(),
+  ]);
+
+  const executing = executingRes.status === 'fulfilled' ? executingRes.value.tasks : [];
+  const claimed = claimedRes.status === 'fulfilled' ? claimedRes.value.tasks : [];
+  const activeTasks = [...executing, ...claimed];
+
+  const runners = runnersRes.status === 'fulfilled' ? runnersRes.value.runners : [];
+  const runnerNames = new Map(runners.map((runner) => [runner.runnerId, runner.name]));
+  const runnersOnline = runners.filter(
+    (runner) => runner.enabled && runner.status !== 'offline'
+  ).length;
+
+  const backlogTasks = backlogRes.status === 'fulfilled' ? backlogRes.value.tasks : [];
+  const pendingBacklog = backlogTasks.filter((item) => item.status === 'pending');
+
+  const routines = routinesRes.status === 'fulfilled' ? routinesRes.value : [];
+  const enabledRoutines = routines.filter((routine) => routine.enabled);
+  const readyRoutines = enabledRoutines.filter((routine) => routine.eligibility?.state === 'ready');
+  const waitingRoutines = enabledRoutines
+    .filter((routine) => routine.eligibility?.state === 'waiting_window')
+    .sort(
+      (a, b) =>
+        (parseRoutineOpensInMs(a.eligibility?.detail ?? '') ?? Number.POSITIVE_INFINITY) -
+        (parseRoutineOpensInMs(b.eligibility?.detail ?? '') ?? Number.POSITIVE_INFINITY)
+    );
+
+  const firstRun = activeTasks[0];
+  const activeRun = firstRun
+    ? {
+        id: firstRun.id,
+        title: firstRun.title,
+        poolGroup: firstRun.poolGroup,
+        startedAt: firstRun.claimedAt ?? firstRun.createdAt,
+        runnerName: firstRun.runnerId ? (runnerNames.get(firstRun.runnerId) ?? null) : null,
+      }
+    : null;
+
+  let nextUp: ForecastLiveDetails['nextUp'] = null;
+  if (readyRoutines[0]) {
+    nextUp = {
+      kind: 'routine',
+      title: readyRoutines[0].title,
+      poolGroup: forecast.pool,
+      detail:
+        runnersOnline === 0
+          ? '0 runners online'
+          : activeTasks.length > 0
+            ? 'waits for runner slot'
+            : 'dispatching next tick',
+    };
+  } else if (pendingBacklog[0]) {
+    nextUp = {
+      kind: 'backlog',
+      title: pendingBacklog[0].title,
+      poolGroup: forecast.pool,
+      detail:
+        runnersOnline === 0
+          ? '0 runners online'
+          : activeTasks.length > 0
+            ? 'waits for runner slot'
+            : 'queued',
+    };
+  } else if (waitingRoutines[0]) {
+    const threshold = parseRoutineWindowThreshold(waitingRoutines[0].eligibility?.detail ?? '');
+    nextUp = {
+      kind: 'routine',
+      title: waitingRoutines[0].title,
+      poolGroup: forecast.pool,
+      detail: threshold ?? 'at burn window',
+    };
+  }
+
+  let window: ForecastLiveDetails['window'] = null;
+  if (forecast.state === 'burning' && forecast.pool) {
+    const matchPool = quota.find((entry) => entry.poolGroup === forecast.pool);
+    if (matchPool?.resetTime && Number.isFinite(Date.parse(matchPool.resetTime))) {
+      const endsAtMs = Date.parse(matchPool.resetTime);
+      const startedAtMs = Math.min(Date.now(), endsAtMs - 6 * 3_600_000);
+      window = {
+        kind: 'burn_active',
+        poolGroup: forecast.pool,
+        startedAt: new Date(startedAtMs).toISOString(),
+        endsAt: matchPool.resetTime,
+        headroomPercent: toPercentFloor(Math.max(0, Math.min(1, matchPool.remainingFraction))),
+      };
+    }
+  } else if (forecast.state === 'armed') {
+    const routineWaitMs =
+      pendingBacklog.length === 0 && waitingRoutines[0]
+        ? parseRoutineOpensInMs(waitingRoutines[0].eligibility?.detail ?? '')
+        : null;
+    const waitMs = routineWaitMs ?? parseBurnWaitMsFromHeadline(forecast.headline);
+    if (waitMs !== null) {
+      const baseMs = Date.parse(forecast.evaluatedAt);
+      const anchorMs = Number.isFinite(baseMs) ? baseMs : Date.now();
+      window = {
+        kind: 'burn_upcoming',
+        poolGroup: forecast.pool,
+        startedAt: new Date(anchorMs).toISOString(),
+        endsAt: new Date(anchorMs + waitMs).toISOString(),
+        headroomPercent: null,
+      };
+    }
+  }
+
+  return {
+    live: {
+      runnersOnline,
+      activeCount: activeTasks.length,
+      pendingBacklogCount: pendingBacklog.length,
+      readyRoutineCount: readyRoutines.length,
+      activeRun,
+      nextUp,
+      window,
+    },
+    waitingRoutineCount: waitingRoutines.length,
+  };
+};
+
+interface VerdictBarProps {
+  syncKey?: number | null;
+  quota?: QuotaSnapshot[];
+  coordinatorEnabled?: boolean;
+}
+
+export const VerdictBar = ({
+  syncKey = null,
+  quota = [],
+  coordinatorEnabled = true,
+}: VerdictBarProps) => {
+  const [timeFormat] = useTimeFormat();
   const [forecast, setForecast] = useState<DispatchForecast | null>(() => readForecastCache());
+  const [legacyLive, setLegacyLive] = useState<ForecastLiveDetails | null>(null);
+  const [legacyWaitingRoutines, setLegacyWaitingRoutines] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
-  const [openDetail, setOpenDetail] = useState<DetailKey | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     let cancelled = false;
@@ -60,6 +303,17 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
           setForecast(safe);
           writeUiCache(FORECAST_CACHE_KEY, safe);
           setFailed(false);
+          if (safe.live) {
+            setLegacyLive(null);
+            setLegacyWaitingRoutines(null);
+          } else if (coordinatorEnabled) {
+            void hydrateLegacyLive(safe, quota).then((hydrated) => {
+              if (!cancelled) {
+                setLegacyLive(hydrated.live);
+                setLegacyWaitingRoutines(hydrated.waitingRoutineCount);
+              }
+            });
+          }
         })
         .catch(() => {
           if (!cancelled) setFailed(true);
@@ -73,152 +327,241 @@ export const VerdictBar = ({ syncKey = null }: { syncKey?: number | null }) => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [syncKey]);
+  }, [syncKey, coordinatorEnabled]);
 
-  const stale = failed && forecast !== null;
-  const tone = stale ? 'off' : (forecast?.tone ?? 'off');
-  const headline = forecast
-    ? stale
-      ? `Stale forecast from ${probeAge(forecast.evaluatedAt)} · poll failing`
-      : forecast.headline
-    : failed
-      ? 'Swarm forecast unavailable'
-      : 'Checking swarm forecast...';
-
-  const warnings = forecast?.warnings ?? [];
-  const authRequired = warnings.some((warning) => /auth|re-auth/i.test(warning));
-  const noRunners = warnings.includes('0 runners online');
-
-  const toggleDetail = (key: DetailKey) => setOpenDetail((prev) => (prev === key ? null : key));
-
-  const detailAvailable = (key: DetailKey | null): key is DetailKey => {
-    if (!key || !forecast) return false;
-    if (key === 'warnings') return warnings.length > 0;
-    if (key === 'overage') return forecast.overageAllowed;
-    return TIERS.some((tier) => tier.key === key);
-  };
-  const openDetailKey = detailAvailable(openDetail) ? openDetail : null;
-  useEffect(() => {
-    if (openDetail !== null && !detailAvailable(openDetail)) setOpenDetail(null);
-  }, [openDetail, forecast, warnings.length]);
-
-  const detailId = 'verdict-detail';
-  const activeTier = TIERS.find((tier) => tier.key === openDetailKey);
-  const detail =
-    openDetailKey === 'warnings' && warnings.length > 0
-      ? { kind: 'warnings' as const }
-      : openDetailKey === 'overage' && forecast?.overageAllowed
-        ? {
-            kind: 'text' as const,
-            label: 'Overage',
-            text: 'Usage past 0% may draw paid credits',
-          }
-        : activeTier && forecast
-          ? {
-              kind: 'text' as const,
-              label: activeTier.label,
-              text: forecast.gates[activeTier.key].reason,
-            }
-          : null;
-
-  const chipChevron = (open: boolean) => (
-    <Icon
-      icon={faChevronDown}
-      class={`size-2.5 opacity-60 transition-transform ${open ? 'rotate-180' : ''}`}
-    />
+  const live = forecast?.live ?? legacyLive;
+  const needsSecondTick = Boolean(
+    live?.activeRun || live?.window?.kind === 'burn_active' || live?.window?.kind === 'quench'
   );
 
+  useEffect(() => {
+    const intervalMs = needsSecondTick ? 1_000 : 30_000;
+    const timer = setInterval(() => {
+      if (!document.hidden) setNowMs(Date.now());
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [needsSecondTick]);
+
+  const stale = failed && forecast !== null;
+  const tone: ForecastTierStatus = stale ? 'off' : (forecast?.tone ?? 'off');
+  const warnings = forecast?.warnings ?? [];
+  const authRequired = warnings.some((warning) => /auth|re-auth/i.test(warning));
+  const noRunners =
+    warnings.includes('0 runners online') || (live?.runnersOnline === 0 && coordinatorEnabled);
+  const pulseDot = !stale && (forecast?.state === 'running' || forecast?.state === 'burning');
+
+  const headline = useMemo(() => {
+    if (!forecast) {
+      return failed ? 'Swarm forecast unavailable' : 'Checking swarm forecast...';
+    }
+    if (stale) {
+      return `Stale forecast from ${probeAge(forecast.evaluatedAt, nowMs)} · poll failing`;
+    }
+    if (forecast.state === 'running' && live?.activeRun) {
+      const startedMs = Date.parse(live.activeRun.startedAt);
+      const elapsed = Number.isFinite(startedMs)
+        ? formatDuration(Math.max(0, nowMs - startedMs), true)
+        : null;
+      const where = live.activeRun.runnerName || poolShortLabel(live.activeRun.poolGroup);
+      const meta = [elapsed, where].filter(Boolean).join(' · ');
+      const extra = live.activeCount > 1 ? ` +${live.activeCount - 1}` : '';
+      return `Running "${live.activeRun.title}"${meta ? ` (${meta})` : ''}${extra}`;
+    }
+    if (forecast.state === 'burning' && live?.window?.kind === 'burn_active') {
+      const endsMs = Date.parse(live.window.endsAt);
+      const left = Number.isFinite(endsMs)
+        ? formatDuration(Math.max(0, endsMs - nowMs), false)
+        : null;
+      const pool = poolShortLabel(live.window.poolGroup ?? forecast.pool);
+      const headroom =
+        typeof live.window.headroomPercent === 'number'
+          ? ` (${live.window.headroomPercent}% unspent)`
+          : '';
+      return `Burn window open${pool ? ` · ${pool}` : ''}${left ? ` · ${left} left` : ''}${headroom}`;
+    }
+    if (forecast.state === 'quenched' && live?.window?.kind === 'quench') {
+      const endsMs = Date.parse(live.window.endsAt);
+      const left = Number.isFinite(endsMs)
+        ? formatDuration(Math.max(0, endsMs - nowMs), false)
+        : null;
+      return `Autonomy quenched${left ? ` · ${left} left` : ''}`;
+    }
+    if (forecast.state === 'armed' && live?.window?.kind === 'burn_upcoming') {
+      const endsMs = Date.parse(live.window.endsAt);
+      const wait = Number.isFinite(endsMs)
+        ? formatDuration(Math.max(0, endsMs - nowMs), false)
+        : null;
+      const pool = poolShortLabel(live.window.poolGroup ?? forecast.pool);
+      const verb =
+        live.pendingBacklogCount === 0 && live.nextUp?.kind === 'routine' ? 'opens' : 'burn';
+      return `Armed${pool ? ` · ${pool}` : ''}${wait ? ` ${verb} in ${wait}` : ''}`;
+    }
+    return forecast.headline;
+  }, [forecast, failed, stale, live, nowMs]);
+
+  const primaryAction = useMemo(() => {
+    if (!forecast || stale) return null;
+    if (authRequired) {
+      return { href: '/logs', label: 'Fix auth', tone: 'text-pine-love hover:text-pine-love/80' };
+    }
+    if (noRunners) {
+      return {
+        href: '/settings/runners',
+        label: 'Runners',
+        tone: 'text-pine-gold hover:text-pine-gold/80',
+      };
+    }
+    if (live?.activeRun?.id) {
+      return {
+        href: `/tasks?tab=executions&id=${encodeURIComponent(live.activeRun.id)}`,
+        label: 'Open run',
+        tone: 'text-pine-iris hover:text-pine-foam',
+      };
+    }
+    if (live && live.pendingBacklogCount > 0) {
+      return {
+        href: '/tasks',
+        label: `Queue (${live.pendingBacklogCount})`,
+        tone: 'text-pine-iris hover:text-pine-foam',
+      };
+    }
+    return null;
+  }, [forecast, stale, authRequired, noRunners, live]);
+
+  const windowTargetLabel = useMemo(() => {
+    if (!forecast || stale || primaryAction || !live?.window) return null;
+    const formatted = formatWallClockTarget(live.window.endsAt, nowMs, timeFormat);
+    if (!formatted) return null;
+    if (live.window.kind === 'burn_upcoming') return `Opens ${formatted}`;
+    if (live.window.kind === 'burn_active') return `Resets ${formatted}`;
+    return `Ends ${formatted}`;
+  }, [forecast, stale, primaryAction, live?.window, nowMs, timeFormat]);
+
+  const progressBar = useMemo(() => {
+    const win = live?.window;
+    if (!win || (win.kind !== 'burn_active' && win.kind !== 'quench')) return null;
+    const startMs = Date.parse(win.startedAt);
+    const endMs = Date.parse(win.endsAt);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+    const ratio = Math.max(0, Math.min(1, (nowMs - startMs) / (endMs - startMs)));
+    const pct = win.kind === 'quench' ? (1 - ratio) * 100 : ratio * 100;
+    return {
+      pct: Math.max(2, Math.min(100, pct)),
+      color: win.kind === 'burn_active' ? 'bg-pine-foam' : 'bg-pine-gold',
+    };
+  }, [live?.window, nowMs]);
+
+  const secondaryLeft = useMemo(() => {
+    if (!forecast || stale) return null;
+    if (live?.nextUp) {
+      const pool = poolShortLabel(live.nextUp.poolGroup);
+      const context = [pool, live.nextUp.detail].filter(Boolean).join(' · ');
+      return (
+        <span class="min-w-0 truncate">
+          <span class="text-pine-muted">Next:</span>{' '}
+          <span class="text-pine-text">{live.nextUp.title}</span>
+          {context && <span class="text-pine-subtle"> · {context}</span>}
+        </span>
+      );
+    }
+    const extraWarning = warnings.find(
+      (warning) => warning !== '0 runners online' && !/auth|re-auth/i.test(warning)
+    );
+    if (extraWarning) {
+      return (
+        <span
+          class="min-w-0 truncate text-pine-gold"
+          title={warnings.length > 1 ? warnings.join(' · ') : extraWarning}
+        >
+          {extraWarning}
+          {warnings.length > 1 ? ` (+${warnings.length - 1})` : ''}
+        </span>
+      );
+    }
+    if (live && live.runnersOnline > 0) {
+      return (
+        <span class="text-pine-muted">
+          {live.runnersOnline} {live.runnersOnline === 1 ? 'runner' : 'runners'}{' '}
+          {live.activeCount > 0 ? `(${live.activeCount} busy)` : 'idle'} · no queued work
+        </span>
+      );
+    }
+    return null;
+  }, [forecast, stale, live, warnings]);
+
   return (
-    <Card class="flex w-full flex-col gap-2 px-4 py-2 text-xs md:py-1.5">
-      <div class="flex flex-col gap-2 md:min-h-9 md:flex-row md:items-center md:gap-3">
+    <Card class="relative flex w-full flex-col gap-1 overflow-hidden px-4 py-2 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div class="flex min-w-0 flex-1 items-center gap-2">
-          <span class={`size-[6px] shrink-0 rounded-full ${TONE_DOT[tone]}`} aria-hidden="true" />
-          <span class="min-w-0 flex-1 wrap-break-word text-pine-text">{headline}</span>
-          {forecast && !stale && authRequired && (
-            <a href="/logs" class="shrink-0 text-pine-love hover:underline">
-              Auth required
-            </a>
-          )}
-          {forecast && !stale && noRunners && (
-            <a href="/settings/runners" class="shrink-0 text-pine-gold hover:underline">
-              0 runners
-            </a>
-          )}
+          <span
+            class={`size-2 shrink-0 rounded-full ${TONE_DOT[tone]} ${pulseDot ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+            aria-hidden="true"
+          />
+          <span class="min-w-0 flex-1 font-medium wrap-break-word text-pine-text">{headline}</span>
         </div>
 
-        <div class="flex shrink-0 flex-wrap items-center gap-1.5">
-          {forecast &&
-            TIERS.map(({ key, label }) => {
-              const gate = forecast.gates[key];
-              const open = openDetailKey === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => toggleDetail(key)}
-                  aria-expanded={open}
-                  aria-controls={open ? detailId : undefined}
-                  class={chipClass(open)}
-                >
-                  <span
-                    class={`size-1.5 rounded-full ${TONE_DOT[gate.status]}`}
-                    aria-hidden="true"
-                  />
-                  {label}
-                  {chipChevron(open)}
-                </button>
-              );
-            })}
+        <div class="flex shrink-0 items-center gap-2.5">
           {forecast?.overageAllowed && (
-            <button
-              type="button"
-              onClick={() => toggleDetail('overage')}
-              aria-expanded={openDetailKey === 'overage'}
-              aria-controls={openDetailKey === 'overage' ? detailId : undefined}
-              class={chipClass(openDetailKey === 'overage', 'text-pine-gold')}
+            <a
+              href="/settings/general"
+              title="Usage past 0% may draw paid credits"
+              class="rounded-sm bg-pine-gold/15 px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-pine-gold transition-colors hover:bg-pine-gold/25"
             >
               Overage ON
-              {chipChevron(openDetailKey === 'overage')}
-            </button>
+            </a>
           )}
-          {warnings.length > 0 && (
-            <button
-              type="button"
-              onClick={() => toggleDetail('warnings')}
-              aria-expanded={openDetailKey === 'warnings'}
-              aria-controls={openDetailKey === 'warnings' ? detailId : undefined}
-              class={chipClass(openDetailKey === 'warnings')}
+          {primaryAction ? (
+            <a
+              href={primaryAction.href}
+              class={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap transition-colors ${primaryAction.tone}`}
             >
-              {warnings.length} {warnings.length === 1 ? 'warning' : 'warnings'}
-              {chipChevron(openDetailKey === 'warnings')}
-            </button>
+              {primaryAction.label} -&gt;
+            </a>
+          ) : (
+            windowTargetLabel && (
+              <span class="font-mono text-[11px] whitespace-nowrap text-pine-subtle">
+                {windowTargetLabel}
+              </span>
+            )
           )}
         </div>
       </div>
 
-      {detail && (
+      {forecast && (
+        <div class="flex flex-col gap-1 text-[11px] text-pine-subtle md:flex-row md:items-center md:justify-between md:gap-3">
+          <div class="flex min-w-0 flex-1 items-center gap-2">{secondaryLeft}</div>
+          <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+            {TIERS.map(({ key, label }) => {
+              const gate = forecast.gates[key];
+              const summary = deriveFallbackSummary(key, gate, live, legacyWaitingRoutines);
+              return (
+                <span
+                  key={key}
+                  title={`${label}: ${gate.reason}`}
+                  class="inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <span
+                    class={`size-1.5 shrink-0 rounded-full ${TONE_DOT[gate.status]}`}
+                    aria-hidden="true"
+                  />
+                  <span class="text-pine-subtle">{label}</span>
+                  <span class={`font-medium ${GATE_VALUE_TONE[gate.status]}`}>{summary}</span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {progressBar && (
         <div
-          id={detailId}
-          role="status"
-          class="border-t border-pine-highlight/60 pt-2 text-pine-subtle"
+          class="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-pine-highlight/40"
+          aria-hidden="true"
         >
-          {detail.kind === 'warnings' ? (
-            <div class="flex flex-col gap-1">
-              <span class="font-medium text-pine-text">
-                {warnings.length} {warnings.length === 1 ? 'warning' : 'warnings'}
-              </span>
-              <ul class="flex list-disc flex-col gap-0.5 pl-4">
-                {warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <p class="flex flex-wrap gap-x-2 gap-y-1">
-              <span class="font-medium text-pine-text">{detail.label}</span>
-              <span>{detail.text}</span>
-            </p>
-          )}
+          <div
+            class={`h-full transition-[width] duration-1000 ${progressBar.color}`}
+            style={{ width: `${progressBar.pct}%` }}
+          />
         </div>
       )}
     </Card>

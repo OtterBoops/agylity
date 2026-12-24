@@ -99,5 +99,5 @@ export const quotaStatus = (input: {
   if (!windowActive) return { tone: 'idle', text: 'Idle' };
   if (weeklyHours <= 3) return { tone: 'urgent', text: 'Use it or lose it' };
   if (weeklyHours <= 12) return { tone: 'soon', text: 'Expiring soon' };
-  return { tone: 'ready', text: 'Ready to burn' };
+  return { tone: 'ready', text: 'Available' };
 };

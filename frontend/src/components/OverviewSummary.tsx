@@ -19,6 +19,7 @@ import { Card } from './Card';
 import { MissingCredentialsBadge } from './tasks/MissingCredentialsBadge';
 import { formatRelativeTime, formatTime, useTimeFormat } from '../utils/time';
 import { readUiCache, RUNNERS_CACHE_KEY, writeUiCache } from '../state/quotaStore';
+import { POOL_GROUP_SHORT_LABELS, type PoolGroup } from '../../../src/shared/models.ts';
 import { toPercentFloor } from '../../../src/shared/percent.ts';
 
 const KIND_LABEL: Record<string, string> = {
@@ -26,11 +27,22 @@ const KIND_LABEL: Record<string, string> = {
   early_reset: 'Early reset',
 };
 
-const formatPercent = (fraction: number): string => `${Math.round(fraction * 100)}%`;
+const PROBE_SOURCE_LABEL: Record<string, string> = {
+  connect_rpc: 'Connect RPC',
+  cli: 'Antigravity CLI',
+  unreachable: 'Unreachable',
+  auth_required: 'Auth required',
+};
 
-const waitingHours = (detail: string): number => {
-  const match = /Reset in ([\d.]+)h/.exec(detail);
-  return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+const formatPoolIdLabel = (poolId: string, quota: QuotaSnapshot[]): string => {
+  const matched = quota.find(
+    (pool) => pool.poolId.toLowerCase() === poolId.toLowerCase() || pool.poolGroup === poolId
+  );
+  if (matched) return POOL_GROUP_SHORT_LABELS[matched.poolGroup];
+  if (poolId in POOL_GROUP_SHORT_LABELS) {
+    return POOL_GROUP_SHORT_LABELS[poolId as PoolGroup];
+  }
+  return poolId;
 };
 
 interface OverviewSummaryProps {
@@ -198,21 +210,115 @@ export const OverviewSummary = ({
   );
 
   const enabledRoutines = routines.filter((routine) => routine.enabled);
-  const waitingRoutines = enabledRoutines
-    .filter((routine) => routine.eligibility?.state === 'waiting_window')
-    .sort(
-      (a, b) =>
-        waitingHours(a.eligibility?.detail ?? '') - waitingHours(b.eligibility?.detail ?? '')
-    );
+  const waitingRoutines = enabledRoutines.filter(
+    (routine) => routine.eligibility?.state === 'waiting_window'
+  );
   const readyRoutines = enabledRoutines.filter((routine) => routine.eligibility?.state === 'ready');
+  const runningRoutines = enabledRoutines.filter(
+    (routine) => routine.eligibility?.state === 'running'
+  );
+  const completedRoutines = enabledRoutines.filter(
+    (routine) => routine.eligibility?.state === 'cycle_complete'
+  );
   const failedRoutines = enabledRoutines.filter(
     (routine) => routine.eligibility?.state === 'cycle_failed'
   );
+  const blockedRoutines = enabledRoutines.filter((routine) =>
+    ['pool_disabled', 'low_headroom', 'no_telemetry'].includes(routine.eligibility?.state ?? '')
+  );
+  const routineBreakdown = [
+    readyRoutines.length > 0 ? `${readyRoutines.length} ready` : null,
+    runningRoutines.length > 0 ? `${runningRoutines.length} running` : null,
+    waitingRoutines.length > 0 ? `${waitingRoutines.length} waiting for burn` : null,
+    completedRoutines.length > 0 ? `${completedRoutines.length} cycle done` : null,
+    blockedRoutines.length > 0 ? `${blockedRoutines.length} blocked` : null,
+  ].filter((part): part is string => part !== null);
   const queuedWithoutRunner =
     summary !== null && summary.tasksQueued > 0 && summary.runnersOnline === 0;
 
   return (
     <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <SummarySection title="Alerts & Sentry State" href="/alerts" actionLabel="View alerts">
+        {quota.length === 0 ? (
+          <p>No quota telemetry.</p>
+        ) : (
+          <>
+            <p class="text-pine-text">
+              Probe{' '}
+              {alerts?.lastProbeSource
+                ? (PROBE_SOURCE_LABEL[alerts.lastProbeSource] ?? alerts.lastProbeSource)
+                : 'active'}
+              {alerts?.lastProbeAt ? (
+                <span class="font-mono text-pine-subtle">
+                  {' '}
+                  · {formatTime(alerts.lastProbeAt, { timeFormat })}
+                </span>
+              ) : null}
+            </p>
+            <p class={belowFloor ? 'text-pine-love' : 'text-pine-foam'}>
+              {belowFloor
+                ? `Below the ${minHeadroomPercent}% dispatch floor.`
+                : `All pools above ${minHeadroomPercent}% dispatch floor.`}
+            </p>
+          </>
+        )}
+        {alerts?.authRequired && <ErrorLine>Probe authentication required.</ErrorLine>}
+        {alerts?.earlyResetNotice && alerts.earlyResetNotice.pools.length > 0 && (
+          <p class="text-pine-gold">Early-reset notice active.</p>
+        )}
+        {firedMilestones.length > 0 && (
+          <p class="text-pine-gold">Milestones fired: {firedMilestones.join(', ')}.</p>
+        )}
+        {eventsError ? (
+          <ErrorLine>Alert history unavailable.</ErrorLine>
+        ) : latestEvent ? (
+          <p>
+            Last alert:{' '}
+            <span class="text-pine-text">{KIND_LABEL[latestEvent.kind] ?? latestEvent.kind}</span>{' '}
+            on <span class="text-pine-text">{formatPoolIdLabel(latestEvent.poolId, quota)}</span> ·{' '}
+            {formatRelativeTime(latestEvent.firedAt)}
+          </p>
+        ) : eventsLoaded ? (
+          <p>No alerts in current cycle.</p>
+        ) : (
+          <p>Loading alert history...</p>
+        )}
+      </SummarySection>
+
+      <SummarySection title="Tasks & Backlog" href="/tasks" actionLabel="Open tasks">
+        {!coordinatorEnabled ? (
+          <p>Coordinator is disabled.</p>
+        ) : summaryError ? (
+          <ErrorLine>Could not load task state: {summaryError}</ErrorLine>
+        ) : !summary ? (
+          <p>Loading task state...</p>
+        ) : (
+          <>
+            <p class="text-pine-text">
+              Active {summary.tasksActive} · Queued {summary.tasksQueued}
+            </p>
+            <p class="text-pine-text">
+              Backlog {summary.backlogPending} pending
+              {summary.backlogPaused > 0 ? ` · ${summary.backlogPaused} paused` : ''}
+            </p>
+            {failedTasks !== null && failedTasks > 0 && (
+              <p>
+                <a
+                  href="/tasks?tab=executions&status=failed"
+                  class="text-pine-love hover:underline"
+                >
+                  {failedTasks} failed run{failedTasks === 1 ? '' : 's'}
+                </a>
+              </p>
+            )}
+            {queuedWithoutRunner && <p class="text-pine-gold">Queued with no runner online.</p>}
+            {failedTasks === 0 && !queuedWithoutRunner && (
+              <p class="text-pine-foam">No failed or stuck runs.</p>
+            )}
+          </>
+        )}
+      </SummarySection>
+
       <SummarySection title="Runners" href="/settings/runners" actionLabel="Manage">
         {!coordinatorEnabled ? (
           <p>Coordinator is disabled.</p>
@@ -252,85 +358,6 @@ export const OverviewSummary = ({
         )}
       </SummarySection>
 
-      <SummarySection title="Tasks & Backlog" href="/tasks" actionLabel="Open tasks">
-        {!coordinatorEnabled ? (
-          <p>Coordinator is disabled.</p>
-        ) : summaryError ? (
-          <ErrorLine>Could not load task state: {summaryError}</ErrorLine>
-        ) : !summary ? (
-          <p>Loading task state...</p>
-        ) : (
-          <>
-            <p class="text-pine-text">
-              Active {summary.tasksActive} · Queued {summary.tasksQueued}
-            </p>
-            <p class="text-pine-text">
-              Backlog {summary.backlogPending} pending
-              {summary.backlogPaused > 0 ? ` · ${summary.backlogPaused} paused` : ''}
-            </p>
-            {failedTasks !== null && failedTasks > 0 && (
-              <p>
-                <a
-                  href="/tasks?tab=executions&status=failed"
-                  class="text-pine-love hover:underline"
-                >
-                  {failedTasks} failed run{failedTasks === 1 ? '' : 's'}
-                </a>
-              </p>
-            )}
-            {queuedWithoutRunner && <p class="text-pine-gold">Queued with no runner online.</p>}
-            {failedTasks === 0 && !queuedWithoutRunner && (
-              <p class="text-pine-foam">No failed or stuck runs.</p>
-            )}
-          </>
-        )}
-      </SummarySection>
-
-      <SummarySection title="Alerts & Sentry State" href="/alerts" actionLabel="View alerts">
-        {quota.length === 0 ? (
-          <p>No quota telemetry.</p>
-        ) : (
-          <>
-            <p class="flex flex-wrap gap-x-3 gap-y-1">
-              {quota.map((pool) => (
-                <span key={pool.poolId}>
-                  <span>{pool.displayName || pool.poolId}</span>{' '}
-                  <span class="font-mono text-pine-text">
-                    {formatPercent(pool.remainingFraction)}
-                  </span>
-                </span>
-              ))}
-            </p>
-            <p class={belowFloor ? 'text-pine-love' : 'text-pine-foam'}>
-              {belowFloor
-                ? `Below the ${minHeadroomPercent}% dispatch floor.`
-                : `Above the ${minHeadroomPercent}% dispatch floor.`}
-            </p>
-          </>
-        )}
-        {alerts?.authRequired && <ErrorLine>Probe authentication required.</ErrorLine>}
-        {alerts?.earlyResetNotice && alerts.earlyResetNotice.pools.length > 0 && (
-          <p class="text-pine-gold">Early-reset notice active.</p>
-        )}
-        {firedMilestones.length > 0 && (
-          <p class="text-pine-gold">Milestones fired: {firedMilestones.join(', ')}.</p>
-        )}
-        {eventsError ? (
-          <ErrorLine>Alert history unavailable.</ErrorLine>
-        ) : latestEvent ? (
-          <p>
-            Last alert:{' '}
-            <span class="text-pine-text">{KIND_LABEL[latestEvent.kind] ?? latestEvent.kind}</span>{' '}
-            on <span class="font-mono text-pine-text">{latestEvent.poolId}</span> ·{' '}
-            {formatRelativeTime(latestEvent.firedAt)}
-          </p>
-        ) : eventsLoaded ? (
-          <p>No alerts in current cycle.</p>
-        ) : (
-          <p>Loading alert history...</p>
-        )}
-      </SummarySection>
-
       <SummarySection title="Routines" href="/tasks?tab=schedules" actionLabel="Schedules">
         {!coordinatorEnabled ? (
           <p>Coordinator is disabled.</p>
@@ -349,15 +376,9 @@ export const OverviewSummary = ({
                 : ''}
             </p>
             {readyRoutines.length > 0 ? (
-              <p class="text-pine-foam">
-                Ready to dispatch now
-                {readyRoutines.length > 1 ? ` (${readyRoutines.length} routines)` : ''}.
-              </p>
-            ) : waitingRoutines.length > 0 ? (
-              <p class="wrap-break-word">
-                Next window: {waitingRoutines[0]?.eligibility?.detail}
-                {waitingRoutines.length > 1 ? ` (+${waitingRoutines.length - 1} more)` : ''}
-              </p>
+              <p class="text-pine-foam">{routineBreakdown.join(' · ')}</p>
+            ) : routineBreakdown.length > 0 ? (
+              <p class="wrap-break-word">{routineBreakdown.join(' · ')}</p>
             ) : (
               <p>No pre-reset window armed.</p>
             )}

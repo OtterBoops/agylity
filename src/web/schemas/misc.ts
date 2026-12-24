@@ -67,6 +67,40 @@ export const ForecastTierStatusSchema = z.enum(['ready', 'holding', 'blocked', '
 export const ForecastTierGateSchema = z.object({
   status: ForecastTierStatusSchema,
   reason: z.string(),
+  summary: z.string().optional(),
+});
+
+export const ForecastActiveRunSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  poolGroup: PoolGroupSchema,
+  startedAt: z.string(),
+  runnerName: z.string().nullable().optional(),
+});
+
+export const ForecastNextActionSchema = z.object({
+  kind: z.enum(['backlog', 'routine']),
+  title: z.string(),
+  poolGroup: PoolGroupSchema.nullable(),
+  detail: z.string(),
+});
+
+export const ForecastWindowSchema = z.object({
+  kind: z.enum(['burn_active', 'burn_upcoming', 'quench']),
+  poolGroup: PoolGroupSchema.nullable(),
+  startedAt: z.string(),
+  endsAt: z.string(),
+  headroomPercent: z.number().nullable().optional(),
+});
+
+export const ForecastLiveDetailsSchema = z.object({
+  runnersOnline: z.number().int(),
+  activeCount: z.number().int(),
+  pendingBacklogCount: z.number().int(),
+  readyRoutineCount: z.number().int(),
+  activeRun: ForecastActiveRunSchema.nullable(),
+  nextUp: ForecastNextActionSchema.nullable(),
+  window: ForecastWindowSchema.nullable(),
 });
 
 export const DispatchForecastSchema = z.object({
@@ -82,6 +116,7 @@ export const DispatchForecastSchema = z.object({
   }),
   overageAllowed: z.boolean(),
   warnings: z.array(z.string()),
+  live: ForecastLiveDetailsSchema.optional(),
 });
 
 export const DispatchEligibilitySchema = z.object({

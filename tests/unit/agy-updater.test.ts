@@ -253,6 +253,34 @@ describe('Antigravity CLI: agy update', () => {
     await updater.update();
     assert.equal(seenTimeout, AGY_UPDATE_TIMEOUT_MS);
   });
+
+  it('retries when another runner holds the shared agy update lock', async () => {
+    let updateCalls = 0;
+    let version = '1.6.1';
+    const updater = new AgyUpdater({
+      lockRetryDelayMs: 0,
+      maxLockRetries: 2,
+      execFileFn: async (_file, args) => {
+        if (args[0] === 'update') {
+          updateCalls += 1;
+          if (updateCalls === 1) {
+            const err = Object.assign(new Error('Command failed'), {
+              stderr: 'Error: update already in progress',
+            });
+            throw err;
+          }
+          version = '1.7.0';
+          return { stdout: '', stderr: '' };
+        }
+        return { stdout: `${version}\n`, stderr: '' };
+      },
+      logger: quietLogger(),
+    });
+
+    const result = await updater.update();
+    assert.equal(updateCalls, 2);
+    assert.deepEqual(result, { before: '1.6.1', after: '1.7.0', updated: true });
+  });
 });
 
 describe('Antigravity CLI: unusable binary', () => {

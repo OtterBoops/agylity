@@ -353,7 +353,7 @@ export const evaluateModelDispatchEligibility = (
       `Overage Protection: no usable quota telemetry for ${poolGroup}, so remaining headroom is unknown. Dispatch locked to prevent paid AI overages; pass allowOverage: true to override.`
     );
   }
-  const hoursUntilReset = poolHoursUntilReset(targetPool!, nowMs)!;
+  const hoursUntilReset = poolHoursUntilReset(targetPool!, nowMs);
 
   if (effectiveHeadroomPercent < minHeadroom && !allowOverage) {
     return {
@@ -368,7 +368,8 @@ export const evaluateModelDispatchEligibility = (
   }
 
   if (scheduleMode === 'pre_reset' && !allowOverage) {
-    const isWindowImminent = hoursUntilReset > 0 && hoursUntilReset <= quotaBurnMaxHours;
+    const isWindowImminent =
+      hoursUntilReset !== null && hoursUntilReset > 0 && hoursUntilReset <= quotaBurnMaxHours;
     const burnMinHeadroom =
       options.quotaBurnMinHeadroomPercent !== undefined && options.quotaBurnMinHeadroomPercent > 0
         ? options.quotaBurnMinHeadroomPercent
@@ -377,6 +378,7 @@ export const evaluateModelDispatchEligibility = (
       effectiveHeadroomPercent >= burnMinHeadroom && effectiveHeadroomPercent > 0;
 
     if (!isWindowImminent || !hasAmpleQuota) {
+      const resetLabel = hoursUntilReset === null ? 'unknown' : `${hoursUntilReset}h`;
       return {
         allowed: false,
         resolvedModel,
@@ -384,7 +386,7 @@ export const evaluateModelDispatchEligibility = (
         effectiveHeadroomPercent,
         hoursUntilReset,
         code: 'QUOTA_BURN_CONDITIONS_NOT_MET',
-        reason: `Pre-Reset Quota-Burn conditions not yet met for ${poolGroup} (headroom: ${effectiveHeadroomPercent}%, reset in: ${hoursUntilReset}h; requires >=${burnMinHeadroom}% and <=${quotaBurnMaxHours}h). Task remains queued.`,
+        reason: `Pre-Reset Quota-Burn conditions not yet met for ${poolGroup} (headroom: ${effectiveHeadroomPercent}%, reset in: ${resetLabel}; requires >=${burnMinHeadroom}% and <=${quotaBurnMaxHours}h). Task remains queued.`,
       };
     }
   }
@@ -549,16 +551,18 @@ export const evaluateModelPreferenceChain = (options: {
       continue;
     }
 
-    const hoursUntilReset = poolHoursUntilReset(targetPool, nowMs)!;
+    const hoursUntilReset = poolHoursUntilReset(targetPool, nowMs);
 
     if (options.maxHoursUntilReset !== undefined) {
       if (
         !targetPool.resetTime ||
+        hoursUntilReset === null ||
         hoursUntilReset <= 0 ||
         hoursUntilReset > options.maxHoursUntilReset
       ) {
+        const resetLabel = hoursUntilReset === null ? 'unknown' : `${hoursUntilReset}h`;
         rejectionReasons.push(
-          `${resolvedModel}: reset in ${hoursUntilReset}h > ${options.maxHoursUntilReset}h window`
+          `${resolvedModel}: reset in ${resetLabel} > ${options.maxHoursUntilReset}h window`
         );
         continue;
       }

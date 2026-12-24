@@ -378,5 +378,32 @@ describe('ComputeDispatchForecast: default model resolution', () => {
   it('resolves auto through the catalog before evaluating the manual gate', () => {
     const forecast = computeDispatchForecast(baseInput({ defaultModel: 'auto' }));
     assert.equal(forecast.gates.manual.status, 'ready');
+    assert.equal(forecast.gates.manual.summary, 'Ready');
+  });
+
+  it('anchors live window to the earliest routine open time when backlog is empty', () => {
+    const forecast = computeDispatchForecast(
+      baseInput({
+        routines: [
+          {
+            title: 'Docs Check',
+            enabled: true,
+            eligibility: {
+              state: 'waiting_window',
+              label: 'Waiting',
+              detail: 'Reset in 56.9h on Gemini Models; this routine opens at <=4h.',
+            },
+          },
+        ],
+      })
+    );
+    assert.equal(forecast.gates.routines.summary, '1 armed');
+    assert.equal(forecast.live?.nextUp?.title, 'Docs Check');
+    assert.equal(forecast.live?.nextUp?.detail, '4h before reset');
+    assert.equal(forecast.live?.window?.kind, 'burn_upcoming');
+    assert.ok(forecast.live?.window);
+    const waitHours =
+      (Date.parse(forecast.live.window.endsAt) - Date.parse(forecast.evaluatedAt)) / 3_600_000;
+    assert.ok(Math.abs(waitHours - 52.9) < 0.01);
   });
 });

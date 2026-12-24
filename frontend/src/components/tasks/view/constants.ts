@@ -17,9 +17,9 @@ export const GITHUB_SYNC_UNCONFIGURED_HINT = 'No repository has GitHub issue syn
 
 /** Mobile cards, active-run cards and desktop rows use different id prefixes; a deep link may land on any. */
 export const taskCardElement = (taskId: string): HTMLElement | null =>
+  document.getElementById(`active-run-${taskId}`) ??
   document.getElementById(`task-row-${taskId}`) ??
-  document.getElementById(`task-row-card-${taskId}`) ??
-  document.getElementById(`active-run-${taskId}`);
+  document.getElementById(`task-row-card-${taskId}`);
 
 export const taskFilterParams = (raw: string): { q?: string; taskNumber?: number } => {
   const term = raw.trim().replace(/^#/, '');

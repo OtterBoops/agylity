@@ -270,9 +270,9 @@ export const computeRoutineEligibility = (
       };
     }
 
-    const hoursUntilReset = poolHoursUntilReset(pool, Date.now())!;
+    const hoursUntilReset = poolHoursUntilReset(pool, Date.now());
 
-    if (!pool.resetTime || hoursUntilReset <= 0) {
+    if (!pool.resetTime || hoursUntilReset === null || hoursUntilReset <= 0) {
       noDeadline ??= `${poolLabel} has no pending reset deadline; waiting for the next probe cycle.`;
       continue;
     }

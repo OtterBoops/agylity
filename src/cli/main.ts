@@ -83,7 +83,7 @@ export const collectConfigSecrets = (
 };
 
 export const main = async (): Promise<AgylityDaemon> => {
-  const banner = `agylity v${AGYLITY_VERSION} — Autonomous Quota Sentry & Remote Task Coordinator`;
+  const banner = `agylity v${AGYLITY_VERSION} - Autonomous Quota Sentry & Remote Task Coordinator`;
   const rule = '='.repeat(banner.length + 4);
   console.log(rule);
   console.log(`  ${banner}  `);

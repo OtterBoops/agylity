@@ -2,8 +2,12 @@ import { createStore } from './store';
 import { getQuota, getAlerts } from '../api';
 import type {
   DispatchForecast,
+  ForecastActiveRun,
+  ForecastLiveDetails,
+  ForecastNextAction,
   ForecastTierGate,
   ForecastTierStatus,
+  ForecastWindow,
   PoolGroup,
   QuotaSnapshot,
   SentryAlertState,
@@ -64,16 +68,90 @@ const normalizeForecastTone = (value: unknown): ForecastTierStatus =>
     ? (value as ForecastTierStatus)
     : 'off';
 
+const normalizePoolGroup = (value: unknown): PoolGroup | null =>
+  typeof value === 'string' && (POOL_GROUPS as readonly string[]).includes(value)
+    ? (value as PoolGroup)
+    : null;
+
 const normalizeForecastGate = (value: unknown): ForecastTierGate => {
   if (!isPlainRecord(value)) {
     return { status: 'off', reason: 'Forecast gate data unavailable.' };
   }
+  const summary =
+    typeof value.summary === 'string' && value.summary.trim().length > 0
+      ? value.summary.trim()
+      : undefined;
   return {
     status: normalizeForecastTone(value.status),
     reason:
       typeof value.reason === 'string' && value.reason.trim().length > 0
         ? value.reason
         : 'Forecast gate detail unavailable.',
+    ...(summary ? { summary } : {}),
+  };
+};
+
+const normalizeForecastLive = (value: unknown): ForecastLiveDetails | undefined => {
+  if (!isPlainRecord(value)) return undefined;
+  const activeRunRaw = isPlainRecord(value.activeRun) ? value.activeRun : null;
+  const activeRun: ForecastActiveRun | null =
+    activeRunRaw &&
+    typeof activeRunRaw.title === 'string' &&
+    typeof activeRunRaw.startedAt === 'string' &&
+    normalizePoolGroup(activeRunRaw.poolGroup) !== null
+      ? {
+          id: typeof activeRunRaw.id === 'string' ? activeRunRaw.id : '',
+          title: activeRunRaw.title,
+          poolGroup: normalizePoolGroup(activeRunRaw.poolGroup)!,
+          startedAt: activeRunRaw.startedAt,
+          runnerName: typeof activeRunRaw.runnerName === 'string' ? activeRunRaw.runnerName : null,
+        }
+      : null;
+
+  const nextUpRaw = isPlainRecord(value.nextUp) ? value.nextUp : null;
+  const nextUp: ForecastNextAction | null =
+    nextUpRaw &&
+    (nextUpRaw.kind === 'backlog' || nextUpRaw.kind === 'routine') &&
+    typeof nextUpRaw.title === 'string' &&
+    typeof nextUpRaw.detail === 'string'
+      ? {
+          kind: nextUpRaw.kind,
+          title: nextUpRaw.title,
+          poolGroup: normalizePoolGroup(nextUpRaw.poolGroup),
+          detail: nextUpRaw.detail,
+        }
+      : null;
+
+  const windowRaw = isPlainRecord(value.window) ? value.window : null;
+  const window: ForecastWindow | null =
+    windowRaw &&
+    (windowRaw.kind === 'burn_active' ||
+      windowRaw.kind === 'burn_upcoming' ||
+      windowRaw.kind === 'quench') &&
+    typeof windowRaw.startedAt === 'string' &&
+    typeof windowRaw.endsAt === 'string'
+      ? {
+          kind: windowRaw.kind,
+          poolGroup: normalizePoolGroup(windowRaw.poolGroup),
+          startedAt: windowRaw.startedAt,
+          endsAt: windowRaw.endsAt,
+          headroomPercent:
+            typeof windowRaw.headroomPercent === 'number' &&
+            Number.isFinite(windowRaw.headroomPercent)
+              ? windowRaw.headroomPercent
+              : null,
+        }
+      : null;
+
+  return {
+    runnersOnline: typeof value.runnersOnline === 'number' ? value.runnersOnline : 0,
+    activeCount: typeof value.activeCount === 'number' ? value.activeCount : 0,
+    pendingBacklogCount:
+      typeof value.pendingBacklogCount === 'number' ? value.pendingBacklogCount : 0,
+    readyRoutineCount: typeof value.readyRoutineCount === 'number' ? value.readyRoutineCount : 0,
+    activeRun,
+    nextUp,
+    window,
   };
 };
 
@@ -91,10 +169,8 @@ export const normalizeDispatchForecast = (raw: unknown): DispatchForecast | null
     typeof raw.state === 'string' && (FORECAST_STATES as readonly string[]).includes(raw.state)
       ? (raw.state as DispatchForecast['state'])
       : 'holding';
-  const pool =
-    typeof raw.pool === 'string' && (POOL_GROUPS as readonly string[]).includes(raw.pool)
-      ? (raw.pool as PoolGroup)
-      : null;
+  const pool = normalizePoolGroup(raw.pool);
+  const live = normalizeForecastLive(raw.live);
   return {
     evaluatedAt: typeof raw.evaluatedAt === 'string' ? raw.evaluatedAt : '',
     headline,
@@ -108,6 +184,7 @@ export const normalizeDispatchForecast = (raw: unknown): DispatchForecast | null
     },
     overageAllowed: raw.overageAllowed === true,
     warnings,
+    ...(live ? { live } : {}),
   };
 };
 

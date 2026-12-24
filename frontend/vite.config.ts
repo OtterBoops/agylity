@@ -23,11 +23,14 @@ export default defineConfig({
     // The shared model catalog lives in ../src, outside this Vite root, so it must be served too.
     fs: { allow: [path.resolve(import.meta.dirname, '..')] },
     proxy: {
-      '/api':
-        process.env.VITE_API_TARGET ||
-        (process.env.WEB_UI_PORT
-          ? `http://127.0.0.1:${process.env.WEB_UI_PORT}`
-          : 'http://127.0.0.1:8484'),
+      '/api': {
+        target:
+          process.env.VITE_API_TARGET ||
+          (process.env.WEB_UI_PORT
+            ? `http://127.0.0.1:${process.env.WEB_UI_PORT}`
+            : 'http://127.0.0.1:8484'),
+        changeOrigin: true,
+      },
     },
   },
 });

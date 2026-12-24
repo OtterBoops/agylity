@@ -3738,6 +3738,9 @@
                             },
                             "reason": {
                               "type": "string"
+                            },
+                            "summary": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -3760,6 +3763,9 @@
                             },
                             "reason": {
                               "type": "string"
+                            },
+                            "summary": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -3781,6 +3787,9 @@
                               ]
                             },
                             "reason": {
+                              "type": "string"
+                            },
+                            "summary": {
                               "type": "string"
                             }
                           },
@@ -3806,6 +3815,181 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "live": {
+                      "type": "object",
+                      "properties": {
+                        "runnersOnline": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "activeCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "pendingBacklogCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "readyRoutineCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "activeRun": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "poolGroup": {
+                                  "type": "string",
+                                  "enum": [
+                                    "gemini",
+                                    "claude"
+                                  ]
+                                },
+                                "startedAt": {
+                                  "type": "string"
+                                },
+                                "runnerName": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "title",
+                                "poolGroup",
+                                "startedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nextUp": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "backlog",
+                                    "routine"
+                                  ]
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "poolGroup": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "gemini",
+                                        "claude"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "detail": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "title",
+                                "poolGroup",
+                                "detail"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "window": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "burn_active",
+                                    "burn_upcoming",
+                                    "quench"
+                                  ]
+                                },
+                                "poolGroup": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "gemini",
+                                        "claude"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "startedAt": {
+                                  "type": "string"
+                                },
+                                "endsAt": {
+                                  "type": "string"
+                                },
+                                "headroomPercent": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "poolGroup",
+                                "startedAt",
+                                "endsAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "runnersOnline",
+                        "activeCount",
+                        "pendingBacklogCount",
+                        "readyRoutineCount",
+                        "activeRun",
+                        "nextUp",
+                        "window"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [

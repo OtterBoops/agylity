@@ -206,11 +206,13 @@ export const useTaskInspection = ({
     handledSearchId.current = searchId;
     const targetId = searchId;
     let cancelled = false;
+    let settled = false;
     // A row past the loaded page is still inspectable through /api/tasks/:id.
     const resolveRemoteTask = () => {
       void getTask(targetId)
         .then(({ task: fresh }) => {
           if (cancelled) return;
+          settled = true;
           setSelectedTask(fresh);
           clearSearchId(targetId);
         })
@@ -220,6 +222,7 @@ export const useTaskInspection = ({
           void getBacklogTask(targetId)
             .then((row) => {
               if (cancelled) return;
+              settled = true;
               if (row.status === 'completed' || row.status === 'canceled') {
                 setFinishedFocusId(targetId);
                 setFinishedDrawerOpen(true);
@@ -231,6 +234,7 @@ export const useTaskInspection = ({
             })
             .catch(() => {
               if (cancelled) return;
+              settled = true;
               clearSearchId(targetId);
               showNotification(
                 'error',
@@ -247,6 +251,7 @@ export const useTaskInspection = ({
           if (cancelled) return;
           const match = page.tasks[0];
           if (match) {
+            settled = true;
             setSelectedTask(match);
             clearSearchId(targetId);
             return;
@@ -262,6 +267,9 @@ export const useTaskInspection = ({
     }
     return () => {
       cancelled = true;
+      if (!settled && handledSearchId.current === targetId) {
+        handledSearchId.current = null;
+      }
     };
   }, [
     routeUrl,

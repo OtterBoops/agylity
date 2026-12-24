@@ -8,6 +8,7 @@ import { VerdictBar } from '../components/VerdictBar';
 import { dismissEarlyReset } from '../api';
 import { pushErrorToast } from '../state/toastStore';
 import { formatWindow } from '../utils/time';
+import { toPercentFloor } from '../../../src/shared/percent.ts';
 
 interface OverviewViewProps {
   quota: QuotaSnapshot[];
@@ -20,7 +21,8 @@ interface OverviewViewProps {
   coordinatorEnabled?: boolean;
 }
 
-const formatPercent = (fraction: number): string => `${Math.round(fraction * 100)}%`;
+const formatPercent = (fraction: number): string =>
+  `${toPercentFloor(Math.max(0, Math.min(1, fraction)))}%`;
 
 const hoursBetween = (fromIso: string, toIso: string): number | null => {
   const from = Date.parse(fromIso);
@@ -111,7 +113,7 @@ export const OverviewView = ({
 }: OverviewViewProps) => {
   return (
     <div class="flex flex-col gap-4">
-      <VerdictBar syncKey={quotaUpdatedAt} />
+      <VerdictBar syncKey={quotaUpdatedAt} quota={quota} coordinatorEnabled={coordinatorEnabled} />
       {alerts?.earlyResetNotice && alerts.earlyResetNotice.pools.length > 0 && (
         <EarlyResetBanner notice={alerts.earlyResetNotice} onDismissed={onAlertsChanged} />
       )}

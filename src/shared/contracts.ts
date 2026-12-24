@@ -295,6 +295,40 @@ export type ForecastTierStatus = 'ready' | 'holding' | 'blocked' | 'off';
 export interface ForecastTierGate {
   status: ForecastTierStatus;
   reason: string;
+  summary?: string;
+}
+
+export interface ForecastActiveRun {
+  id: string;
+  title: string;
+  poolGroup: PoolGroup;
+  startedAt: string;
+  runnerName?: string | null;
+}
+
+export interface ForecastNextAction {
+  kind: 'backlog' | 'routine';
+  title: string;
+  poolGroup: PoolGroup | null;
+  detail: string;
+}
+
+export interface ForecastWindow {
+  kind: 'burn_active' | 'burn_upcoming' | 'quench';
+  poolGroup: PoolGroup | null;
+  startedAt: string;
+  endsAt: string;
+  headroomPercent?: number | null;
+}
+
+export interface ForecastLiveDetails {
+  runnersOnline: number;
+  activeCount: number;
+  pendingBacklogCount: number;
+  readyRoutineCount: number;
+  activeRun: ForecastActiveRun | null;
+  nextUp: ForecastNextAction | null;
+  window: ForecastWindow | null;
 }
 
 export interface DispatchForecast {
@@ -310,6 +344,7 @@ export interface DispatchForecast {
   };
   overageAllowed: boolean;
   warnings: string[];
+  live?: ForecastLiveDetails;
 }
 
 export interface AlertEvent {

@@ -288,7 +288,7 @@ describe('Frontend: quota reset-window helpers', () => {
       windowActive: true,
     });
     assert.equal(highFloorAtBoundary.tone, 'ready');
-    assert.equal(highFloorAtBoundary.text, 'Ready to burn');
+    assert.equal(highFloorAtBoundary.text, 'Available');
   });
 });
 

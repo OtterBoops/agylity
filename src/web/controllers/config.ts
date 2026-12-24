@@ -273,11 +273,9 @@ export const handleConfigEndpoint = async (
       const dropsToken =
         authSetEntries.length > 0
           ? authSetEntries.some(([k, rawValue]) => {
-              const effectiveValue = Object.hasOwn(validatedPatch, 'webUiAuthToken')
-                ? validatedPatch.webUiAuthToken
-                : Object.hasOwn(validatedPatch, k)
-                  ? validatedPatch[k]
-                  : rawValue;
+              const effectiveValue = Object.hasOwn(validatedPatch, k)
+                ? validatedPatch[k]
+                : rawValue;
               return (
                 removesAuthToken('webUiAuthToken', effectiveValue) ||
                 (clearRequested && isSecretMask(effectiveValue))

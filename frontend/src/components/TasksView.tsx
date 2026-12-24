@@ -76,6 +76,12 @@ export const TasksView = ({
     desktopLayout,
   } = useTasksData(showNotification);
 
+  const visibleTasks = tasks.filter((task) => statusMatchesBucket(task.status, bucket));
+  const allKnownTasks =
+    activeRuns.length > 0
+      ? [...activeRuns, ...tasks.filter((t) => !activeRuns.some((a) => a.id === t.id))]
+      : tasks;
+
   const {
     selectedTask,
     setSelectedTask,
@@ -91,7 +97,7 @@ export const TasksView = ({
     pendingInspection,
     onClearPendingInspection,
     onOpenComposer,
-    tasks,
+    tasks: allKnownTasks,
     backlogTasks,
     routines,
     executionsInitialLoaded,
@@ -100,12 +106,6 @@ export const TasksView = ({
     setBucket,
     showNotification,
   });
-
-  const visibleTasks = tasks.filter((task) => statusMatchesBucket(task.status, bucket));
-  const allKnownTasks =
-    activeRuns.length > 0
-      ? [...activeRuns, ...tasks.filter((t) => !activeRuns.some((a) => a.id === t.id))]
-      : tasks;
 
   const {
     selectedIds,

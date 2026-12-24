@@ -170,9 +170,9 @@ export const triggerEligibleRoutines = (
       }
 
       const resetTime = pool.resetTime;
-      const hoursUntilReset = poolHoursUntilReset(pool, Date.now())!;
+      const hoursUntilReset = poolHoursUntilReset(pool, Date.now());
 
-      if (!resetTime || hoursUntilReset <= 0) {
+      if (!resetTime || hoursUntilReset === null || hoursUntilReset <= 0) {
         if (!resetTime) {
           const key = `${rt.id}:${poolGroup}`;
           if (!core.state.routineNoDeadlineLogged.has(key)) {

@@ -6875,6 +6875,14 @@ describe('Web hardening', () => {
         });
         assert.equal(placeholderAliasPatch.status, 400);
 
+        const mixedCanonicalAndEmptyAlias = await ky.post(`${base}/api/config`, {
+          headers,
+          json: { webUiAuthToken: 'valid-token-value', WEB_UI_AUTH_TOKEN: '' },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(mixedCanonicalAndEmptyAlias.status, 400);
+
         const deletedAlias = await ky.delete(`${base}/api/config/WEB_UI_AUTH_TOKEN`, {
           headers,
           retry: 0,

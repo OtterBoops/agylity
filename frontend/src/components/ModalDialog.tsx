@@ -48,7 +48,10 @@ export const ModalDialog = ({
       aria-modal="true"
       ref={dialogRef}
       onClose={onClose}
-      onCancel={onClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
       onClick={dialogBackdropClickHandler(dialogRef, onClose)}
       class={className}
     >

@@ -349,15 +349,20 @@ export class Coordinator {
     const resolved = this.configStore.resolveConfig();
     const quotas = this.getActivePools();
     const state = this.sentryState?.getState();
-    const runnersOnline = this.queue.runners
-      .listRunners()
-      .filter((runner) => runner.enabled && runner.status !== 'offline').length;
+    const allRunners = this.queue.runners.listRunners();
+    const runnerNames = new Map(allRunners.map((runner) => [runner.runnerId, runner.name]));
+    const runnersOnline = allRunners.filter(
+      (runner) => runner.enabled && runner.status !== 'offline'
+    ).length;
     const activeRuns = this.queue.listActiveTasks().map((task) => ({
+      id: task.id,
       title: task.title,
       poolGroup: task.poolGroup,
       startedAt: task.claimedAt ?? task.createdAt,
+      runnerName: task.runnerId ? (runnerNames.get(task.runnerId) ?? null) : null,
     }));
     const pendingBacklog = this.queue.listEligibleBacklogTasks().map((item) => ({
+      title: item.title,
       repositoryId: item.repositoryId,
       cascade: item.cascade,
     }));
@@ -365,6 +370,8 @@ export class Coordinator {
       .listActiveBacklogTasks()
       .map((task) => task.repositoryId);
     const routines = this.queue.listRoutineTasks().map((routine) => ({
+      title: routine.title,
+      cascade: routine.cascade,
       enabled: routine.enabled,
       eligibility: this.computeRoutineEligibility(routine, quotas),
     }));
