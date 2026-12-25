@@ -1,13 +1,11 @@
 import { useState } from 'preact/hooks';
 import { faArrowUpRightFromSquare, faCodeBranch } from '@fortawesome/free-solid-svg-icons';
-import type { CascadeHop, ConfigData } from '../types';
+import type { ConfigData } from '../types';
 import { writeConfigEnvelope } from '../api';
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
 import { Card } from './Card';
 import { Icon } from './Icon';
 import { ProvenanceBadge } from './settings/ProvenanceBadge';
-import { ModelCascadeField, modelChainLabel } from './tasks/ModelCascadeField';
-import { DEFAULT_DISPATCH_MODEL } from '../../../src/shared/models.ts';
 import { parseGithubSlugFromUrl } from '../../../src/shared/github.ts';
 
 interface Repo {
@@ -16,7 +14,6 @@ interface Repo {
   path: string;
   cloneUrl?: string;
   defaultBranch?: string;
-  backlogCascade?: CascadeHop[];
 }
 
 interface RepoEditorProps {
@@ -189,8 +186,6 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
       path: draft.path.trim(),
       cloneUrl: draft.cloneUrl?.trim() || undefined,
       defaultBranch: draft.defaultBranch?.trim() || 'main',
-      backlogCascade:
-        draft.backlogCascade && draft.backlogCascade.length > 0 ? draft.backlogCascade : undefined,
     };
     const updated = current.map((r) => (r.id === editingId ? entry : r));
     try {
@@ -306,54 +301,6 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                       }
                     />
                   </div>
-                  <div class="flex flex-col gap-2 rounded-lg border border-pine-highlight/60 bg-pine-base/40 p-3">
-                    {draft.backlogCascade && draft.backlogCascade.length > 0 ? (
-                      <>
-                        <div class="flex items-center justify-between gap-2">
-                          <span class="text-xs font-medium text-pine-text">
-                            GitHub backlog model override
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateDraft({ backlogCascade: undefined })}
-                            class="cursor-pointer text-xs text-pine-subtle transition-colors hover:text-pine-love"
-                          >
-                            Use global default
-                          </button>
-                        </div>
-                        <ModelCascadeField
-                          id={`repo-edit-${r.id}-backlog-cascade`}
-                          label="Backlog model cascade"
-                          value={draft.backlogCascade}
-                          onChange={(next) => updateDraft({ backlogCascade: next })}
-                        />
-                      </>
-                    ) : (
-                      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span class="text-pine-subtle">
-                          GitHub backlog model:{' '}
-                          <span class="font-mono text-pine-text">Global default</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateDraft({
-                              backlogCascade: [
-                                {
-                                  model:
-                                    config.resolved?.defaultDispatchModel || DEFAULT_DISPATCH_MODEL,
-                                  effort: config.resolved?.defaultDispatchEffort ?? 'medium',
-                                },
-                              ],
-                            })
-                          }
-                          class="cursor-pointer rounded-sm border border-pine-highlight bg-pine-overlay px-2 py-0.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight"
-                        >
-                          Override model
-                        </button>
-                      </div>
-                    )}
-                  </div>
                   <div class="flex items-center gap-2">
                     <button
                       type="submit"
@@ -386,14 +333,6 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                     {r.defaultBranch && (
                       <span class="rounded-sm bg-pine-overlay px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-subtle">
                         {r.defaultBranch}
-                      </span>
-                    )}
-                    {r.backlogCascade && r.backlogCascade.length > 0 && (
-                      <span
-                        title="Backlog issues pulled from GitHub for this repo use this model cascade"
-                        class="rounded-sm bg-pine-iris/15 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-iris"
-                      >
-                        backlog: {modelChainLabel(r.backlogCascade)}
                       </span>
                     )}
                   </div>

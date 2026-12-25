@@ -145,7 +145,9 @@ export const createBacklogTask = (
 ): BacklogTaskRecord => {
   const id = input.id ?? `backlog-${Date.now()}-${randomBytes(3).toString('hex')}`;
   const now = new Date().toISOString();
-  const cascade = coerceCascade(input.cascade);
+  // An empty cascade means "resolve the global default model at dispatch time".
+  const cascade =
+    Array.isArray(input.cascade) && input.cascade.length === 0 ? [] : coerceCascade(input.cascade);
   const autoCreatePr = bitFlag(input.autoCreatePr !== false);
   const priorityOrder = coerceNumber(input.priorityOrder, 0);
   const maxAttempts = coerceAttempts(input.maxAttempts, 2, 1);
@@ -195,7 +197,12 @@ export const updateBacklogTask = (
   const title = coerceTrimmedString(patch.title, existing.title);
   const prompt = coerceTrimmedString(patch.prompt, existing.prompt);
   const repositoryId = coerceTrimmedString(patch.repositoryId, existing.repositoryId);
-  const cascade = coerceCascade(patch.cascade ?? existing.cascade, existing.cascade[0]!.model);
+  const cascade =
+    patch.cascade === undefined
+      ? existing.cascade
+      : patch.cascade.length === 0
+        ? []
+        : coerceCascade(patch.cascade, existing.cascade[0]?.model);
   const autoCreatePr = patchFlag(patch.autoCreatePr, existing.autoCreatePr);
   const priorityOrder = coerceNumber(patch.priorityOrder, existing.priorityOrder);
   const requestedStatus = coerceBacklogStatus(patch.status ?? existing.status, existing.status);

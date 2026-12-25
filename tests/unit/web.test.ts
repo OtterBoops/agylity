@@ -5971,7 +5971,7 @@ describe('Web: Antigravity CLI version reporting', () => {
       });
     });
 
-    it('filters sync to a single repositoryId and inherits per-repo backlogCascade overrides', async () => {
+    it('filters sync to a single repositoryId and leaves imported backlog items inheriting global default at dispatch time', async () => {
       return withTempDir('web_backlog_sync_per_repo_', async (dir) => {
         const store = new ConfigStore(path.join(dir, 'test.db'), {
           coordinatorEnabled: true,
@@ -5984,7 +5984,6 @@ describe('Web: Antigravity CLI version reporting', () => {
               name: 'OtterBoops/repo-a',
               path: path.join(dir, 'repo-a'),
               defaultBranch: 'main',
-              backlogCascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
             },
             {
               id: 'repo-b',
@@ -6035,7 +6034,7 @@ describe('Web: Antigravity CLI version reporting', () => {
           );
           assert.equal(badRes.getStatus(), 400);
 
-          // Sync only repo-a -> skips repo-b and inherits repo-a's custom backlogCascade
+          // Sync only repo-a -> skips repo-b and stores empty cascade (resolved at dispatch time)
           const repoARes = createMockResponse();
           await handleSyncGithubBacklog(
             jsonReq({ repositoryId: 'repo-a' }),
@@ -6049,22 +6048,7 @@ describe('Web: Antigravity CLI version reporting', () => {
           const afterA = coordinator.queue.listBacklogTasks();
           assert.equal(afterA.length, 1);
           assert.equal(afterA[0]?.repositoryId, 'repo-a');
-          assert.deepEqual(afterA[0]?.cascade, [{ model: 'claude-sonnet-5-5', effort: 'high' }]);
-
-          // Sync repo-b -> falls back to global defaultDispatchModel / defaultDispatchEffort
-          const repoBRes = createMockResponse();
-          await handleSyncGithubBacklog(
-            jsonReq({ repositoryId: 'repo-b' }),
-            repoBRes.res,
-            { configStore: store, coordinator, logger },
-            'POST',
-            deps
-          );
-          assert.equal(repoBRes.getStatus(), 200);
-          const afterB = coordinator.queue.listBacklogTasks();
-          const rowB = afterB.find((row) => row.repositoryId === 'repo-b');
-          assert.ok(rowB, 'expected imported backlog item for repo-b');
-          assert.deepEqual(rowB.cascade, [{ model: 'gemini-4-hydrogen', effort: 'medium' }]);
+          assert.deepEqual(afterA[0]?.cascade, []);
         } finally {
           store.close();
         }

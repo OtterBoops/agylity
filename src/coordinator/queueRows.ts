@@ -102,8 +102,12 @@ const mapSharedTaskColumns = (r: Record<string, any>) => ({
 });
 
 export const mapRowToBacklogTask = (r: Record<string, any>): BacklogTaskRecord => {
+  const rawModels = readJsonColumn<unknown>(r.models_json || '[]', []);
+  const cascade =
+    Array.isArray(rawModels) && rawModels.length === 0 ? [] : coerceCascade(rawModels);
   return {
     ...mapSharedTaskColumns(r),
+    cascade,
     priorityOrder: Number(r.priority_order ?? 0),
     status: (r.status as BacklogStatus) || 'pending',
     attemptCount: Number(r.attempt_count ?? 0),

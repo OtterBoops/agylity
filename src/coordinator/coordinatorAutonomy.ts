@@ -123,8 +123,13 @@ export const triggerEligibleAutonomousTasks = async (
           continue;
         }
 
+        const effectiveCascade: CascadeHop[] =
+          nextBacklog.cascade.length > 0
+            ? nextBacklog.cascade
+            : [{ model: resolved.defaultDispatchModel, effort: resolved.defaultDispatchEffort }];
+
         const modelChoice = evaluateModelPreferenceChain({
-          cascade: nextBacklog.cascade,
+          cascade: effectiveCascade,
           defaultModel: resolved.defaultDispatchModel,
           pools: snapshots,
           minHeadroomPercent: headroomFloor,
@@ -175,7 +180,7 @@ export const triggerEligibleAutonomousTasks = async (
             scheduleMode: 'immediate',
             expiresAt: new Date(now + BACKLOG_QUEUE_TTL_MS).toISOString(),
             cascade: resolveFallbackCascade({
-              cascade: nextBacklog.cascade,
+              cascade: effectiveCascade,
               selectedModel: modelChoice.selectedModel,
               selectedEffort: modelChoice.selectedEffort,
               pools: snapshots,

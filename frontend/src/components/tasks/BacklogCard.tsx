@@ -7,6 +7,8 @@ import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { CardActionButtons } from './CardActionButtons';
 import { useModelCatalog } from '../../state/modelCatalogStore';
+import { configStore, useStore } from '../../state';
+import { DEFAULT_DISPATCH_MODEL } from '../../../../src/shared/models.ts';
 import { modelChainLabel, retiredCascadeModels } from './ModelCascadeField';
 
 const backlogStatusBadgeClass = (status: BacklogStatus): string =>
@@ -44,7 +46,17 @@ export const BacklogCard = ({
   onCancelDelete,
 }: BacklogCardProps) => {
   const { models: catalogModels } = useModelCatalog();
-  const retiredModels = retiredCascadeModels(item.cascade, catalogModels);
+  const { config } = useStore(configStore);
+  const inheritsDefault = item.cascade.length === 0;
+  const effectiveCascade = inheritsDefault
+    ? [
+        {
+          model: config.resolved?.defaultDispatchModel || DEFAULT_DISPATCH_MODEL,
+          effort: config.resolved?.defaultDispatchEffort ?? 'medium',
+        },
+      ]
+    : item.cascade;
+  const retiredModels = retiredCascadeModels(effectiveCascade, catalogModels);
   const live = item.status === 'dispatched';
   const dispatchable = item.status === 'pending' || item.status === 'failed' || live;
 
@@ -93,7 +105,10 @@ export const BacklogCard = ({
       )}
 
       <p class="font-mono text-xs wrap-break-word text-pine-subtle">
-        <span class="text-pine-iris">{modelChainLabel(item.cascade)}</span>
+        <span class={inheritsDefault ? 'text-pine-subtle' : 'text-pine-iris'}>
+          {modelChainLabel(effectiveCascade)}
+          {inheritsDefault ? ' (default)' : ''}
+        </span>
         {retiredModels.length > 0 && (
           <span
             title={`Unavailable in live agy models: ${retiredModels.join(', ')}. Dispatch will skip to the next live hop or substitute within the same pool.`}

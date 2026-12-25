@@ -163,7 +163,7 @@ export const handleBacklogTaskById = async (
       originId: task.id,
       originNumber: task.taskNumber,
       originTitle: task.title,
-      cascade: task.cascade,
+      cascade: task.cascade.length > 0 ? task.cascade : configuredCascade(options),
       autoCreatePr: task.autoCreatePr,
       prPolicy: resolved.prPolicy,
       scheduleMode: 'immediate',
@@ -482,13 +482,6 @@ const runGithubBacklogSync = async (
       for (const issue of issues) {
         if (activeIssueRowExists(coordinator, repo.id, issue.number)) continue;
 
-        const repoCascadeParse =
-          repo.backlogCascade && repo.backlogCascade.length > 0
-            ? cascadeFromBody(repo.backlogCascade, options)
-            : null;
-        const cascade = repoCascadeParse?.ok
-          ? repoCascadeParse.cascade
-          : configuredCascade(options);
         const body = (issue.body || issue.title).trim();
         const relations = await readRelations(issue.number);
 
@@ -498,7 +491,7 @@ const runGithubBacklogSync = async (
           title: `[GH #${issue.number}] ${issue.title.trim()}`,
           prompt: withRelationshipDirective(body, relations, issue.number),
           repositoryId: repo.id,
-          cascade,
+          cascade: [],
           autoCreatePr: true,
           githubIssueNumber: issue.number,
           githubIssueUrl: issue.html_url || issue.url,
