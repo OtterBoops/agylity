@@ -1,4 +1,4 @@
-import { useCallback } from 'preact/hooks';
+import { useCallback, useState } from 'preact/hooks';
 import type { BacklogTaskRecord, RepositoryConfig, RoutineTaskRecord, SwarmTask } from '../types';
 import { configStore, useStore } from '../state';
 import { pushToast, type ToastTone } from '../state/toastStore';
@@ -11,6 +11,7 @@ import { ExecutionsPanel } from './tasks/view/ExecutionsPanel';
 import { RoutinesPanel } from './tasks/view/RoutinesPanel';
 import { TaskFinishedDrawer } from './tasks/view/TaskFinishedDrawer';
 import { TaskInspectorDrawer } from './tasks/view/TaskInspectorDrawer';
+import { PullIssuesModal } from './tasks/view/PullIssuesModal';
 import { TasksToolbar } from './tasks/view/TasksToolbar';
 import { useTaskActions } from './tasks/view/useTaskActions';
 import { useTaskInspection } from './tasks/view/useTaskInspection';
@@ -40,6 +41,7 @@ export const TasksView = ({
   const repos: RepositoryConfig[] = config.resolved?.repositories || [];
   const githubSyncConfigured = repos.length > 0;
   const routinesEnabled = config.resolved?.routinesEnabled !== false;
+  const [pullModalOpen, setPullModalOpen] = useState(false);
 
   const showNotification = useCallback((tone: ToastTone, title: string, message?: string) => {
     pushToast({ tone, title, message });
@@ -186,9 +188,16 @@ export const TasksView = ({
       <TasksToolbar
         githubSyncConfigured={githubSyncConfigured}
         syncingGithub={syncingGithub}
-        repositories={repos}
-        onSyncGithub={(options) => void handleSyncGithub(options)}
+        onSyncGithub={() => setPullModalOpen(true)}
         onNewTask={() => onOpenComposer?.({})}
+      />
+
+      <PullIssuesModal
+        isOpen={pullModalOpen}
+        syncing={syncingGithub}
+        repositories={repos}
+        onClose={() => setPullModalOpen(false)}
+        onPull={(options) => void handleSyncGithub(options)}
       />
 
       <div class="flex flex-col">

@@ -58,6 +58,7 @@ export const UnifiedTaskComposer = ({
     addRepository,
     addAllRepositories,
     removeRepository,
+    removeAllRepositories,
     moveRepository,
     triggerMode,
     setTriggerMode,
@@ -157,6 +158,7 @@ export const UnifiedTaskComposer = ({
             onAddRepository={addRepository}
             onAddAllRepositories={addAllRepositories}
             onRemoveRepository={removeRepository}
+            onRemoveAllRepositories={removeAllRepositories}
             onMoveRepository={moveRepository}
           />
         )}

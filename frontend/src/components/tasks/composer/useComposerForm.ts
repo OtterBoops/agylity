@@ -207,6 +207,8 @@ export const useComposerForm = ({
   const removeRepository = (id: string) =>
     setRepositoryIds((current) => current.filter((entry) => entry !== id));
 
+  const removeAllRepositories = () => setRepositoryIds([]);
+
   const addRepository = (id: string) =>
     setRepositoryIds((current) => (current.includes(id) ? current : [...current, id]));
 
@@ -307,6 +309,7 @@ export const useComposerForm = ({
     addRepository,
     addAllRepositories,
     removeRepository,
+    removeAllRepositories,
     moveRepository,
     triggerMode,
     setTriggerMode,
