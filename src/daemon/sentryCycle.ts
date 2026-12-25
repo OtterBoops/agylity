@@ -80,6 +80,7 @@ export const runProbeCycle = async (deps: SentryCycleDeps): Promise<QuotaAlert[]
         plan.retiredPools.join(', ')
       );
     }
+    await agyUpdater.getVersion();
     warnOnAgyDrift(logger, agyUpdater, coordinator, warnings.warnedAgyDrift);
     coordinator.onQuotaUpdated(confirmed);
     reaped = true;

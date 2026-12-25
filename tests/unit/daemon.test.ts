@@ -2513,4 +2513,41 @@ describe('Daemon: early-reset delivery outcomes', () => {
       }
     });
   });
+
+  it('refreshes agyUpdater version on probe cycle so out-of-band updates are reflected', async () => {
+    return withTempDir('daemon_agy_version_refresh_', async (dir) => {
+      let versionCalls = 0;
+      let cached: string | null = '1.6.1';
+
+      const daemon = await createDaemon({
+        dbPath: path.join(dir, 'test.db'),
+        statePath: path.join(dir, 'state.json'),
+        quotaClient: {
+          async fetchQuota(): Promise<QuotaSnapshot[]> {
+            return [];
+          },
+        },
+        agyUpdater: {
+          ...inertAgyUpdater,
+          getCachedVersion: () => cached,
+          getVersion: async () => {
+            versionCalls += 1;
+            cached = '1.6.4';
+            return cached;
+          },
+        },
+        autoCheckOnStart: false,
+        logger: quietAgyLogger(),
+        config: { webUiEnabled: false },
+      });
+
+      try {
+        await daemon.checkQuota();
+        assert.equal(versionCalls, 1);
+        assert.equal(daemon.agyUpdater.getCachedVersion(), '1.6.4');
+      } finally {
+        await daemon.shutdown();
+      }
+    });
+  });
 });
