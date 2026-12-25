@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { resolveTaskTitle } from '../../../../../src/shared/titles.ts';
 import { resolveModelEffort } from '../../../config/fields';
 import { configStore, useStore } from '../../../state';
 import { useModelCatalog } from '../../../state/modelCatalogStore';
@@ -213,7 +214,7 @@ export const useComposerForm = ({
   const primaryRepoId = repositoryIds[0] ?? '';
   const unaddedRepositories = routineRepoOptions.filter((repo) => !repositoryIds.includes(repo.id));
   const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
-  const ready = repositorySelected && title.trim() !== '' && prompt.trim() !== '';
+  const ready = repositorySelected && prompt.trim() !== '';
   const priorityValid = parseBounded(priority, 0, 9999) !== null;
   const submitDisabled =
     submitting ||
@@ -265,8 +266,8 @@ export const useComposerForm = ({
   const handleSubmit = (event: Event) => {
     event.preventDefault();
     if (submitDisabled) return;
-    const cleanTitle = title.trim();
     const cleanPrompt = prompt.trim();
+    const cleanTitle = title.trim() || resolveTaskTitle(undefined, cleanPrompt);
     const chain: CascadeHop[] = cascade.length > 0 ? cascade : defaultChain();
     const repositoryName =
       repoOptions.find((repo) => repo.id === repositoryId)?.name ?? repositoryId;

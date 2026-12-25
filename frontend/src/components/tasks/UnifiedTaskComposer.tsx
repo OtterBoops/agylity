@@ -160,7 +160,7 @@ export const UnifiedTaskComposer = ({
 
         <div class="flex flex-col gap-1.5">
           <label for="composer-title" class={labelClass}>
-            Title
+            Title (optional)
           </label>
           <input
             id="composer-title"
@@ -168,10 +168,9 @@ export const UnifiedTaskComposer = ({
             type="text"
             autoComplete="off"
             class={fieldClass}
-            placeholder="e.g. Harden quota reset detection"
+            placeholder="Auto-derived from prompt if left blank"
             value={title}
             onInput={(event) => setTitle((event.target as HTMLInputElement).value)}
-            required
           />
         </div>
 
