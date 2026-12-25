@@ -67,11 +67,11 @@ export const NavSection = ({
                 : 'text-pine-subtle hover:bg-pine-overlay/60 hover:text-pine-text'
             }`}
           >
-            <div class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/40 text-pine-subtle transition-colors group-hover:bg-pine-overlay group-hover:text-pine-text group-[.text-pine-iris]:border-pine-iris/30 group-[.text-pine-iris]:text-pine-iris">
+            <div class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay/40 text-pine-subtle transition-colors group-hover:bg-pine-overlay group-hover:text-pine-text group-[.font-semibold]:border-pine-iris/30 group-[.font-semibold]:text-pine-iris">
               <Icon icon={item.icon} class="size-4" />
             </div>
             <span
-              class={`shrink-0 whitespace-nowrap transition-opacity duration-150 group-[.text-pine-iris]:text-pine-iris ${
+              class={`shrink-0 whitespace-nowrap transition-opacity duration-150 group-[.font-semibold]:text-pine-iris ${
                 collapsed ? 'opacity-0' : 'opacity-100'
               }`}
             >

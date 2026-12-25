@@ -130,14 +130,32 @@ export const RoutineCard = ({
         <span aria-hidden="true">·</span>
         <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
           {routine.triggerMode === 'on_reset' ? (
-            <span class="rounded-sm border border-pine-iris/40 bg-pine-iris/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-iris">
-              On reset
-            </span>
+            <>
+              <span class="rounded-sm border border-pine-iris/40 bg-pine-iris/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-iris">
+                On reset
+              </span>
+              {typeof routine.minHeadroomPercent === 'number' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>&ge;{routine.minHeadroomPercent}%</span>
+                </>
+              )}
+            </>
+          ) : typeof routine.triggerBeforeResetHours === 'number' ||
+            typeof routine.minHeadroomPercent === 'number' ? (
+            <>
+              {typeof routine.triggerBeforeResetHours === 'number' && (
+                <span>&le;{routine.triggerBeforeResetHours}h</span>
+              )}
+              {typeof routine.triggerBeforeResetHours === 'number' &&
+                typeof routine.minHeadroomPercent === 'number' && <span aria-hidden="true">·</span>}
+              {typeof routine.minHeadroomPercent === 'number' && (
+                <span>&ge;{routine.minHeadroomPercent}%</span>
+              )}
+            </>
           ) : (
-            <span>&le;{routine.triggerBeforeResetHours}h</span>
+            <span class="text-pine-muted">Global defaults</span>
           )}
-          <span aria-hidden="true">·</span>
-          <span>&ge;{routine.minHeadroomPercent}%</span>
         </span>
       </p>
 

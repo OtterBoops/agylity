@@ -34,6 +34,8 @@ export const LogsView = () => {
   const [timeFormat] = useTimeFormat();
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [enabled, setEnabled] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const [query, setQuery] = useState('');
   const [paused, setPaused] = useState(false);
   const [autoscroll, setAutoscroll] = useState(true);
@@ -52,6 +54,7 @@ export const LogsView = () => {
       getLogs(lastId.current, 'debug')
         .then((data) => {
           if (cancelled) return;
+          setFetchError(null);
           setEnabled(data.enabled);
           if (data.latestId !== undefined && data.latestId < lastId.current) {
             lastId.current = 0;
@@ -70,7 +73,10 @@ export const LogsView = () => {
             });
           }
         })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          setFetchError(err instanceof Error ? err.message : 'Backend unreachable');
+        });
     };
 
     poll();
@@ -84,7 +90,7 @@ export const LogsView = () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [paused]);
+  }, [paused, retryTick]);
 
   const q = query.trim().toLowerCase();
 
@@ -214,7 +220,7 @@ export const LogsView = () => {
 
             <button
               type="button"
-              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight"
+              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight disabled:cursor-not-allowed disabled:opacity-50"
               onClick={handleCopyLogs}
               disabled={visible.length === 0}
               title="Copy visible log lines to clipboard"
@@ -225,7 +231,7 @@ export const LogsView = () => {
 
             <button
               type="button"
-              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight"
+              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight disabled:cursor-not-allowed disabled:opacity-50"
               onClick={handleDownloadLogs}
               disabled={visible.length === 0}
               title="Download visible logs as .log file"
@@ -258,8 +264,21 @@ export const LogsView = () => {
               Log capture isn't active in this process. It starts with the daemon entrypoint (
               <code>npm start</code>).
             </p>
+          ) : fetchError && entries.length === 0 ? (
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pine-love/40 bg-pine-love/10 px-3 py-2 text-xs text-pine-love">
+              <span>Could not load logs: {fetchError}</span>
+              <button
+                type="button"
+                onClick={() => setRetryTick((tick) => tick + 1)}
+                class="cursor-pointer rounded-md border border-pine-love/40 bg-pine-love/20 px-2.5 py-0.5 text-[11px] font-semibold text-pine-love hover:bg-pine-love hover:text-pine-base"
+              >
+                Retry
+              </button>
+            </div>
           ) : visible.length === 0 ? (
-            <p class="text-pine-subtle">No log lines match current filters.</p>
+            <p class="text-pine-subtle">
+              {q ? 'No log lines match current filters.' : 'No log lines yet.'}
+            </p>
           ) : (
             visible.map((e) => (
               <div

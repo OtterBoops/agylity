@@ -5971,6 +5971,106 @@ describe('Web: Antigravity CLI version reporting', () => {
         }
       });
     });
+
+    it('filters sync to a single repositoryId and inherits per-repo backlogCascade overrides', async () => {
+      return withTempDir('web_backlog_sync_per_repo_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          coordinatorEnabled: true,
+          githubBacklogLabel: 'backlog',
+          defaultDispatchModel: 'gemini-4-hydrogen',
+          defaultDispatchEffort: 'medium',
+          repositories: [
+            {
+              id: 'repo-a',
+              name: 'OtterBoops/repo-a',
+              path: path.join(dir, 'repo-a'),
+              defaultBranch: 'main',
+              backlogCascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
+            },
+            {
+              id: 'repo-b',
+              name: 'OtterBoops/repo-b',
+              path: path.join(dir, 'repo-b'),
+              defaultBranch: 'main',
+            },
+          ],
+        });
+        const coordinator = new Coordinator({ configStore: store });
+        const { logger } = makeLoggerStub();
+        const syncedSlugs: string[] = [];
+        const { Readable } = await import('node:stream');
+        const jsonReq = (body: unknown): http.IncomingMessage =>
+          Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as http.IncomingMessage;
+
+        const deps = {
+          listOpenIssues: async (slug: string) => {
+            syncedSlugs.push(slug);
+            return {
+              ok: true as const,
+              truncated: false,
+              issues: [
+                {
+                  number: slug.endsWith('repo-a') ? 10 : 20,
+                  title: `Issue in ${slug}`,
+                  body: 'Fix the thing',
+                  html_url: `https://github.com/${slug}/issues/1`,
+                },
+              ],
+            };
+          },
+          listIssueRelations: async () => ({
+            ok: true as const,
+            relations: { blockedBy: [], blocking: [], subIssues: [] },
+          }),
+        };
+
+        try {
+          // Reject unknown repo ID with 400
+          const badRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            jsonReq({ repositoryId: 'does-not-exist' }),
+            badRes.res,
+            { configStore: store, coordinator, logger },
+            'POST',
+            deps
+          );
+          assert.equal(badRes.getStatus(), 400);
+
+          // Sync only repo-a -> skips repo-b and inherits repo-a's custom backlogCascade
+          const repoARes = createMockResponse();
+          await handleSyncGithubBacklog(
+            jsonReq({ repositoryId: 'repo-a' }),
+            repoARes.res,
+            { configStore: store, coordinator, logger },
+            'POST',
+            deps
+          );
+          assert.equal(repoARes.getStatus(), 200);
+          assert.deepEqual(syncedSlugs, ['OtterBoops/repo-a']);
+          const afterA = coordinator.queue.listBacklogTasks();
+          assert.equal(afterA.length, 1);
+          assert.equal(afterA[0]?.repositoryId, 'repo-a');
+          assert.deepEqual(afterA[0]?.cascade, [{ model: 'claude-sonnet-5-5', effort: 'high' }]);
+
+          // Sync repo-b -> falls back to global defaultDispatchModel / defaultDispatchEffort
+          const repoBRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            jsonReq({ repositoryId: 'repo-b' }),
+            repoBRes.res,
+            { configStore: store, coordinator, logger },
+            'POST',
+            deps
+          );
+          assert.equal(repoBRes.getStatus(), 200);
+          const afterB = coordinator.queue.listBacklogTasks();
+          const rowB = afterB.find((row) => row.repositoryId === 'repo-b');
+          assert.ok(rowB, 'expected imported backlog item for repo-b');
+          assert.deepEqual(rowB.cascade, [{ model: 'gemini-4-hydrogen', effort: 'medium' }]);
+        } finally {
+          store.close();
+        }
+      });
+    });
   });
 });
 

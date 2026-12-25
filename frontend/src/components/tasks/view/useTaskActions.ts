@@ -328,10 +328,10 @@ export const useTaskActions = ({
     }
   };
 
-  const handleSyncGithub = async () => {
+  const handleSyncGithub = async (repositoryId?: string) => {
     setSyncingGithub(true);
     try {
-      const res = await syncGithubBacklog();
+      const res = await syncGithubBacklog(repositoryId);
       await loadBacklog();
       const canceled = res.canceledCount ? `, ${res.canceledCount} closed upstream` : '';
       if (res.success) {

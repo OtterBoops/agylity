@@ -105,6 +105,7 @@ import {
   BacklogListQuerySchema,
   BacklogListResponseSchema,
   BacklogPatchRequestSchema,
+  BacklogSyncRequestSchema,
   BacklogSyncResponseSchema,
   BacklogTaskSchema,
   DispatchResultSchema,
@@ -502,7 +503,10 @@ export const ROUTES: readonly RouteSpec[] = [
     auth: 'bearer',
     summary: 'Import labelled GitHub issues as backlog items.',
     operations: {
-      POST: { responses: { 200: BacklogSyncResponseSchema } },
+      POST: {
+        request: { body: BacklogSyncRequestSchema },
+        responses: { 200: BacklogSyncResponseSchema, 400: ErrorResponseSchema },
+      },
     },
     invoke: ({ req, res, options, method }) => handleSyncGithubBacklog(req, res, options, method),
   },

@@ -127,9 +127,9 @@ export const SidebarTelemetryCard = ({
                   <span>Update {updateInfo.label}</span>
                   <Icon icon={faArrowUpRightFromSquare} class="size-2.5 shrink-0" />
                 </a>
-              ) : (
+              ) : probeStatus !== 'Offline' ? (
                 <span class="text-xs whitespace-nowrap text-pine-subtle">Up to date</span>
-              )}
+              ) : null}
             </div>
           </div>
         </div>

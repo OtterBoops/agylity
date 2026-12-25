@@ -112,25 +112,41 @@ export const OverviewView = ({
   onAlertsChanged,
   coordinatorEnabled = false,
 }: OverviewViewProps) => {
+  const hasCachedQuota = quota.length > 0;
   return (
     <div class="flex flex-col gap-4">
-      <VerdictBar syncKey={quotaUpdatedAt} quota={quota} coordinatorEnabled={coordinatorEnabled} />
-      {alerts?.earlyResetNotice && alerts.earlyResetNotice.pools.length > 0 && (
-        <EarlyResetBanner notice={alerts.earlyResetNotice} onDismissed={onAlertsChanged} />
-      )}
-      <QuotaGrid
+      <VerdictBar
+        syncKey={quotaUpdatedAt}
         quota={quota}
-        minHeadroomPercent={minHeadroomPercent}
-        error={error}
+        coordinatorEnabled={coordinatorEnabled}
+        offlineError={error}
         lastUpdated={quotaUpdatedAt}
         onRetry={onRetry}
       />
-      <QuotaBurnChart syncKey={quotaUpdatedAt} minHeadroomPercent={minHeadroomPercent} />
+      {alerts?.earlyResetNotice && alerts.earlyResetNotice.pools.length > 0 && (
+        <EarlyResetBanner notice={alerts.earlyResetNotice} onDismissed={onAlertsChanged} />
+      )}
+      {(hasCachedQuota || !error) && (
+        <QuotaGrid
+          quota={quota}
+          minHeadroomPercent={minHeadroomPercent}
+          error={null}
+          lastUpdated={quotaUpdatedAt}
+          onRetry={onRetry}
+        />
+      )}
+      <QuotaBurnChart
+        quota={quota}
+        syncKey={quotaUpdatedAt}
+        minHeadroomPercent={minHeadroomPercent}
+        parentOffline={Boolean(error)}
+      />
       <OverviewSummary
         quota={quota}
         alerts={alerts}
         minHeadroomPercent={minHeadroomPercent}
         coordinatorEnabled={coordinatorEnabled}
+        offline={Boolean(error)}
       />
     </div>
   );

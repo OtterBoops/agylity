@@ -50,6 +50,7 @@ interface OverviewSummaryProps {
   alerts: SentryAlertState | null;
   minHeadroomPercent?: number;
   coordinatorEnabled?: boolean;
+  offline?: boolean;
 }
 
 interface SummarySectionProps {
@@ -83,6 +84,7 @@ export const OverviewSummary = ({
   alerts,
   minHeadroomPercent = 10,
   coordinatorEnabled = false,
+  offline = false,
 }: OverviewSummaryProps) => {
   const [timeFormat] = useTimeFormat();
   const [summary, setSummary] = useState<SummaryMetrics | null>(null);
@@ -287,7 +289,7 @@ export const OverviewSummary = ({
 
       <SummarySection title="Tasks & Backlog" href="/tasks" actionLabel="Open tasks">
         {!coordinatorEnabled ? (
-          <p>Coordinator is disabled.</p>
+          <p>{offline ? 'Backend offline.' : 'Coordinator is disabled.'}</p>
         ) : summaryError ? (
           <ErrorLine>Could not load task state: {summaryError}</ErrorLine>
         ) : !summary ? (
@@ -321,7 +323,7 @@ export const OverviewSummary = ({
 
       <SummarySection title="Runners" href="/settings/runners" actionLabel="Manage">
         {!coordinatorEnabled ? (
-          <p>Coordinator is disabled.</p>
+          <p>{offline ? 'Backend offline.' : 'Coordinator is disabled.'}</p>
         ) : runnersError ? (
           <ErrorLine>Could not load runners: {runnersError}</ErrorLine>
         ) : runners.length === 0 ? (
@@ -360,7 +362,7 @@ export const OverviewSummary = ({
 
       <SummarySection title="Routines" href="/tasks?tab=schedules" actionLabel="Schedules">
         {!coordinatorEnabled ? (
-          <p>Coordinator is disabled.</p>
+          <p>{offline ? 'Backend offline.' : 'Coordinator is disabled.'}</p>
         ) : summary && !summary.routinesEnabled ? (
           <p>Routines are disabled in settings.</p>
         ) : routinesError ? (

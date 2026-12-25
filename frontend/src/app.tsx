@@ -38,6 +38,8 @@ import {
   loadModelCatalog,
   clearOverviewUiCache,
 } from './state';
+import { HEADROOM_CACHE_KEY, readUiCache, writeUiCache } from './state/quotaStore';
+import { dirtyKeys } from './state/configStore';
 
 const COORDINATOR_CACHE_KEY = 'agylity.coordinatorEnabled';
 
@@ -344,6 +346,18 @@ export const App = () => {
       localStorage.setItem(COORDINATOR_CACHE_KEY, String(isCoordinatorEnabled));
     } catch {}
   }, [coordinatorReady, isCoordinatorEnabled]);
+
+  const resolvedHeadroom = config.resolved?.minDispatchHeadroomPercent;
+  const headroomReady = typeof resolvedHeadroom === 'number';
+  const minHeadroomPercent = headroomReady
+    ? resolvedHeadroom
+    : (readUiCache<number>(HEADROOM_CACHE_KEY) ?? 10);
+
+  useEffect(() => {
+    if (!headroomReady) return;
+    writeUiCache(HEADROOM_CACHE_KEY, minHeadroomPercent);
+  }, [headroomReady, minHeadroomPercent]);
+
   const remainingCredits =
     quota.find((q) => typeof q.remainingCredits === 'number')?.remainingCredits ?? null;
 
@@ -376,7 +390,7 @@ export const App = () => {
         coordinatorReady={coordinatorReady}
         lastProbeSource={alerts?.lastProbeSource}
         lastProbeAt={alerts?.lastProbeAt}
-        minHeadroomPercent={config.resolved?.minDispatchHeadroomPercent ?? 10}
+        minHeadroomPercent={minHeadroomPercent}
         pageTitle={title}
         isRefreshing={isRefreshing}
         refreshCooldown={refreshCooldown}
@@ -404,29 +418,29 @@ export const App = () => {
           class="flex min-h-0 min-w-0 flex-1 scrollbar-gutter-stable flex-col p-4 max-md:pb-20 sm:p-6 md:overflow-y-auto md:p-6 2xl:p-8"
         >
           <div class="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col 2xl:max-w-none">
-            <main key={currentUrl} class="flex min-h-0 flex-1 flex-col">
+            <main key={currentUrl} class="flex min-h-0 flex-1 flex-col pb-6">
               <Router onChange={handleRouteChange}>
                 <OverviewView
                   path="/"
                   quota={quota}
                   quotaUpdatedAt={quotaUpdatedAt}
                   alerts={alerts}
-                  minHeadroomPercent={config.resolved?.minDispatchHeadroomPercent ?? 10}
+                  minHeadroomPercent={minHeadroomPercent}
                   error={quotaError}
                   onRetry={() => fetchAll(true)}
                   onAlertsChanged={refreshAlerts}
-                  coordinatorEnabled={Boolean(config.resolved?.coordinatorEnabled)}
+                  coordinatorEnabled={isCoordinatorEnabled}
                 />
                 <OverviewView
                   path="/overview"
                   quota={quota}
                   quotaUpdatedAt={quotaUpdatedAt}
                   alerts={alerts}
-                  minHeadroomPercent={config.resolved?.minDispatchHeadroomPercent ?? 10}
+                  minHeadroomPercent={minHeadroomPercent}
                   error={quotaError}
                   onRetry={() => fetchAll(true)}
                   onAlertsChanged={refreshAlerts}
-                  coordinatorEnabled={Boolean(config.resolved?.coordinatorEnabled)}
+                  coordinatorEnabled={isCoordinatorEnabled}
                 />
                 <TasksView
                   path="/tasks"
@@ -465,7 +479,9 @@ export const App = () => {
           onClick={scrollToTop}
           title="Back to top"
           aria-label="Back to top"
-          class="fixed right-6 bottom-6 z-20 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-pine-iris/50 bg-pine-surface text-pine-iris shadow-lg transition-colors hover:bg-pine-iris hover:text-pine-base"
+          class={`fixed right-6 z-20 inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-pine-iris/50 bg-pine-surface text-pine-iris shadow-lg transition-colors hover:bg-pine-iris hover:text-pine-base ${
+            onSettings && dirtyKeys(config).length > 0 ? 'bottom-20' : 'bottom-6'
+          }`}
         >
           <Icon icon={faArrowUp} class="size-3.5" />
         </button>

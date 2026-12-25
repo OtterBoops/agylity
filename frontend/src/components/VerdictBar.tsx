@@ -275,12 +275,18 @@ interface VerdictBarProps {
   syncKey?: number | null;
   quota?: QuotaSnapshot[];
   coordinatorEnabled?: boolean;
+  offlineError?: string | null;
+  lastUpdated?: number | null;
+  onRetry?: () => void;
 }
 
 export const VerdictBar = ({
   syncKey = null,
   quota = [],
   coordinatorEnabled = true,
+  offlineError = null,
+  lastUpdated = null,
+  onRetry,
 }: VerdictBarProps) => {
   const [timeFormat] = useTimeFormat();
   const [forecast, setForecast] = useState<DispatchForecast | null>(() => readForecastCache());
@@ -342,15 +348,24 @@ export const VerdictBar = ({
     return () => clearInterval(timer);
   }, [needsSecondTick]);
 
-  const stale = failed && forecast !== null;
-  const tone: ForecastTierStatus = stale ? 'off' : (forecast?.tone ?? 'off');
+  const offline = Boolean(offlineError);
+  const stale = !offline && failed && forecast !== null;
+  const tone: ForecastTierStatus = offline ? 'blocked' : stale ? 'off' : (forecast?.tone ?? 'off');
   const warnings = forecast?.warnings ?? [];
   const authRequired = warnings.some((warning) => /auth|re-auth/i.test(warning));
   const noRunners =
     warnings.includes('0 runners online') || (live?.runnersOnline === 0 && coordinatorEnabled);
-  const pulseDot = !stale && (forecast?.state === 'running' || forecast?.state === 'burning');
+  const pulseDot =
+    !offline && !stale && (forecast?.state === 'running' || forecast?.state === 'burning');
 
   const headline = useMemo(() => {
+    if (offline) {
+      if (quota.length > 0) {
+        const saved = lastUpdated ? ` from ${formatTime(lastUpdated, { timeFormat })}` : '';
+        return `Backend offline · cached snapshot${saved}`;
+      }
+      return offlineError ? `Backend offline · ${offlineError}` : 'Backend offline';
+    }
     if (!forecast) {
       return failed ? 'Swarm forecast unavailable' : 'Checking swarm forecast...';
     }
@@ -397,10 +412,21 @@ export const VerdictBar = ({
       return `Armed${pool ? ` · ${pool}` : ''}${wait ? ` ${verb} in ${wait}` : ''}`;
     }
     return forecast.headline;
-  }, [forecast, failed, stale, live, nowMs]);
+  }, [
+    offline,
+    offlineError,
+    quota.length,
+    lastUpdated,
+    timeFormat,
+    forecast,
+    failed,
+    stale,
+    live,
+    nowMs,
+  ]);
 
   const primaryAction = useMemo(() => {
-    if (!forecast || stale) return null;
+    if (offline || !forecast || stale) return null;
     if (authRequired) {
       return { href: '/logs', label: 'Fix auth', tone: 'text-pine-love hover:text-pine-love/80' };
     }
@@ -426,16 +452,16 @@ export const VerdictBar = ({
       };
     }
     return null;
-  }, [forecast, stale, authRequired, noRunners, live]);
+  }, [offline, forecast, stale, authRequired, noRunners, live]);
 
   const windowTargetLabel = useMemo(() => {
-    if (!forecast || stale || primaryAction || !live?.window) return null;
+    if (offline || !forecast || stale || primaryAction || !live?.window) return null;
     const formatted = formatWallClockTarget(live.window.endsAt, nowMs, timeFormat);
     if (!formatted) return null;
     if (live.window.kind === 'burn_upcoming') return `Opens ${formatted}`;
     if (live.window.kind === 'burn_active') return `Resets ${formatted}`;
     return `Ends ${formatted}`;
-  }, [forecast, stale, primaryAction, live?.window, nowMs, timeFormat]);
+  }, [offline, forecast, stale, primaryAction, live?.window, nowMs, timeFormat]);
 
   const progressBar = useMemo(() => {
     const win = live?.window;
@@ -452,6 +478,15 @@ export const VerdictBar = ({
   }, [live?.window, nowMs]);
 
   const secondaryLeft = useMemo(() => {
+    if (offline) {
+      return (
+        <span class="min-w-0 truncate text-pine-subtle" title={offlineError ?? undefined}>
+          {quota.length > 0
+            ? 'Percentages are not live · retrying automatically'
+            : 'Retrying automatically'}
+        </span>
+      );
+    }
     if (!forecast || stale) return null;
     if (live?.nextUp) {
       const pool = poolShortLabel(live.nextUp.poolGroup);
@@ -487,21 +522,32 @@ export const VerdictBar = ({
       );
     }
     return null;
-  }, [forecast, stale, live, warnings]);
+  }, [offline, offlineError, quota.length, forecast, stale, live, warnings]);
 
   return (
-    <Card class="relative flex w-full flex-col gap-1 overflow-hidden px-4 py-2 text-xs">
+    <Card
+      class={`relative flex w-full flex-col gap-1 overflow-hidden px-4 py-2 text-xs ${
+        offline ? 'border-pine-love/40 bg-pine-love/10' : ''
+      }`}
+    >
       <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div class="flex min-w-0 flex-1 items-center gap-2">
           <span
             class={`size-2 shrink-0 rounded-full ${TONE_DOT[tone]} ${pulseDot ? 'animate-pulse motion-reduce:animate-none' : ''}`}
             aria-hidden="true"
           />
-          <span class="min-w-0 flex-1 font-medium wrap-break-word text-pine-text">{headline}</span>
+          <span
+            class={`min-w-0 flex-1 font-medium wrap-break-word ${
+              offline ? 'text-pine-love' : 'text-pine-text'
+            }`}
+            title={offline ? (offlineError ?? undefined) : undefined}
+          >
+            {headline}
+          </span>
         </div>
 
         <div class="flex shrink-0 items-center gap-2.5">
-          {forecast?.overageAllowed && (
+          {!offline && forecast?.overageAllowed && (
             <a
               href="/settings/general"
               title="Usage past 0% may draw paid credits"
@@ -510,7 +556,17 @@ export const VerdictBar = ({
               Overage ON
             </a>
           )}
-          {primaryAction ? (
+          {offline ? (
+            onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                class="cursor-pointer rounded-md border border-pine-love/40 bg-pine-love/20 px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden"
+              >
+                Retry
+              </button>
+            )
+          ) : primaryAction ? (
             <a
               href={primaryAction.href}
               class={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap transition-colors ${primaryAction.tone}`}
@@ -528,7 +584,11 @@ export const VerdictBar = ({
       </div>
 
       {forecast && (
-        <div class="flex flex-col gap-1 text-[11px] text-pine-subtle md:flex-row md:items-center md:justify-between md:gap-3">
+        <div
+          class={`flex flex-col gap-1 text-[11px] text-pine-subtle md:flex-row md:items-center md:justify-between md:gap-3 ${
+            offline ? 'opacity-80' : ''
+          }`}
+        >
           <div class="flex min-w-0 flex-1 items-center gap-2">{secondaryLeft}</div>
           <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5">
             {TIERS.map(({ key, label }) => {

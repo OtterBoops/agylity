@@ -11,7 +11,7 @@ import { isValidIpRange } from '../net/ip.js';
 import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../shared/urls.js';
 import { NOTIFICATION_DESTINATION_TYPES, PR_POLICY_VALUES } from '../shared/contracts.js';
 import { duplicateDiscordBotError } from '../shared/destinations.js';
-import { LEGACY_POOL_GROUPS } from '../shared/models.js';
+import { ALL_EFFORTS, LEGACY_POOL_GROUPS } from '../shared/models.js';
 import {
   DEFAULT_NOTIFICATION_PING_EVENTS,
   DEFAULT_NOTIFICATION_TYPES,
@@ -56,6 +56,11 @@ export const milestoneHoursEnv = z.preprocess((val) => {
   return val;
 }, z.array(z.number().positive()).min(1).default(DEFAULT_MILESTONE_HOURS));
 
+const RepositoryCascadeHopSchema = z.object({
+  model: z.string().trim().min(1),
+  effort: z.enum(ALL_EFFORTS).default('medium'),
+});
+
 export const RepositorySchema = z.preprocess(
   (val) => {
     if (typeof val === 'object' && val !== null) {
@@ -86,12 +91,18 @@ export const RepositorySchema = z.preprocess(
         derivedPath = `/repos/${derivedId}`;
       }
 
+      const rawCascade =
+        Array.isArray(raw.backlogCascade) && raw.backlogCascade.length > 0
+          ? raw.backlogCascade
+          : undefined;
+
       return {
         id: derivedId,
         name: derivedName,
         path: derivedPath,
         cloneUrl,
         ...(description !== '' ? { description } : {}),
+        ...(rawCascade ? { backlogCascade: rawCascade } : {}),
         defaultBranch:
           typeof raw.defaultBranch === 'string' && raw.defaultBranch.trim() !== ''
             ? raw.defaultBranch.trim()
@@ -109,6 +120,7 @@ export const RepositorySchema = z.preprocess(
       .refine(isAllowedCloneUrl, { message: CLONE_URL_VALIDATION_ERROR })
       .optional(),
     description: z.string().optional(),
+    backlogCascade: z.array(RepositoryCascadeHopSchema).min(1).optional(),
     defaultBranch: z.string().default('main'),
   })
 );

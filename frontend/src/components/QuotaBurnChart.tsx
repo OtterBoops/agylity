@@ -1,136 +1,104 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
 import type {
   BurnSample,
   PoolGroup,
-  QuotaHistoryPool,
   QuotaHistoryReset,
   QuotaHistoryResponse,
   QuotaHistoryTask,
+  QuotaSnapshot,
 } from '../types';
 import { getQuotaHistory } from '../api';
+import { HISTORY_CACHE_KEY, readUiCache, writeUiCache } from '../state/quotaStore';
 import { Card } from './Card';
 import { toPercentFloor } from '../../../src/shared/percent.ts';
+import { POOL_GROUP_SHORT_LABELS } from '../../../src/shared/models.ts';
+import { resetTimeMs } from '../../../src/shared/resetTime.ts';
 import { formatTime, useTimeFormat } from '../utils/time';
 
 interface QuotaBurnChartProps {
+  quota?: QuotaSnapshot[];
   syncKey?: number | null;
   minHeadroomPercent?: number;
+  parentOffline?: boolean;
 }
 
-const RANGE_OPTIONS = [
-  { days: 1, label: '24h' },
-  { days: 3, label: '3d' },
-  { days: 7, label: '7d' },
-] as const;
+const WEEKLY_CYCLE_MS = 7 * 24 * 3_600_000;
+const Y_TICKS = [100, 50, 0] as const;
 
-const VIEW_WIDTH = 800;
-const VIEW_HEIGHT = 220;
-const PAD_LEFT = 40;
-const PAD_RIGHT = 16;
-const PAD_TOP = 16;
-const PAD_BOTTOM = 28;
-const PLOT_WIDTH = VIEW_WIDTH - PAD_LEFT - PAD_RIGHT;
-const PLOT_HEIGHT = VIEW_HEIGHT - PAD_TOP - PAD_BOTTOM;
-
-const Y_TICKS = [0, 25, 50, 75, 100] as const;
-
-const POOL_COLORS: Record<PoolGroup, { stroke: string; dot: string; text: string }> = {
+const POOL_STYLE: Record<
+  PoolGroup,
+  {
+    stroke: string;
+    ring: string;
+    bar: string;
+    text: string;
+    dot: string;
+  }
+> = {
   gemini: {
     stroke: 'stroke-pine-iris',
-    dot: 'fill-pine-iris',
+    ring: 'border-pine-iris bg-pine-base shadow-[0_0_8px_var(--accent-indigo)]',
+    bar: 'bg-pine-iris',
     text: 'text-pine-iris',
+    dot: 'bg-pine-iris',
   },
   claude: {
     stroke: 'stroke-pine-foam',
-    dot: 'fill-pine-foam',
+    ring: 'border-pine-foam bg-pine-base shadow-[0_0_8px_var(--accent-cyan)]',
+    bar: 'bg-pine-foam',
     text: 'text-pine-foam',
+    dot: 'bg-pine-foam',
   },
 };
 
-const POOL_SHORT_LABEL: Record<PoolGroup, string> = {
-  gemini: 'Gemini',
-  claude: 'Claude',
-};
-
-interface SamplePoint {
-  atMs: number;
-  at: string;
-  remainingFraction: number;
-  resetTime: string;
+interface PlotPoint {
+  ms: number;
+  remaining: number;
   x: number;
   y: number;
+  resetTime: string;
 }
 
-const xForTime = (atMs: number, sinceMs: number, untilMs: number): number => {
-  const span = Math.max(1, untilMs - sinceMs);
-  const ratio = Math.min(1, Math.max(0, (atMs - sinceMs) / span));
-  return PAD_LEFT + ratio * PLOT_WIDTH;
-};
+interface PoolSeries {
+  poolId: string;
+  poolGroup: PoolGroup;
+  label: string;
+  hasActiveCycle: boolean;
+  resetMs: number | null;
+  resetX: number | null;
+  remainingPercent: number;
+  currentRemainingRaw: number;
+  nowX: number;
+  nowY: number;
+  segments: PlotPoint[][];
+  rawSamples: BurnSample[];
+  burnRatePctPerHr: number;
+  hasActiveBurn: boolean;
+  projectedEndRemaining: number | null;
+  endY: number | null;
+  zeroX: number | null;
+  hitMs: number | null;
+  hitX: number | null;
+  hitY: number | null;
+  hitsFloorEarly: boolean;
+}
 
-const yForFraction = (fraction: number): number => {
-  const clamped = Math.min(1, Math.max(0, fraction));
-  return PAD_TOP + (1 - clamped) * PLOT_HEIGHT;
-};
+const clamp = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, value));
 
-const buildSegments = (
-  samples: BurnSample[],
-  resetTimesMs: number[],
-  sinceMs: number,
-  untilMs: number
-): SamplePoint[][] => {
-  const segments: SamplePoint[][] = [];
-  let current: SamplePoint[] = [];
-
-  for (let i = 0; i < samples.length; i += 1) {
-    const sample = samples[i];
-    if (!sample) continue;
-    const atMs = Date.parse(sample.at);
-    if (!Number.isFinite(atMs)) continue;
-
-    const point: SamplePoint = {
-      atMs,
-      at: sample.at,
-      remainingFraction: sample.remainingFraction,
-      resetTime: sample.resetTime,
-      x: xForTime(atMs, sinceMs, untilMs),
-      y: yForFraction(sample.remainingFraction),
-    };
-
-    const prev = current[current.length - 1];
-    if (prev) {
-      const cycleChanged =
-        prev.resetTime !== '' && point.resetTime !== '' && prev.resetTime !== point.resetTime;
-      const crossedReset = resetTimesMs.some((r) => r > prev.atMs && r <= point.atMs);
-      if (cycleChanged || crossedReset) {
-        if (current.length > 0) segments.push(current);
-        current = [point];
-        continue;
-      }
-    }
-    current.push(point);
-  }
-
-  if (current.length > 0) segments.push(current);
-  return segments;
-};
-
-const formatAxisDate = (ms: number, days: number, timeFormat: '12h' | '24h'): string => {
+const formatShortDate = (ms: number): string => {
   const date = new Date(ms);
-  if (days <= 1) {
-    return formatTime(ms, { timeFormat });
-  }
-  const month = date.toLocaleString(undefined, { month: 'short' });
-  const day = date.getDate();
-  return `${month} ${day}`;
+  const month = date.toLocaleString('en-US', { month: 'short' }).toUpperCase();
+  return `${month} ${date.getDate()}`;
 };
 
 const formatTooltipTimestamp = (ms: number, timeFormat: '12h' | '24h'): string => {
   const date = new Date(ms);
-  const dayLabel = date.toLocaleString(undefined, { month: 'short', day: 'numeric' });
+  const dayLabel = date.toLocaleString('en-US', { month: 'short', day: 'numeric' });
   return `${dayLabel}, ${formatTime(ms, { timeFormat })}`;
 };
 
-const nearestSampleAt = (samples: BurnSample[], targetMs: number): BurnSample | null => {
+const nearestSample = (samples: BurnSample[], targetMs: number): BurnSample | null => {
   let best: BurnSample | null = null;
   let bestDist = Infinity;
   for (const sample of samples) {
@@ -145,29 +113,69 @@ const nearestSampleAt = (samples: BurnSample[], targetMs: number): BurnSample | 
   return best;
 };
 
-const taskDotClass = (status: QuotaHistoryTask['status']): string => {
-  if (status === 'failed' || status === 'aborted') return 'fill-pine-love';
-  if (status === 'completed') return 'fill-pine-foam';
-  return 'fill-pine-pine';
+const buildCycleSegments = (
+  samples: BurnSample[],
+  resetsMs: number[],
+  cycleStartMs: number,
+  nowMs: number,
+  toX: (ms: number) => number,
+  toY: (remaining: number) => number
+): PlotPoint[][] => {
+  const segments: PlotPoint[][] = [];
+  let current: PlotPoint[] = [];
+
+  for (const sample of samples) {
+    const ms = Date.parse(sample.at);
+    if (!Number.isFinite(ms) || ms < cycleStartMs || ms > nowMs) continue;
+    const remaining = clamp(sample.remainingFraction * 100, 0, 100);
+    const point: PlotPoint = {
+      ms,
+      remaining,
+      x: toX(ms),
+      y: toY(remaining),
+      resetTime: sample.resetTime,
+    };
+
+    const prev = current[current.length - 1];
+    if (prev) {
+      const cycleChanged =
+        prev.resetTime !== '' && point.resetTime !== '' && prev.resetTime !== point.resetTime;
+      const crossedReset = resetsMs.some((resetMs) => resetMs > prev.ms && resetMs <= point.ms);
+      if (cycleChanged || crossedReset) {
+        if (current.length > 0) segments.push(current);
+        current = [point];
+        continue;
+      }
+    }
+    current.push(point);
+  }
+
+  if (current.length > 0) segments.push(current);
+  return segments;
 };
 
 export const QuotaBurnChart = ({
+  quota = [],
   syncKey = null,
   minHeadroomPercent = 10,
+  parentOffline = false,
 }: QuotaBurnChartProps) => {
-  const [days, setDays] = useState<number>(7);
-  const [history, setHistory] = useState<QuotaHistoryResponse | null>(null);
+  const gradPrefix = `pace-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const [history, setHistory] = useState<QuotaHistoryResponse | null>(() =>
+    readUiCache<QuotaHistoryResponse>(HISTORY_CACHE_KEY)
+  );
   const [error, setError] = useState<string | null>(null);
-  const [hoverMs, setHoverMs] = useState<number | null>(null);
+  const [hoverX, setHoverX] = useState<number | null>(null);
   const [timeFormat] = useTimeFormat();
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const plotRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    getQuotaHistory(days)
+    getQuotaHistory(7)
       .then((res) => {
         if (cancelled) return;
         setHistory(res);
+        writeUiCache(HISTORY_CACHE_KEY, res);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -177,405 +185,691 @@ export const QuotaBurnChart = ({
     return () => {
       cancelled = true;
     };
-  }, [days, syncKey]);
+  }, [syncKey]);
 
-  const chartData = useMemo(() => {
-    if (!history) return null;
-    const sinceMs = Date.parse(history.since);
-    const untilMs = Date.parse(history.until);
-    if (!Number.isFinite(sinceMs) || !Number.isFinite(untilMs) || untilMs <= sinceMs) return null;
+  const chart = useMemo(() => {
+    const poolDescriptors =
+      quota.length > 0
+        ? quota.map((pool) => ({
+            poolId: pool.poolId,
+            poolGroup: pool.poolGroup,
+            label: POOL_GROUP_SHORT_LABELS[pool.poolGroup],
+            livePool: pool,
+          }))
+        : (history?.pools ?? []).map((pool) => ({
+            poolId: pool.poolId,
+            poolGroup: pool.poolGroup,
+            label: POOL_GROUP_SHORT_LABELS[pool.poolGroup],
+            livePool: null as QuotaSnapshot | null,
+          }));
 
-    const totalSamples = history.pools.reduce((sum, pool) => sum + pool.samples.length, 0);
-    const resetsByPool = new Map<string, number[]>();
-    for (const reset of history.resets) {
-      const ms = Date.parse(reset.at);
-      if (!Number.isFinite(ms)) continue;
-      const list = resetsByPool.get(reset.poolId) ?? [];
-      list.push(ms);
-      resetsByPool.set(reset.poolId, list);
-    }
+    if (poolDescriptors.length === 0) return null;
 
-    const series = history.pools.map((pool: QuotaHistoryPool) => ({
-      pool,
-      segments: buildSegments(pool.samples, resetsByPool.get(pool.poolId) ?? [], sinceMs, untilMs),
-    }));
+    const nowMs = Date.now();
+    const activeResetTimes = poolDescriptors
+      .map((entry) => resetTimeMs(entry.livePool?.resetTime))
+      .filter((ms): ms is number => ms !== null);
 
-    const xTicks: Array<{ ms: number; x: number; label: string }> = [];
-    const tickCount = days === 1 ? 4 : days === 3 ? 3 : 7;
-    for (let i = 0; i <= tickCount; i += 1) {
-      const ms = sinceMs + ((untilMs - sinceMs) * i) / tickCount;
-      xTicks.push({
-        ms,
-        x: xForTime(ms, sinceMs, untilMs),
-        label: formatAxisDate(ms, days, timeFormat),
-      });
-    }
+    const earliestResetMs =
+      activeResetTimes.length > 0 ? Math.min(...activeResetTimes) : nowMs + WEEKLY_CYCLE_MS;
+    const latestResetMs =
+      activeResetTimes.length > 0 ? Math.max(...activeResetTimes) : nowMs + WEEKLY_CYCLE_MS;
+    const defaultCycleStartMs = earliestResetMs - WEEKLY_CYCLE_MS;
+    const cycleEndMs = Math.max(latestResetMs, nowMs + 3_600_000);
 
-    const resetMarkers = history.resets
-      .map((reset: QuotaHistoryReset) => {
-        const ms = Date.parse(reset.at);
-        if (!Number.isFinite(ms) || ms < sinceMs || ms > untilMs) return null;
-        return { reset, ms, x: xForTime(ms, sinceMs, untilMs) };
-      })
+    const allResets: QuotaHistoryReset[] = history?.resets ?? [];
+    const inWindowEarlyResets = allResets
+      .filter((reset) => reset.kind === 'early_reset')
+      .map((reset) => Date.parse(reset.at))
       .filter(
-        (entry): entry is { reset: QuotaHistoryReset; ms: number; x: number } => entry !== null
+        (ms) =>
+          Number.isFinite(ms) &&
+          ms > defaultCycleStartMs &&
+          ms <= nowMs &&
+          cycleEndMs - ms >= 6 * 3_600_000
       );
+    const cycleStartMs =
+      inWindowEarlyResets.length > 0 ? Math.max(...inWindowEarlyResets) : defaultCycleStartMs;
 
-    const taskDots = history.tasks
+    const spanMs = Math.max(1, cycleEndMs - cycleStartMs);
+    const clampedNowMs = clamp(nowMs, cycleStartMs, cycleEndMs);
+
+    const floorPct = clamp(minHeadroomPercent, 0, 100);
+    const toX = (ms: number): number => clamp(((ms - cycleStartMs) / spanMs) * 100, 0, 100);
+    const toY = (remaining: number): number => clamp(100 - remaining, 0, 100);
+    const nowX = toX(clampedNowMs);
+    const floorY = toY(floorPct);
+
+    const earlyResetMarkers = allResets
+      .filter((reset) => reset.kind === 'early_reset')
+      .map((reset) => ({ reset, ms: Date.parse(reset.at) }))
+      .filter(
+        (entry) =>
+          Number.isFinite(entry.ms) && entry.ms > cycleStartMs + 60_000 && entry.ms <= clampedNowMs
+      )
+      .map((entry) => ({ ...entry, x: toX(entry.ms) }));
+
+    const series: PoolSeries[] = poolDescriptors.map((entry) => {
+      const historyPool =
+        history?.pools.find((p) => p.poolId === entry.poolId) ??
+        history?.pools.find((p) => p.poolGroup === entry.poolGroup) ??
+        null;
+      const rawSamples = historyPool?.samples ?? [];
+      const poolResets = allResets.filter(
+        (r) => r.poolId === entry.poolId || r.poolGroup === entry.poolGroup
+      );
+      const poolResetTimesMs = poolResets
+        .map((r) => Date.parse(r.at))
+        .filter((ms) => Number.isFinite(ms));
+
+      const livePool = entry.livePool;
+      const resetMs = resetTimeMs(livePool?.resetTime);
+      const hasActiveCycle = resetMs !== null;
+      const resetX = resetMs !== null ? toX(resetMs) : null;
+
+      const remainingFraction = livePool
+        ? clamp(livePool.remainingFraction, 0, 1)
+        : rawSamples.length > 0
+          ? clamp(rawSamples[rawSamples.length - 1]?.remainingFraction ?? 1, 0, 1)
+          : 1;
+      const remainingPercent = toPercentFloor(remainingFraction);
+      const currentRemainingRaw = remainingFraction * 100;
+      const nowY = toY(currentRemainingRaw);
+
+      const segments = buildCycleSegments(
+        rawSamples,
+        poolResetTimesMs,
+        cycleStartMs,
+        clampedNowMs,
+        toX,
+        toY
+      );
+      const lastSeg = segments[segments.length - 1];
+      if (lastSeg && hasActiveCycle) {
+        const lastPt = lastSeg[lastSeg.length - 1];
+        if (!lastPt || Math.abs(lastPt.x - nowX) > 0.2 || Math.abs(lastPt.y - nowY) > 0.2) {
+          lastSeg.push({
+            ms: clampedNowMs,
+            remaining: currentRemainingRaw,
+            x: nowX,
+            y: nowY,
+            resetTime: livePool?.resetTime ?? '',
+          });
+        }
+      } else if (hasActiveCycle) {
+        segments.push([
+          {
+            ms: clampedNowMs,
+            remaining: currentRemainingRaw,
+            x: nowX,
+            y: nowY,
+            resetTime: livePool?.resetTime ?? '',
+          },
+        ]);
+      }
+
+      const burnRatePctPerHr =
+        livePool?.burnProjection && livePool.burnProjection.burnRatePerHour > 0
+          ? livePool.burnProjection.burnRatePerHour * 100
+          : 0;
+      const hasActiveBurn = burnRatePctPerHr > 0;
+      const hoursLeft = resetMs !== null ? Math.max(0, (resetMs - nowMs) / 3_600_000) : 0;
+      const projectedEndRaw = hasActiveCycle
+        ? currentRemainingRaw - burnRatePctPerHr * hoursLeft
+        : null;
+      const projectedEndClamped = projectedEndRaw !== null ? clamp(projectedEndRaw, 0, 100) : null;
+      const endY = projectedEndClamped !== null ? toY(projectedEndClamped) : null;
+
+      let zeroX: number | null = null;
+      if (
+        hasActiveCycle &&
+        resetMs !== null &&
+        hasActiveBurn &&
+        currentRemainingRaw > 0 &&
+        projectedEndRaw !== null &&
+        projectedEndRaw < 0
+      ) {
+        const zeroMs = nowMs + (currentRemainingRaw / burnRatePctPerHr) * 3_600_000;
+        if (zeroMs > nowMs && zeroMs < resetMs) {
+          zeroX = toX(zeroMs);
+        }
+      }
+
+      let hitMs: number | null = null;
+      if (
+        hasActiveCycle &&
+        resetMs !== null &&
+        hasActiveBurn &&
+        currentRemainingRaw > floorPct &&
+        projectedEndRaw !== null &&
+        projectedEndRaw <= floorPct
+      ) {
+        const candidateMs =
+          nowMs + ((currentRemainingRaw - floorPct) / burnRatePctPerHr) * 3_600_000;
+        if (candidateMs >= nowMs && candidateMs <= resetMs) {
+          hitMs = candidateMs;
+        }
+      }
+
+      return {
+        poolId: entry.poolId,
+        poolGroup: entry.poolGroup,
+        label: entry.label,
+        hasActiveCycle,
+        resetMs,
+        resetX,
+        remainingPercent,
+        currentRemainingRaw,
+        nowX,
+        nowY,
+        segments,
+        rawSamples,
+        burnRatePctPerHr,
+        hasActiveBurn,
+        projectedEndRemaining:
+          projectedEndClamped !== null ? Math.floor(projectedEndClamped) : null,
+        endY,
+        zeroX,
+        hitMs,
+        hitX: hitMs !== null ? toX(hitMs) : null,
+        hitY: hitMs !== null ? floorY : null,
+        hitsFloorEarly: hitMs !== null,
+      };
+    });
+
+    // Subtle task-run dots placed along each pool's actual burn curve (only when sample telemetry exists nearby).
+    const taskDots = (history?.tasks ?? [])
       .map((task: QuotaHistoryTask) => {
         const ms = Date.parse(task.startedAt);
-        if (!Number.isFinite(ms) || ms < sinceMs || ms > untilMs) return null;
-        const pool = history.pools.find((p) => p.poolGroup === task.poolGroup);
-        const nearby = pool ? nearestSampleAt(pool.samples, ms) : null;
-        const y = nearby ? yForFraction(nearby.remainingFraction) : PAD_TOP + PLOT_HEIGHT - 4;
-        return { task, ms, x: xForTime(ms, sinceMs, untilMs), y };
+        if (!Number.isFinite(ms) || ms < cycleStartMs || ms > clampedNowMs) return null;
+        const match = series.find((s) => s.poolGroup === task.poolGroup);
+        if (!match) return null;
+        const nearby = nearestSample(match.rawSamples, ms);
+        if (!nearby) return null;
+        const nearbyMs = Date.parse(nearby.at);
+        if (!Number.isFinite(nearbyMs) || Math.abs(nearbyMs - ms) > 2 * 3_600_000) return null;
+        const y = toY(clamp(nearby.remainingFraction * 100, 0, 100));
+        return { task, ms, x: toX(ms), y };
       })
       .filter(
         (entry): entry is { task: QuotaHistoryTask; ms: number; x: number; y: number } =>
           entry !== null
       );
 
-    return { sinceMs, untilMs, totalSamples, series, xTicks, resetMarkers, taskDots };
-  }, [history, days, timeFormat]);
+    // Evenly spaced X-axis ticks that adapt between full 7-day cycles and shorter early-reset windows.
+    const isMultiDayWeek = spanMs >= 4.5 * 24 * 3_600_000;
+    const tickCount = isMultiDayWeek ? 8 : 5;
+    let prevDayLabel = '';
+    const xTicks = Array.from({ length: tickCount }, (_, idx) => {
+      const ms = cycleStartMs + (spanMs * idx) / (tickCount - 1);
+      const dayLabel = formatShortDate(ms);
+      const isEdge = idx === 0 || idx === tickCount - 1;
+      const roundedHourMs = Math.round(ms / 3_600_000) * 3_600_000;
+      const label =
+        isMultiDayWeek || isEdge || dayLabel !== prevDayLabel
+          ? dayLabel
+          : formatTime(roundedHourMs, { timeFormat });
+      prevDayLabel = dayLabel;
+      return {
+        idx,
+        ms,
+        label,
+        mobileVisible: isMultiDayWeek
+          ? idx === 0 || idx === 3 || idx === 5 || idx === 7
+          : idx % 2 === 0,
+      };
+    });
 
-  const tooltip = useMemo(() => {
-    if (!chartData || !history || hoverMs === null) return null;
-    const clampedMs = Math.min(chartData.untilMs, Math.max(chartData.sinceMs, hoverMs));
-    const x = xForTime(clampedMs, chartData.sinceMs, chartData.untilMs);
-    const snapWindowMs = Math.max(
-      10 * 60_000,
-      ((chartData.untilMs - chartData.sinceMs) / PLOT_WIDTH) * 14
-    );
+    return {
+      cycleStartMs,
+      cycleEndMs,
+      spanMs,
+      nowMs: clampedNowMs,
+      nowX,
+      floorPct,
+      floorY,
+      series,
+      earlyResetMarkers,
+      taskDots,
+      xTicks,
+    };
+  }, [quota, history, minHeadroomPercent, timeFormat]);
 
-    const poolReadings = history.pools
-      .map((pool) => {
-        const sample = nearestSampleAt(pool.samples, clampedMs);
-        if (!sample) return null;
+  const hoverInfo = useMemo(() => {
+    if (!chart || hoverX === null) return null;
+    const pct = clamp(hoverX, 0, 100);
+    const atMs = chart.cycleStartMs + (pct / 100) * chart.spanMs;
+    const isForecast = atMs > chart.nowMs;
+    const snapWindowMs = Math.max(15 * 60_000, chart.spanMs * 0.02);
+
+    const readings = chart.series.map((s) => {
+      if (isForecast && s.hasActiveCycle && s.resetMs !== null) {
+        if (atMs > s.resetMs) {
+          return {
+            poolId: s.poolId,
+            poolGroup: s.poolGroup,
+            label: s.label,
+            remaining: 100,
+            postReset: true,
+          };
+        }
+        const hoursAhead = Math.max(0, (atMs - chart.nowMs) / 3_600_000);
+        const projected = clamp(s.currentRemainingRaw - s.burnRatePctPerHr * hoursAhead, 0, 100);
         return {
-          poolId: pool.poolId,
-          poolGroup: pool.poolGroup,
-          percent: toPercentFloor(Math.max(0, Math.min(1, sample.remainingFraction))),
+          poolId: s.poolId,
+          poolGroup: s.poolGroup,
+          label: s.label,
+          remaining: Math.floor(projected),
+          postReset: false,
         };
-      })
-      .filter(
-        (item): item is { poolId: string; poolGroup: PoolGroup; percent: number } => item !== null
-      );
+      }
+      const sample = nearestSample(s.rawSamples, atMs);
+      const remaining = sample
+        ? toPercentFloor(clamp(sample.remainingFraction, 0, 1))
+        : s.remainingPercent;
+      return {
+        poolId: s.poolId,
+        poolGroup: s.poolGroup,
+        label: s.label,
+        remaining,
+        postReset: false,
+      };
+    });
 
-    const nearbyTask = chartData.taskDots.reduce<{ task: QuotaHistoryTask; dist: number } | null>(
+    const nearbyTask = chart.taskDots.reduce<{ task: QuotaHistoryTask; dist: number } | null>(
       (best, entry) => {
-        const dist = Math.abs(entry.ms - clampedMs);
+        const dist = Math.abs(entry.ms - atMs);
         if (dist > snapWindowMs) return best;
         return !best || dist < best.dist ? { task: entry.task, dist } : best;
       },
       null
     )?.task;
 
-    const nearbyReset = chartData.resetMarkers.reduce<{
+    const nearbyReset = chart.earlyResetMarkers.reduce<{
       reset: QuotaHistoryReset;
       dist: number;
     } | null>((best, entry) => {
-      const dist = Math.abs(entry.ms - clampedMs);
+      const dist = Math.abs(entry.ms - atMs);
       if (dist > snapWindowMs) return best;
       return !best || dist < best.dist ? { reset: entry.reset, dist } : best;
     }, null)?.reset;
 
     return {
-      atMs: clampedMs,
-      x,
-      leftPercent: ((x / VIEW_WIDTH) * 100).toFixed(2),
-      alignRight: x > VIEW_WIDTH * 0.65,
-      poolReadings,
+      pct,
+      atMs,
+      isForecast,
+      readings,
       nearbyTask,
       nearbyReset,
     };
-  }, [chartData, history, hoverMs]);
+  }, [chart, hoverX]);
 
-  const updateHoverFromPointer = (clientX: number): void => {
-    if (!svgRef.current || !chartData) return;
-    const rect = svgRef.current.getBoundingClientRect();
+  const updateHoverFromClientX = (clientX: number): void => {
+    if (!plotRef.current) return;
+    const rect = plotRef.current.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const svgX = ((clientX - rect.left) / rect.width) * VIEW_WIDTH;
-    const ratio = (svgX - PAD_LEFT) / PLOT_WIDTH;
-    const clampedRatio = Math.min(1, Math.max(0, ratio));
-    setHoverMs(chartData.sinceMs + clampedRatio * (chartData.untilMs - chartData.sinceMs));
+    setHoverX(clamp(((clientX - rect.left) / rect.width) * 100, 0, 100));
   };
 
-  const handleKeyDown = (event: KeyboardEvent): void => {
-    if (!chartData) return;
-    const step = (chartData.untilMs - chartData.sinceMs) / 24;
-    if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      setHoverMs((prev) => Math.min(chartData.untilMs, (prev ?? chartData.sinceMs) + step));
-    } else if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      setHoverMs((prev) => Math.max(chartData.sinceMs, (prev ?? chartData.untilMs) - step));
-    } else if (event.key === 'Escape') {
-      setHoverMs(null);
-    }
-  };
+  if (!chart) {
+    return (
+      <Card class="flex flex-col gap-2 p-4 sm:p-5">
+        <h2 class="text-sm font-semibold text-pine-text">Weekly pacing &amp; forecast</h2>
+        <p class="text-xs text-pine-subtle">
+          {error && !parentOffline
+            ? `Could not load quota history: ${error}`
+            : 'Waiting for quota telemetry...'}
+        </p>
+      </Card>
+    );
+  }
 
-  const floorY = yForFraction(Math.max(0, Math.min(100, minHeadroomPercent)) / 100);
-  const showEmpty = !error && chartData !== null && chartData.totalSamples < 2;
+  const earlyFloorHits = chart.series.filter((s) => s.hitsFloorEarly && s.hitMs !== null);
 
   return (
     <Card class="flex flex-col gap-3 p-4 sm:p-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
-          <h2 class="text-sm font-semibold text-pine-text">Quota Burn History</h2>
-          <div class="flex flex-wrap items-center gap-3 text-xs text-pine-subtle">
-            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span class="h-0.5 w-3 rounded-full bg-pine-iris" aria-hidden="true" />
-              <span>Gemini</span>
+      <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+        <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 class="text-sm font-semibold text-pine-text">Weekly pacing &amp; forecast</h2>
+          {earlyFloorHits.map((s) => (
+            <span key={s.poolId} class="text-xs font-medium text-pine-gold">
+              {s.label} hits {minHeadroomPercent}% floor {formatShortDate(s.hitMs!)}
             </span>
-            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span class="h-0.5 w-3 rounded-full bg-pine-foam" aria-hidden="true" />
-              <span>Claude</span>
-            </span>
-            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span class="h-0 w-3 border-t border-dashed border-pine-love" aria-hidden="true" />
-              <span>Floor ({minHeadroomPercent}%)</span>
-            </span>
-            <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span class="h-2.5 w-0 border-l border-dashed border-pine-gold" aria-hidden="true" />
-              <span>Early reset</span>
-            </span>
-          </div>
+          ))}
         </div>
-        <div
-          role="group"
-          aria-label="Quota history range"
-          class="inline-flex items-center rounded-lg border border-pine-highlight bg-pine-sunken p-0.5"
-        >
-          {RANGE_OPTIONS.map((option) => {
-            const active = days === option.days;
-            return (
-              <button
-                key={option.days}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  setDays(option.days);
-                  setHoverMs(null);
-                }}
-                class={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-xs whitespace-nowrap transition-colors ${
-                  active
-                    ? 'bg-pine-overlay font-bold text-pine-text'
-                    : 'text-pine-subtle hover:text-pine-text'
-                }`}
-              >
-                {option.label}
-              </button>
-            );
-          })}
+
+        <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-pine-subtle">
+          {chart.series.map((s) => (
+            <span key={s.poolId} class="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span
+                class={`h-3 w-0.5 rounded-full ${POOL_STYLE[s.poolGroup].bar}`}
+                aria-hidden="true"
+              />
+              <span>{s.label}</span>
+            </span>
+          ))}
+          <span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span class="h-0 w-3 border-t border-pine-love/60" aria-hidden="true" />
+            <span>Floor ({chart.floorPct}%)</span>
+          </span>
         </div>
       </div>
 
-      {error ? (
-        <div class="flex h-40 items-center justify-center rounded-lg border border-pine-love/40 bg-pine-love/10 px-4 text-xs text-pine-love">
-          Could not load quota history: {error}
-        </div>
-      ) : !chartData ? (
-        <div class="flex h-44 items-center justify-center rounded-lg border border-pine-highlight/40 bg-pine-sunken/50 px-4 text-xs text-pine-subtle">
-          Loading quota history...
-        </div>
-      ) : showEmpty ? (
-        <div class="flex h-44 items-center justify-center rounded-lg border border-pine-highlight/40 bg-pine-sunken/50 px-4 text-xs text-pine-subtle">
-          Collecting quota samples...
-        </div>
-      ) : (
-        <div class="relative w-full">
-          <svg
-            ref={svgRef}
-            viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
+      {error && !parentOffline && (
+        <p class="rounded-lg border border-pine-love/40 bg-pine-love/10 px-3 py-1.5 text-xs text-pine-love">
+          History poll failed: {error}
+        </p>
+      )}
+
+      {/* Full-width HTML Y-axis + crisp SVG pacing plot */}
+      <div class="flex flex-col gap-2">
+        <div class="flex items-stretch gap-2 pt-5">
+          <div class="flex w-10 shrink-0 flex-col justify-between py-0.5 text-right font-mono text-[11px] text-pine-subtle">
+            {Y_TICKS.map((tick) => (
+              <span key={tick} class="leading-none">
+                {tick}%
+              </span>
+            ))}
+          </div>
+
+          <div
+            ref={plotRef}
             role="img"
             tabIndex={0}
-            aria-label="Quota burn history chart"
-            class="block h-52 w-full rounded-lg bg-pine-sunken/40 outline-hidden focus-visible:ring-2 focus-visible:ring-pine-iris sm:h-56"
-            onPointerMove={(event) => updateHoverFromPointer(event.clientX)}
-            onPointerLeave={() => setHoverMs(null)}
-            onKeyDown={handleKeyDown}
-            onBlur={() => setHoverMs(null)}
+            aria-label="Weekly quota pacing and forecast chart"
+            class="relative h-48 min-w-0 flex-1 cursor-crosshair touch-pan-y outline-hidden select-none focus-visible:ring-2 focus-visible:ring-pine-iris sm:h-52"
+            onPointerMove={(event) => updateHoverFromClientX(event.clientX)}
+            onPointerDown={(event) => updateHoverFromClientX(event.clientX)}
+            onPointerLeave={() => setHoverX(null)}
+            onBlur={() => setHoverX(null)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                setHoverX((prev) => clamp((prev ?? chart.nowX) + 4, 0, 100));
+              } else if (event.key === 'ArrowLeft') {
+                event.preventDefault();
+                setHoverX((prev) => clamp((prev ?? chart.nowX) - 4, 0, 100));
+              } else if (event.key === 'Escape') {
+                setHoverX(null);
+              }
+            }}
           >
-            {/* Horizontal grid lines and Y axis ticks */}
-            {Y_TICKS.map((pct) => {
-              const y = yForFraction(pct / 100);
-              return (
-                <g key={pct}>
+            <svg
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              class="block size-full overflow-visible"
+            >
+              <defs>
+                <linearGradient id={`${gradPrefix}-gemini`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="var(--color-pine-iris)" stop-opacity="0.18" />
+                  <stop offset="100%" stop-color="var(--color-pine-iris)" stop-opacity="0" />
+                </linearGradient>
+                <linearGradient id={`${gradPrefix}-claude`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="var(--color-pine-foam)" stop-opacity="0.18" />
+                  <stop offset="100%" stop-color="var(--color-pine-foam)" stop-opacity="0" />
+                </linearGradient>
+                <linearGradient id={`${gradPrefix}-warn`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="var(--color-pine-gold)" stop-opacity="0.2" />
+                  <stop offset="100%" stop-color="var(--color-pine-gold)" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+
+              {/* Horizontal gridlines */}
+              {Y_TICKS.map((tick) => {
+                const y = 100 - tick;
+                return (
                   <line
-                    x1={PAD_LEFT}
+                    key={tick}
+                    x1="0"
                     y1={y}
-                    x2={VIEW_WIDTH - PAD_RIGHT}
+                    x2="100"
                     y2={y}
+                    vector-effect="non-scaling-stroke"
                     class="stroke-pine-highlight/30"
-                    strokeWidth="1"
+                    stroke-width="1"
                   />
-                  <text
-                    x={PAD_LEFT - 6}
-                    y={y + 3}
-                    text-anchor="end"
-                    class="fill-pine-muted font-mono text-[10px]"
-                  >
-                    {pct}%
-                  </text>
-                </g>
-              );
-            })}
+                );
+              })}
 
-            {/* Dispatch safety floor */}
-            {minHeadroomPercent > 0 && (
+              {/* Safety floor line */}
+              {chart.floorPct > 0 && (
+                <line
+                  x1="0"
+                  y1={chart.floorY}
+                  x2="100"
+                  y2={chart.floorY}
+                  vector-effect="non-scaling-stroke"
+                  class="stroke-pine-love/40"
+                  stroke-width="1"
+                />
+              )}
+
+              {/* Subtle vertical NOW hairline */}
               <line
-                x1={PAD_LEFT}
-                y1={floorY}
-                x2={VIEW_WIDTH - PAD_RIGHT}
-                y2={floorY}
-                class="stroke-pine-love/80"
-                strokeWidth="1.25"
-                strokeDasharray="4 4"
+                x1={chart.nowX}
+                y1="0"
+                x2={chart.nowX}
+                y2="100"
+                vector-effect="non-scaling-stroke"
+                class="stroke-pine-highlight/80"
+                stroke-width="1"
               />
-            )}
 
-            {/* Reset vertical markers */}
-            {chartData.resetMarkers.map(({ reset, x }, idx) => (
-              <line
-                key={`${reset.poolId}-${reset.at}-${idx}`}
-                x1={x}
-                y1={PAD_TOP}
-                x2={x}
-                y2={PAD_TOP + PLOT_HEIGHT}
-                class={
-                  reset.kind === 'early_reset' ? 'stroke-pine-gold/90' : 'stroke-pine-muted/60'
-                }
-                strokeWidth={reset.kind === 'early_reset' ? '1.5' : '1'}
-                strokeDasharray="3 3"
-              />
-            ))}
+              {/* Early reset markers */}
+              {chart.earlyResetMarkers.map((marker, idx) => (
+                <line
+                  key={`${marker.reset.poolId}-${marker.ms}-${idx}`}
+                  x1={marker.x}
+                  y1="0"
+                  x2={marker.x}
+                  y2="100"
+                  vector-effect="non-scaling-stroke"
+                  class="stroke-pine-gold/35"
+                  stroke-width="1"
+                />
+              ))}
 
-            {/* Pool burn polylines broken cleanly across resets */}
-            {chartData.series.map(({ pool, segments }) => {
-              const color = POOL_COLORS[pool.poolGroup];
-              return (
-                <g key={pool.poolId}>
-                  {segments.map((segment, segIdx) => {
-                    if (segment.length === 1) {
-                      const pt = segment[0];
-                      if (!pt) return null;
+              {/* Forecast gradient + projection line per pool */}
+              {chart.series.map((s) => {
+                if (s.endY === null || s.resetX === null) return null;
+                const gradId = s.hitsFloorEarly
+                  ? `${gradPrefix}-warn`
+                  : `${gradPrefix}-${s.poolGroup}`;
+                const strokeClass = s.hitsFloorEarly
+                  ? 'stroke-pine-gold'
+                  : POOL_STYLE[s.poolGroup].stroke;
+                const forecastLinePoints = [
+                  `${s.nowX.toFixed(2)},${s.nowY.toFixed(2)}`,
+                  ...(s.zeroX !== null ? [`${s.zeroX.toFixed(2)},100`] : []),
+                  `${s.resetX.toFixed(2)},${s.endY.toFixed(2)}`,
+                  ...(s.resetX < 99.5 ? [`${s.resetX.toFixed(2)},0`, '100,0'] : []),
+                ].join(' ');
+                const forecastPolyEndX = s.zeroX ?? s.resetX;
+                const forecastPolyEndY = s.zeroX !== null ? 100 : s.endY;
+                return (
+                  <g key={`${s.poolId}-forecast`}>
+                    {s.hasActiveBurn && (
+                      <polygon
+                        points={`${s.nowX.toFixed(2)},${s.nowY.toFixed(2)} ${forecastPolyEndX.toFixed(2)},${forecastPolyEndY.toFixed(2)} ${forecastPolyEndX.toFixed(2)},100 ${s.nowX.toFixed(2)},100`}
+                        fill={`url(#${gradId})`}
+                      />
+                    )}
+                    <polyline
+                      fill="none"
+                      points={forecastLinePoints}
+                      vector-effect="non-scaling-stroke"
+                      class={strokeClass}
+                      stroke-width={s.hasActiveBurn ? '2.5' : '2'}
+                      stroke-opacity={s.hasActiveBurn ? '0.75' : '0.4'}
+                      stroke-linejoin="round"
+                      stroke-linecap="round"
+                    />
+                  </g>
+                );
+              })}
+
+              {/* Actual remaining % curves per pool */}
+              {chart.series.map((s) => {
+                const style = POOL_STYLE[s.poolGroup];
+                return (
+                  <g key={`${s.poolId}-actual`}>
+                    {s.segments.map((segment, idx) => {
+                      if (segment.length < 2) return null;
+                      const points = segment
+                        .map((pt) => `${pt.x.toFixed(2)},${pt.y.toFixed(2)}`)
+                        .join(' ');
                       return (
-                        <circle
-                          key={`${pool.poolId}-pt-${segIdx}`}
-                          cx={pt.x}
-                          cy={pt.y}
-                          r="2.5"
-                          class={color.dot}
+                        <polyline
+                          key={idx}
+                          fill="none"
+                          points={points}
+                          vector-effect="non-scaling-stroke"
+                          class={style.stroke}
+                          stroke-width="2.5"
+                          stroke-linejoin="round"
+                          stroke-linecap="round"
                         />
                       );
-                    }
-                    const points = segment
-                      .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
-                      .join(' ');
-                    return (
-                      <polyline
-                        key={`${pool.poolId}-seg-${segIdx}`}
-                        fill="none"
-                        points={points}
-                        class={color.stroke}
-                        strokeWidth="2"
-                        strokeLinejoin="round"
-                        strokeLinecap="round"
-                      />
-                    );
-                  })}
-                </g>
+                    })}
+                  </g>
+                );
+              })}
+
+              {/* Hover crosshair */}
+              {hoverInfo && (
+                <line
+                  x1={hoverInfo.pct}
+                  y1="0"
+                  x2={hoverInfo.pct}
+                  y2="100"
+                  vector-effect="non-scaling-stroke"
+                  class="stroke-pine-text/30"
+                  stroke-width="1"
+                />
+              )}
+            </svg>
+
+            {/* Pinned NOW label cleanly above the 100% gridline */}
+            <span
+              class="pointer-events-none absolute -top-5 -translate-x-1/2 rounded-sm bg-pine-overlay/90 px-1.5 py-0.5 font-mono text-[10px] leading-none text-pine-subtle"
+              style={{ left: `${clamp(chart.nowX, 6, 94)}%` }}
+            >
+              NOW
+            </span>
+
+            {/* Subtle task-run history dots along the actual curve */}
+            {chart.taskDots.map(({ task, x, y }) => {
+              const failed = task.status === 'failed' || task.status === 'aborted';
+              const dotColor = failed ? 'bg-pine-love' : POOL_STYLE[task.poolGroup].dot;
+              return (
+                <span
+                  key={task.id}
+                  aria-hidden="true"
+                  class={`pointer-events-none absolute size-1.5 -translate-1/2 rounded-full ring-1 ring-pine-base ${dotColor}`}
+                  style={{ left: `${x}%`, top: `${y}%` }}
+                />
               );
             })}
 
-            {/* Task run dots */}
-            {chartData.taskDots.map(({ task, x, y }) => (
-              <circle
-                key={task.id}
-                cx={x}
-                cy={y}
-                r="3"
-                class={`${taskDotClass(task.status)} stroke-pine-base`}
-                strokeWidth="1"
-              />
-            ))}
-
-            {/* X axis labels */}
-            {chartData.xTicks.map((tick, idx) => (
-              <text
-                key={`${tick.ms}-${idx}`}
-                x={tick.x}
-                y={VIEW_HEIGHT - 8}
-                text-anchor={
-                  idx === 0 ? 'start' : idx === chartData.xTicks.length - 1 ? 'end' : 'middle'
-                }
-                class="fill-pine-muted font-mono text-[10px]"
-              >
-                {tick.label}
-              </text>
-            ))}
-
-            {/* Interactive hover/focus crosshair */}
-            {tooltip && (
-              <line
-                x1={tooltip.x}
-                y1={PAD_TOP}
-                x2={tooltip.x}
-                y2={PAD_TOP + PLOT_HEIGHT}
-                class="stroke-pine-text/45"
-                strokeWidth="1"
-                strokeDasharray="2 2"
-              />
-            )}
-          </svg>
-
-          {tooltip && (
-            <div
-              class={`pointer-events-none absolute top-2 z-10 min-w-44 rounded-lg border border-pine-highlight bg-pine-overlay/95 px-2.5 py-2 text-xs shadow-lg ${
-                tooltip.alignRight ? '-translate-x-full' : ''
-              }`}
-              style={{ left: `${tooltip.leftPercent}%` }}
-            >
-              <div class="font-mono text-pine-text">
-                {formatTooltipTimestamp(tooltip.atMs, timeFormat)}
-              </div>
-              {tooltip.poolReadings.length > 0 && (
-                <div class="mt-1 flex flex-col gap-0.5">
-                  {tooltip.poolReadings.map((reading) => (
-                    <div key={reading.poolId} class="flex items-center justify-between gap-3">
-                      <span class={POOL_COLORS[reading.poolGroup].text}>
-                        {POOL_SHORT_LABEL[reading.poolGroup]}
+            {/* Circular HTML ring markers per pool */}
+            {chart.series.map((s) => {
+              const style = POOL_STYLE[s.poolGroup];
+              return (
+                <div key={`${s.poolId}-pins`} class="pointer-events-none contents">
+                  {s.hasActiveCycle && (
+                    <span
+                      aria-hidden="true"
+                      class={`pointer-events-none absolute size-3 -translate-1/2 rounded-full border-2 ${style.ring}`}
+                      style={{ left: `${s.nowX}%`, top: `${s.nowY}%` }}
+                    />
+                  )}
+                  {s.hitX !== null && s.hitY !== null && (
+                    <span
+                      aria-hidden="true"
+                      class="pointer-events-none absolute size-2.5 -translate-1/2 rounded-full border-2 border-pine-gold bg-pine-base"
+                      style={{ left: `${s.hitX}%`, top: `${s.hitY}%` }}
+                    />
+                  )}
+                  {s.endY !== null && s.resetX !== null && s.projectedEndRemaining !== null && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        class={`pointer-events-none absolute size-2.5 -translate-1/2 rounded-full border-2 bg-pine-base ${
+                          s.hitsFloorEarly ? 'border-pine-gold' : style.ring
+                        }`}
+                        style={{ left: `${s.resetX}%`, top: `${s.endY}%` }}
+                      />
+                      <span
+                        class={`pointer-events-none absolute -translate-x-full rounded-xs bg-pine-surface/90 px-1 font-mono text-[11px] font-bold whitespace-nowrap ${
+                          s.endY < 16 ? 'mt-2' : '-mt-1.5 -translate-y-full'
+                        } ${s.hitsFloorEarly ? 'text-pine-gold' : style.text}`}
+                        style={{ left: `${s.resetX}%`, top: `${s.endY}%` }}
+                      >
+                        {s.projectedEndRemaining}%
                       </span>
-                      <span class="font-mono text-pine-text tabular-nums">{reading.percent}%</span>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Unified hover readout pinned in the bottom-left pocket */}
+            {hoverInfo && (
+              <div class="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[calc(100%-1.5rem)] min-w-44 rounded-lg border border-pine-highlight bg-pine-overlay/95 px-2.5 py-1.5 text-xs shadow-lg sm:max-w-72">
+                <div class="font-mono text-[11px] whitespace-nowrap text-pine-subtle">
+                  {formatTooltipTimestamp(hoverInfo.atMs, timeFormat)}
+                  {hoverInfo.isForecast ? ' · Forecast' : ''}
+                </div>
+                <div class="mt-1 flex flex-col gap-0.5">
+                  {hoverInfo.readings.map((reading) => (
+                    <div
+                      key={reading.poolId}
+                      class="flex items-center justify-between gap-3 whitespace-nowrap"
+                    >
+                      <span class={POOL_STYLE[reading.poolGroup].text}>{reading.label}</span>
+                      <span class="font-mono font-bold text-pine-text tabular-nums">
+                        {reading.postReset ? 'Reset (100%)' : `${reading.remaining}% left`}
+                      </span>
                     </div>
                   ))}
                 </div>
-              )}
-              {tooltip.nearbyReset && (
-                <div class="mt-1 border-t border-pine-highlight/50 pt-1 text-pine-gold">
-                  {tooltip.nearbyReset.kind === 'early_reset' ? 'Early reset' : 'Cycle roll'} (
-                  {POOL_SHORT_LABEL[tooltip.nearbyReset.poolGroup]})
-                </div>
-              )}
-              {tooltip.nearbyTask && (
-                <div class="mt-1 border-t border-pine-highlight/50 pt-1 text-pine-subtle">
-                  <span
-                    class={
-                      tooltip.nearbyTask.status === 'failed' ||
-                      tooltip.nearbyTask.status === 'aborted'
-                        ? 'text-pine-love'
-                        : 'text-pine-foam'
-                    }
-                  >
-                    #{tooltip.nearbyTask.taskNumber}
-                  </span>{' '}
-                  {tooltip.nearbyTask.title}
-                </div>
-              )}
-            </div>
-          )}
+                {hoverInfo.nearbyReset && (
+                  <div class="mt-1 border-t border-pine-highlight/50 pt-1 text-[11px] text-pine-gold">
+                    Early reset ({POOL_GROUP_SHORT_LABELS[hoverInfo.nearbyReset.poolGroup]})
+                  </div>
+                )}
+                {hoverInfo.nearbyTask && (
+                  <div class="mt-1 truncate border-t border-pine-highlight/50 pt-1 text-[11px] text-pine-subtle">
+                    <span
+                      class={
+                        hoverInfo.nearbyTask.status === 'failed' ||
+                        hoverInfo.nearbyTask.status === 'aborted'
+                          ? 'text-pine-love'
+                          : 'text-pine-foam'
+                      }
+                    >
+                      #{hoverInfo.nearbyTask.taskNumber}
+                    </span>{' '}
+                    {hoverInfo.nearbyTask.title}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      )}
+
+        {/* Evenly spaced 7-day calendar ticks */}
+        <div class="ml-12 flex items-center justify-between gap-2 rounded-lg bg-pine-overlay/70 px-3 py-1.5 font-mono text-[11px] text-pine-subtle">
+          {chart.xTicks.map((tick) => (
+            <span
+              key={tick.idx}
+              class={`whitespace-nowrap ${tick.mobileVisible ? '' : 'hidden sm:inline'}`}
+            >
+              {tick.label}
+            </span>
+          ))}
+        </div>
+      </div>
     </Card>
   );
 };

@@ -81,6 +81,8 @@ export const useTaskInspection = ({
       }
       if (tab === 'executions') {
         document.getElementById('executions-heading')?.scrollIntoView({ block: 'start' });
+      } else if (tab === 'schedules' || tab === 'routines') {
+        document.getElementById('routines-heading')?.scrollIntoView({ block: 'start' });
       }
       url.searchParams.delete('tab');
       url.searchParams.delete('status');

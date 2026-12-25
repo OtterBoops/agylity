@@ -160,8 +160,8 @@ export const QuotaGrid = ({
           </div>
           <p class="text-xs text-pine-subtle">
             Showing the last cached snapshot
-            {lastUpdated ? `, saved ${formatTime(lastUpdated)}` : ''}; these percentages are not
-            live. {error}
+            {lastUpdated ? `, saved ${formatTime(lastUpdated, { timeFormat })}` : ''}; these
+            percentages are not live. {error}
           </p>
         </div>
       )}

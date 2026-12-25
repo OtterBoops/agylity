@@ -84,6 +84,8 @@ export const SettingsForm = ({
   const dispatchEffortLocked =
     dispatchModelId !== '' &&
     resolveModelEffort(modelEfforts, dispatchModelId).supported.length === 0;
+  const trustedProxiesField = fields.find((f) => f.key === 'trustedProxies');
+  const proxyHeaderLocked = trustedProxiesField ? valueOf(trustedProxiesField) !== 'true' : false;
 
   const handleDropOverride = async (key: string) => {
     try {
@@ -114,10 +116,13 @@ export const SettingsForm = ({
             f.placeholder ??
             (isSecret && isConfigured ? 'Enter new secret to update...' : undefined);
           const isEffortField = f.key === 'defaultDispatchEffort';
+          const isProxyHeaderField = f.key === 'trustedProxyHeader';
           const hintText =
             isEffortField && dispatchEffortLocked
               ? 'This model has no effort variants; agy runs it without --effort.'
-              : f.hint;
+              : isProxyHeaderField && proxyHeaderLocked
+                ? 'Enable Trust Reverse Proxy Headers to choose a forwarding header.'
+                : f.hint;
 
           return (
             <div
@@ -169,7 +174,10 @@ export const SettingsForm = ({
                   autoComplete={autocompleteFor(f)}
                   class={`${inputClass} cursor-pointer disabled:cursor-not-allowed disabled:opacity-60`}
                   value={valueOf(f)}
-                  disabled={isEffortField && dispatchEffortLocked}
+                  disabled={
+                    (isEffortField && dispatchEffortLocked) ||
+                    (isProxyHeaderField && proxyHeaderLocked)
+                  }
                   onChange={(e) => setDraft(f.key, (e.target as HTMLSelectElement).value)}
                 >
                   {optionsFor(f).map((o) => (

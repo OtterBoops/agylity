@@ -122,6 +122,11 @@ export const BacklogBulkUpdateResponseSchema = z.object({
   skipped: z.array(z.string()),
 });
 
+export const BacklogSyncRequestSchema = z.object({
+  repositoryId: z.string().min(1).optional(),
+  repositoryIds: z.array(z.string().min(1)).optional(),
+});
+
 export const BacklogSyncFailureSchema = z.object({
   repositoryId: z.string(),
   reason: z.string(),

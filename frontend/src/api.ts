@@ -136,22 +136,31 @@ export const api = ky.create({
         if (isHTTPError(error) && error.response) {
           let isCliAuth = false;
           const body = errorBody(error);
-          if (body) {
-            const message =
-              typeof body.error === 'string'
-                ? body.error
-                : typeof body.message === 'string'
-                  ? body.message
-                  : undefined;
-            if (message) error.message = message;
-            // AUTH_REQUIRED means the upstream agy credential is missing, so this 401 is not a bad UI token.
-            if (body.code === 'AUTH_REQUIRED') {
-              isCliAuth = true;
-            }
+          const bodyMessage = body
+            ? typeof body.error === 'string'
+              ? body.error
+              : typeof body.message === 'string'
+                ? body.message
+                : undefined
+            : undefined;
+          if (bodyMessage) {
+            error.message = bodyMessage;
+          } else {
+            const status = error.response.status;
+            error.message =
+              status === 502 || status === 503 || status === 504
+                ? `Backend unreachable (${status})`
+                : `Request failed (HTTP ${status})`;
+          }
+          // AUTH_REQUIRED means the upstream agy credential is missing, so this 401 is not a bad UI token.
+          if (body?.code === 'AUTH_REQUIRED') {
+            isCliAuth = true;
           }
           if (typeof window !== 'undefined' && error.response.status === 401 && !isCliAuth) {
             window.dispatchEvent(new CustomEvent('agylity:unauthorized'));
           }
+        } else if (error instanceof Error && /failed to fetch|network/i.test(error.message)) {
+          error.message = 'Backend unreachable (network error)';
         }
         return error;
       },
@@ -507,8 +516,10 @@ interface GithubSyncResult {
   failures?: GithubSyncFailure[];
 }
 
-export const syncGithubBacklog = (): Promise<GithubSyncResult> =>
-  api.post('backlog/sync-github').json<GithubSyncResult>();
+export const syncGithubBacklog = (repositoryId?: string): Promise<GithubSyncResult> =>
+  api
+    .post('backlog/sync-github', repositoryId ? { json: { repositoryId } } : undefined)
+    .json<GithubSyncResult>();
 
 export const getDispatchForecast = (): Promise<DispatchForecast> =>
   api.get('dispatch/forecast').json<DispatchForecast>();

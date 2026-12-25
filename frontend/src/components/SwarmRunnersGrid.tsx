@@ -99,7 +99,9 @@ export const SwarmRunnersGrid = ({
                     <span class="font-mono text-sm font-semibold wrap-break-word text-pine-text">
                       {r.name}
                     </span>
-                    <span class="font-mono text-xs text-pine-subtle">{r.runnerId}</span>
+                    {r.runnerId && r.runnerId !== r.name && (
+                      <span class="font-mono text-xs text-pine-subtle">{r.runnerId}</span>
+                    )}
 
                     {missingCredentials ? (
                       <MissingCredentialsBadge />

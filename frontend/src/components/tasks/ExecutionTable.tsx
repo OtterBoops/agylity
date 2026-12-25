@@ -77,7 +77,7 @@ export const ExecutionTable = ({
 
   return (
     <TableShell>
-      <table class="w-full table-fixed text-left">
+      <table class="w-full min-w-[1070px] table-fixed text-left">
         <caption class="sr-only">Execution history</caption>
         <colgroup>
           <col class="w-[36px]" />
@@ -85,7 +85,7 @@ export const ExecutionTable = ({
           <col />
           <col class="w-[124px]" />
           <col class="w-[144px]" />
-          <col class="w-[140px]" />
+          <col class="w-[210px]" />
           <col class="w-[165px]" />
           <col class="w-[72px]" />
           <col class="w-[88px]" />

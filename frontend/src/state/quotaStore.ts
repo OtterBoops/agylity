@@ -17,6 +17,8 @@ import { POOL_GROUPS } from '../../../src/shared/models.ts';
 const QUOTA_CACHE_KEY = 'agylity.quotaCache.v1';
 const FORECAST_CACHE_KEY = 'agylity.forecastCache.v1';
 const RUNNERS_CACHE_KEY = 'agylity.runnersCache.v1';
+const HISTORY_CACHE_KEY = 'agylity.historyCache.v1';
+const HEADROOM_CACHE_KEY = 'agylity.headroomCache.v1';
 
 export const readUiCache = <T>(key: string): T | null => {
   if (typeof localStorage === 'undefined') return null;
@@ -43,12 +45,14 @@ export const clearOverviewUiCache = (): void => {
     localStorage.removeItem(QUOTA_CACHE_KEY);
     localStorage.removeItem(FORECAST_CACHE_KEY);
     localStorage.removeItem(RUNNERS_CACHE_KEY);
+    localStorage.removeItem(HISTORY_CACHE_KEY);
+    localStorage.removeItem(HEADROOM_CACHE_KEY);
   } catch {
     // Ignore storage errors.
   }
 };
 
-export { FORECAST_CACHE_KEY, RUNNERS_CACHE_KEY };
+export { FORECAST_CACHE_KEY, HEADROOM_CACHE_KEY, HISTORY_CACHE_KEY, RUNNERS_CACHE_KEY };
 
 const FORECAST_STATES: readonly DispatchForecast['state'][] = [
   'running',

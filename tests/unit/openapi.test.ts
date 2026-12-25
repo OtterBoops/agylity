@@ -26,7 +26,6 @@ const documentPaths = (): Record<string, Record<string, Operation>> =>
 /** A write that reads no body: the handler ignores the request stream entirely. */
 const BODYLESS_PATHS = new Set([
   '/api/alerts/early-reset/dismiss',
-  '/api/backlog/sync-github',
   '/api/backlog/{id}/dispatch',
   '/api/routines/{id}/dispatch',
   '/api/tasks/{id}/cancel',

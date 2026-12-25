@@ -393,11 +393,15 @@ interface GithubBacklogSyncResult {
   failures: GithubIssueSyncFailure[];
 }
 
-const githubBacklogSyncInFlight = new WeakMap<WebServerOptions, Promise<GithubBacklogSyncResult>>();
+const githubBacklogSyncInFlight = new WeakMap<
+  WebServerOptions,
+  Map<string, Promise<GithubBacklogSyncResult>>
+>();
 
 const runGithubBacklogSync = async (
   options: WebServerOptions,
-  deps?: SyncGithubBacklogDeps
+  deps?: SyncGithubBacklogDeps,
+  targetRepoIds?: readonly string[]
 ): Promise<GithubBacklogSyncResult> => {
   const config = options.configStore.resolveConfig();
   const coordinator = resolveCoordinator(options);
@@ -406,6 +410,10 @@ const runGithubBacklogSync = async (
   const fetchIssues = deps?.listOpenIssues ?? listOpenIssues;
   const fetchRelations = deps?.listIssueRelations ?? listIssueRelations;
   const execFileAsync = deps?.execFileAsync ?? defaultExecFileAsync;
+  const targetIdSet = targetRepoIds ? new Set(targetRepoIds) : null;
+  const targetRepos = targetIdSet
+    ? config.repositories.filter((repo) => targetIdSet.has(repo.id))
+    : config.repositories;
 
   let importedCount = 0;
   let canceledCount = 0;
@@ -419,11 +427,11 @@ const runGithubBacklogSync = async (
   const existingBacklog = coordinator.queue.listBacklogTasks();
   options.logger?.debug?.(
     'GitHub backlog sync starting for %d repository(ies) with label "%s"',
-    config.repositories.length,
+    targetRepos.length,
     targetLabel
   );
 
-  for (const repo of config.repositories) {
+  for (const repo of targetRepos) {
     const repoSlug = await resolveGithubRepoSlug(repo, execFileAsync);
     if (!repoSlug) {
       options.logger?.warn?.(
@@ -474,7 +482,13 @@ const runGithubBacklogSync = async (
       for (const issue of issues) {
         if (activeIssueRowExists(coordinator, repo.id, issue.number)) continue;
 
-        const cascade = configuredCascade(options);
+        const repoCascadeParse =
+          repo.backlogCascade && repo.backlogCascade.length > 0
+            ? cascadeFromBody(repo.backlogCascade, options)
+            : null;
+        const cascade = repoCascadeParse?.ok
+          ? repoCascadeParse.cascade
+          : configuredCascade(options);
         const body = (issue.body || issue.title).trim();
         const relations = await readRelations(issue.number);
 
@@ -574,8 +588,46 @@ const sendSyncResult = (res: http.ServerResponse, result: GithubBacklogSyncResul
   });
 };
 
+const parseSyncRepoFilter = (
+  payload: unknown,
+  configuredRepoIds: ReadonlySet<string>
+): { ok: true; repositoryIds?: string[] } | { ok: false; error: string } => {
+  if (payload === undefined || payload === null) return { ok: true };
+  if (!isPlainJsonObject(payload)) {
+    return { ok: false, error: 'Request body must be a JSON object' };
+  }
+  const record = payload as Record<string, unknown>;
+
+  const ids: string[] = [];
+  if (record.repositoryId !== undefined && record.repositoryId !== null) {
+    if (typeof record.repositoryId !== 'string' || record.repositoryId.trim() === '') {
+      return { ok: false, error: 'repositoryId must be a non-empty string' };
+    }
+    ids.push(record.repositoryId.trim());
+  }
+  if (record.repositoryIds !== undefined && record.repositoryIds !== null) {
+    if (!Array.isArray(record.repositoryIds)) {
+      return { ok: false, error: 'repositoryIds must be an array of repository IDs' };
+    }
+    for (const raw of record.repositoryIds) {
+      if (typeof raw !== 'string' || raw.trim() === '') {
+        return { ok: false, error: 'repositoryIds must contain only non-empty strings' };
+      }
+      ids.push(raw.trim());
+    }
+  }
+
+  if (ids.length === 0) return { ok: true };
+  const unique = Array.from(new Set(ids)).sort();
+  const unknown = unique.filter((id) => !configuredRepoIds.has(id));
+  if (unknown.length > 0) {
+    return { ok: false, error: `Unknown repository ID(s): ${unknown.join(', ')}` };
+  }
+  return { ok: true, repositoryIds: unique };
+};
+
 export const handleSyncGithubBacklog = async (
-  _req: http.IncomingMessage,
+  req: http.IncomingMessage,
   res: http.ServerResponse,
   options: WebServerOptions,
   method: string,
@@ -583,18 +635,38 @@ export const handleSyncGithubBacklog = async (
 ): Promise<void> => {
   if (method !== 'POST') return methodNotAllowed(res);
 
-  const existing = githubBacklogSyncInFlight.get(options);
+  let rawBody: unknown = undefined;
+  if (req && typeof req.on === 'function') {
+    const parsed = await readJsonBody(req, res, { emptyBody: 'allow', emptyBodyValue: undefined });
+    if (!parsed.ok) return;
+    rawBody = parsed.body;
+  }
+
+  const configuredIds = new Set(options.configStore.resolveConfig().repositories.map((r) => r.id));
+  const filter = parseSyncRepoFilter(rawBody, configuredIds);
+  if (!filter.ok) {
+    return sendJson(res, 400, { error: filter.error });
+  }
+
+  const scopeKey = filter.repositoryIds ? filter.repositoryIds.join(',') : '*';
+  let inflightMap = githubBacklogSyncInFlight.get(options);
+  if (!inflightMap) {
+    inflightMap = new Map();
+    githubBacklogSyncInFlight.set(options, inflightMap);
+  }
+
+  const existing = inflightMap.get(scopeKey);
   if (existing) {
     return sendSyncResult(res, await existing);
   }
 
-  const run = runGithubBacklogSync(options, deps);
-  githubBacklogSyncInFlight.set(options, run);
+  const run = runGithubBacklogSync(options, deps, filter.repositoryIds);
+  inflightMap.set(scopeKey, run);
   try {
     return sendSyncResult(res, await run);
   } finally {
-    if (githubBacklogSyncInFlight.get(options) === run) {
-      githubBacklogSyncInFlight.delete(options);
+    if (inflightMap.get(scopeKey) === run) {
+      inflightMap.delete(scopeKey);
     }
   }
 };

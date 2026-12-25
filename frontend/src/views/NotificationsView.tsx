@@ -278,26 +278,31 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
         </div>
 
         <Card class="overflow-hidden">
-          <div class="flex items-center justify-end gap-4 border-b border-pine-highlight px-4 py-2">
-            <div class="flex w-11 flex-col items-center gap-1">
-              <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
-                Ping
-              </span>
-              <ToggleSwitch
-                checked={pingsEnabled}
-                onChange={(next) => setDraft('notificationPingsEnabled', next)}
-                label="Owner pings master switch"
-              />
-            </div>
-            <div class="flex w-11 flex-col items-center gap-1">
-              <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
-                Send
-              </span>
-              <ToggleSwitch
-                checked={sendsEnabled}
-                onChange={(next) => setDraft('notificationSendEnabled', next)}
-                label="Notification delivery master switch"
-              />
+          <div class="flex items-center justify-between gap-4 border-b border-pine-highlight px-4 py-2">
+            <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+              Master switches
+            </span>
+            <div class="flex shrink-0 items-center gap-4">
+              <div class="flex w-11 flex-col items-center gap-1">
+                <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+                  Ping
+                </span>
+                <ToggleSwitch
+                  checked={pingsEnabled}
+                  onChange={(next) => setDraft('notificationPingsEnabled', next)}
+                  label="Owner pings master switch"
+                />
+              </div>
+              <div class="flex w-11 flex-col items-center gap-1">
+                <span class="text-xs font-semibold tracking-wider text-pine-subtle uppercase">
+                  Send
+                </span>
+                <ToggleSwitch
+                  checked={sendsEnabled}
+                  onChange={(next) => setDraft('notificationSendEnabled', next)}
+                  label="Notification delivery master switch"
+                />
+              </div>
             </div>
           </div>
           {NOTIFICATION_KINDS.map((entry) => {

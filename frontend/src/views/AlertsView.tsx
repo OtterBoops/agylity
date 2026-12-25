@@ -162,12 +162,18 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
               {pools.length === 0 ? (
                 <tr>
                   <td colspan={4} class="px-3.5 py-4 text-center text-xs text-pine-subtle">
-                    No sentry state yet: the first probe has not completed.
+                    {error
+                      ? 'Sentry state unavailable while backend is unreachable.'
+                      : 'No sentry state yet: the first probe has not completed.'}
                   </td>
                 </tr>
               ) : (
                 pools.map(([poolId, pool]) => {
                   const label = poolLabels(poolId);
+                  const milestonesText = (pool.firedMilestones ?? []).join(', ') || '-';
+                  const lastAlertText = pool.lastAlertSentAt
+                    ? formatCompactDateTime(pool.lastAlertSentAt, timeFormat)
+                    : '-';
                   return (
                     <TableRow key={poolId}>
                       <td
@@ -179,13 +185,17 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
                       <td class="px-3.5 font-mono text-xs text-pine-text">
                         {Math.round((pool.remainingFraction ?? 0) * 100)}%
                       </td>
-                      <td class="truncate px-3.5 font-mono text-xs text-pine-gold">
-                        {(pool.firedMilestones ?? []).join(', ') || '-'}
+                      <td
+                        class="truncate px-3.5 font-mono text-xs text-pine-gold"
+                        title={milestonesText}
+                      >
+                        {milestonesText}
                       </td>
-                      <td class="truncate px-3.5 font-mono text-xs text-pine-subtle">
-                        {pool.lastAlertSentAt
-                          ? formatCompactDateTime(pool.lastAlertSentAt, timeFormat)
-                          : '-'}
+                      <td
+                        class="truncate px-3.5 font-mono text-xs text-pine-subtle"
+                        title={lastAlertText}
+                      >
+                        {lastAlertText}
                       </td>
                     </TableRow>
                   );
@@ -287,86 +297,95 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
         </div>
 
         {error && (
-          <p
+          <div
             role="alert"
-            class="mb-3 rounded-lg border border-pine-love/40 bg-pine-love/10 px-3 py-2 text-xs text-pine-love"
+            class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pine-love/40 bg-pine-love/10 px-3 py-2 text-xs text-pine-love"
           >
-            {error}
-          </p>
+            <span>Could not load alert history: {error}</span>
+            <button
+              type="button"
+              onClick={() => void load()}
+              class="cursor-pointer rounded-md border border-pine-love/40 bg-pine-love/20 px-2.5 py-0.5 text-[11px] font-semibold text-pine-love hover:bg-pine-love hover:text-pine-base"
+            >
+              Retry
+            </button>
+          </div>
         )}
 
-        <TableShell>
-          <table class="w-full min-w-[620px] table-fixed text-left">
-            <colgroup>
-              <col class="w-[20%]" />
-              <col class="w-[18%]" />
-              <col class="w-[20%]" />
-              <col class="w-[14%]" />
-              <col class="w-[28%]" />
-            </colgroup>
-            <thead>
-              <TableHeadRow>
-                <TH class="px-3.5">Fired</TH>
-                <TH class="px-3.5">Pool</TH>
-                <TH class="px-3.5">Kind</TH>
-                <TH class="px-3.5">Headroom</TH>
-                <TH class="px-3.5">Channel</TH>
-              </TableHeadRow>
-            </thead>
-            <tbody>
-              {events.length === 0 ? (
-                <tr>
-                  <td colspan={5} class="px-3.5 py-4 text-center text-xs text-pine-subtle">
-                    {loading ? 'Loading history...' : 'No alerts delivered yet.'}
-                  </td>
-                </tr>
-              ) : (
-                events.map((event) => {
-                  const label = poolLabels(event.poolId);
-                  return (
-                    <TableRow key={event.id}>
-                      <td class="truncate px-3.5 font-mono text-xs text-pine-subtle">
-                        {formatCompactDateTime(event.firedAt, timeFormat)}
-                      </td>
-                      <td
-                        class="truncate px-3.5 font-mono text-xs text-pine-iris"
-                        title={label.long}
-                      >
-                        {label.short}
-                      </td>
-                      <td class="truncate px-3.5 text-xs text-pine-gold">
-                        {KIND_LABEL[event.kind] ?? event.kind}
-                        {event.kind === 'milestone' && event.milestoneHours !== null
-                          ? ` ${event.milestoneHours}h`
-                          : ''}
-                      </td>
-                      <td class="px-3.5 font-mono text-xs text-pine-text">
-                        {event.headroomPercent === null
-                          ? '-'
-                          : `${Math.round(event.headroomPercent)}%`}
-                      </td>
-                      <td class="px-3.5 text-xs text-pine-subtle">
-                        {Object.keys(event.channels).length === 0 ? (
-                          <span class="text-pine-subtle">no channel configured</span>
-                        ) : (
-                          <div class="flex flex-wrap items-center gap-1">
-                            {Object.entries(event.channels).map(([key, result]) => (
-                              <ChannelChip
-                                key={key}
-                                name={channelLabel(key, destinations)}
-                                result={result}
-                              />
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                    </TableRow>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </TableShell>
+        {(!error || events.length > 0) && (
+          <TableShell>
+            <table class="w-full min-w-[620px] table-fixed text-left">
+              <colgroup>
+                <col class="w-[20%]" />
+                <col class="w-[18%]" />
+                <col class="w-[20%]" />
+                <col class="w-[14%]" />
+                <col class="w-[28%]" />
+              </colgroup>
+              <thead>
+                <TableHeadRow>
+                  <TH class="px-3.5">Fired</TH>
+                  <TH class="px-3.5">Pool</TH>
+                  <TH class="px-3.5">Kind</TH>
+                  <TH class="px-3.5">Headroom</TH>
+                  <TH class="px-3.5">Channel</TH>
+                </TableHeadRow>
+              </thead>
+              <tbody>
+                {events.length === 0 ? (
+                  <tr>
+                    <td colspan={5} class="px-3.5 py-4 text-center text-xs text-pine-subtle">
+                      {loading ? 'Loading history...' : 'No alerts delivered yet.'}
+                    </td>
+                  </tr>
+                ) : (
+                  events.map((event) => {
+                    const label = poolLabels(event.poolId);
+                    return (
+                      <TableRow key={event.id}>
+                        <td class="truncate px-3.5 font-mono text-xs text-pine-subtle">
+                          {formatCompactDateTime(event.firedAt, timeFormat)}
+                        </td>
+                        <td
+                          class="truncate px-3.5 font-mono text-xs text-pine-iris"
+                          title={label.long}
+                        >
+                          {label.short}
+                        </td>
+                        <td class="truncate px-3.5 text-xs text-pine-gold">
+                          {KIND_LABEL[event.kind] ?? event.kind}
+                          {event.kind === 'milestone' && event.milestoneHours !== null
+                            ? ` ${event.milestoneHours}h`
+                            : ''}
+                        </td>
+                        <td class="px-3.5 font-mono text-xs text-pine-text">
+                          {event.headroomPercent === null
+                            ? '-'
+                            : `${Math.round(event.headroomPercent)}%`}
+                        </td>
+                        <td class="px-3.5 text-xs text-pine-subtle">
+                          {Object.keys(event.channels).length === 0 ? (
+                            <span class="text-pine-subtle">no channel configured</span>
+                          ) : (
+                            <div class="flex flex-wrap items-center gap-1">
+                              {Object.entries(event.channels).map(([key, result]) => (
+                                <ChannelChip
+                                  key={key}
+                                  name={channelLabel(key, destinations)}
+                                  result={result}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                      </TableRow>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </TableShell>
+        )}
 
         {nextBefore && (
           <button
