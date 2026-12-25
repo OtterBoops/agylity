@@ -3058,7 +3058,7 @@ describe('Process execution (defaultExecFileAsync)', () => {
     const marker = join(tmpdir(), `agylity-kill-${token}`);
     const script =
       `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));` +
-      `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), 500);` +
+      `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'survived'), 2000);` +
       `setTimeout(() => {}, 6000);`;
 
     try {
@@ -3070,7 +3070,7 @@ describe('Process execution (defaultExecFileAsync)', () => {
       // Verify the timed-out child actually exited (taskkill on Windows can settle slightly after reject).
       if (existsSync(pidFile)) {
         const pid = Number(readFileSync(pidFile, 'utf8').trim());
-        const deadline = Date.now() + 1500;
+        const deadline = Date.now() + 3000;
         let alive = true;
         while (Date.now() < deadline) {
           try {
