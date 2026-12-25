@@ -2,6 +2,7 @@ import ky, { isHTTPError } from 'ky';
 import { DEFAULT_DISPATCH_EFFORT, DEFAULT_DISPATCH_MODEL } from '../../src/shared/models.ts';
 import type {
   QuotaSnapshot,
+  QuotaHistoryResponse,
   SentryAlertState,
   ConfigData,
   LogEntry,
@@ -160,6 +161,9 @@ export const api = ky.create({
 
 export const getQuota = (force = false): Promise<QuotaSnapshot[]> =>
   api.get(force ? 'quota?refresh=1' : 'quota').json<QuotaSnapshot[]>();
+
+export const getQuotaHistory = (days = 7): Promise<QuotaHistoryResponse> =>
+  api.get(`quota/history?days=${encodeURIComponent(String(days))}`).json<QuotaHistoryResponse>();
 
 export const getAlerts = (): Promise<SentryAlertState | null> =>
   api

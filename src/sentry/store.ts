@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type {
   AlertEvent,
   AlertEventPage,
+  BurnSample,
   DeliveryChannelResult,
   EarlyResetNotice,
   SentryPoolState,
@@ -15,6 +16,7 @@ export type { AlertEvent, AlertEventPage };
 // model, not the source of truth; the DDL is rendered from column specs so a migration cannot drift.
 
 export const SAMPLE_HISTORY_LIMIT = 24;
+export const SAMPLE_HISTORY_RETENTION_DAYS = 14;
 const ALERT_EVENT_RETENTION_ROWS = 2000;
 const ALERT_EVENT_RETENTION_DAYS = 90;
 
@@ -205,8 +207,8 @@ export class SentryStore {
     });
   }
 
-  public writePool(poolId: string, pool: SentryPoolState): void {
-    const now = new Date().toISOString();
+  public writePool(poolId: string, pool: SentryPoolState, nowMs: number = Date.now()): void {
+    const now = new Date(nowMs).toISOString();
     this.inTransaction(() => {
       this.db
         .prepare(
@@ -220,14 +222,13 @@ export class SentryStore {
         )
         .run(poolId, pool.resetTime, pool.remainingFraction, pool.lastAlertSentAt ?? null, now);
 
-      this.db.prepare('DELETE FROM pool_samples WHERE pool_id = ?').run(poolId);
       const insertSample = this.db.prepare(
         'INSERT OR REPLACE INTO pool_samples (pool_id, at, remaining_fraction, reset_time) VALUES (?, ?, ?, ?)'
       );
       for (const sample of pool.samples ?? []) {
         insertSample.run(poolId, sample.at, sample.remainingFraction, sample.resetTime);
       }
-      this.trimSamples(poolId);
+      this.trimSamples(poolId, nowMs);
 
       // The in-memory ledger is the truth for the live cycle: a roll retires milestones, so their rows go.
       this.db
@@ -411,16 +412,56 @@ export class SentryStore {
     });
   }
 
-  private trimSamples(poolId: string): void {
-    this.db
+  private trimSamples(poolId: string, nowMs: number = Date.now()): void {
+    const cutoff = new Date(nowMs - SAMPLE_HISTORY_RETENTION_DAYS * 24 * 3600 * 1000).toISOString();
+    this.db.prepare('DELETE FROM pool_samples WHERE pool_id = ? AND at < ?').run(poolId, cutoff);
+  }
+
+  public listPoolSamples(sinceIso: string): Record<string, BurnSample[]> {
+    const rows = this.db
       .prepare(
-        `DELETE FROM pool_samples
-         WHERE pool_id = ?
-           AND at NOT IN (
-             SELECT at FROM pool_samples WHERE pool_id = ? ORDER BY at DESC LIMIT ?
-           )`
+        'SELECT pool_id, at, remaining_fraction, reset_time FROM pool_samples WHERE at >= ? ORDER BY at ASC'
       )
-      .run(poolId, poolId, SAMPLE_HISTORY_LIMIT);
+      .all(sinceIso) as Array<Record<string, any>>;
+    const byPool: Record<string, BurnSample[]> = {};
+    for (const row of rows) {
+      const poolId = String(row.pool_id);
+      const list = byPool[poolId] ?? [];
+      list.push({
+        at: String(row.at),
+        remainingFraction: Number(row.remaining_fraction),
+        resetTime: String(row.reset_time),
+      });
+      byPool[poolId] = list;
+    }
+    return byPool;
+  }
+
+  public listEarlyResetEvents(sinceIso: string): Array<{
+    id: number;
+    poolId: string;
+    firedAt: string;
+    resetTime: string;
+    headroomPercent: number | null;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, pool_id, fired_at, reset_time, headroom_percent
+         FROM alert_events
+         WHERE kind = 'early_reset' AND fired_at >= ?
+         ORDER BY fired_at ASC, id ASC`
+      )
+      .all(sinceIso) as Array<Record<string, any>>;
+    return rows.map((row) => ({
+      id: Number(row.id),
+      poolId: String(row.pool_id),
+      firedAt: String(row.fired_at),
+      resetTime: String(row.reset_time),
+      headroomPercent:
+        row.headroom_percent === null || row.headroom_percent === undefined
+          ? null
+          : Number(row.headroom_percent),
+    }));
   }
 
   private pruneRetiredMilestones(poolId: string, currentResetTime: string): void {

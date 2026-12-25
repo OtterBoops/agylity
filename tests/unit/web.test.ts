@@ -7323,3 +7323,57 @@ describe('Backlog GitHub sync hardening', () => {
     });
   });
 });
+
+describe('GET /api/quota/history', () => {
+  it('returns cycle_roll transitions, early_reset markers, clamped days, and empty tasks when coordinator is absent', async () => {
+    await withWebServer(
+      'quota-history-',
+      {
+        config: { webUiAuthToken: 'test-token' },
+        setup: ({ dbPath }) => {
+          const db = new AppDatabase(dbPath);
+          const sentryState = new SentryStateManager({ db });
+          const nowMs = Date.now();
+          const cycle1 = new Date(nowMs - 2 * 24 * 3600 * 1000).toISOString();
+          const cycle2 = new Date(nowMs + 5 * 24 * 3600 * 1000).toISOString();
+          const t1 = new Date(nowMs - 3 * 24 * 3600 * 1000).toISOString();
+          const t2 = new Date(nowMs - 2 * 24 * 3600 * 1000 + 60_000).toISOString();
+          const earlyAt = new Date(nowMs - 36 * 3600 * 1000).toISOString();
+
+          const raw = db.getRawDb();
+          const insertSample = raw.prepare(
+            'INSERT INTO pool_samples (pool_id, at, remaining_fraction, reset_time) VALUES (?, ?, ?, ?)'
+          );
+          insertSample.run('gemini', t1, 0.8, cycle1);
+          insertSample.run('gemini', t2, 1.0, cycle2);
+
+          sentryState.recordCycleAlert({
+            poolId: 'gemini',
+            resetTime: cycle1,
+            kind: 'early_reset',
+            headroomPercent: 35,
+            firedAt: earlyAt,
+          });
+
+          return { sentryState };
+        },
+      },
+      async ({ port }) => {
+        const res = await ky.get(`http://127.0.0.1:${port}/api/quota/history?days=99`, {
+          headers: { Authorization: 'Bearer test-token' },
+        });
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get('cache-control'), 'no-store');
+        const body = (await res.json()) as any;
+        assert.equal(body.days, 30, 'days must clamp to 30');
+        assert.deepEqual(body.tasks, [], 'tasks must default to [] when coordinator is absent');
+        assert.equal(body.pools.length, 1);
+        assert.equal(body.pools[0].poolId, 'gemini');
+        assert.equal(body.pools[0].samples.length, 2);
+        assert.equal(body.resets.length, 2);
+        assert.equal(body.resets[0].kind, 'cycle_roll');
+        assert.equal(body.resets[1].kind, 'early_reset');
+      }
+    );
+  });
+});

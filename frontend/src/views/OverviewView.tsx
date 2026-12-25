@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { faXmark } from '@fortawesome/free-solid-svg-icons';
 import type { EarlyResetNotice, QuotaSnapshot, SentryAlertState } from '../types';
 import { QuotaGrid } from '../components/QuotaGrid';
+import { QuotaBurnChart } from '../components/QuotaBurnChart';
 import { OverviewSummary } from '../components/OverviewSummary';
 import { Icon } from '../components/Icon';
 import { VerdictBar } from '../components/VerdictBar';
@@ -124,6 +125,7 @@ export const OverviewView = ({
         lastUpdated={quotaUpdatedAt}
         onRetry={onRetry}
       />
+      <QuotaBurnChart syncKey={quotaUpdatedAt} minHeadroomPercent={minHeadroomPercent} />
       <OverviewSummary
         quota={quota}
         alerts={alerts}

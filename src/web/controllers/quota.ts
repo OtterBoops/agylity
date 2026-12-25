@@ -4,7 +4,20 @@ import { logger } from '../../logs/logger.js';
 import type { WebServerOptions } from '../types.js';
 import { resolveCoordinator } from './dispatchShared.js';
 import type { PoolGroup, QuotaSnapshot } from '../../sentry/models.js';
-import { computeBurnProjection, snapshotsFromSentryState } from '../../sentry/models.js';
+import {
+  POOL_GROUP_ALIASES,
+  POOL_GROUP_DISPLAY_NAMES,
+  computeBurnProjection,
+  snapshotsFromSentryState,
+} from '../../sentry/models.js';
+import { upgradePoolGroupId } from '../../shared/models.js';
+import type {
+  BurnSample,
+  QuotaHistoryPool,
+  QuotaHistoryReset,
+  QuotaHistoryResponse,
+  QuotaHistoryTask,
+} from '../../shared/contracts.js';
 import { toPercentFloor } from '../../shared/percent.js';
 import {
   createInitialState,
@@ -102,6 +115,127 @@ export const handleGetQuota = async (
       code: err?.code,
     });
   }
+};
+
+const DEFAULT_HISTORY_DAYS = 7;
+const MIN_HISTORY_DAYS = 1;
+const MAX_HISTORY_DAYS = 30;
+const POOL_GROUP_ORDER: Record<PoolGroup, number> = { gemini: 0, claude: 1 };
+
+const resolvePoolGroupFromId = (poolId: string): PoolGroup | null => {
+  const raw = poolId.toLowerCase().trim();
+  return POOL_GROUP_ALIASES[raw] ?? POOL_GROUP_ALIASES[raw.split(':')[0]!] ?? null;
+};
+
+export const handleQuotaHistory = (
+  _req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: WebServerOptions,
+  url: URL,
+  method: string
+): void => {
+  if (method !== 'GET') return methodNotAllowed(res);
+
+  const rawDays = url.searchParams.get('days');
+  const parsedDays = rawDays === null ? NaN : Number(rawDays);
+  const days = Number.isFinite(parsedDays)
+    ? Math.min(MAX_HISTORY_DAYS, Math.max(MIN_HISTORY_DAYS, Math.floor(parsedDays)))
+    : DEFAULT_HISTORY_DAYS;
+
+  const untilMs = Date.now();
+  const sinceMs = untilMs - days * 24 * 3600 * 1000;
+  const since = new Date(sinceMs).toISOString();
+  const until = new Date(untilMs).toISOString();
+
+  const rawSamples = options.sentryState?.listPoolSamples(since) ?? {};
+  const mergedSamples = new Map<string, { poolGroup: PoolGroup; samples: BurnSample[] }>();
+  for (const [rawPoolId, samples] of Object.entries(rawSamples)) {
+    const poolGroup = resolvePoolGroupFromId(rawPoolId);
+    if (!poolGroup) continue;
+    const poolId = upgradePoolGroupId(rawPoolId);
+    const existing = mergedSamples.get(poolId);
+    if (!existing) {
+      mergedSamples.set(poolId, { poolGroup, samples: [...samples] });
+    } else {
+      existing.samples.push(...samples);
+    }
+  }
+
+  const pools: QuotaHistoryPool[] = [];
+  const resets: QuotaHistoryReset[] = [];
+
+  for (const [poolId, entry] of mergedSamples) {
+    entry.samples.sort((a, b) => a.at.localeCompare(b.at));
+    // Dedupe samples sharing the same timestamp after merging legacy pool aliases.
+    const deduped: BurnSample[] = [];
+    for (const sample of entry.samples) {
+      const prev = deduped[deduped.length - 1];
+      if (prev && prev.at === sample.at) {
+        deduped[deduped.length - 1] = sample;
+      } else {
+        deduped.push(sample);
+      }
+    }
+
+    for (let i = 1; i < deduped.length; i += 1) {
+      const prev = deduped[i - 1]!;
+      const next = deduped[i]!;
+      if (prev.resetTime && next.resetTime && prev.resetTime !== next.resetTime) {
+        resets.push({
+          poolId,
+          poolGroup: entry.poolGroup,
+          at: next.at,
+          kind: 'cycle_roll',
+        });
+      }
+    }
+
+    pools.push({
+      poolId,
+      poolGroup: entry.poolGroup,
+      displayName: POOL_GROUP_DISPLAY_NAMES[entry.poolGroup],
+      samples: deduped,
+    });
+  }
+
+  pools.sort((a, b) => POOL_GROUP_ORDER[a.poolGroup] - POOL_GROUP_ORDER[b.poolGroup]);
+
+  const earlyResets = options.sentryState?.listEarlyResetEvents(since) ?? [];
+  for (const event of earlyResets) {
+    const poolGroup = resolvePoolGroupFromId(event.poolId);
+    if (!poolGroup) continue;
+    resets.push({
+      poolId: upgradePoolGroupId(event.poolId),
+      poolGroup,
+      at: event.firedAt,
+      kind: 'early_reset',
+    });
+  }
+  resets.sort((a, b) => a.at.localeCompare(b.at));
+
+  const tasks: QuotaHistoryTask[] = [];
+  if (options.coordinator?.queue) {
+    for (const task of options.coordinator.queue.listTasks({ limit: 200 })) {
+      const startedAt = task.claimedAt ?? task.createdAt;
+      const startedMs = Date.parse(startedAt);
+      if (!Number.isFinite(startedMs) || startedMs < sinceMs || startedMs > untilMs) continue;
+      tasks.push({
+        id: task.id,
+        taskNumber: task.taskNumber,
+        title: task.title,
+        tier: task.tier,
+        poolGroup: task.poolGroup,
+        status: task.status,
+        startedAt,
+        completedAt: task.completedAt ?? null,
+        durationMs: task.durationMs,
+      });
+    }
+    tasks.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  }
+
+  const payload: QuotaHistoryResponse = { since, until, days, pools, resets, tasks };
+  return sendJson(res, 200, payload, { 'Cache-Control': 'no-store' });
 };
 
 export const handleGetSummary = (

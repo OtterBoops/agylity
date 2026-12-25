@@ -4076,3 +4076,60 @@ describe('Connect-RPC client: explicit target precedence and probe scheduling', 
     assert.equal((client as any).inFlightFetch, null);
   });
 });
+
+describe('SentryStore sample retention', () => {
+  it('keeps samples across cycle rolls and prunes only rows older than 14 days', () => {
+    const { dir, cleanup } = makeTempDir('sentry-retention-');
+    const db = new AppDatabase(join(dir, 'state.db'));
+    try {
+      const store = new SentryStore(db.getRawDb());
+      const nowMs = Date.now();
+      const staleAt = new Date(nowMs - 15 * 24 * 3600 * 1000).toISOString();
+      const day5At = new Date(nowMs - 5 * 24 * 3600 * 1000).toISOString();
+      const day2At = new Date(nowMs - 2 * 24 * 3600 * 1000).toISOString();
+      const day1At = new Date(nowMs - 1 * 24 * 3600 * 1000).toISOString();
+      const cycle1 = new Date(nowMs - 3 * 24 * 3600 * 1000).toISOString();
+      const cycle2 = new Date(nowMs + 4 * 24 * 3600 * 1000).toISOString();
+
+      store.writePool('gemini', {
+        resetTime: cycle1,
+        remainingFraction: 0.4,
+        firedMilestones: [],
+        lastAlertSentAt: null,
+        samples: [
+          { at: staleAt, remainingFraction: 0.9, resetTime: cycle1 },
+          { at: day5At, remainingFraction: 0.7, resetTime: cycle1 },
+          { at: day2At, remainingFraction: 0.4, resetTime: cycle1 },
+        ],
+      });
+
+      // Cycle roll writes a fresh sample list with a new resetTime.
+      store.writePool('gemini', {
+        resetTime: cycle2,
+        remainingFraction: 1.0,
+        firedMilestones: [],
+        lastAlertSentAt: null,
+        samples: [{ at: day1At, remainingFraction: 1.0, resetTime: cycle2 }],
+      });
+
+      const since7d = new Date(nowMs - 7 * 24 * 3600 * 1000).toISOString();
+      const history = store.listPoolSamples(since7d);
+      assert.deepEqual(history.gemini, [
+        { at: day5At, remainingFraction: 0.7, resetTime: cycle1 },
+        { at: day2At, remainingFraction: 0.4, resetTime: cycle1 },
+        { at: day1At, remainingFraction: 1.0, resetTime: cycle2 },
+      ]);
+
+      // Confirm stale row (>14 days old) was pruned from SQLite directly.
+      const all = store.listPoolSamples('1970-01-01T00:00:00.000Z');
+      assert.equal(all.gemini?.length, 3);
+      assert.equal(
+        all.gemini?.some((s) => s.at === staleAt),
+        false
+      );
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+});

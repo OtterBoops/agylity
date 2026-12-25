@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PoolGroupSchema, ProbeSourceSchema } from './common.js';
+import { PoolGroupSchema, ProbeSourceSchema, TaskStatusSchema, TaskTierSchema } from './common.js';
 
 export const QuotaBucketSchema = z.object({
   bucketId: z.string(),
@@ -63,6 +63,45 @@ export const BurnSampleSchema = z.object({
   at: z.string(),
   remainingFraction: z.number(),
   resetTime: z.string(),
+});
+
+export const QuotaHistoryQuerySchema = z.object({
+  days: z.number().optional(),
+});
+
+export const QuotaHistoryPoolSchema = z.object({
+  poolId: z.string(),
+  poolGroup: PoolGroupSchema,
+  displayName: z.string(),
+  samples: z.array(BurnSampleSchema),
+});
+
+export const QuotaHistoryResetSchema = z.object({
+  poolId: z.string(),
+  poolGroup: PoolGroupSchema,
+  at: z.string(),
+  kind: z.enum(['early_reset', 'cycle_roll']),
+});
+
+export const QuotaHistoryTaskSchema = z.object({
+  id: z.string(),
+  taskNumber: z.number(),
+  title: z.string(),
+  tier: TaskTierSchema,
+  poolGroup: PoolGroupSchema,
+  status: TaskStatusSchema,
+  startedAt: z.string(),
+  completedAt: z.string().nullable(),
+  durationMs: z.number(),
+});
+
+export const QuotaHistoryResponseSchema = z.object({
+  since: z.string(),
+  until: z.string(),
+  days: z.number(),
+  pools: z.array(QuotaHistoryPoolSchema),
+  resets: z.array(QuotaHistoryResetSchema),
+  tasks: z.array(QuotaHistoryTaskSchema),
 });
 
 export const SentryPoolStateSchema = z.object({

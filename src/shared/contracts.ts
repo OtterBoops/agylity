@@ -79,6 +79,41 @@ export interface BurnSample {
   resetTime: string;
 }
 
+export interface QuotaHistoryPool {
+  poolId: string;
+  poolGroup: PoolGroup;
+  displayName: string;
+  samples: BurnSample[];
+}
+
+export interface QuotaHistoryReset {
+  poolId: string;
+  poolGroup: PoolGroup;
+  at: string;
+  kind: 'early_reset' | 'cycle_roll';
+}
+
+export interface QuotaHistoryTask {
+  id: string;
+  taskNumber: number;
+  title: string;
+  tier: TaskTier;
+  poolGroup: PoolGroup;
+  status: TaskStatus;
+  startedAt: string;
+  completedAt: string | null;
+  durationMs: number;
+}
+
+export interface QuotaHistoryResponse {
+  since: string;
+  until: string;
+  days: number;
+  pools: QuotaHistoryPool[];
+  resets: QuotaHistoryReset[];
+  tasks: QuotaHistoryTask[];
+}
+
 export interface SentryPoolState {
   resetTime: string;
   remainingFraction: number;

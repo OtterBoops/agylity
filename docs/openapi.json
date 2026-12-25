@@ -570,6 +570,276 @@
         }
       }
     },
+    "/api/quota/history": {
+      "get": {
+        "summary": "Historical quota burn samples, reset markers, and recent task runs.",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "since": {
+                      "type": "string"
+                    },
+                    "until": {
+                      "type": "string"
+                    },
+                    "days": {
+                      "type": "number"
+                    },
+                    "pools": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "poolId": {
+                            "type": "string"
+                          },
+                          "poolGroup": {
+                            "type": "string",
+                            "enum": [
+                              "gemini",
+                              "claude"
+                            ]
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "samples": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "at": {
+                                  "type": "string"
+                                },
+                                "remainingFraction": {
+                                  "type": "number"
+                                },
+                                "resetTime": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "at",
+                                "remainingFraction",
+                                "resetTime"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "poolId",
+                          "poolGroup",
+                          "displayName",
+                          "samples"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "resets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "poolId": {
+                            "type": "string"
+                          },
+                          "poolGroup": {
+                            "type": "string",
+                            "enum": [
+                              "gemini",
+                              "claude"
+                            ]
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "early_reset",
+                              "cycle_roll"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "poolId",
+                          "poolGroup",
+                          "at",
+                          "kind"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "taskNumber": {
+                            "type": "number"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "tier": {
+                            "type": "string",
+                            "enum": [
+                              "immediate",
+                              "backlog",
+                              "routine"
+                            ]
+                          },
+                          "poolGroup": {
+                            "type": "string",
+                            "enum": [
+                              "gemini",
+                              "claude"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "queued",
+                              "claimed",
+                              "executing",
+                              "completed",
+                              "no_changes",
+                              "failed",
+                              "aborted"
+                            ]
+                          },
+                          "startedAt": {
+                            "type": "string"
+                          },
+                          "completedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "durationMs": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "taskNumber",
+                          "title",
+                          "tier",
+                          "poolGroup",
+                          "status",
+                          "startedAt",
+                          "completedAt",
+                          "durationMs"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "since",
+                    "until",
+                    "days",
+                    "pools",
+                    "resets",
+                    "tasks"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Blocked by the IP allowlist or the cross-site guard",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "clientIp": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Brute-force lockout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "retryAfterSeconds"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/summary": {
       "get": {
         "summary": "Headroom percentage per pool group plus the cached agy version.",

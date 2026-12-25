@@ -384,7 +384,7 @@ export class SentryStateManager {
         lastAlertSentAt: null,
         samples: appendSample(undefined, remainingFraction, nextResetTime, nowMs),
       };
-      this.store.writePool(poolId, pool);
+      this.store.writePool(poolId, pool, nowMs);
       this.state.pools[poolId] = pool;
       return { cycleRolled: true, earlyReset: null };
     }
@@ -413,7 +413,7 @@ export class SentryStateManager {
     }
 
     const commitPool = (): void => {
-      this.store.writePool(poolId, pool);
+      this.store.writePool(poolId, pool, nowMs);
       this.state.pools[poolId] = pool;
       this.earlyResetCandidates.delete(poolId);
     };
@@ -683,6 +683,20 @@ export class SentryStateManager {
 
   listAlertEvents(options: ListAlertEventsOptions = {}): AlertEventPage {
     return this.store.listAlertEvents(options);
+  }
+
+  listPoolSamples(sinceIso: string): Record<string, BurnSample[]> {
+    return this.store.listPoolSamples(sinceIso);
+  }
+
+  listEarlyResetEvents(sinceIso: string): Array<{
+    id: number;
+    poolId: string;
+    firedAt: string;
+    resetTime: string;
+    headroomPercent: number | null;
+  }> {
+    return this.store.listEarlyResetEvents(sinceIso);
   }
 
   clearAlertEvents(): number {

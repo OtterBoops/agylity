@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import type { WebServerOptions } from './types.js';
 import {
   handleGetQuota,
+  handleQuotaHistory,
   handleGetSummary,
   handleGetAlerts,
   handleDismissAlerts,
@@ -47,6 +48,8 @@ import {
   AlertEventPageSchema,
   AlertEventsClearResponseSchema,
   AlertEventsQuerySchema,
+  QuotaHistoryQuerySchema,
+  QuotaHistoryResponseSchema,
   QuotaResponseSchema,
   SentryAlertStateSchema,
   SummaryResponseSchema,
@@ -180,6 +183,20 @@ export const ROUTES: readonly RouteSpec[] = [
       GET: { responses: { 200: QuotaResponseSchema, 500: ErrorResponseSchema } },
     },
     invoke: ({ req, res, options, method }) => handleGetQuota(req, res, options, method),
+  },
+  {
+    path: '/api/quota/history',
+    methods: ['GET'],
+    auth: 'bearer',
+    summary: 'Historical quota burn samples, reset markers, and recent task runs.',
+    operations: {
+      GET: {
+        request: { query: QuotaHistoryQuerySchema },
+        responses: { 200: QuotaHistoryResponseSchema },
+      },
+    },
+    invoke: ({ req, res, options, url, method }) =>
+      handleQuotaHistory(req, res, options, url, method),
   },
   {
     path: '/api/summary',
