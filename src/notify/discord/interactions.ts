@@ -8,8 +8,8 @@ import {
 } from '../../coordinator/models.js';
 import type { DiscordNotifierOptions } from './types.js';
 import { TaskPromptSchema } from './commands.js';
-import { renderQuotaEmbed } from './embeds.js';
-import { createRepoSelectMenu, createDispatchModal } from './components.js';
+import { renderBacklogEmbed, renderQuotaEmbed, renderStatusEmbed } from './embeds.js';
+import { createBacklogModal, createDispatchModal, createRepoSelectMenu } from './components.js';
 
 export interface DiscordInteractionDeps {
   config: ResolvedConfig;
@@ -73,6 +73,21 @@ export const routeInteraction = async (
       await handleQuotaCommand(deps, interaction);
     } else if (interaction.commandName === 'dispatch') {
       await handleDispatchCommand(deps, interaction);
+    } else if (interaction.commandName === 'status') {
+      await handleStatusCommand(deps, interaction);
+    } else if (interaction.commandName === 'backlog') {
+      await handleBacklogCommand(deps, interaction);
+    }
+    return;
+  }
+
+  if (interaction.isButton && interaction.isButton()) {
+    if (typeof interaction.customId === 'string') {
+      if (interaction.customId.startsWith('task_abort:')) {
+        await handleTaskAbortButton(deps, interaction);
+      } else if (interaction.customId.startsWith('task_retry:')) {
+        await handleTaskRetryButton(deps, interaction);
+      }
     }
     return;
   }
@@ -93,12 +108,15 @@ export const routeInteraction = async (
   }
 
   if (interaction.isModalSubmit && interaction.isModalSubmit()) {
-    if (
-      typeof interaction.customId === 'string' &&
-      (interaction.customId === 'modal_dispatch' ||
-        interaction.customId.startsWith('modal_dispatch:'))
-    ) {
-      await handleModalSubmit(deps, interaction);
+    if (typeof interaction.customId === 'string') {
+      if (
+        interaction.customId === 'modal_dispatch' ||
+        interaction.customId.startsWith('modal_dispatch:')
+      ) {
+        await handleModalSubmit(deps, interaction);
+      } else if (interaction.customId === 'modal_backlog') {
+        await handleBacklogModalSubmit(deps, interaction);
+      }
     }
     return;
   }
@@ -528,3 +546,344 @@ const handleModalSubmit = async (deps: DiscordInteractionDeps, interaction: any)
     }
   }
 };
+
+const checkCommandAccess = async (
+  deps: DiscordInteractionDeps,
+  interaction: any,
+  commandName: string
+): Promise<boolean> => {
+  const ownerCheck = deps.verifyOwnerBinding(interaction);
+  if (!ownerCheck.allowed) {
+    if (typeof interaction.reply === 'function') {
+      await interaction.reply({ content: ownerCheck.reason, ephemeral: true });
+    }
+    return false;
+  }
+
+  const allowedChannelId = deps.config.discordNotificationChannelId;
+  const inGuild = typeof interaction.inGuild === 'function' ? interaction.inGuild() : true;
+  if (
+    inGuild &&
+    allowedChannelId &&
+    interaction.channelId &&
+    interaction.channelId !== allowedChannelId
+  ) {
+    if (typeof interaction.reply === 'function') {
+      await interaction.reply({
+        content: `You do not have permission to run /${commandName} in this channel.`,
+        ephemeral: true,
+      });
+    }
+    return false;
+  }
+  return true;
+};
+
+const handleStatusCommand = async (
+  deps: DiscordInteractionDeps,
+  interaction: any
+): Promise<void> => {
+  if (!(await checkCommandAccess(deps, interaction, 'status'))) return;
+
+  const canDefer = typeof interaction.deferReply === 'function';
+  if (canDefer) {
+    try {
+      await interaction.deferReply();
+    } catch (err: any) {
+      logSwallowedInteractionFailure('deferReply (slash status)', interaction, err);
+    }
+  }
+
+  const sendReply = async (payload: Record<string, unknown>): Promise<void> => {
+    if (canDefer && typeof interaction.editReply === 'function') {
+      await interaction.editReply(payload);
+    } else if (typeof interaction.reply === 'function') {
+      await interaction.reply(payload);
+    }
+  };
+
+  if (!deps.options.onStatusRequested) {
+    await sendReply({ content: '[Notice] Coordinator status callback is not registered.' });
+    return;
+  }
+
+  try {
+    const snapshot = await deps.options.onStatusRequested();
+    const embed = renderStatusEmbed(snapshot, deps.config.baseUrl);
+    await sendReply({ embeds: [embed] });
+  } catch (err: any) {
+    await sendReply({
+      content: `[Error] Failed to read status: ${err?.message ?? String(err)}`.slice(0, 2000),
+    });
+  }
+};
+
+const handleBacklogCommand = async (
+  deps: DiscordInteractionDeps,
+  interaction: any
+): Promise<void> => {
+  if (!(await checkCommandAccess(deps, interaction, 'backlog'))) return;
+
+  const subcommand = interaction.options?.getSubcommand?.(false) || 'list';
+  if (subcommand === 'list') {
+    const canDefer = typeof interaction.deferReply === 'function';
+    if (canDefer) {
+      try {
+        await interaction.deferReply();
+      } catch (err: any) {
+        logSwallowedInteractionFailure('deferReply (slash backlog list)', interaction, err);
+      }
+    }
+
+    const sendReply = async (payload: Record<string, unknown>): Promise<void> => {
+      if (canDefer && typeof interaction.editReply === 'function') {
+        await interaction.editReply(payload);
+      } else if (typeof interaction.reply === 'function') {
+        await interaction.reply(payload);
+      }
+    };
+
+    if (!deps.options.onBacklogListRequested) {
+      await sendReply({ content: '[Notice] Backlog list callback is not registered.' });
+      return;
+    }
+
+    try {
+      const items = await deps.options.onBacklogListRequested(10);
+      const embed = renderBacklogEmbed(items, deps.config.baseUrl);
+      await sendReply({ embeds: [embed] });
+    } catch (err: any) {
+      await sendReply({
+        content: `[Error] Failed to list backlog: ${err?.message ?? String(err)}`.slice(0, 2000),
+      });
+    }
+    return;
+  }
+
+  const repositoryInput = String(interaction.options?.getString?.('repository') ?? '').trim();
+  const promptInput = String(interaction.options?.getString?.('prompt') ?? '');
+  const titleInput = String(interaction.options?.getString?.('title') ?? '').trim();
+
+  const ephemeralReply = async (content: string): Promise<void> => {
+    if (typeof interaction.reply === 'function') {
+      await interaction.reply({ content, ephemeral: true });
+    }
+  };
+
+  if (!promptInput.trim()) {
+    const repositories = deps.config.repositories ?? [];
+    if (repositories.length === 0) {
+      await ephemeralReply(NO_REPOSITORIES_NOTICE);
+      return;
+    }
+    const preselected = repositories.find(
+      (r) => r.id === repositoryInput || r.name === repositoryInput
+    );
+    await interaction.showModal(
+      createBacklogModal({
+        repositories,
+        selectedRepoId: preselected?.id ?? '',
+        defaultTitle: titleInput || undefined,
+      })
+    );
+    return;
+  }
+
+  if (!repositoryInput) {
+    await ephemeralReply('[Error] Repository is required when the prompt is given inline.');
+    return;
+  }
+
+  const canDefer = typeof interaction.deferReply === 'function';
+  if (canDefer) {
+    try {
+      await interaction.deferReply({ ephemeral: true });
+    } catch (err: any) {
+      logSwallowedInteractionFailure('deferReply (slash backlog add)', interaction, err);
+    }
+  }
+
+  const sendReply = async (content: string): Promise<void> => {
+    if (canDefer && typeof interaction.editReply === 'function') {
+      await interaction.editReply({ content });
+    } else if (typeof interaction.reply === 'function') {
+      await interaction.reply({ content, ephemeral: true });
+    }
+  };
+
+  await submitBacklogItem(deps, {
+    repositoryInput,
+    title: titleInput || undefined,
+    rawPrompt: promptInput,
+    sendReply,
+  });
+};
+
+const handleBacklogModalSubmit = async (
+  deps: DiscordInteractionDeps,
+  interaction: any
+): Promise<void> => {
+  try {
+    await interaction.deferReply({ ephemeral: true });
+  } catch (err: any) {
+    logSwallowedInteractionFailure('deferReply (modal backlog)', interaction, err);
+  }
+
+  const ownerCheck = deps.verifyOwnerBinding(interaction);
+  if (!ownerCheck.allowed) {
+    await interaction.editReply({ content: ownerCheck.reason });
+    return;
+  }
+
+  const rawRepoId = readStringSelect(interaction, 'backlog_repository');
+  const rawTitle = String(interaction.fields?.getTextInputValue?.('backlog_title') ?? '').trim();
+  const rawPrompt = String(interaction.fields?.getTextInputValue?.('backlog_prompt') ?? '');
+
+  await submitBacklogItem(deps, {
+    repositoryInput: rawRepoId === 'none' ? '' : rawRepoId,
+    title: rawTitle || undefined,
+    rawPrompt,
+    sendReply: async (content) => {
+      await interaction.editReply({ content });
+    },
+  });
+};
+
+const submitBacklogItem = async (
+  deps: DiscordInteractionDeps,
+  params: {
+    repositoryInput: string;
+    title?: string;
+    rawPrompt: string;
+    sendReply: (content: string) => Promise<void>;
+  }
+): Promise<void> => {
+  const repoId = params.repositoryInput.trim();
+  if (!repoId) {
+    await params.sendReply('[Error] Repository is required.');
+    return;
+  }
+
+  const parseResult = TaskPromptSchema.safeParse(params.rawPrompt);
+  if (!parseResult.success) {
+    await params.sendReply(
+      `[Error] Invalid prompt: ${parseResult.error.issues[0]?.message ?? 'Prompt is required'}`.slice(
+        0,
+        2000
+      )
+    );
+    return;
+  }
+
+  if (!deps.options.onBacklogAddRequested) {
+    await params.sendReply('[Error] Backlog add callback is not registered.');
+    return;
+  }
+
+  try {
+    const result = await deps.options.onBacklogAddRequested({
+      repositoryId: repoId,
+      title: params.title,
+      prompt: parseResult.data,
+    });
+    if (!result.success || !result.item) {
+      await params.sendReply(
+        `[Error] Failed to add backlog item: ${result.error ?? 'Unknown error'}`.slice(0, 2000)
+      );
+      return;
+    }
+    const item = result.item;
+    await params.sendReply(
+      `[Success] Backlog item \`#${item.taskNumber}\` added for \`${item.repositoryId}\`: **${item.title}**`.slice(
+        0,
+        2000
+      )
+    );
+  } catch (err: any) {
+    await params.sendReply(
+      `[Error] Failed to add backlog item: ${err?.message ?? String(err)}`.slice(0, 2000)
+    );
+  }
+};
+
+const handleTaskActionButton = async (
+  deps: DiscordInteractionDeps,
+  interaction: any,
+  action: 'abort' | 'retry'
+): Promise<void> => {
+  const ownerCheck = deps.verifyOwnerBinding(interaction);
+  if (!ownerCheck.allowed) {
+    if (typeof interaction.reply === 'function') {
+      await interaction.reply({ content: ownerCheck.reason, ephemeral: true });
+    }
+    return;
+  }
+
+  const prefix = action === 'abort' ? 'task_abort:' : 'task_retry:';
+  const taskId = String(interaction.customId ?? '')
+    .slice(prefix.length)
+    .trim();
+  const canDefer = typeof interaction.deferReply === 'function';
+  if (canDefer) {
+    try {
+      await interaction.deferReply({ ephemeral: true });
+    } catch (err: any) {
+      logSwallowedInteractionFailure(`deferReply (button ${action})`, interaction, err);
+    }
+  }
+
+  const sendReply = async (content: string): Promise<void> => {
+    if (canDefer && typeof interaction.editReply === 'function') {
+      await interaction.editReply({ content });
+    } else if (typeof interaction.reply === 'function') {
+      await interaction.reply({ content, ephemeral: true });
+    }
+  };
+
+  if (!taskId) {
+    await sendReply('[Error] Missing task ID.');
+    return;
+  }
+
+  const callback =
+    action === 'abort' ? deps.options.onTaskAbortRequested : deps.options.onTaskRetryRequested;
+  if (!callback) {
+    await sendReply(`[Error] Coordinator ${action} callback is not registered.`);
+    return;
+  }
+
+  try {
+    const result = await callback(taskId);
+    const shortId = taskId.slice(0, 8);
+    if (!result.success) {
+      await sendReply(
+        `[Error] Could not ${action} task \`#${shortId}\`: ${result.error ?? 'Unknown error'}`.slice(
+          0,
+          2000
+        )
+      );
+      return;
+    }
+
+    if (action === 'abort') {
+      await sendReply(
+        `[Success] Abort requested for task \`#${(result.taskId || taskId).slice(0, 8)}\`.`
+      );
+    } else {
+      const nextId = (result.taskId || taskId).slice(0, 8);
+      await sendReply(
+        `[Success] Retried task \`#${shortId}\`${nextId !== shortId ? ` as \`#${nextId}\`` : ''}.`
+      );
+    }
+  } catch (err: any) {
+    await sendReply(
+      `[Error] Failed to ${action} task: ${err?.message ?? String(err)}`.slice(0, 2000)
+    );
+  }
+};
+
+const handleTaskAbortButton = (deps: DiscordInteractionDeps, interaction: any): Promise<void> =>
+  handleTaskActionButton(deps, interaction, 'abort');
+
+const handleTaskRetryButton = (deps: DiscordInteractionDeps, interaction: any): Promise<void> =>
+  handleTaskActionButton(deps, interaction, 'retry');

@@ -54,6 +54,10 @@ import {
   TaskPromptSchema,
 } from '../../src/notify/adapters/discord.js';
 import { buildSlashCommandDefinitions } from '../../src/notify/discord/commands.js';
+import { createTaskActionRow, createBacklogModal } from '../../src/notify/discord/components.js';
+import { renderStatusEmbed, renderBacklogEmbed } from '../../src/notify/discord/embeds.js';
+import type { StatusSnapshot } from '../../src/notify/types.js';
+import type { BacklogTaskRecord } from '../../src/shared/contracts.js';
 import { BUILTIN_DEFAULTS } from '../../src/config/registry.js';
 
 const execFileAsync = promisify(execFile);
@@ -3719,5 +3723,362 @@ describe('Notifications: type registry and per-type switches', () => {
 
     assert.deepEqual(channelBroadcasts, []);
     assert.deepEqual(interactionRelays, ['polling', 'completed']);
+  });
+});
+
+describe('Discord operational controls (/status, /backlog, Abort/Retry)', () => {
+  const sampleStatusSnapshot = (overrides: Partial<StatusSnapshot> = {}): StatusSnapshot => ({
+    forecast: {
+      evaluatedAt: '2026-12-25T12:00:00.000Z',
+      headline: 'Ready to dispatch',
+      state: 'armed',
+      tone: 'ready',
+      pool: 'gemini',
+      gates: {
+        manual: { status: 'ready', reason: 'Pool healthy' },
+        backlog: { status: 'ready', reason: '2 pending items' },
+        routines: { status: 'holding', reason: 'No routines due' },
+      },
+      overageAllowed: false,
+      warnings: ['Runner #2 is idle'],
+      live: {
+        runnersOnline: 1,
+        activeCount: 1,
+        pendingBacklogCount: 2,
+        readyRoutineCount: 0,
+        activeRun: {
+          id: 'task-12345678-abcd',
+          title: 'Fix login bug',
+          poolGroup: 'gemini',
+          startedAt: '2026-12-25T11:55:00.000Z',
+          runnerName: 'runner-a',
+        },
+        nextUp: {
+          kind: 'backlog',
+          title: 'Add metrics endpoint',
+          poolGroup: 'gemini',
+          detail: 'repo-1',
+        },
+        window: null,
+      },
+    },
+    activeRuns: [
+      {
+        id: 'task-12345678-abcd',
+        title: 'Fix login bug',
+        poolGroup: 'gemini',
+        startedAt: '2026-12-25T11:55:00.000Z',
+        runnerName: 'runner-a',
+      },
+    ],
+    runnersOnline: 1,
+    runnersTotal: 2,
+    ...overrides,
+  });
+
+  const sampleBacklogItem = (overrides: Partial<BacklogTaskRecord> = {}): BacklogTaskRecord => ({
+    id: 'backlog-1',
+    taskNumber: 42,
+    title: 'Add metrics endpoint',
+    prompt: 'Expose Prometheus metrics on /metrics',
+    repositoryId: 'repo-1',
+    cascade: [],
+    autoCreatePr: true,
+    priorityOrder: 0,
+    status: 'pending',
+    attemptCount: 0,
+    maxAttempts: 3,
+    createdAt: '2026-12-25T10:00:00.000Z',
+    updatedAt: '2026-12-25T10:00:00.000Z',
+    ...overrides,
+  });
+
+  it('registers /status and /backlog slash commands with list and add subcommands', () => {
+    const definitions = buildSlashCommandDefinitions() as any[];
+    const names = definitions.map((d) => d.name);
+    assert.ok(names.includes('status'));
+    assert.ok(names.includes('backlog'));
+
+    const backlog = definitions.find((d) => d.name === 'backlog');
+    const subNames = backlog.options.map((o: any) => o.name);
+    assert.deepEqual(subNames, ['list', 'add']);
+
+    const add = backlog.options.find((o: any) => o.name === 'add');
+    const addOptions = new Map(add.options.map((o: any) => [o.name, o]));
+    for (const optName of ['repository', 'prompt', 'title']) {
+      const opt = addOptions.get(optName) as any;
+      assert.ok(opt, `/backlog add missing ${optName}`);
+      assert.ok(!opt.required, `/backlog add ${optName} must be optional`);
+    }
+  });
+
+  it('createTaskActionRow builds Abort for queued/active, Retry for failed, and null otherwise', () => {
+    for (const step of ['polling', 'waking', 'executing']) {
+      const row = createTaskActionRow('task-abc', step);
+      assert.ok(row, `expected row for ${step}`);
+      const button = row.components[0]?.toJSON() as any;
+      assert.equal(button.custom_id, 'task_abort:task-abc');
+      assert.equal(button.label, 'Abort');
+    }
+
+    const failedRow = createTaskActionRow('task-xyz', 'failed');
+    assert.ok(failedRow);
+    const retryButton = failedRow.components[0]?.toJSON() as any;
+    assert.equal(retryButton.custom_id, 'task_retry:task-xyz');
+    assert.equal(retryButton.label, 'Retry');
+
+    for (const step of ['completed', 'no_changes', 'aborted']) {
+      assert.equal(createTaskActionRow('task-done', step), null);
+    }
+  });
+
+  it('renderStatusEmbed renders forecast headline, runner counts, active runs, and gates', () => {
+    const embed = renderStatusEmbed(sampleStatusSnapshot(), 'https://agylity.example').toJSON();
+    assert.equal(embed.title, '[Status] Ready to dispatch');
+    assert.equal(embed.url, 'https://agylity.example/tasks');
+    assert.ok(embed.description?.includes('1/2'));
+    assert.ok(embed.description?.includes('armed'));
+    assert.ok(embed.fields?.some((f) => f.name === 'Gates' && f.value.includes('Manual')));
+    assert.ok(
+      embed.fields?.some((f) => f.name === 'Active Runs (1)' && f.value.includes('Fix login bug'))
+    );
+    assert.ok(embed.fields?.some((f) => f.name === 'Next Up'));
+  });
+
+  it('renderBacklogEmbed renders empty state and pending items', () => {
+    const empty = renderBacklogEmbed([], 'https://agylity.example').toJSON();
+    assert.equal(empty.description, 'No pending backlog items.');
+
+    const populated = renderBacklogEmbed([sampleBacklogItem()]).toJSON();
+    assert.ok(populated.description?.includes('#42'));
+    assert.ok(populated.description?.includes('repo-1'));
+    assert.ok(populated.description?.includes('Add metrics endpoint'));
+  });
+
+  it('createBacklogModal builds a Components V2 modal with repo select, optional title, and required prompt', () => {
+    const modal = createBacklogModal({
+      repositories: [{ id: 'repo-1', name: 'Core' }],
+      selectedRepoId: 'repo-1',
+      defaultTitle: 'Quick item',
+    });
+    const data = modal.toJSON() as any;
+    assert.equal(data.custom_id, 'modal_backlog');
+    const ids = data.components.map((c: any) => c.component?.custom_id);
+    assert.deepEqual(ids, ['backlog_repository', 'backlog_title', 'backlog_prompt']);
+  });
+
+  it('handles /status command and enforces owner binding', async () => {
+    const notifier = new DiscordNotifier(
+      { discordOwnerUserId: 'owner-1', discordNotificationChannelId: 'channel-1' },
+      { onStatusRequested: async () => sampleStatusSnapshot() }
+    );
+
+    const blocked = createMockInteraction({
+      userId: 'intruder',
+      channelId: 'channel-1',
+      commandName: 'status',
+    });
+    await notifier.handleInteraction(blocked);
+    assert.equal(blocked.state.replied, true);
+    assert.ok(String(blocked.state.replyData?.content).includes('[Blocked]'));
+
+    const allowed = createMockInteraction({
+      userId: 'owner-1',
+      channelId: 'channel-1',
+      commandName: 'status',
+    });
+    await notifier.handleInteraction(allowed);
+    assert.equal(allowed.state.deferred, true);
+    assert.equal(allowed.state.editedData?.embeds?.length, 1);
+    assert.equal(allowed.state.editedData.embeds[0].toJSON().title, '[Status] Ready to dispatch');
+  });
+
+  it('handles /backlog list and /backlog add (inline and modal)', async () => {
+    const added: Array<{ repositoryId: string; title?: string; prompt: string }> = [];
+    const notifier = new DiscordNotifier(
+      {
+        discordOwnerUserId: 'owner-1',
+        discordNotificationChannelId: 'channel-1',
+        repositories: [{ id: 'repo-1', name: 'Core', path: '/repo', defaultBranch: 'main' }],
+      },
+      {
+        onBacklogListRequested: async () => [sampleBacklogItem()],
+        onBacklogAddRequested: async (req) => {
+          added.push(req);
+          return {
+            success: true,
+            item: sampleBacklogItem({
+              repositoryId: req.repositoryId,
+              title: req.title ?? 'Derived title',
+              prompt: req.prompt,
+            }),
+          };
+        },
+      }
+    );
+
+    const listInteraction = createMockInteraction({
+      userId: 'owner-1',
+      channelId: 'channel-1',
+      commandName: 'backlog',
+    }) as any;
+    listInteraction.options = {
+      getSubcommand: () => 'list',
+      getString: () => null,
+    };
+    await notifier.handleInteraction(listInteraction);
+    assert.equal(listInteraction.state.editedData?.embeds?.length, 1);
+    assert.ok(listInteraction.state.editedData.embeds[0].toJSON().description.includes('#42'));
+
+    const modalTrigger = createMockInteraction({
+      userId: 'owner-1',
+      channelId: 'channel-1',
+      commandName: 'backlog',
+    }) as any;
+    modalTrigger.options = {
+      getSubcommand: () => 'add',
+      getString: (name: string) => (name === 'repository' ? 'repo-1' : null),
+    };
+    await notifier.handleInteraction(modalTrigger);
+    assert.equal(modalTrigger.state.modalShown?.toJSON().custom_id, 'modal_backlog');
+
+    const inlineAdd = createMockInteraction({
+      userId: 'owner-1',
+      channelId: 'channel-1',
+      commandName: 'backlog',
+    }) as any;
+    inlineAdd.options = {
+      getSubcommand: () => 'add',
+      getString: (name: string) => {
+        if (name === 'repository') return 'repo-1';
+        if (name === 'prompt') return 'Add health checks';
+        if (name === 'title') return 'Health checks';
+        return null;
+      },
+    };
+    await notifier.handleInteraction(inlineAdd);
+    assert.equal(added.length, 1);
+    assert.equal(added[0]!.repositoryId, 'repo-1');
+    assert.equal(added[0]!.title, 'Health checks');
+    assert.ok(String(inlineAdd.state.editedData?.content).includes('[Success]'));
+  });
+
+  it('handles modal_backlog submission and blocks unauthorized users', async () => {
+    const added: Array<{ repositoryId: string; title?: string; prompt: string }> = [];
+    const notifier = new DiscordNotifier(
+      { discordOwnerUserId: 'owner-1' },
+      {
+        onBacklogAddRequested: async (req) => {
+          added.push(req);
+          return {
+            success: true,
+            item: sampleBacklogItem({
+              repositoryId: req.repositoryId,
+              title: req.title ?? 'From modal',
+              prompt: req.prompt,
+            }),
+          };
+        },
+      }
+    );
+
+    const makeSubmit = (userId: string) => {
+      const mock = createMockInteraction({ userId, customId: 'modal_backlog' }) as any;
+      mock.isChatInputCommand = () => false;
+      mock.isModalSubmit = () => true;
+      mock.fields = {
+        getTextInputValue: (id: string) => {
+          if (id === 'backlog_title') return 'Modal title';
+          if (id === 'backlog_prompt') return 'Implement modal submission';
+          return '';
+        },
+        getStringSelectValues: (id: string) => (id === 'backlog_repository' ? ['repo-1'] : []),
+      };
+      return mock;
+    };
+
+    const blocked = makeSubmit('intruder');
+    await notifier.handleInteraction(blocked);
+    assert.equal(added.length, 0);
+    assert.ok(String(blocked.state.editedData?.content).includes('[Blocked]'));
+
+    const allowed = makeSubmit('owner-1');
+    await notifier.handleInteraction(allowed);
+    assert.equal(added.length, 1);
+    assert.equal(added[0]!.title, 'Modal title');
+    assert.ok(String(allowed.state.editedData?.content).includes('[Success]'));
+  });
+
+  it('handles Abort and Retry button interactions with owner verification', async () => {
+    const aborted: string[] = [];
+    const retried: string[] = [];
+    const notifier = new DiscordNotifier(
+      { discordOwnerUserId: 'owner-1' },
+      {
+        onTaskAbortRequested: async (taskId) => {
+          aborted.push(taskId);
+          return { success: true, taskId, status: 'aborted' };
+        },
+        onTaskRetryRequested: async (taskId) => {
+          retried.push(taskId);
+          return { success: true, taskId: 'task-new-99', status: 'queued' };
+        },
+      }
+    );
+
+    const makeButton = (userId: string, customId: string) => {
+      const mock = createMockInteraction({ userId, customId }) as any;
+      mock.isChatInputCommand = () => false;
+      mock.isButton = () => true;
+      return mock;
+    };
+
+    const deniedAbort = makeButton('intruder', 'task_abort:task-1');
+    await notifier.handleInteraction(deniedAbort);
+    assert.deepEqual(aborted, []);
+    assert.ok(String(deniedAbort.state.replyData?.content).includes('[Blocked]'));
+
+    const allowedAbort = makeButton('owner-1', 'task_abort:task-1');
+    await notifier.handleInteraction(allowedAbort);
+    assert.deepEqual(aborted, ['task-1']);
+    assert.ok(String(allowedAbort.state.editedData?.content).includes('[Success]'));
+
+    const allowedRetry = makeButton('owner-1', 'task_retry:task-2');
+    await notifier.handleInteraction(allowedRetry);
+    assert.deepEqual(retried, ['task-2']);
+    assert.ok(String(allowedRetry.state.editedData?.content).includes('task-new'));
+  });
+
+  it('attaches Abort button on queued and Retry button on failed dispatch embeds', async () => {
+    const sent: any[] = [];
+    const fakeClient = {
+      channels: {
+        fetch: async () => ({
+          send: async (payload: any) => {
+            sent.push(payload);
+          },
+        }),
+      },
+    };
+    const notifier = new DiscordNotifier(
+      { discordNotificationChannelId: 'channel-1', discordOwnerUserId: 'owner-1' },
+      { client: fakeClient }
+    );
+    notifier.initialized = true;
+
+    await notifier.notifyDispatchStatus({ status: 'polling', taskId: 'task-q1' });
+    await notifier.notifyDispatchStatus({ status: 'failed', taskId: 'task-f1', error: 'Boom' });
+    await notifier.notifyDispatchStatus({ status: 'completed', taskId: 'task-c1' });
+
+    assert.equal(sent.length, 3);
+    assert.equal(
+      sent[0].components?.[0]?.components?.[0]?.toJSON().custom_id,
+      'task_abort:task-q1'
+    );
+    assert.equal(
+      sent[1].components?.[0]?.components?.[0]?.toJSON().custom_id,
+      'task_retry:task-f1'
+    );
+    assert.equal(sent[2].components, undefined);
   });
 });

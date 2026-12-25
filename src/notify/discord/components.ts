@@ -1,5 +1,7 @@
 import {
   ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   StringSelectMenuBuilder,
   ModalBuilder,
   TextInputBuilder,
@@ -169,4 +171,77 @@ export const createDispatchModal = (
   }
 
   return modal;
+};
+
+export interface CreateBacklogModalOptions {
+  repositories?: DispatchRepositoryOption[];
+  selectedRepoId?: string;
+  defaultTitle?: string;
+}
+
+export const createBacklogModal = (options?: CreateBacklogModalOptions): ModalBuilder => {
+  const modal = new ModalBuilder().setCustomId('modal_backlog').setTitle('Add Backlog Item');
+
+  modal.addComponents(
+    new LabelBuilder().setLabel('Repository').setStringSelectMenuComponent(
+      buildRepositorySelect(options?.repositories ?? [], {
+        customId: 'backlog_repository',
+        placeholder: 'Select target repository',
+        selectedRepoId: options?.selectedRepoId,
+      })
+    )
+  );
+
+  const titleInput = new TextInputBuilder()
+    .setCustomId('backlog_title')
+    .setStyle(TextInputStyle.Short)
+    .setPlaceholder('Optional short title (auto-derived from prompt)')
+    .setRequired(false)
+    .setMaxLength(120);
+  if (options?.defaultTitle?.trim()) {
+    titleInput.setValue(options.defaultTitle.trim().slice(0, 120));
+  }
+
+  const promptInput = new TextInputBuilder()
+    .setCustomId('backlog_prompt')
+    .setStyle(TextInputStyle.Paragraph)
+    .setPlaceholder('Describe the backlog task instructions...')
+    .setRequired(true)
+    .setMinLength(1)
+    .setMaxLength(4000);
+
+  modal.addComponents(
+    new LabelBuilder().setLabel('Title (optional)').setTextInputComponent(titleInput),
+    new LabelBuilder().setLabel('Task Prompt / Objectives').setTextInputComponent(promptInput)
+  );
+
+  return modal;
+};
+
+export const createTaskActionRow = (
+  taskId: string,
+  step: string
+): ActionRowBuilder<ButtonBuilder> | null => {
+  const id = taskId.trim();
+  if (!id) return null;
+
+  if (step === 'polling' || step === 'waking' || step === 'executing') {
+    return new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`task_abort:${id}`.slice(0, 100))
+        .setLabel('Abort')
+        .setStyle(ButtonStyle.Danger)
+    );
+  }
+
+  if (step === 'failed') {
+    return new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`task_retry:${id}`.slice(0, 100))
+        .setLabel('Retry')
+        .setStyle(ButtonStyle.Primary)
+    );
+  }
+
+  return null;
 };
