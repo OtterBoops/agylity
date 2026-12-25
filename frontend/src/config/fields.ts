@@ -160,6 +160,13 @@ export const SCHEDULING_FIELDS: FieldDef[] = [
     hint: 'Minimum headroom for manual pre-reset dispatch once its window opens (default: 30%).',
   },
   {
+    key: 'autonomyQuenchMinutes',
+    label: 'Autonomy quench after manual dispatch (min)',
+    type: 'number',
+    placeholder: '120',
+    hint: 'Pause autonomous backlog and routines after a manual immediate run; 0 disables automatic quench (default: 120m).',
+  },
+  {
     key: 'backlogMinHeadroomPercent',
     label: 'Backlog minimum headroom (%)',
     type: 'number',

@@ -3971,6 +3971,45 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       );
     });
 
+    it('respects autonomyQuenchMinutes=0 for automatic quench while honoring manual pause and clear', async () => {
+      return withCoordinator(
+        'orch_quench_cfg_',
+        (dir) => ({
+          coordinatorEnabled: true,
+          autonomyQuenchMinutes: 0,
+          defaultDispatchModel: 'claude-sonnet-5-5',
+          poolGroupPolicies: {
+            claude: { alertsEnabled: true, dispatchEnabled: true },
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+          },
+          repositories: [
+            {
+              id: 'agylity',
+              name: 'OtterBoops/agylity',
+              path: dir,
+              defaultBranch: 'main',
+            },
+          ],
+        }),
+        async ({ coordinator }) => {
+          const now = Date.now();
+          coordinator.setLastManualDispatchAt(now);
+          assert.equal(coordinator.getAutonomyQuench(now).quenched, false);
+
+          const paused = coordinator.setAutonomyQuench(45, now);
+          assert.equal(paused.quenched, true);
+          assert.equal(paused.remainingMs, 45 * 60_000);
+          assert.ok(paused.until);
+
+          const cleared = coordinator.clearAutonomyQuench(now);
+          assert.equal(cleared.quenched, false);
+          assert.equal(cleared.remainingMs, 0);
+          assert.equal(cleared.until, null);
+          assert.equal(coordinator.getAutonomyQuench(now).quenched, false);
+        }
+      );
+    });
+
     it('auto-triggers eligible routine tasks when pool reset is imminent and dedupes per cycle', async () => {
       return withCoordinator(
         'orch_routine_sched_',

@@ -65,8 +65,12 @@ export const triggerEligibleAutonomousTasks = async (
   }
 
   const now = Date.now();
-  if (core.getAutonomyQuench(now).quenched) {
-    core.log.debug('Autonomous task scheduling quenched (manual activity within past 2h)');
+  const quench = core.getAutonomyQuench(now);
+  if (quench.quenched) {
+    core.log.debug(
+      'Autonomous task scheduling quenched (%ds remaining)',
+      Math.ceil(quench.remainingMs / 1000)
+    );
     return [];
   }
 

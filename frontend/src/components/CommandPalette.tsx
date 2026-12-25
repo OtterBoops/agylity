@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { route } from 'preact-router';
-import { getBacklogTasks, getRoutines, getTasks } from '../api';
+import {
+  clearAutonomyQuench,
+  getBacklogTasks,
+  getRoutines,
+  getTasks,
+  setAutonomyQuench,
+} from '../api';
+import { pushToast } from '../state/toastStore';
 import type { BacklogTaskRecord, RoutineTaskRecord, SwarmTask } from '../types';
 import { ModalDialog } from './ModalDialog';
 import {
@@ -10,6 +17,8 @@ import {
   faCodeBranch,
   faKey,
   faNetworkWired,
+  faPause,
+  faPlay,
   faPlus,
   faRotate,
   faSearch,
@@ -228,6 +237,98 @@ export const CommandPalette = ({
         onOpenDispatch();
       },
     },
+    ...(coordinatorEnabled
+      ? [
+          {
+            id: 'act-pause-autonomy-1h',
+            title: 'Pause autonomy (1 hour)',
+            category: 'Action' as const,
+            icon: faPause,
+            keywords: 'quench freeze autonomous pause 60m',
+            action: () => {
+              onClose();
+              void setAutonomyQuench(60)
+                .then(() => {
+                  pushToast({ tone: 'success', title: 'Autonomy paused for 1h' });
+                  onRefresh();
+                })
+                .catch((err) =>
+                  pushToast({
+                    tone: 'error',
+                    title: 'Failed to pause autonomy',
+                    message: err instanceof Error ? err.message : undefined,
+                  })
+                );
+            },
+          },
+          {
+            id: 'act-pause-autonomy-2h',
+            title: 'Pause autonomy (2 hours)',
+            category: 'Action' as const,
+            icon: faPause,
+            keywords: 'quench freeze autonomous pause 120m',
+            action: () => {
+              onClose();
+              void setAutonomyQuench(120)
+                .then(() => {
+                  pushToast({ tone: 'success', title: 'Autonomy paused for 2h' });
+                  onRefresh();
+                })
+                .catch((err) =>
+                  pushToast({
+                    tone: 'error',
+                    title: 'Failed to pause autonomy',
+                    message: err instanceof Error ? err.message : undefined,
+                  })
+                );
+            },
+          },
+          {
+            id: 'act-pause-autonomy-4h',
+            title: 'Pause autonomy (4 hours)',
+            category: 'Action' as const,
+            icon: faPause,
+            keywords: 'quench freeze autonomous pause 240m',
+            action: () => {
+              onClose();
+              void setAutonomyQuench(240)
+                .then(() => {
+                  pushToast({ tone: 'success', title: 'Autonomy paused for 4h' });
+                  onRefresh();
+                })
+                .catch((err) =>
+                  pushToast({
+                    tone: 'error',
+                    title: 'Failed to pause autonomy',
+                    message: err instanceof Error ? err.message : undefined,
+                  })
+                );
+            },
+          },
+          {
+            id: 'act-resume-autonomy',
+            title: 'Resume autonomy now',
+            category: 'Action' as const,
+            icon: faPlay,
+            keywords: 'unquench clear pause resume autonomous',
+            action: () => {
+              onClose();
+              void clearAutonomyQuench()
+                .then(() => {
+                  pushToast({ tone: 'success', title: 'Autonomy resumed' });
+                  onRefresh();
+                })
+                .catch((err) =>
+                  pushToast({
+                    tone: 'error',
+                    title: 'Failed to resume autonomy',
+                    message: err instanceof Error ? err.message : undefined,
+                  })
+                );
+            },
+          },
+        ]
+      : []),
     {
       id: 'act-refresh',
       title: 'Refresh Quotas & Sentry Probe Now',

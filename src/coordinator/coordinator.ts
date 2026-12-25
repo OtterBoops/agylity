@@ -1,6 +1,9 @@
 import { EventEmitter } from 'node:events';
 import type { ConfigStore } from '../config/store.js';
-import { DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT } from '../shared/defaults.js';
+import {
+  DEFAULT_AUTONOMY_QUENCH_MINUTES,
+  DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
+} from '../shared/defaults.js';
 import type { ModelCatalogProvider } from './catalog.js';
 import { createBurnKickTracker } from './burnKick.js';
 import { computeDispatchForecast } from './forecast.js';
@@ -26,7 +29,6 @@ import {
 } from './models.js';
 import {
   createCoordinatorState,
-  AUTONOMY_QUENCH_MS,
   type CoordinatorCore,
   type CoordinatorState,
 } from './coordinatorSupport.js';
@@ -107,6 +109,8 @@ export class Coordinator {
     this.state = createCoordinatorState();
     this.state.lastManualDispatchAt =
       Number(this.queue.getRuntimeValue('lastManualDispatchAt') ?? 0) || 0;
+    this.state.autonomyQuenchUntil =
+      Number(this.queue.getRuntimeValue('autonomyQuenchUntil') ?? 0) || 0;
   }
 
   private get core(): CoordinatorCore {
@@ -175,16 +179,56 @@ export class Coordinator {
   }
 
   public getAutonomyQuench(nowMs: number = Date.now()): { quenched: boolean; remainingMs: number } {
-    const remainingMs =
-      this.state.lastManualDispatchAt > 0
-        ? Math.max(0, this.state.lastManualDispatchAt + AUTONOMY_QUENCH_MS - nowMs)
+    const quenchMinutes =
+      this.configStore.resolveConfig().autonomyQuenchMinutes ?? DEFAULT_AUTONOMY_QUENCH_MINUTES;
+    const autoRemainingMs =
+      quenchMinutes > 0 && this.state.lastManualDispatchAt > 0
+        ? Math.max(0, this.state.lastManualDispatchAt + quenchMinutes * 60_000 - nowMs)
         : 0;
+    const manualRemainingMs =
+      this.state.autonomyQuenchUntil > 0 ? Math.max(0, this.state.autonomyQuenchUntil - nowMs) : 0;
+    const remainingMs = Math.max(autoRemainingMs, manualRemainingMs);
     return { quenched: remainingMs > 0, remainingMs };
   }
 
   public setLastManualDispatchAt(timestampMs: number): void {
     this.state.lastManualDispatchAt = timestampMs;
     this.queue.setRuntimeValue('lastManualDispatchAt', String(timestampMs));
+  }
+
+  public setAutonomyQuench(
+    durationMinutes: number,
+    nowMs: number = Date.now()
+  ): { quenched: boolean; remainingMs: number; until: string | null } {
+    const untilMs = durationMinutes > 0 ? nowMs + durationMinutes * 60_000 : 0;
+    this.state.autonomyQuenchUntil = untilMs;
+    this.queue.setRuntimeValue('autonomyQuenchUntil', String(untilMs));
+    const status = this.getAutonomyQuench(nowMs);
+    return {
+      quenched: status.quenched,
+      remainingMs: status.remainingMs,
+      until: status.quenched ? new Date(nowMs + status.remainingMs).toISOString() : null,
+    };
+  }
+
+  public clearAutonomyQuench(nowMs: number = Date.now()): {
+    quenched: boolean;
+    remainingMs: number;
+    until: string | null;
+  } {
+    this.state.lastManualDispatchAt = 0;
+    this.state.autonomyQuenchUntil = 0;
+    this.queue.setRuntimeValue('lastManualDispatchAt', '0');
+    this.queue.setRuntimeValue('autonomyQuenchUntil', '0');
+    const pools = this.getActivePools();
+    if (pools.length > 0) {
+      void this.triggerEligibleAutonomousTasks(pools).catch((autonomyErr) =>
+        this.log.error('Autonomous evaluator failed after clearing quench: %s', autonomyErr)
+      );
+      this.bus.emit('task:available');
+    }
+    const status = this.getAutonomyQuench(nowMs);
+    return { quenched: status.quenched, remainingMs: status.remainingMs, until: null };
   }
 
   public getActivePools(): QuotaSnapshot[] {

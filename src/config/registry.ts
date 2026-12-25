@@ -30,6 +30,7 @@ import {
   milestoneHoursEnv,
   warnEnvFallback,
 } from './env.js';
+import { DEFAULT_AUTONOMY_QUENCH_MINUTES } from '../shared/defaults.js';
 import type { AppConfig, ConfigDocGroup } from './types.js';
 
 /** Section order and headings of the generated env reference. */
@@ -577,6 +578,19 @@ export const CONFIG_REGISTRY = [
     envSchema: z.coerce.number().min(0).max(100),
     description:
       'Pre-reset burn floor: minimum remaining pool headroom percentage for a manual `pre_reset` dispatch to be released once its window opens. Falls back to `MIN_DISPATCH_HEADROOM_PERCENT` when unset or `0`; routines gate on their own `min_headroom_percent` instead.',
+  },
+  {
+    group: 'coordinator',
+    type: 'number',
+    defaultLabel: '120',
+    example: 'comment',
+    key: 'autonomyQuenchMinutes',
+    value: DEFAULT_AUTONOMY_QUENCH_MINUTES,
+    overrideSchema: z.number().int().min(0),
+    env: 'AUTONOMY_QUENCH_MINUTES',
+    envSchema: z.coerce.number().int().min(0),
+    description:
+      'Minutes to quench autonomous backlog and routine scheduling after a manual `immediate` dispatch. Set to `0` to disable automatic quenching; manual pauses set via `POST /api/coordinator/quench` still apply.',
   },
   {
     group: 'coordinator',

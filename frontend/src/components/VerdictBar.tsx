@@ -8,7 +8,15 @@ import type {
   PoolGroup,
   QuotaSnapshot,
 } from '../types';
-import { getBacklogPage, getDispatchForecast, getRoutines, getRunners, getTasks } from '../api';
+import {
+  clearAutonomyQuench,
+  getBacklogPage,
+  getDispatchForecast,
+  getRoutines,
+  getRunners,
+  getTasks,
+} from '../api';
+import { pushToast } from '../state/toastStore';
 import {
   FORECAST_CACHE_KEY,
   normalizeDispatchForecast,
@@ -306,6 +314,8 @@ export const VerdictBar = ({
   const [legacyWaitingRoutines, setLegacyWaitingRoutines] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [openDetail, setOpenDetail] = useState<DetailKey | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -346,7 +356,25 @@ export const VerdictBar = ({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [syncKey, coordinatorEnabled]);
+  }, [syncKey, coordinatorEnabled, reloadTick]);
+
+  const handleResumeAutonomy = async () => {
+    if (resuming) return;
+    setResuming(true);
+    try {
+      await clearAutonomyQuench();
+      pushToast({ tone: 'success', title: 'Autonomy resumed' });
+      setReloadTick((tick) => tick + 1);
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Failed to resume autonomy',
+        message: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setResuming(false);
+    }
+  };
 
   const live = forecast?.live ?? legacyLive;
   const needsSecondTick = Boolean(
@@ -604,19 +632,33 @@ export const VerdictBar = ({
                 Retry
               </button>
             )
-          ) : primaryAction ? (
-            <a
-              href={primaryAction.href}
-              class={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap transition-colors ${primaryAction.tone}`}
-            >
-              {primaryAction.label} -&gt;
-            </a>
           ) : (
-            windowTargetLabel && (
-              <span class="font-mono text-[11px] whitespace-nowrap text-pine-subtle">
-                {windowTargetLabel}
-              </span>
-            )
+            <>
+              {!stale && forecast?.state === 'quenched' && (
+                <button
+                  type="button"
+                  disabled={resuming}
+                  onClick={() => void handleResumeAutonomy()}
+                  class="cursor-pointer rounded-md border border-pine-gold/40 bg-pine-gold/15 px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-pine-gold transition-colors hover:bg-pine-gold hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-gold focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {resuming ? 'Resuming...' : 'Resume now'}
+                </button>
+              )}
+              {primaryAction ? (
+                <a
+                  href={primaryAction.href}
+                  class={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap transition-colors ${primaryAction.tone}`}
+                >
+                  {primaryAction.label} -&gt;
+                </a>
+              ) : (
+                windowTargetLabel && (
+                  <span class="font-mono text-[11px] whitespace-nowrap text-pine-subtle">
+                    {windowTargetLabel}
+                  </span>
+                )
+              )}
+            </>
           )}
         </div>
       </div>
