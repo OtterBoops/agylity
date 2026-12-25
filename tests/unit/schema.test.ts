@@ -24,7 +24,7 @@ test('applies the migration set in order and keeps the pr_policy sentinel on all
     ).map((row) => row.version);
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
       'every migration must be applied, in order'
     );
 
@@ -365,7 +365,7 @@ test('opening AppDatabase alone applies every migration and creates the coordina
     ).map((row) => Number(row.version));
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
       'AppDatabase must take the database to v15 on open'
     );
 
@@ -539,7 +539,7 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
         version: number;
       }>
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 
     const columns = new Map(columnsOf(raw, 'routine_tasks').map((column) => [column.name, column]));
     assert.ok(columns.has('repository_ids_json'), 'routine_tasks.repository_ids_json must exist');

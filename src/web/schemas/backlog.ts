@@ -28,6 +28,7 @@ export const BacklogTaskSchema = z.object({
   swarmTaskId: z.string().optional(),
   githubIssueNumber: z.number().optional(),
   githubIssueUrl: z.string().optional(),
+  blockedBy: z.array(z.number()),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

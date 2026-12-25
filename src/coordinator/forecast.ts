@@ -33,6 +33,7 @@ export interface ForecastPendingBacklogItem {
   title?: string;
   repositoryId: string;
   cascade: readonly CascadeHop[];
+  blockedBy?: readonly number[];
 }
 
 export interface DispatchForecastInput {
@@ -178,6 +179,16 @@ const evaluateBacklogGate = (input: DispatchForecastInput): ForecastTierGate => 
   if (pendingCount === 0) {
     return gate('off', 'No pending backlog items', 'Empty');
   }
+  const unblockedItems = input.backlog.pendingItems.filter(
+    (item) => (item.blockedBy?.length ?? 0) === 0
+  );
+  if (unblockedItems.length === 0) {
+    return gate(
+      'blocked',
+      'All pending backlog items are blocked by open upstream issues',
+      `${pendingCount} blocked`
+    );
+  }
   if (input.quotas.length === 0) return gate('blocked', 'No live quota telemetry', 'No probe');
   const limit = input.backlog.concurrency === 'single' ? 1 : Math.max(1, input.runnersOnline);
   if (input.backlog.activeCount >= limit) {
@@ -191,7 +202,7 @@ const evaluateBacklogGate = (input: DispatchForecastInput): ForecastTierGate => 
     return gate('holding', '0 runners online', `${pendingCount} held`);
   }
 
-  let pendingItems = input.backlog.pendingItems;
+  let pendingItems = unblockedItems;
   if (input.backlog.concurrency === 'per_repo') {
     const activeRepos = new Set(input.backlog.activeRepositoryIds.map((id) => id.toLowerCase()));
     pendingItems = pendingItems.filter((item) => !activeRepos.has(item.repositoryId.toLowerCase()));
@@ -339,24 +350,30 @@ const buildNextUp = (
     };
   }
 
-  const firstPending = input.backlog.pendingItems[0];
+  const firstUnblocked = input.backlog.pendingItems.find(
+    (item) => (item.blockedBy?.length ?? 0) === 0
+  );
+  const firstPending = firstUnblocked ?? input.backlog.pendingItems[0];
   if (firstPending) {
+    const blockedBy = firstPending.blockedBy ?? [];
     const limit = input.backlog.concurrency === 'single' ? 1 : Math.max(1, input.runnersOnline);
     const activeRepos = new Set(input.backlog.activeRepositoryIds.map((id) => id.toLowerCase()));
     const detail = input.authRequired
       ? 'blocked by auth'
       : input.autonomy.quenched
         ? 'after quench'
-        : input.runnersOnline === 0
-          ? '0 runners online'
-          : input.backlog.activeCount >= limit
-            ? `${input.backlog.activeCount}/${limit} cap`
-            : input.backlog.concurrency === 'per_repo' &&
-                activeRepos.has(firstPending.repositoryId.toLowerCase())
-              ? 'repo already active'
-              : input.activeRuns.length > 0
-                ? 'waits for runner slot'
-                : 'dispatching next tick';
+        : blockedBy.length > 0
+          ? `blocked by ${blockedBy.map((n) => `#${n}`).join(', ')}`
+          : input.runnersOnline === 0
+            ? '0 runners online'
+            : input.backlog.activeCount >= limit
+              ? `${input.backlog.activeCount}/${limit} cap`
+              : input.backlog.concurrency === 'per_repo' &&
+                  activeRepos.has(firstPending.repositoryId.toLowerCase())
+                ? 'repo already active'
+                : input.activeRuns.length > 0
+                  ? 'waits for runner slot'
+                  : 'dispatching next tick';
     return {
       kind: 'backlog',
       title: firstPending.title || 'Pending backlog task',

@@ -44,6 +44,7 @@ export interface AppConfig {
   gitAuthorName?: string;
   gitAuthorEmail?: string;
   githubBacklogLabel: string;
+  githubBacklogSyncIntervalMinutes: number;
   defaultDispatchModel: string;
   defaultDispatchEffort: 'low' | 'medium' | 'high' | 'xhigh';
   runnerSharedSecret?: string;

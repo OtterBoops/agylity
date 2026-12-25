@@ -365,6 +365,7 @@ export class Coordinator {
       title: item.title,
       repositoryId: item.repositoryId,
       cascade: item.cascade,
+      blockedBy: item.blockedBy,
     }));
     const activeBacklogRepositoryIds = this.queue
       .listActiveBacklogTasks()

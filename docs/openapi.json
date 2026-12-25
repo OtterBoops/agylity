@@ -8729,6 +8729,12 @@
                               "githubIssueUrl": {
                                 "type": "string"
                               },
+                              "blockedBy": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                }
+                              },
                               "createdAt": {
                                 "type": "string"
                               },
@@ -8748,6 +8754,7 @@
                               "status",
                               "attemptCount",
                               "maxAttempts",
+                              "blockedBy",
                               "createdAt",
                               "updatedAt"
                             ],
@@ -9043,6 +9050,12 @@
                               "githubIssueUrl": {
                                 "type": "string"
                               },
+                              "blockedBy": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                }
+                              },
                               "createdAt": {
                                 "type": "string"
                               },
@@ -9062,6 +9075,7 @@
                               "status",
                               "attemptCount",
                               "maxAttempts",
+                              "blockedBy",
                               "createdAt",
                               "updatedAt"
                             ],
@@ -9478,6 +9492,12 @@
                       "githubIssueUrl": {
                         "type": "string"
                       },
+                      "blockedBy": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        }
+                      },
                       "createdAt": {
                         "type": "string"
                       },
@@ -9497,6 +9517,7 @@
                       "status",
                       "attemptCount",
                       "maxAttempts",
+                      "blockedBy",
                       "createdAt",
                       "updatedAt"
                     ],
@@ -9745,6 +9766,12 @@
                     "githubIssueUrl": {
                       "type": "string"
                     },
+                    "blockedBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -9764,6 +9791,7 @@
                     "status",
                     "attemptCount",
                     "maxAttempts",
+                    "blockedBy",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -10389,6 +10417,12 @@
                     "githubIssueUrl": {
                       "type": "string"
                     },
+                    "blockedBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -10408,6 +10442,7 @@
                     "status",
                     "attemptCount",
                     "maxAttempts",
+                    "blockedBy",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -10660,6 +10695,12 @@
                     "githubIssueUrl": {
                       "type": "string"
                     },
+                    "blockedBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -10679,6 +10720,7 @@
                     "status",
                     "attemptCount",
                     "maxAttempts",
+                    "blockedBy",
                     "createdAt",
                     "updatedAt"
                   ],

@@ -1522,6 +1522,26 @@ describe('Daemon: live settings overrides', () => {
           sink.records.some((record) => record.formatted.includes('agy update disabled')),
           '0 must clear the timer'
         );
+
+        sink.clear();
+        daemon.configStore.setOverride('githubBacklogSyncIntervalMinutes', 15);
+        await settle();
+        assert.ok(
+          sink.records.some(
+            (record) =>
+              record.level === 'info' &&
+              record.formatted.includes('Periodic GitHub backlog sync scheduled every 15m')
+          ),
+          'a saved interval must reschedule the backlog sync timer without a restart'
+        );
+
+        sink.clear();
+        daemon.configStore.setOverride('githubBacklogSyncIntervalMinutes', 0);
+        await settle();
+        assert.ok(
+          sink.records.some((record) => record.formatted.includes('GitHub backlog sync disabled')),
+          '0 must clear the backlog sync timer'
+        );
       } finally {
         await daemon.shutdown();
       }

@@ -105,6 +105,7 @@ export interface CreateBacklogTaskInput {
   maxAttempts?: number;
   githubIssueNumber?: number;
   githubIssueUrl?: string;
+  blockedBy?: readonly number[];
 }
 
 interface BacklogTaskPatch {
@@ -121,6 +122,7 @@ interface BacklogTaskPatch {
   swarmTaskId: string | null;
   githubIssueNumber: number | null;
   githubIssueUrl: string | null;
+  blockedBy: number[];
 }
 
 export type UpdateBacklogTaskPatch = Partial<BacklogTaskPatch>;

@@ -18,6 +18,7 @@ import {
   bitFlag,
   coerceAttempts,
   coerceBacklogStatus,
+  coerceBlockedBy,
   coerceCascade,
   coerceIssueNumber,
   coerceNullableString,
@@ -152,6 +153,7 @@ export const createBacklogTask = (
   const priorityOrder = coerceNumber(input.priorityOrder, 0);
   const maxAttempts = coerceAttempts(input.maxAttempts, 2, 1);
   const githubIssueNumber = coerceIssueNumber(input.githubIssueNumber ?? null, null);
+  const blockedBy = coerceBlockedBy(input.blockedBy, []);
 
   ctx.inTransaction(() => {
     const taskNumber = input.taskNumber ?? ctx.nextTaskNumber('backlog_tasks');
@@ -162,8 +164,8 @@ export const createBacklogTask = (
           id, task_number, title, prompt, repository_id, models_json,
           auto_create_pr, priority_order, status,
           attempt_count, max_attempts, github_issue_number, github_issue_url,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)`
+          blocked_by_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -177,6 +179,7 @@ export const createBacklogTask = (
         maxAttempts,
         githubIssueNumber,
         input.githubIssueUrl ?? null,
+        JSON.stringify(blockedBy),
         now,
         now
       );
@@ -222,6 +225,8 @@ export const updateBacklogTask = (
     patch.githubIssueUrl,
     existing.githubIssueUrl ?? null
   );
+  const blockedBy =
+    patch.blockedBy === undefined ? existing.blockedBy : coerceBlockedBy(patch.blockedBy, []);
 
   ctx.rawDb
     .prepare(
@@ -239,6 +244,7 @@ export const updateBacklogTask = (
            swarm_task_id = ?,
            github_issue_number = ?,
            github_issue_url = ?,
+           blocked_by_json = ?,
            updated_at = ?
        WHERE id = ?`
     )
@@ -256,6 +262,7 @@ export const updateBacklogTask = (
       swarmTaskId,
       githubIssueNumber,
       githubIssueUrl,
+      JSON.stringify(blockedBy),
       now,
       id
     );

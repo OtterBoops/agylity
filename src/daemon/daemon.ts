@@ -62,10 +62,12 @@ export class AgylityDaemon {
 
   private timer: NodeJS.Timeout | null = null;
   private agyUpdateTimer: NodeJS.Timeout | null = null;
+  private githubBacklogSyncTimer: NodeJS.Timeout | null = null;
   private probeInFlight = false;
   private agyUpdateInFlight = false;
   private probeInFlightPromise: Promise<QuotaAlert[]> | null = null;
   private agyUpdateInFlightPromise: Promise<boolean> | null = null;
+  private githubBacklogSyncInFlightPromise: Promise<void> | null = null;
   private configSyncChain: Promise<void> = Promise.resolve();
   private webServerStartPromise: Promise<http.Server | undefined> | null = null;
   private shutdownPromise?: Promise<void>;
@@ -137,6 +139,8 @@ export class AgylityDaemon {
       hasSentryTimer: () => this.timer !== null,
       scheduleSentryTimer: (intervalSeconds) => this.scheduleSentryTimer(intervalSeconds),
       scheduleAgyUpdateTimer: (intervalHours) => this.scheduleAgyUpdateTimer(intervalHours),
+      scheduleGithubBacklogSyncTimer: (intervalMinutes) =>
+        this.scheduleGithubBacklogSyncTimer(intervalMinutes),
     };
   }
 
@@ -252,6 +256,7 @@ export class AgylityDaemon {
       void this.agyUpdater.getVersion();
     }
     this.scheduleAgyUpdateTimer(resolved.agyUpdateIntervalHours);
+    this.scheduleGithubBacklogSyncTimer(resolved.githubBacklogSyncIntervalMinutes);
 
     if (this.autoCheckOnStart) {
       await this.checkQuota().catch((err) => {
@@ -341,6 +346,51 @@ export class AgylityDaemon {
     this.logger.info('Periodic agy update scheduled every %sh', intervalHours);
   }
 
+  private scheduleGithubBacklogSyncTimer(intervalMinutes: number): void {
+    // Shutdown clears timers early, so a scheduling call after the request must never re-arm one.
+    if (this.shutdownRequested) return;
+    if (this.githubBacklogSyncTimer) {
+      clearInterval(this.githubBacklogSyncTimer);
+      this.githubBacklogSyncTimer = null;
+    }
+    if (intervalMinutes <= 0) {
+      this.logger.info(
+        'Periodic GitHub backlog sync disabled (githubBacklogSyncIntervalMinutes=0)'
+      );
+      return;
+    }
+    const intervalMs = clampTimerDelayMs(intervalMinutes * 60 * 1000);
+    this.githubBacklogSyncTimer = setInterval(() => {
+      void this.runScheduledGithubBacklogSync();
+    }, intervalMs);
+    this.githubBacklogSyncTimer.unref();
+    this.logger.info('Periodic GitHub backlog sync scheduled every %dm', intervalMinutes);
+  }
+
+  public async runScheduledGithubBacklogSync(): Promise<void> {
+    if (this.shutdownRequested) return;
+    const sync = (async () => {
+      try {
+        const { syncGithubBacklog } = await import('../web/controllers/backlog.js');
+        await syncGithubBacklog({
+          configStore: this.configStore,
+          coordinator: this.coordinator,
+          logger: this.logger.child('backlog-sync'),
+        });
+      } catch (err: any) {
+        this.logger.warn('Scheduled GitHub backlog sync failed: %s', err?.message ?? err);
+      }
+    })();
+    this.githubBacklogSyncInFlightPromise = sync;
+    try {
+      await sync;
+    } finally {
+      if (this.githubBacklogSyncInFlightPromise === sync) {
+        this.githubBacklogSyncInFlightPromise = null;
+      }
+    }
+  }
+
   /** Idle-only: a probe or an in-flight refresh already owns the binary, so this tick is skipped. */
   public async runScheduledAgyUpdate(): Promise<boolean> {
     if (this.probeInFlight || this.agyUpdateInFlight) {
@@ -397,13 +447,21 @@ export class AgylityDaemon {
       clearInterval(this.agyUpdateTimer);
       this.agyUpdateTimer = null;
     }
+    if (this.githubBacklogSyncTimer) {
+      clearInterval(this.githubBacklogSyncTimer);
+      this.githubBacklogSyncTimer = null;
+    }
     this.isSentryStopped = true;
 
     // A queued config sync may still append work, so it drains under the shutdown deadline.
     await settleWithin(this.configSyncChain);
 
     // An in-flight probe still writes through the live connection.
-    await settleInFlight([this.probeInFlightPromise, this.agyUpdateInFlightPromise]);
+    await settleInFlight([
+      this.probeInFlightPromise,
+      this.agyUpdateInFlightPromise,
+      this.githubBacklogSyncInFlightPromise,
+    ]);
 
     if (!this.isNotifierShutdown) {
       try {

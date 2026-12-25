@@ -3854,6 +3854,69 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       );
     });
 
+    it('skips pending backlog tasks with open blockers and dispatches once unblocked', async () => {
+      return withCoordinator(
+        'orch_blocked_backlog_',
+        (dir) => ({
+          coordinatorEnabled: true,
+          defaultDispatchModel: 'gemini-4-hydrogen',
+          poolGroupPolicies: {
+            claude: { alertsEnabled: true, dispatchEnabled: true },
+            gemini: { alertsEnabled: true, dispatchEnabled: true },
+          },
+          repositories: [
+            {
+              id: 'repo-1',
+              name: 'repo-1',
+              path: path.join(dir, 'repo-1'),
+              defaultBranch: 'main',
+            },
+          ],
+        }),
+        async ({ coordinator }) => {
+          const blocked = coordinator.queue.createBacklogTask({
+            title: 'Blocked item',
+            prompt: 'Wait for #42',
+            repositoryId: 'repo-1',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+            priorityOrder: 0,
+            blockedBy: [42],
+          });
+          const unblocked = coordinator.queue.createBacklogTask({
+            title: 'Ready item',
+            prompt: 'Run now',
+            repositoryId: 'repo-1',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+            priorityOrder: 1,
+          });
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini',
+              remainingFraction: 0.9,
+              resetTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 2,
+              models: ['gemini-4-hydrogen'],
+            },
+          ];
+
+          coordinator.setLastManualDispatchAt(Date.now() - 3 * 3600 * 1000);
+          const firstTick = await coordinator.triggerEligibleAutonomousTasks(snapshots);
+          assert.equal(firstTick.length, 1);
+          assert.equal(firstTick[0]?.originId, unblocked.id);
+          assert.equal(coordinator.queue.getBacklogTask(blocked.id)?.status, 'pending');
+
+          coordinator.queue.updateBacklogTask(blocked.id, { blockedBy: [] });
+          coordinator.queue.updateTaskStatus(firstTick[0].id, { status: 'completed' });
+          coordinator.queue.updateBacklogTask(unblocked.id, { status: 'completed' });
+          const secondTick = await coordinator.triggerEligibleAutonomousTasks(snapshots);
+          assert.equal(secondTick.length, 1);
+          assert.equal(secondTick[0]?.originId, blocked.id);
+        }
+      );
+    });
+
     it('quenches autonomous tasks when manual dispatch occurred within past 2 hours', async () => {
       return withCoordinator(
         'orch_quench_',

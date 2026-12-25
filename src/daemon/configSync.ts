@@ -23,6 +23,7 @@ export interface ConfigSyncDeps {
   hasSentryTimer: () => boolean;
   scheduleSentryTimer: (intervalSeconds: number) => void;
   scheduleAgyUpdateTimer: (intervalHours: number) => void;
+  scheduleGithubBacklogSyncTimer: (intervalMinutes: number) => void;
 }
 
 const syncComponent = async (
@@ -77,6 +78,11 @@ export const enqueueConfigSync = (
       await syncComponent(deps.logger, 'agy update timer', () => {
         if (key === 'agyUpdateIntervalHours' || key === '*') {
           deps.scheduleAgyUpdateTimer(resolvedConfig.agyUpdateIntervalHours);
+        }
+      });
+      await syncComponent(deps.logger, 'github backlog sync timer', () => {
+        if (key === 'githubBacklogSyncIntervalMinutes' || key === '*') {
+          deps.scheduleGithubBacklogSyncTimer(resolvedConfig.githubBacklogSyncIntervalMinutes);
         }
       });
     })

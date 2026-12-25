@@ -110,6 +110,15 @@ export const triggerEligibleAutonomousTasks = async (
           break;
         }
 
+        if (nextBacklog.blockedBy.length > 0) {
+          core.log.debug(
+            'Skipping backlog task #%d: blocked by %s',
+            nextBacklog.taskNumber,
+            nextBacklog.blockedBy.map((num) => `#${num}`).join(', ')
+          );
+          continue;
+        }
+
         const canonicalRepositoryId =
           findConfiguredRepository(resolved, nextBacklog.repositoryId)?.id ??
           nextBacklog.repositoryId;

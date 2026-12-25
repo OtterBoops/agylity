@@ -201,6 +201,36 @@ describe('ComputeDispatchForecast', () => {
     assert.match(full.gates.backlog.reason, /concurrency limit/);
   });
 
+  it('reports backlog blocked when all pending items have open upstream blockers', () => {
+    const blocked = computeDispatchForecast(
+      baseInput({
+        backlog: backlog({
+          pendingItems: [{ ...pendingItem(), title: 'Blocked task', blockedBy: [42, 43] }],
+        }),
+        routines: heldRoutine(),
+      })
+    );
+    assert.equal(blocked.gates.backlog.status, 'blocked');
+    assert.equal(blocked.gates.backlog.summary, '1 blocked');
+    assert.match(blocked.gates.backlog.reason, /open upstream issues/);
+    assert.equal(blocked.live?.nextUp?.detail, 'blocked by #42, #43');
+
+    const mixed = computeDispatchForecast(
+      baseInput({
+        backlog: backlog({
+          pendingItems: [
+            { ...pendingItem(), title: 'Blocked task', blockedBy: [42] },
+            { ...pendingItem(), title: 'Unblocked task', blockedBy: [] },
+          ],
+        }),
+        routines: heldRoutine(),
+      })
+    );
+    assert.equal(mixed.gates.backlog.status, 'ready');
+    assert.equal(mixed.live?.nextUp?.title, 'Unblocked task');
+    assert.equal(mixed.live?.nextUp?.detail, 'dispatching next tick');
+  });
+
   it('never lets allowOverage bypass the headroom floor or missing telemetry', () => {
     const belowFloor = computeDispatchForecast(
       baseInput({

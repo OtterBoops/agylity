@@ -248,6 +248,7 @@ export interface BacklogTaskRecord {
   swarmTaskId?: string;
   githubIssueNumber?: number;
   githubIssueUrl?: string;
+  blockedBy: number[];
   createdAt: string;
   updatedAt: string;
 }

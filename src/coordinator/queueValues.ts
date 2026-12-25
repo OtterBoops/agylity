@@ -152,6 +152,20 @@ export const parseIssueUrls = (raw: unknown): string[] | undefined => {
   return urls.length > 0 ? urls : undefined;
 };
 
+export const coerceBlockedBy = (value: unknown, fallback: readonly number[] = []): number[] => {
+  if (!Array.isArray(value)) return [...fallback];
+  const numbers = new Set<number>();
+  for (const entry of value) {
+    if (typeof entry === 'number' && Number.isInteger(entry) && entry > 0) {
+      numbers.add(entry);
+    }
+  }
+  return Array.from(numbers).sort((a, b) => a - b);
+};
+
+export const parseBlockedBy = (raw: unknown): number[] =>
+  coerceBlockedBy(readJsonColumn<unknown>(raw, []));
+
 export const parseCycleMap = (raw: unknown): Record<string, string> => {
   const result = parseJsonString(raw);
   if (!result) return {};
