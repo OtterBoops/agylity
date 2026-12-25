@@ -441,6 +441,19 @@ export const CONFIG_REGISTRY = [
   },
   {
     group: 'coordinator',
+    type: 'number',
+    defaultLabel: '0',
+    example: 'comment',
+    key: 'githubBacklogSyncIntervalMinutes',
+    value: 0,
+    overrideSchema: z.number().int().min(0),
+    env: 'GITHUB_BACKLOG_SYNC_INTERVAL_MINUTES',
+    envSchema: z.coerce.number().int().min(0),
+    description:
+      'Interval, in minutes, for automatic background GitHub backlog sync by the coordinator daemon. `0` disables scheduled sync (manual sync via `POST /api/backlog/sync-github` remains available).',
+  },
+  {
+    group: 'coordinator',
     type: 'string',
     defaultLabel: '-',
     example: 'comment',

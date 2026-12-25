@@ -18,6 +18,7 @@ import {
   coerceTriggerMode,
   numberOrUndefined,
   optionalString,
+  parseBlockedBy,
   parseCycleMap,
   parseIssueUrls,
   parseRepositoryIds,
@@ -123,6 +124,7 @@ export const mapRowToBacklogTask = (r: Record<string, any>): BacklogTaskRecord =
         ? Number(r.github_issue_number)
         : undefined,
     githubIssueUrl: optionalString(r.github_issue_url),
+    blockedBy: parseBlockedBy(r.blocked_by_json),
   };
 };
 

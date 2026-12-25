@@ -4,6 +4,7 @@ import { removeIssueLabel } from '../../src/coordinator/githubIssues.js';
 import { createLogger } from '../../src/logs/logger.js';
 import {
   buildRelationshipDirective,
+  openBlockerNumbers,
   stripRelationshipDirective,
   withRelationshipDirective,
   type IssueRelations,
@@ -314,5 +315,22 @@ describe('Issue relationship directive', () => {
       53
     );
     assert.ok(withDirective.startsWith(body));
+  });
+
+  it('extracts sorted unique open blocker issue numbers', () => {
+    assert.deepEqual(openBlockerNumbers(undefined), []);
+    assert.deepEqual(
+      openBlockerNumbers(
+        relations({
+          blockedBy: [
+            { number: 52, title: 'Open later', state: 'open' },
+            { number: 49, title: 'Already closed', state: 'closed' },
+            { number: 41, title: 'Open earlier', state: 'OPEN' },
+            { number: 52, title: 'Duplicate open', state: 'open' },
+          ],
+        })
+      ),
+      [41, 52]
+    );
   });
 });

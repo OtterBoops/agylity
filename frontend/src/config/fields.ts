@@ -209,6 +209,13 @@ export const GIT_GITHUB_FIELDS: FieldDef[] = [
     hint: 'Issue label the backlog sync imports as pending work (default: backlog).',
   },
   {
+    key: 'githubBacklogSyncIntervalMinutes',
+    label: 'GitHub backlog sync interval (minutes)',
+    type: 'number',
+    placeholder: '0',
+    hint: 'Automatic background GitHub issue sync interval; 0 disables scheduled sync.',
+  },
+  {
     key: 'prPolicy',
     label: 'Pull Request policy',
     type: 'select',

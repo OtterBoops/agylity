@@ -82,6 +82,7 @@ const BACKLOG_TASK_COLUMNS: readonly ColumnSpec[] = [
   { name: 'swarm_task_id', ddl: 'swarm_task_id TEXT' },
   { name: 'github_issue_number', ddl: 'github_issue_number INTEGER' },
   { name: 'github_issue_url', ddl: 'github_issue_url TEXT' },
+  { name: 'blocked_by_json', ddl: "blocked_by_json TEXT NOT NULL DEFAULT '[]'" },
   {
     name: 'created_at',
     ddl: "created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
@@ -805,6 +806,15 @@ const MIGRATIONS: readonly Migration[] = [
       if (!tableHasColumn(db, 'swarm_tasks', 'existing_pr_url')) {
         db.exec('ALTER TABLE swarm_tasks ADD COLUMN existing_pr_url TEXT');
       }
+    },
+  },
+  {
+    version: 16,
+    name: 'v16_backlog_blocked_by',
+    up: (db) => {
+      if (!tableExists(db, 'backlog_tasks')) return;
+      if (tableHasColumn(db, 'backlog_tasks', 'blocked_by_json')) return;
+      db.exec("ALTER TABLE backlog_tasks ADD COLUMN blocked_by_json TEXT NOT NULL DEFAULT '[]'");
     },
   },
 ];

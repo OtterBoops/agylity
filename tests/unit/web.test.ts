@@ -7322,6 +7322,65 @@ describe('Backlog GitHub sync hardening', () => {
     });
   });
 
+  it('persists open blockers on import and clears them when upstream issues close', async () => {
+    return withTempDir('backlog_sync_blocked_by_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
+      const coordinator = new Coordinator({ configStore: store });
+      let blockerState = 'open';
+
+      try {
+        const deps = {
+          listOpenIssues: async () => ({
+            ok: true as const,
+            truncated: false,
+            issues: [
+              {
+                number: 10,
+                title: 'Downstream task',
+                body: 'Wait for #9',
+                html_url: 'https://github.com/OtterBoops/repo/issues/10',
+              },
+            ],
+          }),
+          listIssueRelations: async () => ({
+            ok: true as const,
+            relations: {
+              blockedBy: [{ number: 9, title: 'Upstream task', state: blockerState }],
+              blocking: [],
+              subIssues: [],
+            },
+          }),
+        };
+
+        const firstRes = createMockResponse();
+        await handleSyncGithubBacklog(
+          {} as http.IncomingMessage,
+          firstRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          deps
+        );
+        assert.equal(firstRes.getStatus(), 200);
+        const imported = coordinator.queue.listBacklogTasks()[0]!;
+        assert.deepEqual(imported.blockedBy, [9]);
+
+        blockerState = 'closed';
+        const secondRes = createMockResponse();
+        await handleSyncGithubBacklog(
+          {} as http.IncomingMessage,
+          secondRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          deps
+        );
+        assert.equal(secondRes.getStatus(), 200);
+        assert.deepEqual(coordinator.queue.getBacklogTask(imported.id)?.blockedBy, []);
+      } finally {
+        store.close();
+      }
+    });
+  });
+
   it('re-reads a pending row before rewriting its prompt after an async relationship fetch', async () => {
     return withTempDir('hardening_sync_reread_', async (dir) => {
       const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));

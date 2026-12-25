@@ -74,6 +74,17 @@ export const stripRelationshipDirective = (prompt: string): string => {
   return prompt.slice(0, start).trimEnd();
 };
 
+export const openBlockerNumbers = (relations: IssueRelations | undefined): number[] => {
+  if (!relations) return [];
+  const numbers = new Set<number>();
+  for (const ref of relations.blockedBy) {
+    if (!isClosed(ref) && Number.isInteger(ref.number) && ref.number > 0) {
+      numbers.add(ref.number);
+    }
+  }
+  return Array.from(numbers).sort((a, b) => a - b);
+};
+
 export const withRelationshipDirective = (
   prompt: string,
   relations: IssueRelations | undefined,

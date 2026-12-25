@@ -19,8 +19,11 @@ import {
 } from '../../coordinator/models.js';
 import type { BacklogScope, BacklogTaskRecord } from '../../coordinator/queue.js';
 import { FINISHED_BACKLOG_STATUS_VALUES } from '../../shared/contracts.js';
-import { withRelationshipDirective } from '../../shared/relationships.js';
+import { openBlockerNumbers, withRelationshipDirective } from '../../shared/relationships.js';
 import { resolveGithubRepoSlug } from '../../shared/github.js';
+import type { ConfigStore } from '../../config/store.js';
+import type { Coordinator } from '../../coordinator/index.js';
+import type { Logger } from '../../logs/logger.js';
 import {
   isPlainJsonObject,
   rejectUnknownPatchKeys,
@@ -394,19 +397,25 @@ interface GithubBacklogSyncResult {
   failures: GithubIssueSyncFailure[];
 }
 
+export interface GithubBacklogSyncContext {
+  configStore: ConfigStore;
+  coordinator: Coordinator;
+  logger?: Logger;
+}
+
 const githubBacklogSyncInFlight = new WeakMap<
-  WebServerOptions,
+  ConfigStore,
   Map<string, Promise<GithubBacklogSyncResult>>
 >();
 
 const runGithubBacklogSync = async (
-  options: WebServerOptions,
+  ctx: GithubBacklogSyncContext,
   deps?: SyncGithubBacklogDeps,
   targetRepoIds?: readonly string[],
   cascade?: CascadeHop[]
 ): Promise<GithubBacklogSyncResult> => {
-  const config = options.configStore.resolveConfig();
-  const coordinator = resolveCoordinator(options);
+  const config = ctx.configStore.resolveConfig();
+  const coordinator = ctx.coordinator;
   const targetLabel = config.githubBacklogLabel || 'backlog';
   const ghToken = config.githubToken?.trim();
   const fetchIssues = deps?.listOpenIssues ?? listOpenIssues;
@@ -427,7 +436,7 @@ const runGithubBacklogSync = async (
     failures.push({ repositoryId, reason });
   };
   const existingBacklog = coordinator.queue.listBacklogTasks();
-  options.logger?.debug?.(
+  ctx.logger?.debug?.(
     'GitHub backlog sync starting for %d repository(ies) with label "%s"',
     targetRepos.length,
     targetLabel
@@ -436,7 +445,7 @@ const runGithubBacklogSync = async (
   for (const repo of targetRepos) {
     const repoSlug = await resolveGithubRepoSlug(repo, execFileAsync);
     if (!repoSlug) {
-      options.logger?.warn?.(
+      ctx.logger?.warn?.(
         'Cannot resolve GitHub owner/repo slug for configured repository %s; skipping backlog sync',
         repo.id
       );
@@ -447,13 +456,7 @@ const runGithubBacklogSync = async (
       continue;
     }
 
-    const listing = await fetchIssues(
-      repoSlug,
-      targetLabel,
-      ghToken,
-      options.logger,
-      execFileAsync
-    );
+    const listing = await fetchIssues(repoSlug, targetLabel, ghToken, ctx.logger, execFileAsync);
     if (!listing.ok) {
       markFailed(repo.id, listing.reason);
       continue;
@@ -465,13 +468,13 @@ const runGithubBacklogSync = async (
         repoSlug,
         issueNumber,
         ghToken,
-        options.logger,
+        ctx.logger,
         execFileAsync
       );
       if (result.ok) return result.relations;
       // Undefined (not an empty set) keeps a failed read from stripping a directive that may still
       // be true.
-      options.logger?.warn?.(
+      ctx.logger?.warn?.(
         'Could not read relationships for %s#%d; importing without them: %s',
         repoSlug,
         issueNumber,
@@ -497,13 +500,14 @@ const runGithubBacklogSync = async (
           autoCreatePr: true,
           githubIssueNumber: issue.number,
           githubIssueUrl: issue.html_url || issue.url,
+          blockedBy: openBlockerNumbers(relations),
           maxAttempts: 2,
         });
         importedCount++;
       }
 
-      // A pending row still carries the directive its import rendered, so a blocker that closed
-      // since would keep telling the agent to wait for work that already landed.
+      // A pending row still carries the directive and blockers its import rendered, so a blocker
+      // that closed since would keep holding the task and telling the agent to wait.
       for (const snapshotRow of existingBacklog) {
         if (snapshotRow.repositoryId !== repo.id || snapshotRow.githubIssueNumber === undefined)
           continue;
@@ -514,8 +518,12 @@ const runGithubBacklogSync = async (
         if (!row || row.repositoryId !== repo.id || row.githubIssueNumber === undefined) continue;
         if (row.status !== 'pending' || hasInFlightRun(coordinator, row)) continue;
         const prompt = withRelationshipDirective(row.prompt, relations, row.githubIssueNumber);
-        if (prompt === row.prompt) continue;
-        if (coordinator.queue.updateBacklogTask(row.id, { prompt })) refreshedCount++;
+        const blockedBy = openBlockerNumbers(relations);
+        const blockedChanged =
+          blockedBy.length !== row.blockedBy.length ||
+          blockedBy.some((num, idx) => num !== row.blockedBy[idx]);
+        if (prompt === row.prompt && !blockedChanged) continue;
+        if (coordinator.queue.updateBacklogTask(row.id, { prompt, blockedBy })) refreshedCount++;
       }
 
       if (!listing.truncated) {
@@ -538,12 +546,12 @@ const runGithubBacklogSync = async (
       }
     } catch (err) {
       const reason = describeError(err);
-      options.logger?.error?.('Failed to import GitHub backlog for repo %s: %s', repo.id, reason);
+      ctx.logger?.error?.('Failed to import GitHub backlog for repo %s: %s', repo.id, reason);
       markFailed(repo.id, `import failed: ${reason}`);
     }
   }
 
-  options.logger?.debug?.(
+  ctx.logger?.debug?.(
     'GitHub backlog sync complete: imported=%d canceled=%d refreshed=%d failedRepos=%d',
     importedCount,
     canceledCount,
@@ -552,7 +560,7 @@ const runGithubBacklogSync = async (
   );
 
   if (importedCount > 0 || canceledCount > 0 || failedRepos.length > 0 || refreshedCount > 0) {
-    options.logger?.info?.(
+    ctx.logger?.info?.(
       'GitHub backlog sync: imported %d issue(s), canceled %d row(s), refreshed %d prompt(s), failed %d repo(s)',
       importedCount,
       canceledCount,
@@ -570,6 +578,35 @@ const runGithubBacklogSync = async (
     failedRepos,
     failures,
   };
+};
+
+export const syncGithubBacklog = async (
+  ctx: GithubBacklogSyncContext,
+  deps?: SyncGithubBacklogDeps,
+  targetRepoIds?: readonly string[],
+  cascade?: CascadeHop[]
+): Promise<GithubBacklogSyncResult> => {
+  const scopeKey = targetRepoIds ? targetRepoIds.join(',') : '*';
+  let inflightMap = githubBacklogSyncInFlight.get(ctx.configStore);
+  if (!inflightMap) {
+    inflightMap = new Map();
+    githubBacklogSyncInFlight.set(ctx.configStore, inflightMap);
+  }
+
+  const existing = inflightMap.get(scopeKey);
+  if (existing) {
+    return existing;
+  }
+
+  const run = runGithubBacklogSync(ctx, deps, targetRepoIds, cascade);
+  inflightMap.set(scopeKey, run);
+  try {
+    return await run;
+  } finally {
+    if (inflightMap.get(scopeKey) === run) {
+      inflightMap.delete(scopeKey);
+    }
+  }
 };
 
 const sendSyncResult = (res: http.ServerResponse, result: GithubBacklogSyncResult): void => {
@@ -655,25 +692,15 @@ export const handleSyncGithubBacklog = async (
     }
   }
 
-  const scopeKey = filter.repositoryIds ? filter.repositoryIds.join(',') : '*';
-  let inflightMap = githubBacklogSyncInFlight.get(options);
-  if (!inflightMap) {
-    inflightMap = new Map();
-    githubBacklogSyncInFlight.set(options, inflightMap);
-  }
-
-  const existing = inflightMap.get(scopeKey);
-  if (existing) {
-    return sendSyncResult(res, await existing);
-  }
-
-  const run = runGithubBacklogSync(options, deps, filter.repositoryIds, requestedCascade);
-  inflightMap.set(scopeKey, run);
-  try {
-    return sendSyncResult(res, await run);
-  } finally {
-    if (inflightMap.get(scopeKey) === run) {
-      inflightMap.delete(scopeKey);
-    }
-  }
+  const result = await syncGithubBacklog(
+    {
+      configStore: options.configStore,
+      coordinator: resolveCoordinator(options),
+      logger: options.logger,
+    },
+    deps,
+    filter.repositoryIds,
+    requestedCascade
+  );
+  return sendSyncResult(res, result);
 };

@@ -103,6 +103,16 @@ export const BacklogCard = ({
           Last error: {item.lastError}
         </p>
       )}
+      {item.blockedBy.length > 0 && (
+        <p class="flex flex-wrap items-center gap-1 font-mono text-xs">
+          <span
+            title={`Autonomous dispatch waits until upstream issue(s) ${item.blockedBy.map((n) => `#${n}`).join(', ')} close and backlog sync refreshes.`}
+            class="inline-block rounded-sm border border-pine-gold/40 bg-pine-gold/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-gold"
+          >
+            Blocked by {item.blockedBy.map((n) => `#${n}`).join(', ')}
+          </span>
+        </p>
+      )}
 
       <p class="font-mono text-xs wrap-break-word text-pine-subtle">
         <span class={inheritsDefault ? 'text-pine-subtle' : 'text-pine-iris'}>
