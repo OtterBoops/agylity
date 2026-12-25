@@ -46,6 +46,39 @@ export const buildSlashCommandDefinitions = (): unknown[] => [
         .addChoices(...ALL_EFFORTS.map((effort) => ({ name: effort, value: effort })))
     )
     .toJSON(),
+  new SlashCommandBuilder()
+    .setName('status')
+    .setDescription('Show coordinator forecast, active runs, and runner counts')
+    .toJSON(),
+  new SlashCommandBuilder()
+    .setName('backlog')
+    .setDescription('List pending backlog items or add a new item')
+    .addSubcommand((sub) => sub.setName('list').setDescription('List top pending backlog items'))
+    .addSubcommand((sub) =>
+      sub
+        .setName('add')
+        .setDescription('Add a new item to the backlog')
+        .addStringOption((opt) =>
+          opt
+            .setName('repository')
+            .setDescription('Target repository ID or name (prompted in a modal when omitted)')
+            .setRequired(false)
+            .setAutocomplete(true)
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('prompt')
+            .setDescription('Task prompt; omit to open the backlog modal')
+            .setRequired(false)
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('title')
+            .setDescription('Optional short title (auto-derived from prompt when omitted)')
+            .setRequired(false)
+        )
+    )
+    .toJSON(),
 ];
 
 export const registerSlashCommands = async (config: ResolvedConfig): Promise<void> => {
@@ -66,7 +99,7 @@ export const registerSlashCommands = async (config: ResolvedConfig): Promise<voi
     }
     logger
       .child('notify:discord')
-      .info('Registered Discord application commands (/quota, /dispatch).');
+      .info('Registered Discord application commands (/quota, /dispatch, /status, /backlog).');
   } catch (err: any) {
     logger.child('notify:discord').warn('Failed to register Discord commands: %s', err.message);
   }

@@ -1,7 +1,13 @@
 import type { QuotaAlert, QuotaSnapshot } from '../sentry/models.js';
 import { type ResolvedConfig } from '../config/types.js';
 import type { DispatchStatusUpdate, InfoNotice } from '../shared/notificationPayloads.js';
-import type { DeliveryChannelResult, NotificationDestination } from '../shared/contracts.js';
+import type {
+  BacklogTaskRecord,
+  DeliveryChannelResult,
+  DispatchForecast,
+  ForecastActiveRun,
+  NotificationDestination,
+} from '../shared/contracts.js';
 
 export type { DispatchStatusUpdate, InfoNotice } from '../shared/notificationPayloads.js';
 export type { QuotaAlert, QuotaSnapshot };
@@ -61,6 +67,32 @@ export interface Notifier {
   }>;
 }
 
+export interface StatusSnapshot {
+  forecast: DispatchForecast;
+  activeRuns: ForecastActiveRun[];
+  runnersOnline: number;
+  runnersTotal: number;
+}
+
+export interface BacklogAddRequest {
+  repositoryId: string;
+  title?: string;
+  prompt: string;
+}
+
+export interface BacklogAddResult {
+  success: boolean;
+  item?: BacklogTaskRecord;
+  error?: string;
+}
+
+export interface TaskActionResult {
+  success: boolean;
+  taskId?: string;
+  status?: string;
+  error?: string;
+}
+
 export interface NotifierOptions {
   /** Overrides the adapter's default name; destination instances use `<type>:<id>`. */
   channelName?: string;
@@ -69,6 +101,11 @@ export interface NotifierOptions {
     req: DispatchRequest & { taskId?: string; branchName?: string }
   ) => Promise<DispatchResult>;
   onQuotaRequested?: () => Promise<QuotaSnapshot[]>;
+  onStatusRequested?: () => Promise<StatusSnapshot> | StatusSnapshot;
+  onBacklogListRequested?: (limit?: number) => Promise<BacklogTaskRecord[]> | BacklogTaskRecord[];
+  onBacklogAddRequested?: (req: BacklogAddRequest) => Promise<BacklogAddResult> | BacklogAddResult;
+  onTaskAbortRequested?: (taskId: string) => Promise<TaskActionResult>;
+  onTaskRetryRequested?: (taskId: string) => Promise<TaskActionResult>;
   onOwnerDiscovered?: (ownerUserId: string) => void | Promise<void>;
 }
 

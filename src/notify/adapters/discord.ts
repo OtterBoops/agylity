@@ -19,7 +19,7 @@ import {
 import { AGYLITY_VERSION } from '../../version.js';
 import type { DiscordNotifierOptions } from '../discord/types.js';
 import { renderDispatchEmbed, renderInfoEmbed } from '../discord/embeds.js';
-import { createRepoSelectMenu } from '../discord/components.js';
+import { createRepoSelectMenu, createTaskActionRow } from '../discord/components.js';
 import { registerSlashCommands } from '../discord/commands.js';
 import { routeInteraction } from '../discord/interactions.js';
 import type { DiscordInteractionDeps } from '../discord/interactions.js';
@@ -501,7 +501,14 @@ export class DiscordNotifier implements Notifier {
       const embed = renderDispatchEmbed(status, this.config.baseUrl);
       const kind = dispatchKind(status);
       const ownerId = this.pingsOwner(kind) ? await this.resolveOwnerUserId() : undefined;
-      await channel.send(this.withOwnerMention({ embeds: [embed] }, ownerId, kind));
+      const payload: Record<string, unknown> = { embeds: [embed] };
+      if (status.taskId) {
+        const actionRow = createTaskActionRow(status.taskId, st);
+        if (actionRow) {
+          payload.components = [actionRow];
+        }
+      }
+      await channel.send(this.withOwnerMention(payload, ownerId, kind));
     } catch (err: any) {
       logger
         .child('notify:discord')
