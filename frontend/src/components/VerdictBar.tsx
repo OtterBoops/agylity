@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
 import type {
   DispatchForecast,
   ForecastLiveDetails,
@@ -18,6 +19,7 @@ import { POOL_GROUP_SHORT_LABELS } from '../../../src/shared/models.ts';
 import { toPercentFloor } from '../../../src/shared/percent.ts';
 import { formatTime, useTimeFormat, type TimeFormat } from '../utils/time';
 import { Card } from './Card';
+import { Icon } from './Icon';
 
 const FORECAST_POLL_MS = 15_000;
 
@@ -40,6 +42,16 @@ const TIERS: Array<{ key: keyof DispatchForecast['gates']; label: string }> = [
   { key: 'backlog', label: 'Backlog' },
   { key: 'routines', label: 'Routines' },
 ];
+
+type DetailKey = 'manual' | 'backlog' | 'routines' | 'warnings';
+
+const DETAIL_ID = 'verdict-detail';
+
+const CHIP_BASE =
+  'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden';
+
+const chipClass = (open: boolean, tone = 'text-pine-subtle') =>
+  `${CHIP_BASE} ${open ? 'bg-pine-overlay text-pine-text' : `${tone} hover:bg-pine-overlay/60 hover:text-pine-text`}`;
 
 const poolShortLabel = (poolGroup: PoolGroup | null | undefined): string =>
   poolGroup ? POOL_GROUP_SHORT_LABELS[poolGroup] : '';
@@ -293,6 +305,7 @@ export const VerdictBar = ({
   const [legacyLive, setLegacyLive] = useState<ForecastLiveDetails | null>(null);
   const [legacyWaitingRoutines, setLegacyWaitingRoutines] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
+  const [openDetail, setOpenDetail] = useState<DetailKey | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -503,14 +516,25 @@ export const VerdictBar = ({
       (warning) => warning !== '0 runners online' && !/auth|re-auth/i.test(warning)
     );
     if (extraWarning) {
+      const open = openDetail === 'warnings';
       return (
-        <span
-          class="min-w-0 truncate text-pine-gold"
+        <button
+          type="button"
+          onClick={() => setOpenDetail((prev) => (prev === 'warnings' ? null : 'warnings'))}
+          aria-expanded={open}
+          aria-controls={open ? DETAIL_ID : undefined}
+          class={`${chipClass(open, 'text-pine-gold')} max-w-full min-w-0`}
           title={warnings.length > 1 ? warnings.join(' · ') : extraWarning}
         >
-          {extraWarning}
-          {warnings.length > 1 ? ` (+${warnings.length - 1})` : ''}
-        </span>
+          <span class="min-w-0 truncate">
+            {extraWarning}
+            {warnings.length > 1 ? ` (+${warnings.length - 1})` : ''}
+          </span>
+          <Icon
+            icon={faChevronDown}
+            class={`size-2 shrink-0 opacity-60 transition-transform ${open ? 'rotate-180' : ''}`}
+          />
+        </button>
       );
     }
     if (live && live.runnersOnline > 0) {
@@ -522,7 +546,21 @@ export const VerdictBar = ({
       );
     }
     return null;
-  }, [offline, offlineError, quota.length, forecast, stale, live, warnings]);
+  }, [offline, offlineError, quota.length, forecast, stale, live, warnings, openDetail]);
+
+  const toggleDetail = (key: DetailKey) => setOpenDetail((prev) => (prev === key ? null : key));
+
+  const activeTier = TIERS.find((tier) => tier.key === openDetail);
+  const detail =
+    openDetail === 'warnings' && warnings.length > 0
+      ? { kind: 'warnings' as const }
+      : activeTier && forecast
+        ? {
+            kind: 'text' as const,
+            label: activeTier.label,
+            text: forecast.gates[activeTier.key].reason,
+          }
+        : null;
 
   return (
     <Card
@@ -590,26 +628,61 @@ export const VerdictBar = ({
           }`}
         >
           <div class="flex min-w-0 flex-1 items-center gap-2">{secondaryLeft}</div>
-          <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+          <div class="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5">
             {TIERS.map(({ key, label }) => {
               const gate = forecast.gates[key];
               const summary = deriveFallbackSummary(key, gate, live, legacyWaitingRoutines);
+              const open = openDetail === key;
               return (
-                <span
+                <button
                   key={key}
+                  type="button"
+                  onClick={() => toggleDetail(key)}
+                  aria-expanded={open}
+                  aria-controls={open ? DETAIL_ID : undefined}
                   title={`${label}: ${gate.reason}`}
-                  class="inline-flex items-center gap-1.5 whitespace-nowrap"
+                  class={chipClass(open)}
                 >
                   <span
                     class={`size-1.5 shrink-0 rounded-full ${TONE_DOT[gate.status]}`}
                     aria-hidden="true"
                   />
-                  <span class="text-pine-subtle">{label}</span>
+                  <span>{label}</span>
                   <span class={`font-medium ${GATE_VALUE_TONE[gate.status]}`}>{summary}</span>
-                </span>
+                  <Icon
+                    icon={faChevronDown}
+                    class={`size-2 shrink-0 opacity-60 transition-transform ${open ? 'rotate-180' : ''}`}
+                  />
+                </button>
               );
             })}
           </div>
+        </div>
+      )}
+
+      {forecast && detail && (
+        <div
+          id={DETAIL_ID}
+          role="status"
+          class="border-t border-pine-highlight/60 pt-1.5 text-[11px] text-pine-subtle"
+        >
+          {detail.kind === 'warnings' ? (
+            <div class="flex flex-col gap-1">
+              <span class="font-medium text-pine-text">
+                {warnings.length} {warnings.length === 1 ? 'warning' : 'warnings'}
+              </span>
+              <ul class="flex list-disc flex-col gap-0.5 pl-4">
+                {warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p class="flex flex-wrap gap-x-2 gap-y-0.5">
+              <span class="font-medium text-pine-text">{detail.label}</span>
+              <span>{detail.text}</span>
+            </p>
+          )}
         </div>
       )}
 
