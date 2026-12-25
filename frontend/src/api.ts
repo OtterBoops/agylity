@@ -539,6 +539,23 @@ export const syncGithubBacklog = (options?: GithubSyncOptions): Promise<GithubSy
 export const getDispatchForecast = (): Promise<DispatchForecast> =>
   api.get('dispatch/forecast').json<DispatchForecast>();
 
+export interface AutonomyQuenchStatus {
+  quenched: boolean;
+  remainingMs: number;
+  until: string | null;
+}
+
+export const setAutonomyQuench = (durationMinutes?: number): Promise<AutonomyQuenchStatus> =>
+  api
+    .post(
+      'coordinator/quench',
+      durationMinutes !== undefined ? { json: { durationMinutes } } : undefined
+    )
+    .json<AutonomyQuenchStatus>();
+
+export const clearAutonomyQuench = (): Promise<AutonomyQuenchStatus> =>
+  api.delete('coordinator/quench').json<AutonomyQuenchStatus>();
+
 export const getAlertEvents = (
   params: { limit?: number; before?: string; pool?: string; kind?: string } = {}
 ) => {

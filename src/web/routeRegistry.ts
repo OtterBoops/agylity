@@ -9,7 +9,11 @@ import {
   handleDismissAlerts,
 } from './controllers/quota.js';
 import { handleAlertEvents } from './controllers/alerts.js';
-import { handleDispatchEligibility, handleDispatchForecast } from './controllers/eligibility.js';
+import {
+  handleCoordinatorQuench,
+  handleDispatchEligibility,
+  handleDispatchForecast,
+} from './controllers/eligibility.js';
 import { handleGetLogs } from './controllers/logs.js';
 import { handleConfigEndpoint, handleDeleteConfigOverride } from './controllers/config.js';
 import { handleTestNotify } from './controllers/notify.js';
@@ -61,6 +65,8 @@ import {
   ConfigViewSchema,
 } from './schemas/config.js';
 import {
+  CoordinatorQuenchRequestSchema,
+  CoordinatorQuenchResponseSchema,
   DispatchEligibilityQuerySchema,
   DispatchEligibilitySchema,
   DispatchForecastSchema,
@@ -376,6 +382,29 @@ export const ROUTES: readonly RouteSpec[] = [
       },
     },
     invoke: ({ req, res, options, method }) => handleDispatchForecast(req, res, options, method),
+  },
+  {
+    path: '/api/coordinator/quench',
+    methods: ['POST', 'DELETE'],
+    auth: 'bearer',
+    summary: 'Pause autonomous scheduling for a duration, or clear the quench and re-evaluate.',
+    operations: {
+      POST: {
+        request: { body: CoordinatorQuenchRequestSchema, bodyOptional: true },
+        responses: {
+          200: CoordinatorQuenchResponseSchema,
+          400: ErrorResponseSchema,
+          500: ErrorResponseSchema,
+        },
+      },
+      DELETE: {
+        responses: {
+          200: CoordinatorQuenchResponseSchema,
+          500: ErrorResponseSchema,
+        },
+      },
+    },
+    invoke: ({ req, res, options, method }) => handleCoordinatorQuench(req, res, options, method),
   },
   {
     path: '/api/tasks',

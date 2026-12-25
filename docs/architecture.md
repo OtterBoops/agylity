@@ -337,14 +337,17 @@ lets the dashboard link a run back to the item that produced it.
   swallowing the failure. With `autoCreatePr` on, a `gh pr create` error (or a run that prints no URL)
   settles `success: false`, preserves the already-pushed `branchName` so the work stays reviewable, and
   carries the redacted `gh` error in `error`.
-- **Autonomy quench**: the autonomous evaluator runs on each quota probe but stays quiet for two hours
-  after an `immediate`-tier dispatch (a human started it now). The timestamp lives in `runtime_state`, so a
-  redeploy does not re-arm autonomous work.
+- **Autonomy quench**: the autonomous evaluator runs on each quota probe but stays quiet for
+  `AUTONOMY_QUENCH_MINUTES` (default `120`, `0` to disable) after an `immediate`-tier dispatch (a human
+  started it now), or until a manual pause set via `POST /api/coordinator/quench` expires. Both
+  timestamps (`lastManualDispatchAt` and `autonomyQuenchUntil`) live in `runtime_state`, so a redeploy
+  does not re-arm autonomous work. `DELETE /api/coordinator/quench` clears both and re-evaluates
+  immediately.
 - **Tier 2 (backlog)**: concurrency is governed by `BACKLOG_CONCURRENCY` (default `per_repo`: one active
   backlog run per repository bounded by online enabled runners; `single`: one active globally;
   `per_runner`: one per online enabled runner even on the same repository), counted over the queue's
   terminal-status set (`listActiveBacklogTasks`), and gated once at spawn on `COORDINATOR_ENABLED`, the
-  two-hour autonomy quench, and effective headroom of at least
+  autonomy quench, and effective headroom of at least
   `max(BACKLOG_MIN_HEADROOM_PERCENT, MIN_DISPATCH_HEADROOM_PERCENT)` (the configurable floor defaults
   to `40`, and the global safety floor still wins when it is higher). The spawn is ready-to-run:
   `scheduleMode` `immediate` with a two-hour queued deadline, so an idle runner claims it straight

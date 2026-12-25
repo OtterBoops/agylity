@@ -62,6 +62,16 @@ export const DispatchEligibilityQuerySchema = z.object({
   allowOverage: z.enum(['1', 'true', '0', 'false']).optional(),
 });
 
+export const CoordinatorQuenchRequestSchema = z.object({
+  durationMinutes: z.number().finite().positive().max(10_080).optional(),
+});
+
+export const CoordinatorQuenchResponseSchema = z.object({
+  quenched: z.boolean(),
+  remainingMs: z.number(),
+  until: z.string().nullable(),
+});
+
 export const ForecastTierStatusSchema = z.enum(['ready', 'holding', 'blocked', 'off']);
 
 export const ForecastTierGateSchema = z.object({

@@ -5291,6 +5291,40 @@ describe('Web: Antigravity CLI version reporting', () => {
     });
   });
 
+  it('sets and clears autonomy quench via POST/DELETE /api/coordinator/quench', async () => {
+    return withWebServer(
+      'web_quench_',
+      { config: { coordinatorEnabled: true } },
+      async ({ started }) => {
+        const baseUrl = `http://127.0.0.1:${started.port}`;
+
+        const badRes = await ky.post(`${baseUrl}/api/coordinator/quench`, {
+          json: { durationMinutes: 0 },
+          throwHttpErrors: false,
+        });
+        assert.equal(badRes.status, 400);
+
+        const setRes = await ky
+          .post(`${baseUrl}/api/coordinator/quench`, { json: { durationMinutes: 90 } })
+          .json<any>();
+        assert.equal(setRes.quenched, true);
+        assert.ok(setRes.remainingMs > 89 * 60_000);
+        assert.equal(typeof setRes.until, 'string');
+
+        const quenchedForecast = await ky.get(`${baseUrl}/api/dispatch/forecast`).json<any>();
+        assert.equal(quenchedForecast.state, 'quenched');
+
+        const clearRes = await ky.delete(`${baseUrl}/api/coordinator/quench`).json<any>();
+        assert.equal(clearRes.quenched, false);
+        assert.equal(clearRes.remainingMs, 0);
+        assert.equal(clearRes.until, null);
+
+        const resumedForecast = await ky.get(`${baseUrl}/api/dispatch/forecast`).json<any>();
+        assert.notEqual(resumedForecast.state, 'quenched');
+      }
+    );
+  });
+
   it('serves the synthesized dispatch forecast on GET /api/dispatch/forecast', async () => {
     return withWebServer(
       'web_forecast_',

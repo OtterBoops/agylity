@@ -51,6 +51,7 @@ export interface AppConfig {
   prPolicy: PrPolicy;
   quotaBurnMaxHours: number;
   quotaBurnMinHeadroomPercent: number;
+  autonomyQuenchMinutes: number;
   backlogMinHeadroomPercent: number;
   backlogConcurrency: BacklogConcurrency;
 

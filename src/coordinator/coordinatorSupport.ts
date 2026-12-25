@@ -13,7 +13,6 @@ import type { SwarmTask, TaskQueue } from './queue.js';
 // A queued backlog task that no runner claims in this window returns to its origin, so a pool dip or
 // an offline runner cannot wedge the tier behind a run nothing will ever pick up.
 export const BACKLOG_QUEUE_TTL_MS = 2 * 60 * 60 * 1000;
-export const AUTONOMY_QUENCH_MS = 2 * 60 * 60 * 1000;
 
 // A live row stacks another run behind it; the claim path runs one at a time per origin and repository.
 export const BACKLOG_DISPATCHABLE_STATUSES: ReadonlySet<string> = new Set<string>([
@@ -35,6 +34,7 @@ export interface CoordinatorState {
   latestSnapshots: QuotaSnapshot[];
   lastSnapshotAt: number;
   lastManualDispatchAt: number;
+  autonomyQuenchUntil: number;
   routineNoDeadlineLogged: Set<string>;
   wedgedQueuedClaims: Set<string>;
 }
@@ -43,6 +43,7 @@ export const createCoordinatorState = (): CoordinatorState => ({
   latestSnapshots: [],
   lastSnapshotAt: 0,
   lastManualDispatchAt: 0,
+  autonomyQuenchUntil: 0,
   routineNoDeadlineLogged: new Set<string>(),
   wedgedQueuedClaims: new Set<string>(),
 });
