@@ -134,9 +134,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 ENV NODE_ENV=production \
     PATH=/home/node/.local/bin:$PATH \
     AGY_UPDATE_ON_BOOT=background \
-    DATA_DIR=/app/data \
     DATABASE_PATH=/app/data/agylity.db \
-    QUOTA_STATE_FILE_PATH=/app/data/state.json \
     WEB_UI_ENABLED=true \
     WEB_UI_PORT=8484 \
     WEB_UI_HOST=0.0.0.0 \

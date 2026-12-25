@@ -3328,41 +3328,6 @@ describe('Epoch-zero reset windows', () => {
   });
 });
 
-describe('Connect-RPC client: ANTIGRAVITY_LS_PORT validation', () => {
-  const original = process.env.ANTIGRAVITY_LS_PORT;
-  afterEach(() => {
-    if (original === undefined) delete process.env.ANTIGRAVITY_LS_PORT;
-    else process.env.ANTIGRAVITY_LS_PORT = original;
-  });
-
-  const portOf = (raw: string): { port: number; fallbackPorts: number[] } => {
-    process.env.ANTIGRAVITY_LS_PORT = raw;
-    const client = new ConnectRpcQuotaClient({
-      enableCli: false,
-      enableProcessDiscovery: false,
-    });
-    const self = client as unknown as { port: number; fallbackPorts: number[] };
-    return { port: self.port, fallbackPorts: self.fallbackPorts };
-  };
-
-  it('falls back to 60643 for a value that is not a port', () => {
-    for (const raw of ['abc', '0x', '70000', '-1', '60643.5', '']) {
-      const { port, fallbackPorts } = portOf(raw);
-      assert.equal(port, 60643, `port for ${JSON.stringify(raw)}`);
-      assert.equal(
-        fallbackPorts.every((value) => Number.isInteger(value)),
-        true
-      );
-    }
-  });
-
-  it('accepts a valid explicit port and keeps it first in the fallback list', () => {
-    const { port, fallbackPorts } = portOf('60650');
-    assert.equal(port, 60650);
-    assert.deepEqual(fallbackPorts, [60650, 60643, 60642]);
-  });
-});
-
 describe('Reset-time shape validation', () => {
   it('rejects values Date.parse would accept without an ISO date-time shape', () => {
     assert.equal(resetTimeMs('0'), null);

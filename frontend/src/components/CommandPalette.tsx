@@ -22,11 +22,9 @@ import { Icon } from './Icon';
 import {
   DISPATCH_SAFETY_FIELDS,
   GIT_GITHUB_FIELDS,
-  NETWORK_SECURITY_FIELDS,
-  RUNNER_AUTH_FIELDS,
+  INSTANCE_FIELDS,
   SCHEDULING_FIELDS,
   SENTRY_GENERAL_FIELDS,
-  TELEMETRY_OVERRIDE_FIELDS,
 } from '../config/fields';
 import { isActiveTaskStatus } from './tasks/badges';
 
@@ -107,10 +105,8 @@ export const CommandPalette = ({
 
   const settingsFieldCommands: CommandItem[] = (
     [
-      ['general', SENTRY_GENERAL_FIELDS],
+      ['general', [...INSTANCE_FIELDS, ...SENTRY_GENERAL_FIELDS]],
       ['coordinator', [...DISPATCH_SAFETY_FIELDS, ...SCHEDULING_FIELDS, ...GIT_GITHUB_FIELDS]],
-      ['runners', RUNNER_AUTH_FIELDS],
-      ['advanced', [...NETWORK_SECURITY_FIELDS, ...TELEMETRY_OVERRIDE_FIELDS]],
     ] as Array<[string, typeof SENTRY_GENERAL_FIELDS]>
   ).flatMap(([section, fields]) =>
     fields.map((field) => ({
@@ -231,13 +227,6 @@ export const CommandPalette = ({
         onClose();
         onOpenDispatch();
       },
-    },
-    {
-      id: 'nav-advanced',
-      title: 'Advanced Daemon Settings',
-      category: 'Navigation',
-      icon: faSliders,
-      action: () => navigate('/settings/advanced'),
     },
     {
       id: 'act-refresh',

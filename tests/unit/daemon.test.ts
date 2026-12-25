@@ -208,10 +208,10 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           logger: quietAgyLogger(),
           config: {
             webUiEnabled: false,
-            quotaCheckIntervalSeconds: 120,
             agyUpdateIntervalHours: 0,
           },
         });
+        daemon.configStore.setOverride('quotaCheckIntervalSeconds', 120);
         refs.daemon = daemon;
 
         try {
@@ -417,9 +417,9 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           autoCheckOnStart: false,
           config: {
             webUiEnabled: false,
-            quotaCheckIntervalSeconds: 120,
           },
         });
+        daemon.configStore.setOverride('quotaCheckIntervalSeconds', 120);
 
         const memory = createMemorySink();
         const detach = logger.addSink(memory.sink);
@@ -455,10 +455,11 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
           logger: quietAgyLogger(),
           config: {
             webUiEnabled: false,
-            quotaCheckIntervalSeconds: 120,
           },
         }),
         async (daemon) => {
+          daemon.configStore.setOverride('quotaCheckIntervalSeconds', 120);
+          await settle();
           assert.equal((daemon.quotaClient as any).minRefreshIntervalMs, quotaRefreshWindowMs(120));
           assert.equal((daemon.quotaClient as any).minRefreshIntervalMs, 118000);
 

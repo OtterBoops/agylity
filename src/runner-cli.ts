@@ -1,6 +1,5 @@
 import os from 'node:os';
 import { logger } from './logs/logger.js';
-import { warnDeprecatedEnvVars } from './config/deprecated.js';
 import { RemoteSwarmRunner, normalizePrPolicy } from './runner/index.js';
 import { type PrPolicy } from './shared/contracts.js';
 
@@ -110,12 +109,7 @@ export const parseRunnerCliArgs = (
     'data/runner.json'
   ).trim();
 
-  const agyBinPath = (
-    args['agy-bin'] ||
-    env.REMOTE_AGY_BIN_PATH ||
-    env.AGY_BIN_PATH ||
-    'agy'
-  ).trim();
+  const agyBinPath = (args['agy-bin'] || env.AGY_BIN_PATH || 'agy').trim();
 
   return {
     coordinatorUrl,
@@ -144,7 +138,6 @@ const runRunnerCli = async (): Promise<void> => {
   const log = logger.child('runner-cli');
   const opts = parseRunnerCliArgs();
 
-  warnDeprecatedEnvVars(process.env, log);
   log.info(
     '[Notice] Starting Agylity Swarm Runner "%s" (coordinator=%s, state=%s)',
     opts.runnerName ?? 'runner',

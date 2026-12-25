@@ -69,13 +69,24 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
     return this.getAllOverrides();
   }
 
+  public isEnvControlled(key: string): boolean {
+    const normKey = normalizeKey(key) as keyof AppConfig;
+    if (normKey === 'notificationChannel' || normKey === 'notificationChannels') {
+      return (
+        this.envConfig.notificationChannels !== undefined ||
+        this.envConfig.notificationChannel !== undefined
+      );
+    }
+    return this.envConfig[normKey] !== undefined;
+  }
+
   public resolveConfig(): ResolvedConfig {
     const overrides = this.getAllOverrides();
     const resolved: Partial<AppConfig> = {};
 
     for (const key of Object.keys(this.defaults) as Array<keyof AppConfig>) {
       (resolved as Record<string, unknown>)[key] =
-        overrides[key] ?? this.envConfig[key] ?? this.defaults[key];
+        this.envConfig[key] ?? overrides[key] ?? this.defaults[key];
     }
 
     // Overrides written before the unified ping kinds carry the retired names, so every load normalises.
@@ -86,32 +97,34 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
     // A stored `dispatch` switch predates the queued/completed split and gated both halves.
     resolved.notificationTypes = NotificationTypesSchema.parse(resolved.notificationTypes);
 
-    // The plural wins over the singular, and either one populates both: the daemon reads one, the UI the other.
-    if (overrides.notificationChannels !== undefined) {
-      resolved.notificationChannels = overrides.notificationChannels;
-      resolved.notificationChannel = resolved.notificationChannels[0] ?? 'none';
-    } else if (overrides.notificationChannel !== undefined) {
-      resolved.notificationChannel = overrides.notificationChannel;
-      resolved.notificationChannels =
-        overrides.notificationChannel !== 'none' ? [overrides.notificationChannel] : [];
-    } else if (this.envConfig.notificationChannels !== undefined) {
+    // Environment variables win over SQLite overrides; within each layer plural wins over singular.
+    if (this.envConfig.notificationChannels !== undefined) {
       resolved.notificationChannels = this.envConfig.notificationChannels;
       resolved.notificationChannel = resolved.notificationChannels[0] ?? 'none';
     } else if (this.envConfig.notificationChannel !== undefined) {
       resolved.notificationChannel = this.envConfig.notificationChannel;
       resolved.notificationChannels =
         this.envConfig.notificationChannel !== 'none' ? [this.envConfig.notificationChannel] : [];
+    } else if (overrides.notificationChannels !== undefined) {
+      resolved.notificationChannels = overrides.notificationChannels;
+      resolved.notificationChannel = resolved.notificationChannels[0] ?? 'none';
+    } else if (overrides.notificationChannel !== undefined) {
+      resolved.notificationChannel = overrides.notificationChannel;
+      resolved.notificationChannels =
+        overrides.notificationChannel !== 'none' ? [overrides.notificationChannel] : [];
     }
 
     // An explicit array is authoritative even when empty: clearing every instance must not be
     // silently re-seeded from the legacy fields.
     const explicitDestinations =
-      overrides.destinations !== undefined ? overrides.destinations : this.envConfig.destinations;
+      this.envConfig.destinations !== undefined
+        ? this.envConfig.destinations
+        : overrides.destinations;
     const channelsExplicitlyConfigured =
-      overrides.notificationChannels !== undefined ||
-      overrides.notificationChannel !== undefined ||
       this.envConfig.notificationChannels !== undefined ||
-      this.envConfig.notificationChannel !== undefined;
+      this.envConfig.notificationChannel !== undefined ||
+      overrides.notificationChannels !== undefined ||
+      overrides.notificationChannel !== undefined;
     if (explicitDestinations !== undefined) {
       resolved.destinations = decryptDestinationSecrets(
         DestinationsSchema.parse(explicitDestinations),
@@ -136,26 +149,26 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
     const sources: Record<string, 'override' | 'env' | 'default'> = {};
     const channelSource = (): 'override' | 'env' | 'default' => {
       if (
-        overrides.notificationChannels !== undefined ||
-        overrides.notificationChannel !== undefined
-      ) {
-        return 'override';
-      }
-      if (
         this.envConfig.notificationChannels !== undefined ||
         this.envConfig.notificationChannel !== undefined
       ) {
         return 'env';
+      }
+      if (
+        overrides.notificationChannels !== undefined ||
+        overrides.notificationChannel !== undefined
+      ) {
+        return 'override';
       }
       return 'default';
     };
     for (const key of Object.keys(this.defaults) as Array<keyof AppConfig>) {
       if (key === 'notificationChannel' || key === 'notificationChannels') {
         sources[key] = channelSource();
-      } else if (overrides[key] !== undefined) {
-        sources[key] = 'override';
       } else if (this.envConfig[key] !== undefined) {
         sources[key] = 'env';
+      } else if (overrides[key] !== undefined) {
+        sources[key] = 'override';
       } else {
         sources[key] = 'default';
       }
@@ -170,6 +183,11 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
       return this.resolveConfig()[normKey] as unknown as T;
     }
 
+    const envVal = this.envConfig[normKey];
+    if (envVal !== undefined && envVal !== null) {
+      return envVal as unknown as T;
+    }
+
     const envSpelling = envSpellingOf(normKey);
     const sqliteVal =
       this.database.get(normKey) ??
@@ -177,11 +195,6 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
       (normKey !== key ? this.database.get(key) : undefined);
     if (sqliteVal !== undefined && sqliteVal !== null) {
       return sqliteVal as T;
-    }
-
-    const envVal = this.envConfig[normKey];
-    if (envVal !== undefined && envVal !== null) {
-      return envVal as unknown as T;
     }
 
     if (normKey in this.defaults) {

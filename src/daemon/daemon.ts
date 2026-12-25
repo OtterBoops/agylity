@@ -142,8 +142,7 @@ export class AgylityDaemon {
 
   public static async create(options: AgylityDaemonOptions = {}): Promise<AgylityDaemon> {
     const dbPath = options.dbPath ?? process.env.DATABASE_PATH ?? 'data/agylity.db';
-    const legacyStatePath =
-      options.statePath ?? process.env.QUOTA_STATE_FILE_PATH ?? 'data/state.json';
+    const legacyStatePath = options.statePath ?? 'data/state.json';
     const runtime = await buildDaemonRuntime(options, { dbPath, legacyStatePath });
 
     const daemon = new AgylityDaemon(

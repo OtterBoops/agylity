@@ -5,6 +5,7 @@ import { writeConfigEnvelope } from '../api';
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
 import { Card } from './Card';
 import { Icon } from './Icon';
+import { ProvenanceBadge } from './settings/ProvenanceBadge';
 import { ModelCascadeField, modelChainLabel } from './tasks/ModelCascadeField';
 import { DEFAULT_DISPATCH_MODEL } from '../../../src/shared/models.ts';
 import { parseGithubSlugFromUrl } from '../../../src/shared/github.ts';
@@ -74,6 +75,7 @@ const CloneUrl = ({ cloneUrl }: { cloneUrl: string }) => {
 
 export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
   const current: Repo[] = config.resolved?.repositories || [];
+  const envLocked = config.sources?.repositories === 'env';
   const [newRepoInput, setNewRepoInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -213,27 +215,35 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
           <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
             {current.length} registered
           </span>
+          <ProvenanceBadge source={config.sources?.repositories} />
         </div>
 
-        <form onSubmit={handleAddRepo} class="flex flex-col gap-2 sm:flex-row">
-          <input
-            id="repo-input"
-            name="repositoryInput"
-            aria-label="Repository name or Git clone URL"
-            type="text"
-            class={`min-w-0 flex-1 ${inputClass}`}
-            placeholder="e.g. OtterBoops/agylity or https://github.com/OtterBoops/agylity.git"
-            value={newRepoInput}
-            onInput={(e) => setNewRepoInput((e.target as HTMLInputElement).value)}
-          />
-          <button
-            type="submit"
-            disabled={isSaving || !newRepoInput.trim()}
-            class="cursor-pointer rounded-lg bg-pine-iris px-4 py-2 text-sm font-semibold text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
-          >
-            {isSaving ? 'Adding...' : 'Add Repository'}
-          </button>
-        </form>
+        {envLocked ? (
+          <p class="text-xs text-pine-subtle">
+            Repositories are controlled by <code>REPOSITORIES_JSON</code> in the server environment
+            (read-only in dashboard).
+          </p>
+        ) : (
+          <form onSubmit={handleAddRepo} class="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="repo-input"
+              name="repositoryInput"
+              aria-label="Repository name or Git clone URL"
+              type="text"
+              class={`min-w-0 flex-1 ${inputClass}`}
+              placeholder="e.g. OtterBoops/agylity or https://github.com/OtterBoops/agylity.git"
+              value={newRepoInput}
+              onInput={(e) => setNewRepoInput((e.target as HTMLInputElement).value)}
+            />
+            <button
+              type="submit"
+              disabled={isSaving || !newRepoInput.trim()}
+              class="cursor-pointer rounded-lg bg-pine-iris px-4 py-2 text-sm font-semibold text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
+            >
+              {isSaving ? 'Adding...' : 'Add Repository'}
+            </button>
+          </form>
+        )}
       </Card>
 
       {current.length === 0 ? (
@@ -398,25 +408,27 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                     </div>
                   )}
                 </div>
-                <div class="flex shrink-0 items-center gap-2 self-start lg:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => startEditRepo(r)}
-                    disabled={isSaving}
-                    aria-label={`Edit repository ${r.name}`}
-                    class="cursor-pointer rounded-sm border border-pine-highlight bg-pine-overlay px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-text hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveRepo(r.id)}
-                    disabled={isSaving}
-                    class="cursor-pointer rounded-sm border border-pine-love/30 bg-pine-love/10 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-love hover:bg-pine-love hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden disabled:opacity-50"
-                  >
-                    Remove
-                  </button>
-                </div>
+                {!envLocked && (
+                  <div class="flex shrink-0 items-center gap-2 self-start lg:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => startEditRepo(r)}
+                      disabled={isSaving}
+                      aria-label={`Edit repository ${r.name}`}
+                      class="cursor-pointer rounded-sm border border-pine-highlight bg-pine-overlay px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-text hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveRepo(r.id)}
+                      disabled={isSaving}
+                      class="cursor-pointer rounded-sm border border-pine-love/30 bg-pine-love/10 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-love hover:bg-pine-love hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
               </Card>
             )
           )}

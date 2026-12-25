@@ -8,7 +8,6 @@ import {
   faList,
   faNetworkWired,
   faServer,
-  faSliders,
   type IconDefinition,
 } from '@fortawesome/free-solid-svg-icons';
 import { resolveSettingsSection, type SettingsSectionId } from '../../utils/settingsHash';
@@ -53,12 +52,6 @@ export const buildNavItems = (currentPath: string, coordinatorEnabled: boolean) 
       href: '/settings/notifications',
       label: 'Notifications',
       icon: faBullhorn,
-    },
-    {
-      href: '/settings/advanced',
-      label: 'Advanced',
-      icon: faSliders,
-      active: sectionActive('advanced'),
     },
   ];
   const coordinatorItems: NavItem[] = [

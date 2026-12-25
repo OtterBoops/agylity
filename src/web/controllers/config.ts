@@ -290,6 +290,20 @@ export const handleConfigEndpoint = async (
       }
     }
 
+    const envLockedKeys = Array.from(
+      new Set([
+        ...Object.entries(patchToValidate)
+          .filter(([k, v]) => !(isSecretKey(k) && isSecretMask(v)))
+          .map(([k]) => normalizeConfigKey(k)),
+        ...keysToClear.map((k) => normalizeConfigKey(k)),
+      ])
+    ).filter((k) => options.configStore.isEnvControlled(k));
+    if (envLockedKeys.length > 0) {
+      return sendJson(res, 409, {
+        error: `Controlled by environment variable (cannot modify via dashboard): ${envLockedKeys.join(', ')}`,
+      });
+    }
+
     const cleared: string[] = [];
     const clearedSet = new Set<string>();
 

@@ -58,10 +58,13 @@ export const SettingsForm = ({
   }));
 
   const valueOf = (field: FieldDef): string => {
-    const draft = drafts[field.key];
-    if (typeof draft === 'string') return draft;
+    const envLocked = config.sources?.[field.key] === 'env';
+    if (!envLocked) {
+      const draft = drafts[field.key];
+      if (typeof draft === 'string') return draft;
+    }
     if (field.type === 'password') return '';
-    const source = overrides[field.key] ?? resolved[field.key];
+    const source = envLocked ? resolved[field.key] : (overrides[field.key] ?? resolved[field.key]);
     const raw = toDisplay(source);
     return normalizeValueForField(field, raw, modelIds);
   };
@@ -84,8 +87,6 @@ export const SettingsForm = ({
   const dispatchEffortLocked =
     dispatchModelId !== '' &&
     resolveModelEffort(modelEfforts, dispatchModelId).supported.length === 0;
-  const trustedProxiesField = fields.find((f) => f.key === 'trustedProxies');
-  const proxyHeaderLocked = trustedProxiesField ? valueOf(trustedProxiesField) !== 'true' : false;
 
   const handleDropOverride = async (key: string) => {
     try {
@@ -111,18 +112,18 @@ export const SettingsForm = ({
       <div class="grid grid-cols-1 gap-4 border-t border-pine-highlight/40 pt-4 md:grid-cols-2">
         {fields.map((f) => {
           const isSecret = f.type === 'password';
+          const isEnvLocked = config.sources?.[f.key] === 'env';
           const isConfigured = Boolean(config.secretsMeta?.[f.key]?.isSet || resolved[f.key]);
-          const placeholder =
-            f.placeholder ??
-            (isSecret && isConfigured ? 'Enter new secret to update...' : undefined);
+          const placeholder = isEnvLocked
+            ? 'Controlled by server environment'
+            : (f.placeholder ??
+              (isSecret && isConfigured ? 'Enter new secret to update...' : undefined));
           const isEffortField = f.key === 'defaultDispatchEffort';
-          const isProxyHeaderField = f.key === 'trustedProxyHeader';
-          const hintText =
-            isEffortField && dispatchEffortLocked
+          const hintText = isEnvLocked
+            ? 'Controlled by environment variable (read-only in dashboard).'
+            : isEffortField && dispatchEffortLocked
               ? 'This model has no effort variants; agy runs it without --effort.'
-              : isProxyHeaderField && proxyHeaderLocked
-                ? 'Enable Trust Reverse Proxy Headers to choose a forwarding header.'
-                : f.hint;
+              : f.hint;
 
           return (
             <div
@@ -145,21 +146,28 @@ export const SettingsForm = ({
                     isSecretSet={config.secretsMeta?.[f.key]?.isSet}
                     secret={isSecret}
                   />
-                  {Object.prototype.hasOwnProperty.call(overrides, f.key) && !isSecret && (
-                    <button
-                      type="button"
-                      class="cursor-pointer text-xs text-pine-subtle transition-colors hover:text-pine-love"
-                      onClick={() => handleDropOverride(f.key)}
-                    >
-                      (reset)
-                    </button>
-                  )}
+                  {Object.prototype.hasOwnProperty.call(overrides, f.key) &&
+                    !isSecret &&
+                    !isEnvLocked && (
+                      <button
+                        type="button"
+                        class="cursor-pointer text-xs text-pine-subtle transition-colors hover:text-pine-love"
+                        onClick={() => handleDropOverride(f.key)}
+                      >
+                        (reset)
+                      </button>
+                    )}
                 </span>
               </div>
               {f.type === 'boolean' ? (
-                <div class="flex items-center gap-3 rounded-lg border border-pine-highlight px-3 py-2">
+                <div
+                  class={`flex items-center gap-3 rounded-lg border border-pine-highlight px-3 py-2 ${
+                    isEnvLocked ? 'opacity-60' : ''
+                  }`}
+                >
                   <ToggleSwitch
                     checked={valueOf(f) === 'true'}
+                    disabled={isEnvLocked}
                     onChange={(next) => setDraft(f.key, String(next))}
                     label={f.label}
                   />
@@ -174,10 +182,7 @@ export const SettingsForm = ({
                   autoComplete={autocompleteFor(f)}
                   class={`${inputClass} cursor-pointer disabled:cursor-not-allowed disabled:opacity-60`}
                   value={valueOf(f)}
-                  disabled={
-                    (isEffortField && dispatchEffortLocked) ||
-                    (isProxyHeaderField && proxyHeaderLocked)
-                  }
+                  disabled={isEnvLocked || (isEffortField && dispatchEffortLocked)}
                   onChange={(e) => setDraft(f.key, (e.target as HTMLSelectElement).value)}
                 >
                   {optionsFor(f).map((o) => (
@@ -197,13 +202,14 @@ export const SettingsForm = ({
                     data-lpignore="true"
                     data-form-type="other"
                     data-bwignore="true"
-                    class={`${inputClass} w-full pr-24`}
+                    disabled={isEnvLocked}
+                    class={`${inputClass} w-full pr-24 disabled:cursor-not-allowed disabled:opacity-60`}
                     placeholder={placeholder}
                     value={valueOf(f)}
                     onInput={(e) => setDraft(f.key, (e.target as HTMLInputElement).value)}
                   />
                   <div class="absolute right-2 flex items-center gap-1">
-                    {isConfigured && (
+                    {isConfigured && !isEnvLocked && (
                       <button
                         type="button"
                         class="cursor-pointer rounded-sm px-1.5 py-0.5 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-love focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
@@ -212,16 +218,18 @@ export const SettingsForm = ({
                         Clear
                       </button>
                     )}
-                    <button
-                      type="button"
-                      aria-label={showSecrets[f.key] ? `Hide ${f.label}` : `Show ${f.label}`}
-                      class="inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center px-1.5 py-0.5 text-xs text-pine-subtle transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-                      onClick={() =>
-                        setShowSecrets({ ...showSecrets, [f.key]: !showSecrets[f.key] })
-                      }
-                    >
-                      {showSecrets[f.key] ? 'Hide' : 'Show'}
-                    </button>
+                    {!isEnvLocked && (
+                      <button
+                        type="button"
+                        aria-label={showSecrets[f.key] ? `Hide ${f.label}` : `Show ${f.label}`}
+                        class="inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center px-1.5 py-0.5 text-xs text-pine-subtle transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+                        onClick={() =>
+                          setShowSecrets({ ...showSecrets, [f.key]: !showSecrets[f.key] })
+                        }
+                      >
+                        {showSecrets[f.key] ? 'Hide' : 'Show'}
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -232,7 +240,8 @@ export const SettingsForm = ({
                   autoComplete={autocompleteFor(f)}
                   data-1p-ignore="true"
                   data-lpignore="true"
-                  class={inputClass}
+                  disabled={isEnvLocked}
+                  class={`${inputClass} disabled:cursor-not-allowed disabled:opacity-60`}
                   placeholder={placeholder}
                   value={valueOf(f)}
                   onInput={(e) => setDraft(f.key, (e.target as HTMLInputElement).value)}

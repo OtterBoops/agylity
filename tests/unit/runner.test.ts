@@ -3494,17 +3494,13 @@ describe('Runner CLI: argument and environment precedence', () => {
     assert.equal(parseRunnerCliArgs(['--pr-policy=issue_only'], {}).prPolicy, undefined);
   });
 
-  it('lets REMOTE_AGY_BIN_PATH outrank AGY_BIN_PATH for a spawned runner', () => {
+  it('lets --agy-bin outrank AGY_BIN_PATH for a spawned runner', () => {
     assert.equal(
-      parseRunnerCliArgs([], {
-        REMOTE_AGY_BIN_PATH: '/opt/override/agy',
-        AGY_BIN_PATH: '/usr/bin/agy',
-      }).agyBinPath,
-      '/opt/override/agy'
+      parseRunnerCliArgs([], { AGY_BIN_PATH: '/usr/bin/agy' }).agyBinPath,
+      '/usr/bin/agy'
     );
     assert.equal(
-      parseRunnerCliArgs(['--agy-bin', '/flag/agy'], { REMOTE_AGY_BIN_PATH: '/opt/override/agy' })
-        .agyBinPath,
+      parseRunnerCliArgs(['--agy-bin', '/flag/agy'], { AGY_BIN_PATH: '/usr/bin/agy' }).agyBinPath,
       '/flag/agy'
     );
   });

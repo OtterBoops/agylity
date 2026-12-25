@@ -1879,8 +1879,9 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       const store = new ConfigStore(path.join(dir, 'test.db'), parsed);
       assert.equal(store.resolveConfig().discordOwnerUserId, '998877665544332211');
 
+      // Env wins over a SQLite override for the same key.
       store.setOverride('discordOwnerUserId', '112233445566778899');
-      assert.equal(store.resolveConfig().discordOwnerUserId, '112233445566778899');
+      assert.equal(store.resolveConfig().discordOwnerUserId, '998877665544332211');
       assert.equal(store.resolveConfig().discordPingOwner, true);
 
       store.setOverride('discordPingOwner', false);

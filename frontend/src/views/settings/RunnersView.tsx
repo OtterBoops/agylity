@@ -7,9 +7,7 @@ import { Icon } from '../../components/Icon';
 import { Card } from '../../components/Card';
 import { RunnerRegistrationPanel } from '../../components/RunnerRegistrationPanel';
 import { SwarmRunnersGrid } from '../../components/SwarmRunnersGrid';
-import { SettingsForm } from '../../components/SettingsForm';
 import { SettingsLayout } from '../../components/SettingsLayout';
-import { RUNNER_AUTH_FIELDS } from '../../config/fields';
 import { pushErrorToast } from '../../state/toastStore';
 
 interface RunnersViewProps {
@@ -17,7 +15,7 @@ interface RunnersViewProps {
   onChanged: () => void;
 }
 
-export const RunnersView = ({ config, onChanged }: RunnersViewProps) => {
+export const RunnersView = ({ config }: RunnersViewProps) => {
   const [runners, setRunners] = useState<SwarmRunnerRecord[]>([]);
   // Optimistic until the first poll answers: a transient failure must not accuse the config.
   const [credentialsAvailable, setCredentialsAvailable] = useState(true);
@@ -145,13 +143,6 @@ export const RunnersView = ({ config, onChanged }: RunnersViewProps) => {
         credentialsAvailable={credentialsAvailable}
         onToggleEnabled={handleToggleRunnerEnabled}
         onRevoke={handleRevokeRunner}
-      />
-
-      <SettingsForm
-        title="Runner auth"
-        fields={RUNNER_AUTH_FIELDS}
-        config={config}
-        onSaved={onChanged}
       />
     </SettingsLayout>
   );

@@ -146,10 +146,10 @@ export const SCHEDULING_FIELDS: FieldDef[] = [
   },
   {
     key: 'quotaBurnMinHeadroomPercent',
-    label: 'Routine minimum headroom floor (%)',
+    label: 'Pre-reset dispatch floor (%)',
     type: 'number',
     placeholder: '30',
-    hint: 'Minimum headroom for pre-reset dispatch once its window opens (default: 30%).',
+    hint: 'Minimum headroom for manual pre-reset dispatch once its window opens (default: 30%).',
   },
   {
     key: 'backlogMinHeadroomPercent',
@@ -209,29 +209,10 @@ export const GIT_GITHUB_FIELDS: FieldDef[] = [
   },
 ];
 
-export const RUNNER_AUTH_FIELDS: FieldDef[] = [
-  {
-    key: 'runnerSharedSecret',
-    label: 'Fallback shared runner secret (optional)',
-    type: 'password',
-    colSpan: 2,
-    hint: 'Encrypted at rest; optional fallback token beside per-runner registration tokens.',
-  },
-  {
-    key: 'allowTokenlessRunner',
-    label: 'Allow tokenless runners',
-    type: 'boolean',
-    onLabel: 'Allowed',
-    offLabel: 'Blocked',
-    hint: 'Only for non-GitHub remotes; leave off for GitHub repos, which need the coordinator-held token.',
-  },
-];
-
 export const COORDINATOR_FIELDS: FieldDef[] = [
   ...DISPATCH_SAFETY_FIELDS,
   ...SCHEDULING_FIELDS,
   ...GIT_GITHUB_FIELDS,
-  ...RUNNER_AUTH_FIELDS,
 ];
 
 export const INSTANCE_FIELDS: FieldDef[] = [
@@ -239,9 +220,20 @@ export const INSTANCE_FIELDS: FieldDef[] = [
     key: 'baseUrl',
     label: 'Instance base URL',
     type: 'text',
-    colSpan: 2,
     placeholder: 'https://agylity.example.com',
     hint: 'Public origin for links in Discord and webhook embeds; trailing slashes are stripped, empty leaves embeds unlinked.',
+  },
+  {
+    key: 'logLevel',
+    label: 'Log level',
+    type: 'select',
+    options: [
+      { value: 'debug', label: 'Debug' },
+      { value: 'info', label: 'Info' },
+      { value: 'warn', label: 'Warn' },
+      { value: 'error', label: 'Error' },
+    ],
+    hint: 'Applies immediately to the daemon log stream and in-memory log buffer.',
   },
 ];
 
@@ -279,75 +271,9 @@ export const SENTRY_GENERAL_FIELDS: FieldDef[] = [
   },
 ];
 
-export const NETWORK_SECURITY_FIELDS: FieldDef[] = [
-  {
-    key: 'allowedIpRanges',
-    label: 'Allowed IP Ranges / CIDRs (Whitelist)',
-    type: 'list',
-    placeholder: '127.0.0.1, 192.168.0.0/16, 198.51.100.42',
-    hint: 'Empty allows all traffic; otherwise non-whitelisted IPs receive HTTP 403.',
-  },
-  {
-    key: 'trustedProxies',
-    label: 'Trust Reverse Proxy Headers (Cloudflare / Caddy)',
-    type: 'select',
-    options: [
-      { value: 'false', label: 'Disabled (Direct socket remoteAddress)' },
-      { value: 'true', label: 'Enabled (Honour only the header selected below)' },
-    ],
-    hint: 'Resolve the client IP from the single proxy header below; other proxy headers are ignored.',
-  },
-  {
-    key: 'trustedProxyHeader',
-    label: 'Trusted Proxy Header',
-    type: 'select',
-    options: [
-      { value: 'xff', label: 'X-Forwarded-For (default)' },
-      { value: 'cf-connecting-ip', label: 'CF-Connecting-IP (Cloudflare)' },
-      { value: 'x-real-ip', label: 'X-Real-IP (nginx/Caddy set_real_ip)' },
-    ],
-    hint: 'Only this header is trusted; values in either other header are ignored.',
-  },
-];
-
-export const TELEMETRY_OVERRIDE_FIELDS: FieldDef[] = [
-  {
-    key: 'antigravityEndpointUrl',
-    label: 'Language Server RPC URL',
-    type: 'text',
-    placeholder: 'http://127.0.0.1:60643',
-    hint: 'Optional custom Connect-RPC endpoint; leave empty for the CLI probe and local IDE fallback.',
-  },
-];
-
-export const RUNTIME_FIELDS: FieldDef[] = [
-  {
-    key: 'agyUpdateIntervalHours',
-    label: 'Antigravity CLI refresh interval (hours)',
-    type: 'number',
-    placeholder: '24',
-    hint: 'Hours between background agy updates on the coordinator; 0 disables. Runners read AGY_UPDATE_INTERVAL_HOURS from their own environment.',
-  },
-  {
-    key: 'logLevel',
-    label: 'Log level',
-    type: 'select',
-    options: [
-      { value: 'debug', label: 'Debug' },
-      { value: 'info', label: 'Info' },
-      { value: 'warn', label: 'Warn' },
-      { value: 'error', label: 'Error' },
-    ],
-    hint: 'Applies immediately to the daemon log stream and in-memory log buffer.',
-  },
-];
-
 export const ALL_SETTINGS_FIELDS: FieldDef[] = [
   ...INSTANCE_FIELDS,
   ...DISCORD_OWNER_FIELDS,
   ...SENTRY_GENERAL_FIELDS,
   ...COORDINATOR_FIELDS,
-  ...NETWORK_SECURITY_FIELDS,
-  ...TELEMETRY_OVERRIDE_FIELDS,
-  ...RUNTIME_FIELDS,
 ];

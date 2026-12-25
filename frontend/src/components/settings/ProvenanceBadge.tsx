@@ -17,11 +17,11 @@ const ENV_CHIP = `${CHIP} border-pine-pine/40 bg-pine-pine/10 text-pine-foam`;
 const UNSET_CHIP = `${CHIP} border-pine-highlight text-pine-subtle`;
 
 const TITLE = {
-  override: 'This value is an override saved from this dashboard.',
-  env: 'This value comes from the server environment; no override is stored.',
-  setViaUi: 'A secret is stored as an encrypted override saved from this dashboard.',
+  override: 'This value is saved from this dashboard.',
+  env: 'Controlled by the server environment (read-only in dashboard).',
+  setViaUi: 'A secret is stored as an encrypted value saved from this dashboard.',
   setViaEnv:
-    'A secret comes from the server environment; stored secrets are never sent to the browser.',
+    'Controlled by the server environment (read-only in dashboard); secrets are never sent to the browser.',
   notSet: 'No secret is stored, so this setting stays unset until one is entered.',
 } as const;
 

@@ -64,9 +64,3 @@ export const extractCliJsonPayload = (stdout: string): unknown => {
     throw new SyntaxError('No valid JSON object found in CLI output');
   }
 };
-
-export const parseLoopbackPort = (raw: string | undefined): number | undefined => {
-  if (!raw) return undefined;
-  const parsed = Number(raw.trim());
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : undefined;
-};

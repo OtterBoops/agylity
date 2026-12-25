@@ -2,12 +2,7 @@ import { existsSync } from 'node:fs';
 import { logger, type Logger } from '../logs/logger.js';
 import { fetchCliCredits, probeCliUsage, type ExecFileFn } from './cliProbe.js';
 import { defaultExecFileAsync, discoverLocalLanguageServer } from './discovery.js';
-import {
-  errorMessage,
-  isCliAuthFailure,
-  LanguageServerError,
-  parseLoopbackPort,
-} from './errors.js';
+import { errorMessage, isCliAuthFailure, LanguageServerError } from './errors.js';
 import {
   isValidResetTime,
   type QuotaClient as IQuotaClient,
@@ -37,7 +32,6 @@ export interface ConnectRpcQuotaClientOptions {
 
 const buildCliAuthErrorMessage = (): string => {
   const isContainer =
-    process.env.DATA_DIR === '/app/data' ||
     Boolean(process.env.DATABASE_PATH?.startsWith('/app/')) ||
     (process.platform === 'linux' && existsSync('/.dockerenv'));
 
@@ -93,22 +87,16 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     this.logger = options.logger ?? logger.child('sentry');
     this.endpointUrl = options.endpointUrl ?? process.env.ANTIGRAVITY_ENDPOINT_URL;
     this.host = options.host ?? '127.0.0.1';
-    const envPort = process.env.ANTIGRAVITY_LS_PORT;
-    const parsedEnvPort = parseLoopbackPort(envPort);
-    if (envPort && parsedEnvPort === undefined) {
-      this.logger.warn('Ignoring invalid ANTIGRAVITY_LS_PORT=%s; probing 60643 instead', envPort);
-    }
-    this.port = options.port ?? parsedEnvPort ?? 60643;
+    this.port = options.port ?? 60643;
     this.csrfToken = options.csrfToken ?? process.env.ANTIGRAVITY_CSRF_TOKEN ?? '';
     this.timeoutMs = options.timeoutMs ?? 5000;
     this.fallbackPorts =
       options.fallbackPorts ?? (this.port === 60643 ? [60643, 60642] : [this.port, 60643, 60642]);
-    this.agyBinPath =
-      options.agyBinPath ?? process.env.REMOTE_AGY_BIN_PATH ?? process.env.AGY_BIN_PATH ?? 'agy';
+    this.agyBinPath = options.agyBinPath ?? process.env.AGY_BIN_PATH ?? 'agy';
     this.enableCli = options.enableCli ?? true;
     this.enableProcessDiscovery = options.enableProcessDiscovery ?? true;
     this.hasExplicitEndpointUrl = Boolean(this.endpointUrl && this.endpointUrl.trim() !== '');
-    this.hasExplicitPort = options.port !== undefined || parsedEnvPort !== undefined;
+    this.hasExplicitPort = options.port !== undefined;
     this.hasExplicitCsrfToken = Boolean(this.csrfToken && this.csrfToken.trim() !== '');
     this.hasExplicitRpcTarget = this.hasExplicitEndpointUrl || this.hasExplicitPort;
     this.overageEnabledProvider = options.overageEnabledProvider;

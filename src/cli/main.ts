@@ -1,5 +1,4 @@
 import { CANONICAL_SECRET_CONFIG_KEYS } from '../config/registry.js';
-import { warnDeprecatedEnvVars } from '../config/deprecated.js';
 import { AGYLITY_VERSION } from '../version.js';
 import { LogBuffer, installConsoleTee } from '../logs/buffer.js';
 import { logger } from '../logs/logger.js';
@@ -111,7 +110,6 @@ export const main = async (): Promise<AgylityDaemon> => {
     return cachedSecrets;
   });
   installConsoleTee(logBuffer);
-  warnDeprecatedEnvVars(process.env, logger);
 
   const daemon = await createDaemon({ logBuffer });
   daemonRef.current = daemon;

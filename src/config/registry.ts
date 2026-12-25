@@ -323,15 +323,6 @@ export const CONFIG_REGISTRY = [
   {
     group: 'sentry',
     type: 'number',
-    defaultLabel: '60643',
-    example: 'comment',
-    env: 'ANTIGRAVITY_LS_PORT',
-    description:
-      'TCP port of the local Antigravity Language Server, used when the port cannot be discovered from a running process.',
-  },
-  {
-    group: 'sentry',
-    type: 'number',
     defaultLabel: '60',
     example: 'set',
     key: 'quotaCheckIntervalSeconds',
@@ -789,29 +780,11 @@ export const CONFIG_REGISTRY = [
   {
     group: 'storage',
     type: 'string',
-    defaultLabel: 'data/state.json',
-    example: 'comment',
-    env: 'QUOTA_STATE_FILE_PATH',
-    description:
-      'Legacy quota milestone state file. Imported once into SQLite when the sentry ledger is empty, then never written again, so an upgrade does not re-fire alerts already sent.',
-  },
-  {
-    group: 'storage',
-    type: 'string',
     defaultLabel: 'agy',
     example: 'comment',
     env: 'AGY_BIN_PATH',
     description:
       'Path to the `agy` binary the daemon and runners invoke. Useful when the CLI is not on `PATH`.',
-  },
-  {
-    group: 'storage',
-    type: 'string',
-    defaultLabel: '-',
-    example: 'comment',
-    env: 'REMOTE_AGY_BIN_PATH',
-    description:
-      "Overrides `AGY_BIN_PATH` everywhere it is resolved: the daemon's quota CLI, the coordinator's model catalog, and remote/swarm execution.",
   },
   {
     group: 'runner',
@@ -897,7 +870,7 @@ export const CONFIG_REGISTRY = [
     env: 'GIT_AUTHOR_NAME',
     envSchema: z.string(),
     description:
-      'Git commit author name for automated task completion commits. Resolved dashboard override first, then the environment, then the account behind the GitHub token. `GIT_COMMITTER_NAME` overrides the committer identity, which otherwise reuses this value.',
+      'Git commit author name for automated task completion commits. Resolved from the environment first, then dashboard settings, then the account behind the GitHub token.',
   },
   {
     group: 'runner',
@@ -910,7 +883,7 @@ export const CONFIG_REGISTRY = [
     env: 'GIT_AUTHOR_EMAIL',
     envSchema: z.string(),
     description:
-      'Git commit author email, resolved in the same order as `GIT_AUTHOR_NAME`. A commit wearing any identity the resolved one does not own is rewritten before the branch is pushed. `GIT_COMMITTER_EMAIL` overrides the committer identity.',
+      'Git commit author email, resolved in the same order as `GIT_AUTHOR_NAME`. A commit wearing any identity the resolved one does not own is rewritten before the branch is pushed.',
   },
   {
     group: 'notifications',

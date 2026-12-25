@@ -1439,11 +1439,10 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       return withWebServer(
         'web_test_ip_whitelist_',
         {
-          config: {
-            allowedIpRanges: ['10.0.0.1'],
-          },
+          config: {},
         },
         async ({ store, started }) => {
+          store.set('allowedIpRanges', ['10.0.0.1']);
           await assert.rejects(
             async () => {
               await ky.get(`http://127.0.0.1:${started.port}/api/health`, { retry: 0 });
@@ -6167,28 +6166,39 @@ describe('Shared: build channel helpers', () => {
 });
 
 describe('Control plane: every documented setting is writable', () => {
-  it('accepts its own default for every registry key', async () => {
+  it('accepts its own default for every registry key when not env-locked', async () => {
+    return withWebServer('web_settings_matrix_', { config: {} }, async ({ port }) => {
+      const base = `http://127.0.0.1:${port}`;
+      const refused: string[] = [];
+
+      for (const entry of CONFIG_REGISTRY) {
+        if (entry.key === undefined) continue;
+        const res = await ky.post(`${base}/api/config`, {
+          json: { [entry.key]: entry.value },
+          retry: 0,
+          throwHttpErrors: false,
+          timeout: 10000,
+        });
+        if (res.status !== 200) {
+          refused.push(`${entry.key} (${entry.group}) -> ${res.status} ${await res.text()}`);
+        }
+      }
+
+      assert.deepEqual(refused, [], `settings the API refuses: ${refused.join(' | ')}`);
+    });
+  });
+
+  it('rejects dashboard writes to env-controlled keys with 409', async () => {
     return withWebServer(
-      'web_settings_matrix_',
+      'web_settings_env_lock_',
       { config: { coordinatorEnabled: true } },
       async ({ port }) => {
-        const base = `http://127.0.0.1:${port}`;
-        const refused: string[] = [];
-
-        for (const entry of CONFIG_REGISTRY) {
-          if (entry.key === undefined) continue;
-          const res = await ky.post(`${base}/api/config`, {
-            json: { [entry.key]: entry.value },
-            retry: 0,
-            throwHttpErrors: false,
-            timeout: 10000,
-          });
-          if (res.status !== 200) {
-            refused.push(`${entry.key} (${entry.group}) -> ${res.status} ${await res.text()}`);
-          }
-        }
-
-        assert.deepEqual(refused, [], `settings the API refuses: ${refused.join(' | ')}`);
+        const res = await ky.post(`http://127.0.0.1:${port}/api/config`, {
+          json: { coordinatorEnabled: false },
+          retry: 0,
+          throwHttpErrors: false,
+        });
+        assert.equal(res.status, 409);
       }
     );
   });

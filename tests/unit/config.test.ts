@@ -20,7 +20,6 @@ import { applyConfigReference, renderEnvExample } from '../../src/config/docs.js
 import { PR_POLICIES, PR_POLICY_HINTS } from '../../src/shared/policies.js';
 import { PR_POLICY_VALUES } from '../../src/shared/contracts.js';
 import { ConfigStore } from '../../src/config/store.js';
-import { warnDeprecatedEnvVars } from '../../src/config/deprecated.js';
 import { logger } from '../../src/logs/logger.js';
 import { createMemorySink, makeTempDir } from '../e2e/harness/index.js';
 
@@ -317,7 +316,7 @@ describe('ConfigStore Fallback Precedence Hierarchy (R5)', () => {
     store.close();
   });
 
-  it('Level 1: SQLite UI Overrides take precedence over Environment Variables and Defaults', () => {
+  it('Level 1: Environment Variables take precedence over SQLite UI Overrides and Defaults', () => {
     const envOverrides = {
       quotaCheckIntervalSeconds: 1200,
       notificationChannel: 'webhook' as const,
@@ -326,33 +325,34 @@ describe('ConfigStore Fallback Precedence Hierarchy (R5)', () => {
 
     assert.equal(store.get('quotaCheckIntervalSeconds'), 1200);
     assert.equal(store.get('notificationChannel'), 'webhook');
+    assert.equal(store.isEnvControlled('quotaCheckIntervalSeconds'), true);
 
     store.setOverride('quotaCheckIntervalSeconds', 300);
     store.setOverride('notificationChannel', 'discord');
 
-    assert.equal(store.get('quotaCheckIntervalSeconds'), 300);
-    assert.equal(store.get('notificationChannel'), 'discord');
-    const resolved = store.resolveConfig();
-    assert.equal(resolved.quotaCheckIntervalSeconds, 300);
-    assert.equal(resolved.notificationChannel, 'discord');
-
-    store.deleteOverride('quotaCheckIntervalSeconds');
+    // Environment variables win over SQLite overrides when both are present.
     assert.equal(store.get('quotaCheckIntervalSeconds'), 1200);
-    assert.equal(store.resolveConfig().quotaCheckIntervalSeconds, 1200);
-
-    store.removeOverride('notificationChannel');
     assert.equal(store.get('notificationChannel'), 'webhook');
+    const resolved = store.resolveConfig();
+    assert.equal(resolved.quotaCheckIntervalSeconds, 1200);
+    assert.equal(resolved.notificationChannel, 'webhook');
+    assert.equal(store.getSources().quotaCheckIntervalSeconds, 'env');
+    assert.equal(store.getSources().notificationChannel, 'env');
+
+    // Keys not set in env still resolve from SQLite overrides over defaults.
+    store.setOverride('quotaAlertThresholdPercent', 15);
+    assert.equal(store.get('quotaAlertThresholdPercent'), 15);
+    assert.equal(store.getSources().quotaAlertThresholdPercent, 'override');
+
+    store.deleteOverride('quotaAlertThresholdPercent');
+    assert.equal(store.get('quotaAlertThresholdPercent'), 25);
+    assert.equal(store.getSources().quotaAlertThresholdPercent, 'default');
 
     store.close();
   });
 
-  it('keeps a falsy override that an env value would otherwise win with', () => {
-    const store = new ConfigStore(':memory:', {
-      quotaAlertThresholdPercent: 40,
-      minDispatchHeadroomPercent: 25,
-      coordinatorEnabled: true,
-      allowedIpRanges: ['10.0.0.0/8'],
-    });
+  it('keeps a falsy SQLite override over a truthy built-in default when env is unset', () => {
+    const store = new ConfigStore(':memory:', {});
 
     store.setOverride('quotaAlertThresholdPercent', 0);
     store.setOverride('minDispatchHeadroomPercent', 0);
@@ -369,11 +369,9 @@ describe('ConfigStore Fallback Precedence Hierarchy (R5)', () => {
   });
 
   it('supports UPPER_SNAKE_CASE key mapping when getting and setting', () => {
-    const store = new ConfigStore(':memory:', {
-      quotaCheckIntervalSeconds: 1500,
-    });
+    const store = new ConfigStore(':memory:', {});
 
-    assert.equal(store.get('QUOTA_CHECK_INTERVAL_SECONDS'), 1500);
+    assert.equal(store.get('QUOTA_CHECK_INTERVAL_SECONDS'), 60);
 
     store.setOverride('QUOTA_CHECK_INTERVAL_SECONDS', 450);
     assert.equal(store.get('quotaCheckIntervalSeconds'), 450);
@@ -381,7 +379,7 @@ describe('ConfigStore Fallback Precedence Hierarchy (R5)', () => {
     assert.equal(store.getAll()['quotaCheckIntervalSeconds'], 450);
 
     store.removeOverride('QUOTA_CHECK_INTERVAL_SECONDS');
-    assert.equal(store.get('quotaCheckIntervalSeconds'), 1500);
+    assert.equal(store.get('quotaCheckIntervalSeconds'), 60);
 
     store.close();
   });
@@ -413,7 +411,7 @@ describe('ConfigStore Fallback Precedence Hierarchy (R5)', () => {
 });
 
 describe('Coordinator GitHub token configuration', () => {
-  it('resolves githubToken from the env spelling, then a SQLite override that wins, and to undefined when unset', () => {
+  it('resolves githubToken with env winning over SQLite override, SQLite when env is unset, and undefined otherwise', () => {
     const { dir, cleanup } = makeTempDir('config_github_token_');
 
     try {
@@ -427,9 +425,9 @@ describe('Coordinator GitHub token configuration', () => {
         assert.equal(store.getSources().githubToken, 'env');
 
         store.setOverride('githubToken', 'ghp_override_token');
-        assert.equal(store.resolveConfig().githubToken, 'ghp_override_token');
-        assert.equal(store.get('githubToken'), 'ghp_override_token');
-        assert.equal(store.getSources().githubToken, 'override');
+        assert.equal(store.resolveConfig().githubToken, 'ghp_env_token');
+        assert.equal(store.get('githubToken'), 'ghp_env_token');
+        assert.equal(store.getSources().githubToken, 'env');
       } finally {
         store.close();
       }
@@ -438,6 +436,11 @@ describe('Coordinator GitHub token configuration', () => {
       try {
         assert.equal(unset.resolveConfig().githubToken, undefined);
         assert.equal(unset.get('githubToken'), undefined);
+
+        unset.setOverride('githubToken', 'ghp_override_token');
+        assert.equal(unset.resolveConfig().githubToken, 'ghp_override_token');
+        assert.equal(unset.get('githubToken'), 'ghp_override_token');
+        assert.equal(unset.getSources().githubToken, 'override');
       } finally {
         unset.close();
       }
@@ -478,17 +481,17 @@ describe('Coordinator GitHub token configuration', () => {
     }
   });
 
-  it('falls back to the env token when the githubToken override is cleared', () => {
+  it('clears the SQLite githubToken override back to undefined when env is unset', () => {
     const { dir, cleanup } = makeTempDir('config_github_token_clear_');
-    const store = new ConfigStore(path.join(dir, 'test.db'), { githubToken: 'ghp_env_token' });
+    const store = new ConfigStore(path.join(dir, 'test.db'), {});
 
     try {
       store.setOverride('githubToken', 'ghp_override_token');
       assert.equal(store.get('githubToken'), 'ghp_override_token');
 
       store.removeOverride('githubToken');
-      assert.equal(store.resolveConfig().githubToken, 'ghp_env_token');
-      assert.equal(store.get('githubToken'), 'ghp_env_token');
+      assert.equal(store.resolveConfig().githubToken, undefined);
+      assert.equal(store.get('githubToken'), undefined);
       assert.equal(store.getDatabase().getRaw('githubToken'), undefined);
     } finally {
       store.close();
@@ -496,7 +499,7 @@ describe('Coordinator GitHub token configuration', () => {
     }
   });
 
-  it('defaults allowTokenlessRunner to false and honours both env and override', () => {
+  it('defaults allowTokenlessRunner to false and honours env over SQLite override', () => {
     const { dir, cleanup } = makeTempDir('config_allow_tokenless_');
 
     try {
@@ -506,6 +509,10 @@ describe('Coordinator GitHub token configuration', () => {
       try {
         assert.equal(defaults.resolveConfig().allowTokenlessRunner, false);
         assert.equal(defaults.get('allowTokenlessRunner'), false);
+
+        defaults.setOverride('allowTokenlessRunner', true);
+        assert.equal(defaults.resolveConfig().allowTokenlessRunner, true);
+        assert.equal(defaults.get('allowTokenlessRunner'), true);
       } finally {
         defaults.close();
       }
@@ -515,11 +522,8 @@ describe('Coordinator GitHub token configuration', () => {
         assert.equal(store.resolveConfig().allowTokenlessRunner, true);
 
         store.setOverride('allowTokenlessRunner', false);
-        assert.equal(store.resolveConfig().allowTokenlessRunner, false);
-        assert.equal(store.get('allowTokenlessRunner'), false);
-
-        store.removeOverride('allowTokenlessRunner');
         assert.equal(store.resolveConfig().allowTokenlessRunner, true);
+        assert.equal(store.get('allowTokenlessRunner'), true);
       } finally {
         store.close();
       }
@@ -629,18 +633,6 @@ describe('Antigravity CLI update scheduling configuration', () => {
     );
     assert.throws(() => validateConfigOverridePatch({ agyUpdateIntervalHours: -1 }));
   });
-
-  it('warns at boot when removed legacy env vars are still set', () => {
-    const warnings: string[] = [];
-    const found = warnDeprecatedEnvVars(
-      { NOTIFICATION_CHANNEL: 'discord', WEBHOOK_URL: '   ', ENCRYPTION_KEY: 'secret' },
-      { warn: (...args: unknown[]) => warnings.push(args.map(String).join(' ')) }
-    );
-    assert.deepEqual(found, ['NOTIFICATION_CHANNEL', 'ENCRYPTION_KEY']);
-    assert.equal(warnings.length, 2);
-    assert.ok(warnings[0]?.includes('NOTIFICATION_CHANNELS'));
-    assert.ok(warnings[1]?.includes('AGYLITY_SECRET_KEY'));
-  });
 });
 
 describe('Backlog dispatch headroom configuration', () => {
@@ -662,12 +654,22 @@ describe('Backlog dispatch headroom configuration', () => {
     );
   });
 
-  it('lets a SQLite override outrank both the env value and the built-in default', () => {
+  it('lets env outrank SQLite override, and SQLite outrank built-in default', () => {
     const { dir, cleanup } = makeTempDir('config_backlog_headroom_');
 
     try {
       const defaults = new ConfigStore(path.join(dir, 'defaults.db'), {});
       try {
+        assert.equal(defaults.resolveConfig().backlogMinHeadroomPercent, 40);
+        assert.equal(defaults.getSources().backlogMinHeadroomPercent, 'default');
+
+        defaults.setOverride('backlogMinHeadroomPercent', 25);
+        assert.equal(defaults.resolveConfig().backlogMinHeadroomPercent, 25);
+        assert.equal(defaults.get('backlogMinHeadroomPercent'), 25);
+        assert.equal(defaults.get('BACKLOG_MIN_HEADROOM_PERCENT'), 25);
+        assert.equal(defaults.getSources().backlogMinHeadroomPercent, 'override');
+
+        defaults.deleteOverride('backlogMinHeadroomPercent');
         assert.equal(defaults.resolveConfig().backlogMinHeadroomPercent, 40);
         assert.equal(defaults.getSources().backlogMinHeadroomPercent, 'default');
       } finally {
@@ -682,12 +684,6 @@ describe('Backlog dispatch headroom configuration', () => {
         assert.equal(store.getSources().backlogMinHeadroomPercent, 'env');
 
         store.setOverride('backlogMinHeadroomPercent', 25);
-        assert.equal(store.resolveConfig().backlogMinHeadroomPercent, 25);
-        assert.equal(store.get('backlogMinHeadroomPercent'), 25);
-        assert.equal(store.get('BACKLOG_MIN_HEADROOM_PERCENT'), 25);
-        assert.equal(store.getSources().backlogMinHeadroomPercent, 'override');
-
-        store.deleteOverride('backlogMinHeadroomPercent');
         assert.equal(store.resolveConfig().backlogMinHeadroomPercent, 60);
         assert.equal(store.getSources().backlogMinHeadroomPercent, 'env');
       } finally {

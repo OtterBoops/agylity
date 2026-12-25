@@ -1,7 +1,6 @@
 import type { ConfigData } from '../../types';
 import { configStore, useStore } from '../../state';
 import { resolveSettingsSection, type SettingsSectionId } from '../../utils/settingsHash';
-import { AdvancedView } from './AdvancedView';
 import { CoordinatorView } from './CoordinatorView';
 import { GeneralView } from './GeneralView';
 import { RepositoriesView } from './RepositoriesView';
@@ -50,7 +49,6 @@ export const UnifiedSettingsView = ({ config, onChanged, section }: UnifiedSetti
         {current === 'coordinator' && <CoordinatorView config={config} onChanged={onChanged} />}
         {current === 'runners' && <RunnersView config={config} onChanged={onChanged} />}
         {current === 'repositories' && <RepositoriesView config={config} onChanged={onChanged} />}
-        {current === 'advanced' && <AdvancedView config={config} onChanged={onChanged} />}
       </section>
     </div>
   );

@@ -178,8 +178,7 @@ export class DynamicModelCatalog implements ModelCatalogProvider {
   private inFlight: Promise<AgyModelCatalogEntry[]> | null = null;
 
   constructor(options: DynamicModelCatalogOptions = {}) {
-    this.agyBinPath =
-      options.agyBinPath ?? process.env.REMOTE_AGY_BIN_PATH ?? process.env.AGY_BIN_PATH ?? 'agy';
+    this.agyBinPath = options.agyBinPath ?? process.env.AGY_BIN_PATH ?? 'agy';
     this.execFileFn = options.execFileFn ?? defaultExecFileAsync;
     this.ttlMs = options.ttlMs ?? DynamicModelCatalog.DEFAULT_TTL_MS;
     this.timeoutMs = options.timeoutMs ?? DynamicModelCatalog.DEFAULT_TIMEOUT_MS;
