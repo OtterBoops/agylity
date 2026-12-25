@@ -84,8 +84,6 @@ For homelabs managed via GitOps, Portainer, or Dockge:
          # usernames you do not own, or GitHub will link commits to that account).
          - GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-Agylity Runner}
          - GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-noreply@agylity.local}
-         - GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-Agylity Runner}
-         - GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-noreply@agylity.local}
        volumes:
          - agylity-runner-data:/data
          - agylity-gemini:/home/node/.gemini
@@ -123,15 +121,15 @@ The runner volume is **`/data`, not `/app/data`**. `RUNNER_STATE_PATH` points at
 
 Both images are built from the same multi-stage `Dockerfile`, use `node:26-slim` as their base, and run as the non-root `node` user.
 
-| Property           | Coordinator (`ghcr.io/otterboops/agylity`)            | Runner (`ghcr.io/otterboops/agylity-runner`)                         |
-| :----------------- | :---------------------------------------------------- | :------------------------------------------------------------------- |
-| Build target       | `coordinator`                                         | `runner`                                                             |
-| Command            | `node --no-warnings dist/index.js`                    | `node --no-warnings dist/runner-cli.js`                              |
-| Entrypoint         | `docker/entrypoint.sh` (refreshes `agy`, then exec)   | `docker/entrypoint.sh` (refreshes `agy`, then exec)                  |
-| Baked binaries     | `agy`, `curl`, `procps`, CA certificates              | `agy`, `git`, `gh`, `openssh-client`, `curl`, `procps`               |
-| Network posture    | `EXPOSE 8484`; outbound Connect-RPC to Antigravity    | No listening port; polls the coordinator outbound                    |
-| Healthcheck        | `curl -fsS http://127.0.0.1:8484/api/health`          | None                                                                 |
-| Boot-time defaults | `DATA_DIR=/app/data`, `AGY_UPDATE_ON_BOOT=background` | `RUNNER_STATE_PATH=/data/runner.json`, `AGY_UPDATE_ON_BOOT=blocking` |
+| Property           | Coordinator (`ghcr.io/otterboops/agylity`)                            | Runner (`ghcr.io/otterboops/agylity-runner`)                         |
+| :----------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------- |
+| Build target       | `coordinator`                                                         | `runner`                                                             |
+| Command            | `node --no-warnings dist/index.js`                                    | `node --no-warnings dist/runner-cli.js`                              |
+| Entrypoint         | `docker/entrypoint.sh` (refreshes `agy`, then exec)                   | `docker/entrypoint.sh` (refreshes `agy`, then exec)                  |
+| Baked binaries     | `agy`, `curl`, `procps`, CA certificates                              | `agy`, `git`, `gh`, `openssh-client`, `curl`, `procps`               |
+| Network posture    | `EXPOSE 8484`; outbound Connect-RPC to Antigravity                    | No listening port; polls the coordinator outbound                    |
+| Healthcheck        | `curl -fsS http://127.0.0.1:8484/api/health`                          | None                                                                 |
+| Boot-time defaults | `DATABASE_PATH=/app/data/agylity.db`, `AGY_UPDATE_ON_BOOT=background` | `RUNNER_STATE_PATH=/data/runner.json`, `AGY_UPDATE_ON_BOOT=blocking` |
 
 The image healthcheck runs every 30s with a 5s timeout and 3 retries, over a **120s start period**. That grace window is what covers the entrypoint's `agy` refresh, which can outlast a fast application boot. The shipped compose file shortens the start period to 5s, so a coordinator still refreshing `agy` can sit at `unhealthy` for a moment; the runner's `depends_on: service_healthy` simply holds it back until the coordinator reports healthy.
 
@@ -220,4 +218,4 @@ node dist/runner-cli.js --url http://127.0.0.1:8484 --token agyr_reg_... --name 
 node dist/runner-cli.js --url http://127.0.0.1:8484 --state data/runner.json
 ```
 
-Flags also read from the environment as `COORDINATOR_URL`, `REGISTRATION_TOKEN` / `RUNNER_TOKEN`, `RUNNER_SHARED_SECRET` (optional shared fallback credential), `RUNNER_ID`, `RUNNER_NAME`, `RUNNER_LABELS`, `RUNNER_REPOSITORIES`, `RUNNER_STATE_PATH`, `AGY_BIN_PATH` / `REMOTE_AGY_BIN_PATH` and `PR_POLICY`, along with the tuning variables `RUNNER_POLL_TIMEOUT_MS`, `RUNNER_IDLE_INTERVAL_MS` and `AGY_UPDATE_INTERVAL_HOURS`. The state file defaults to `data/runner.json`, so give it a durable path: losing it means re-enrolling. The host must have the `agy` CLI installed and authenticated, plus `git` and `gh` for branch pushes and pull requests. The GitHub token is not part of that setup: the runner receives it with each task it leases and needs nothing in its own environment for it.
+Flags also read from the environment as `COORDINATOR_URL`, `REGISTRATION_TOKEN` / `RUNNER_TOKEN`, `RUNNER_SHARED_SECRET` (optional shared fallback credential), `RUNNER_ID`, `RUNNER_NAME`, `RUNNER_LABELS`, `RUNNER_REPOSITORIES`, `RUNNER_STATE_PATH`, `AGY_BIN_PATH` and `PR_POLICY`, along with the tuning variables `RUNNER_POLL_TIMEOUT_MS`, `RUNNER_IDLE_INTERVAL_MS` and `AGY_UPDATE_INTERVAL_HOURS`. The state file defaults to `data/runner.json`, so give it a durable path: losing it means re-enrolling. The host must have the `agy` CLI installed and authenticated, plus `git` and `gh` for branch pushes and pull requests. The GitHub token is not part of that setup: the runner receives it with each task it leases and needs nothing in its own environment for it.

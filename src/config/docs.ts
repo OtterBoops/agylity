@@ -88,15 +88,15 @@ const GROUP_INTROS: Record<ConfigDocGroup, string> = {
   logging: 'Terminal output and the in-memory log ring buffer that streams to the dashboard.',
   storage: 'Process paths read directly from the environment, never from a SQLite override.',
   runner:
-    'Runner nodes only. Everything here is read straight from the process environment by src/runner-cli.ts, src/runner/git.ts and src/runner/executor.ts rather than through src/config/registry.ts, so none of it can be set as a dashboard override. ALLOW_TOKENLESS_RUNNER is the exception: the coordinator reads it as a schema-driven key (see the coordinator section) and a runner reads its own environment.',
+    'Runner nodes only. Everything here is read straight from the process environment by src/runner-cli.ts, src/runner/git.ts and src/runner/executor.ts rather than through src/config/registry.ts, so none of it can be set as a dashboard setting.',
 };
 
 const HEADER = `# ==============================================================================
 # agylity - Environment Configuration Template
 # ==============================================================================
 # Copy this file to .env and customize values for your deployment.
-# Values defined here serve as Level 2 fallback precedence:
-# Resolved Config = SQLite UI Overrides ?? Environment Variables (.env) ?? Built-in Defaults
+# Values defined here take highest precedence and lock the corresponding dashboard field:
+# Resolved Config = Environment Variables (.env) ?? SQLite Dashboard Settings ?? Built-in Defaults
 #
 # Generated from CONFIG_REGISTRY in src/config/registry.ts by \`npm run docs:config\`.
 # ==============================================================================`;

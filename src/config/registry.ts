@@ -451,7 +451,7 @@ export const CONFIG_REGISTRY = [
     env: 'GITHUB_TOKEN',
     envSchema: z.string(),
     description:
-      "GitHub PAT, a coordinator secret: encrypted at rest (`enc:v1`), masked in `GET /api/config`, and settable or clearable from **Settings** without a restart. Resolved from the SQLite override, then the coordinator's own `GITHUB_TOKEN` environment variable. Authenticates clone and push, pull requests, issue filing and `POST /api/backlog/sync-github` (without it that route falls back to the `gh` CLI and never calls REST unauthenticated). Each `POST /api/tasks/poll` attaches it to the lease in memory only, so a runner needs no token of its own and the value is never written to `swarm_tasks`, `runner.json` or a log.",
+      "GitHub PAT, a coordinator secret: encrypted at rest (`enc:v1`), masked in `GET /api/config`, and settable or clearable from **Settings** without a restart when unset in the environment. Resolved from the coordinator's `GITHUB_TOKEN` environment variable first, then SQLite dashboard settings. Authenticates clone and push, pull requests, issue filing and `POST /api/backlog/sync-github` (without it that route falls back to the `gh` CLI and never calls REST unauthenticated). Each `POST /api/tasks/poll` attaches it to the lease in memory only, so a runner needs no token of its own and the value is never written to `swarm_tasks`, `runner.json` or a log.",
   },
   {
     group: 'coordinator',
@@ -465,7 +465,7 @@ export const CONFIG_REGISTRY = [
     envSchema: booleanEnv,
     invalidReason: 'expected a boolean',
     description:
-      "Coordinator guard and runner-side override. On the coordinator, a runner whose poll reports `credentialsAvailable: false` is not leased a GitHub-remote task unless this is `true`; leaving it off is the correct setting for a GitHub remote, where a tokenless run would clone anonymously, spend the run's quota and fail the push. A runner also reads the variable from its own environment, for a non-GitHub remote where anonymous clone and push are expected.",
+      'Coordinator lease guard. When `false` (default), a runner whose poll reports `credentialsAvailable: false` is not leased a GitHub-remote task, preventing anonymous clones that spend quota and fail to push. Set `true` only for non-GitHub remotes where anonymous clone and push are expected.',
   },
   {
     group: 'coordinator',
