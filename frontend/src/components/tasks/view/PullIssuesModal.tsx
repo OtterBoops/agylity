@@ -28,9 +28,9 @@ export const PullIssuesModal = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setRepositoryIds(repositories.map((repo) => repo.id));
+    setRepositoryIds([]);
     setCascade([]);
-  }, [isOpen, repositories]);
+  }, [isOpen]);
 
   const unaddedRepositories = repositories.filter((repo) => !repositoryIds.includes(repo.id));
 

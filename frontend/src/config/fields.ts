@@ -85,16 +85,24 @@ const FALLBACK_MODEL_EFFORTS: Record<
 
 export const resolveModelEffort = (
   models: Array<Pick<ModelCatalogEntry, 'id'> & Partial<ModelCatalogEntry>>,
-  id: string
+  id: string,
+  preferredEffort?: ReasoningEffort | null
 ): { supported: ReasoningEffort[]; defaultEffort: ReasoningEffort } => {
   const live = models.find((m) => m.id === id);
   const fallback = FALLBACK_MODEL_EFFORTS[id];
-  const supported = live?.supportedEfforts
+  const rawSupported = live?.supportedEfforts
     ? [...live.supportedEfforts]
     : (fallback?.supported ?? [...ALL_EFFORTS]);
+  const supported = modelSupportsEffort(id, rawSupported) ? rawSupported : [];
+  const defaultEffort: ReasoningEffort =
+    preferredEffort && supported.includes(preferredEffort)
+      ? preferredEffort
+      : supported.includes('medium')
+        ? 'medium'
+        : (live?.defaultEffort ?? fallback?.defaultEffort ?? supported[0] ?? 'medium');
   return {
-    supported: modelSupportsEffort(id, supported) ? supported : [],
-    defaultEffort: live?.defaultEffort ?? fallback?.defaultEffort ?? 'medium',
+    supported,
+    defaultEffort,
   };
 };
 

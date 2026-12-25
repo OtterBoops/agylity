@@ -5,6 +5,7 @@ import {
   resolveModelEffort,
 } from '../../config/fields';
 import { useModelCatalog } from '../../state/modelCatalogStore';
+import { configStore, useStore } from '../../state';
 import type { CascadeHop, ModelCatalogEntry, ReasoningEffort } from '../../types';
 import { modelSupportsEffort } from '../../../../src/shared/models.ts';
 import { OrderedItemList, OrderedItemRow, moveOrderedItem } from './OrderedItemList';
@@ -120,6 +121,10 @@ export const ModelCascadeField = ({
   id = 'modelCascadeInput',
 }: ModelCascadeFieldProps) => {
   const catalog = useModelCatalog();
+  const configuredEffort =
+    (useStore(configStore).config.resolved?.defaultDispatchEffort as ReasoningEffort | undefined) ??
+    (catalog.defaultEffort as ReasoningEffort | null) ??
+    'medium';
 
   const options: CascadeOption[] =
     catalog.models.length > 0
@@ -145,7 +150,7 @@ export const ModelCascadeField = ({
 
   const add = (modelId: string) => {
     if (inChain.has(modelId)) return;
-    const seeded = resolveModelEffort(catalog.models, modelId).defaultEffort;
+    const seeded = resolveModelEffort(catalog.models, modelId, configuredEffort).defaultEffort;
     onChange([...value, { model: modelId, effort: seeded }]);
   };
 
@@ -153,7 +158,7 @@ export const ModelCascadeField = ({
     if (remaining.length === 0) return;
     const additions = remaining.map((option) => ({
       model: option.id,
-      effort: resolveModelEffort(catalog.models, option.id).defaultEffort,
+      effort: resolveModelEffort(catalog.models, option.id, configuredEffort).defaultEffort,
     }));
     onChange([...value, ...additions]);
   };

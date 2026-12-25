@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import { resolveModelEffort } from '../../../config/fields';
+import { configStore, useStore } from '../../../state';
 import { useModelCatalog } from '../../../state/modelCatalogStore';
 import type {
   BacklogTaskRecord,
   CascadeHop,
   PrPolicy,
+  ReasoningEffort,
   RoutineRepoStrategy,
   RoutineTaskRecord,
   RoutineTriggerMode,
@@ -76,9 +78,16 @@ export const useComposerForm = ({
   onDirtyChange,
 }: UseComposerFormArgs) => {
   const catalog = useModelCatalog();
+  const configuredEffort =
+    (useStore(configStore).config.resolved?.defaultDispatchEffort as ReasoningEffort | undefined) ??
+    (catalog.defaultEffort as ReasoningEffort | null) ??
+    'medium';
   // Both the seeded draft and an emptied cascade fall back to the configured default model.
   const defaultChain = (): CascadeHop[] => [
-    { model: defaultModel, effort: resolveModelEffort(catalog.models, defaultModel).defaultEffort },
+    {
+      model: defaultModel,
+      effort: resolveModelEffort(catalog.models, defaultModel, configuredEffort).defaultEffort,
+    },
   ];
   const { backlog, routine } = initial ?? {};
   const lockedMode: ComposerMode | null = backlog ? 'backlog' : routine ? 'routine' : null;
