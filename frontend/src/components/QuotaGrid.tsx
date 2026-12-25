@@ -237,8 +237,8 @@ export const QuotaGrid = ({
               class="font-mono text-xs font-semibold whitespace-nowrap text-pine-iris"
               title={
                 budgetRate
-                  ? `Observed burn over last 4h (target budget: ~${budgetRate}%/hr to reset)`
-                  : 'Observed burn over last 4h'
+                  ? `Cycle-to-date average burn (target budget: ~${budgetRate}%/hr to reset)`
+                  : 'Cycle-to-date average burn'
               }
             >
               ~{observedBurn}%/hr burn

@@ -564,9 +564,13 @@ export const QuotaBurnChart = ({
       {/* Full-width HTML Y-axis + crisp SVG pacing plot */}
       <div class="flex flex-col gap-2">
         <div class="flex items-stretch gap-2 pt-5">
-          <div class="flex w-10 shrink-0 flex-col justify-between py-0.5 text-right font-mono text-[11px] text-pine-subtle">
+          <div class="relative w-10 shrink-0 text-right font-mono text-[11px] text-pine-subtle">
             {Y_TICKS.map((tick) => (
-              <span key={tick} class="leading-none">
+              <span
+                key={tick}
+                class="absolute right-0 -translate-y-1/2 leading-none"
+                style={{ top: `${100 - tick}%` }}
+              >
                 {tick}%
               </span>
             ))}

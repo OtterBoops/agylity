@@ -2998,16 +2998,28 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(projection.projectedRemainingAtResetPercent, 0);
     });
 
-    it('excludes stale samples older than the 4-hour lookback window', () => {
-      // A stale spike 5 hours ago must not dilute or exaggerate the recent 1-hour burn rate.
+    it('averages burn across the full current cycle instead of only a 4-hour burst', () => {
+      // 30% burned across 10 hours = 3%/hr cycle average (not skewed by the last-hour burst).
       const projection = computeBurnProjection({
-        samples: [sampleAt(300, 0.99), sampleAt(60, 0.8), sampleAt(0, 0.72)],
+        samples: [sampleAt(600, 1.0), sampleAt(60, 0.85), sampleAt(0, 0.7)],
         resetTime: cycleReset,
         nowMs: NOW_MS,
       });
 
       assert.ok(projection);
-      assert.ok(Math.abs(projection.burnRatePerHour - 0.08) < 1e-9);
+      assert.ok(Math.abs(projection.burnRatePerHour - 0.03) < 1e-9);
+    });
+
+    it('restarts the cycle-to-date burn window after a mid-cycle early reset refill', () => {
+      // Pool dropped to 0.40, refilled to 1.00 under the same resetTime, then burned 20% in 4 hours = 5%/hr.
+      const projection = computeBurnProjection({
+        samples: [sampleAt(720, 0.4), sampleAt(240, 1.0), sampleAt(0, 0.8)],
+        resetTime: cycleReset,
+        nowMs: NOW_MS,
+      });
+
+      assert.ok(projection);
+      assert.ok(Math.abs(projection.burnRatePerHour - 0.05) < 1e-9);
     });
 
     it('attaches a burn projection only to pools carrying enough samples', () => {

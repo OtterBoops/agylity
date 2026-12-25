@@ -197,8 +197,8 @@ const BURN_FLOOR_PERCENT = 10;
 
 /** Two observations closer than this cannot separate signal from probe jitter. */
 const BURN_MIN_SPAN_MS = 5 * 60_000;
-/** Bound burn projection to recent samples so old idle/spike tails don't skew current rate. */
-const BURN_LOOKBACK_MS = 4 * 60 * 60_000;
+/** Minimum upward jump inside the same resetTime that marks an early reset / refill. */
+const BURN_REFILL_JUMP = 0.05;
 /** Below this drain the pool is flat or refilling, which has no meaningful projection. */
 const BURN_MIN_RATE_PER_HOUR = 0.001;
 
@@ -210,12 +210,21 @@ export const computeBurnProjection = (input: {
 }): QuotaBurnProjection | undefined => {
   const nowMs = input.nowMs ?? Date.now();
   // Samples from an earlier cycle describe a different pool balance and are excluded.
-  const cutoffMs = nowMs - BURN_LOOKBACK_MS;
-  const cycle = (input.samples ?? []).filter((s) => {
+  const sameCycle = (input.samples ?? []).filter((s) => {
     if (s.resetTime !== input.resetTime) return false;
     const atMs = Date.parse(s.at);
-    return Number.isFinite(atMs) && atMs >= cutoffMs;
+    return Number.isFinite(atMs) && atMs <= nowMs;
   });
+  if (sameCycle.length < 2) return undefined;
+
+  // If the pool refilled mid-cycle under the same resetTime (early reset), measure from the refill onward.
+  let startIdx = 0;
+  for (let i = 1; i < sameCycle.length; i += 1) {
+    if (sameCycle[i]!.remainingFraction - sameCycle[i - 1]!.remainingFraction > BURN_REFILL_JUMP) {
+      startIdx = i;
+    }
+  }
+  const cycle = startIdx > 0 ? sameCycle.slice(startIdx) : sameCycle;
   if (cycle.length < 2) return undefined;
 
   const first = cycle[0]!;
