@@ -279,6 +279,8 @@ export const triggerDispatch = (payload: {
   scheduleMode?: 'immediate' | 'pre_reset';
   prPolicy?: PrPolicy;
   autoCreatePr?: boolean;
+  continueBranch?: string;
+  existingPrUrl?: string;
   allowOverage?: boolean;
 }): Promise<{
   success: boolean;

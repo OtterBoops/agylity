@@ -1,7 +1,8 @@
 import { buildContinuationBranchName } from '../runner/policy.js';
+import { isUsableBranchRef } from '../runner/workspace.js';
 import { type PrPolicy } from '../shared/contracts.js';
 import { resolveTaskTitle } from '../shared/titles.js';
-import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../shared/urls.js';
+import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl, isHttpUrl } from '../shared/urls.js';
 import {
   BACKLOG_DISPATCHABLE_STATUSES,
   BACKLOG_QUEUE_TTL_MS,
@@ -49,6 +50,8 @@ export interface DispatchTaskRequest {
   allowOverage?: boolean;
   pushBranch?: boolean;
   autoCreatePr?: boolean;
+  continueBranch?: string;
+  existingPrUrl?: string;
   expiresAt?: string;
   standingTaskId?: string;
 }
@@ -309,6 +312,33 @@ export const dispatchTask = async (
       code: 'EXECUTION_FAILED',
     };
   }
+  const continueBranch = req.continueBranch?.trim() || undefined;
+  if (continueBranch !== undefined) {
+    if (
+      continueBranch === 'main' ||
+      continueBranch === 'master' ||
+      !isUsableBranchRef(continueBranch)
+    ) {
+      return {
+        success: false,
+        repo: repoDisplayName,
+        error:
+          continueBranch === 'main' || continueBranch === 'master'
+            ? 'continueBranch cannot target main or master'
+            : `continueBranch '${continueBranch}' is not a usable git branch name`,
+        code: 'EXECUTION_FAILED',
+      };
+    }
+  }
+  const existingPrUrl = req.existingPrUrl?.trim() || undefined;
+  if (existingPrUrl !== undefined && !isHttpUrl(existingPrUrl)) {
+    return {
+      success: false,
+      repo: repoDisplayName,
+      error: 'existingPrUrl must be an http(s) URL',
+      code: 'EXECUTION_FAILED',
+    };
+  }
   const defaultBranch = matchedRepo?.defaultBranch || 'main';
 
   const concreteModel = chosenHop.model;
@@ -371,6 +401,8 @@ export const dispatchTask = async (
     allowOverage,
     pushBranch: req.pushBranch ?? true,
     autoCreatePr: req.autoCreatePr ?? true,
+    continueBranch,
+    existingPrUrl,
     expiresAt,
   };
 
@@ -392,10 +424,9 @@ export const dispatchTask = async (
     );
   }
 
-  const plannedBranch = buildContinuationBranchName(
-    task.id,
-    resolveTaskTitle(task.title, task.prompt)
-  );
+  const plannedBranch =
+    continueBranch ??
+    buildContinuationBranchName(task.id, resolveTaskTitle(task.title, task.prompt));
 
   core.log.info(
     'Task %s enqueued for %s (scheduleMode=%s, model=%s)',
@@ -492,6 +523,11 @@ export const dispatchContinuation = async (
 ): Promise<DispatchTaskResponse> => {
   const parentTask = params.taskId ? core.queue.getTask(params.taskId) : null;
   const continuationCascade = params.cascade?.length ? params.cascade : parentTask?.cascade;
+  const continueBranch = params.branchName?.trim() || undefined;
+  const existingPrUrl =
+    continueBranch && parentTask && parentTask.branchName === continueBranch
+      ? (parentTask.prUrl ?? parentTask.existingPrUrl)
+      : undefined;
   return dispatch({
     repositoryId:
       parentTask?.repositoryId || params.repositoryId || params.repositoryName || 'default',
@@ -505,5 +541,7 @@ export const dispatchContinuation = async (
     prPolicy: parentTask?.prPolicy,
     cascade: continuationCascade,
     scheduleMode: params.scheduleMode || parentTask?.scheduleMode,
+    continueBranch,
+    existingPrUrl,
   });
 };

@@ -211,6 +211,8 @@ export interface SwarmTask {
   allowOverage: boolean;
   pushBranch: boolean;
   autoCreatePr: boolean;
+  continueBranch?: string;
+  existingPrUrl?: string;
   prUrl?: string;
   issueUrls?: string[];
   expiresAt?: string;

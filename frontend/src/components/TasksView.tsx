@@ -27,7 +27,11 @@ interface TasksViewProps {
   pendingInspection?: PendingTaskInspection | null;
   onClearPendingInspection?: () => void;
   onRefresh?: () => void;
-  onOpenComposer?: (initial?: { backlog?: BacklogTaskRecord; routine?: RoutineTaskRecord }) => void;
+  onOpenComposer?: (initial?: {
+    backlog?: BacklogTaskRecord;
+    routine?: RoutineTaskRecord;
+    followUp?: SwarmTask;
+  }) => void;
 }
 
 export const TasksView = ({
@@ -296,6 +300,10 @@ export const TasksView = ({
           task={selectedTask}
           requestAbort={requestAbort}
           handleRetryTask={handleRetryTask}
+          onFollowUp={(task) => {
+            closeInspector();
+            onOpenComposer?.({ followUp: task });
+          }}
           requestDeleteTask={requestDeleteTask}
           pendingAbortId={pendingAbortId}
           pendingDeleteTaskId={pendingDeleteTaskId}
