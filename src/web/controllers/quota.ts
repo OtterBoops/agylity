@@ -48,15 +48,20 @@ const withCatalogModels = (
 
 const withStoredProjections = (
   snapshots: QuotaSnapshot[],
-  sentryState: SentryStateManager
+  sentryState: SentryStateManager,
+  floorPercent?: number
 ): QuotaSnapshot[] => {
   const pools = sentryState.getState().pools;
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  const fullSamplesByPool = sentryState.listPoolSamples(sevenDaysAgo);
   return snapshots.map((snapshot) => {
-    const pool = pools[snapshot.poolId];
-    if (!pool?.samples || pool.samples.length === 0) return snapshot;
+    const dbSamples = fullSamplesByPool[snapshot.poolId];
+    const samples = dbSamples && dbSamples.length > 0 ? dbSamples : pools[snapshot.poolId]?.samples;
+    if (!samples || samples.length === 0) return snapshot;
     const burnProjection = computeBurnProjection({
-      samples: pool.samples,
+      samples,
       resetTime: snapshot.resetTime,
+      floorPercent,
     });
     return burnProjection ? { ...snapshot, burnProjection } : snapshot;
   });
@@ -85,6 +90,8 @@ export const handleGetQuota = async (
     const force = new URL(req.url ?? '/', 'http://localhost').searchParams.get('refresh') === '1';
     const stored = options.sentryState?.getState();
 
+    const floorPercent = options.configStore.resolveConfig().minDispatchHeadroomPercent;
+
     if (!force && options.sentryState && stored && hasProbeState(stored)) {
       if (stored.authRequired) {
         return sendJson(res, 401, {
@@ -96,13 +103,19 @@ export const handleGetQuota = async (
       // spawning a new CLI probe; fall back to SQLite sentryState only before the first probe runs.
       const cached = options.quotaClient?.getCachedSnapshots?.() ?? [];
       const base = cached.length > 0 ? cached : snapshotsFromSentryState(stored);
-      snapshots = withStoredProjections(base, options.sentryState);
+      snapshots = withStoredProjections(base, options.sentryState, floorPercent);
     } else if (options.quotaClient) {
       // The scheduled sentry loop owns probing; only ?refresh=1 or a never-probed state probes here.
       const probed = await options.quotaClient.fetchQuota(force);
-      snapshots = options.sentryState ? withStoredProjections(probed, options.sentryState) : probed;
+      snapshots = options.sentryState
+        ? withStoredProjections(probed, options.sentryState, floorPercent)
+        : probed;
     } else if (options.sentryState) {
-      snapshots = snapshotsFromSentryState(options.sentryState.getState());
+      snapshots = withStoredProjections(
+        snapshotsFromSentryState(options.sentryState.getState()),
+        options.sentryState,
+        floorPercent
+      );
     }
     return sendJson(res, 200, withCatalogModels(snapshots, options), {
       'Cache-Control': 'no-store',
