@@ -10,6 +10,7 @@ import type {
   RoutineRepoStrategy,
   RoutineTaskRecord,
   RoutineTriggerMode,
+  SwarmTask,
 } from '../../../types';
 import { moveOrderedItem } from '../OrderedItemList';
 import { parseBounded, type ComposerMode } from './composerFields';
@@ -26,6 +27,8 @@ export type ComposerPayload =
       cascade: CascadeHop[];
       prPolicy: PrPolicy;
       autoCreatePr: boolean;
+      continueBranch?: string;
+      existingPrUrl?: string;
       scheduleMode: 'immediate';
     }
   | {
@@ -58,6 +61,7 @@ export interface ComposerInitial {
   mode: ComposerMode;
   backlog?: BacklogTaskRecord;
   routine?: RoutineTaskRecord;
+  followUp?: SwarmTask;
 }
 
 interface UseComposerFormArgs {
@@ -89,15 +93,23 @@ export const useComposerForm = ({
       effort: resolveModelEffort(catalog.models, defaultModel, configuredEffort).defaultEffort,
     },
   ];
-  const { backlog, routine } = initial ?? {};
-  const lockedMode: ComposerMode | null = backlog ? 'backlog' : routine ? 'routine' : null;
+  const { backlog, routine, followUp } = initial ?? {};
+  const lockedMode: ComposerMode | null = backlog
+    ? 'backlog'
+    : routine
+      ? 'routine'
+      : followUp
+        ? 'run'
+        : null;
 
   const singleRepoId = repositories.length === 1 ? repositories[0].id : '';
   const seedCascade: CascadeHop[] = backlog?.cascade?.length
     ? backlog.cascade
     : routine?.cascade?.length
       ? routine.cascade
-      : defaultChain();
+      : followUp?.cascade?.length
+        ? followUp.cascade
+        : defaultChain();
   const startMode: ComposerMode = lockedMode ?? initial?.mode ?? 'run';
   // A backlog row has no PR policy column: its stored autoCreatePr is the whole intent, and a new
   // routine starts on inherit so it follows the Settings policy at dispatch time.
@@ -107,11 +119,13 @@ export const useComposerForm = ({
       ? backlog.autoCreatePr === false
         ? 'none'
         : 'docs_only'
-      : startMode === 'routine'
-        ? null
-        : 'docs_only';
+      : followUp
+        ? (followUp.prPolicy ?? 'docs_only')
+        : startMode === 'routine'
+          ? null
+          : 'docs_only';
   const seedPriority = backlog?.priorityOrder ?? 0;
-  const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? '';
+  const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? followUp?.repositoryId ?? '';
   // Checkbox order is the target order, so the array is seeded whole rather than filtered later.
   const seedRepositoryIds: string[] = routine?.repositoryIds?.length
     ? [...routine.repositoryIds]
@@ -122,7 +136,8 @@ export const useComposerForm = ({
         : [];
   const seedRepoStrategy: RoutineRepoStrategy = routine?.repoStrategy ?? 'first_only';
   const seedTriggerMode: RoutineTriggerMode = routine?.triggerMode ?? 'pre_reset';
-  const seedTitle = backlog?.title ?? routine?.title ?? '';
+  const seedTitle =
+    backlog?.title ?? routine?.title ?? (followUp?.title ? `Follow up: ${followUp.title}` : '');
   const seedPrompt = backlog?.prompt ?? routine?.prompt ?? '';
   const seedTriggerHours = String(routine?.triggerBeforeResetHours ?? 4);
   const seedMinHeadroom = String(routine?.minHeadroomPercent ?? 10);
@@ -239,11 +254,13 @@ export const useComposerForm = ({
     ? 'Saving...'
     : isEditing
       ? 'Save Changes'
-      : mode === 'run'
-        ? 'Run Task'
-        : mode === 'backlog'
-          ? 'Add to Backlog'
-          : 'Create Routine';
+      : followUp
+        ? 'Send Follow Up'
+        : mode === 'run'
+          ? 'Run Task'
+          : mode === 'backlog'
+            ? 'Add to Backlog'
+            : 'Create Routine';
 
   const handleSubmit = (event: Event) => {
     event.preventDefault();
@@ -255,6 +272,10 @@ export const useComposerForm = ({
       repoOptions.find((repo) => repo.id === repositoryId)?.name ?? repositoryId;
 
     if (mode === 'run') {
+      const followUpBranch = followUp?.branchName?.trim() || undefined;
+      const followUpPrUrl = followUpBranch
+        ? (followUp?.prUrl ?? followUp?.existingPrUrl)
+        : undefined;
       onSubmit({
         mode: 'run',
         repositoryId,
@@ -264,6 +285,8 @@ export const useComposerForm = ({
         cascade: chain,
         prPolicy: prPolicy ?? 'docs_only',
         autoCreatePr: prPolicy !== 'none',
+        continueBranch: followUpBranch,
+        existingPrUrl: followUpPrUrl,
         scheduleMode: 'immediate',
       });
       return;

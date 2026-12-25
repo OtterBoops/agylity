@@ -68,6 +68,8 @@ export const mapRowToTask = (row: Record<string, any>): SwarmTask => {
     allowOverage: row.allow_overage === 1,
     pushBranch: row.push_branch === 1,
     autoCreatePr: row.auto_create_pr !== 0,
+    continueBranch: optionalString(row.continue_branch),
+    existingPrUrl: optionalString(row.existing_pr_url),
     prUrl: optionalString(row.pr_url),
     issueUrls: parseIssueUrls(row.issue_urls_json),
     expiresAt: optionalString(row.expires_at),

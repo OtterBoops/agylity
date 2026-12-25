@@ -75,8 +75,8 @@ export const insertTaskRow = (
       created_at, updated_at, repository_id, repository_name, repository_path,
       clone_url, default_branch, prompt, requested_by, pr_policy, schedule_mode,
       required_labels_json, model, candidate_models_json, pool_group, effort, allow_overage,
-      push_branch, auto_create_pr, expires_at, spawn_spent_attempt
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      push_branch, auto_create_pr, continue_branch, existing_pr_url, expires_at, spawn_spent_attempt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
@@ -106,6 +106,8 @@ export const insertTaskRow = (
       allowOverage ? 1 : 0,
       pushBranch ? 1 : 0,
       autoCreatePr ? 1 : 0,
+      input.continueBranch ?? null,
+      input.existingPrUrl ?? null,
       input.expiresAt ?? null,
       bitFlag(spawnSpentAttempt)
     );

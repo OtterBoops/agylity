@@ -7839,4 +7839,68 @@ describe('Routine trigger mode HTTP contract and seeding', () => {
       }
     });
   });
+
+  it('persists and forwards continueBranch and existingPrUrl on dispatch and dispatchContinuation', async () => {
+    return withCoordinator(
+      'continue_branch_',
+      {
+        coordinatorEnabled: true,
+        minDispatchHeadroomPercent: 0,
+        repositories: [
+          { id: 'agylity', name: 'agylity', path: '/repos/agylity', defaultBranch: 'main' },
+        ],
+      },
+      async ({ coordinator }) => {
+        const pool = openPool('gemini', new Date(Date.now() + 86_400_000).toISOString());
+        await coordinator.triggerEligibleAutonomousTasks([pool]);
+
+        const refusedMain = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          prompt: 'Try to push to main',
+          continueBranch: 'main',
+          allowOverage: true,
+        });
+        assert.equal(refusedMain.success, false);
+
+        const refusedUrl = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          prompt: 'Bad existingPrUrl',
+          continueBranch: 'agy/12345678-feature',
+          existingPrUrl: 'javascript:alert(1)',
+          allowOverage: true,
+        });
+        assert.equal(refusedUrl.success, false);
+
+        const parent = await coordinator.dispatch({
+          repositoryId: 'agylity',
+          title: 'Initial feature',
+          prompt: 'Implement initial feature',
+          allowOverage: true,
+        });
+        assert.equal(parent.success, true);
+        assert.ok(parent.taskId && parent.branchName);
+
+        coordinator.queue.claimNext({ runnerId: 'r-1' });
+        await coordinator.reportTaskStatus(parent.taskId, {
+          status: 'completed',
+          runnerId: 'r-1',
+          branchName: parent.branchName,
+          prUrl: 'https://github.com/org/agylity/pull/17',
+        });
+
+        const followUp = await coordinator.dispatchContinuation({
+          taskId: parent.taskId,
+          branchName: parent.branchName,
+          prompt: 'Address PR review comments',
+        });
+        assert.equal(followUp.success, true);
+        assert.equal(followUp.branchName, parent.branchName);
+        assert.ok(followUp.taskId);
+
+        const stored = coordinator.queue.getTask(followUp.taskId);
+        assert.equal(stored?.continueBranch, parent.branchName);
+        assert.equal(stored?.existingPrUrl, 'https://github.com/org/agylity/pull/17');
+      }
+    );
+  });
 });

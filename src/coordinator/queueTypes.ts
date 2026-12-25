@@ -30,6 +30,8 @@ export interface EnqueueTaskInput {
   allowOverage?: boolean;
   pushBranch?: boolean;
   autoCreatePr?: boolean;
+  continueBranch?: string;
+  existingPrUrl?: string;
   expiresAt?: string;
 }
 

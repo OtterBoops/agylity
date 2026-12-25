@@ -163,7 +163,9 @@ export class TaskExecutor {
     const startMs = Date.now();
     // Scoped to this call so nothing can leak the lease into a later task on the same executor.
     const githubToken = options.githubToken?.trim() || undefined;
+    const continueBranch = task.continueBranch?.trim() || undefined;
     const branchName =
+      continueBranch ||
       task.branchName ||
       buildContinuationBranchName(task.id, resolveTaskTitle(task.title, task.prompt));
 
@@ -218,7 +220,9 @@ export class TaskExecutor {
       await this.onStatusUpdate?.({
         status: 'executing',
         branchName,
-        message: `Checking out isolated branch ${branchName} (from ${baseBranch}) and launching agy (${task.model})`,
+        message: continueBranch
+          ? `Checking out existing branch ${branchName} and launching agy (${task.model})`
+          : `Checking out isolated branch ${branchName} (from ${baseBranch}) and launching agy (${task.model})`,
       });
 
       const baseSha = await prepareBranch(
@@ -402,7 +406,7 @@ export class TaskExecutor {
       }
 
       let finalBranchName = branchName;
-      if (!hasExplicitTitleOverride && resolvedTitle) {
+      if (!continueBranch && !hasExplicitTitleOverride && resolvedTitle) {
         const nextBranchName = buildContinuationBranchName(task.id, resolvedTitle);
         if (nextBranchName !== branchName) {
           finalBranchName = await renameBranch(cwd, branchName, nextBranchName, this.gitDeps());
@@ -435,7 +439,14 @@ export class TaskExecutor {
           };
         }
 
-        if (task.autoCreatePr) {
+        if (task.existingPrUrl) {
+          prUrl = task.existingPrUrl;
+          this.log.info(
+            'Skipping PR creation for %s; reusing existing PR %s',
+            finalBranchName,
+            prUrl
+          );
+        } else if (task.autoCreatePr) {
           // GitHub PR titles accept up to 256 chars, so keep full commit subjects (e.g. with issue
           // references at the tail) instead of clipping them to the 72-char dashboard row budget.
           const prTitleSource = hasExplicitTitleOverride

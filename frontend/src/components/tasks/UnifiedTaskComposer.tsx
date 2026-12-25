@@ -1,5 +1,6 @@
-import { faChevronDown } from '@fortawesome/free-solid-svg-icons';
+import { faChevronDown, faExternalLinkAlt } from '@fortawesome/free-solid-svg-icons';
 import { PR_POLICY_HINTS } from '../../../../src/shared/policies.ts';
+import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { PR_POLICY_OPTIONS } from '../../config/fields';
 import type { PrPolicy } from '../../types';
 import { Icon } from '../Icon';
@@ -118,10 +119,34 @@ export const UnifiedTaskComposer = ({
             </button>
           ))}
         </div>
-        {isLocked && (
+        {isLocked && !initial?.followUp && (
           <span class={hintClass}>Tier: {MODE_LABELS[mode]} — fixed for an existing record.</span>
         )}
       </div>
+
+      {initial?.followUp?.branchName && (
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-pine-iris/40 bg-pine-iris/10 px-3 py-2 text-xs text-pine-text">
+          <span>
+            Pushing follow-up commits to{' '}
+            <code class="font-mono text-pine-iris">{initial.followUp.branchName}</code>
+          </span>
+          {(initial.followUp.prUrl ?? initial.followUp.existingPrUrl) && (
+            <a
+              href={
+                isHttpUrl(initial.followUp.prUrl ?? initial.followUp.existingPrUrl)
+                  ? (initial.followUp.prUrl ?? initial.followUp.existingPrUrl)
+                  : undefined
+              }
+              target="_blank"
+              rel="noreferrer"
+              class="inline-flex items-center gap-1 font-medium text-pine-iris hover:underline"
+            >
+              <span>Existing PR</span>
+              <Icon icon={faExternalLinkAlt} class="size-2.5" />
+            </a>
+          )}
+        </div>
+      )}
 
       <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
         <ComposerRepositoryField

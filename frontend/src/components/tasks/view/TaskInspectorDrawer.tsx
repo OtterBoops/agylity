@@ -8,6 +8,7 @@ interface TaskInspectorDrawerProps {
   task: SwarmTask;
   requestAbort: (taskId: string) => void;
   handleRetryTask: (taskId: string) => void;
+  onFollowUp?: (task: SwarmTask) => void;
   requestDeleteTask: (taskId: string) => void;
   pendingAbortId: string | null;
   pendingDeleteTaskId: string | null;
@@ -21,6 +22,7 @@ export const TaskInspectorDrawer = ({
   task,
   requestAbort,
   handleRetryTask,
+  onFollowUp,
   requestDeleteTask,
   pendingAbortId,
   pendingDeleteTaskId,
@@ -41,6 +43,7 @@ export const TaskInspectorDrawer = ({
       onAbort={requestAbort}
       abortArmed={pendingAbortId === task.id}
       onRetry={handleRetryTask}
+      onFollowUp={onFollowUp}
       onDelete={requestDeleteTask}
       deleteArmed={pendingDeleteTaskId === task.id}
       actionLoading={actionLoading.has(task.id)}

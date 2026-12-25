@@ -49,6 +49,32 @@ export const prepareBranch = async (
       stashOut.trim() || `agylity ${task.id}`
     );
   }
+  const continueBranch = task.continueBranch?.trim() || undefined;
+  if (continueBranch) {
+    const fetchArgs = hardenGitArgs([
+      ...buildGitAuthArgs(task.cloneUrl, githubToken),
+      'fetch',
+      'origin',
+      `+refs/heads/${continueBranch}:refs/remotes/origin/${continueBranch}`,
+    ]);
+    await deps.execFile('git', fetchArgs, { cwd, timeout: 30000 });
+    await deps.execFile(
+      'git',
+      hardenGitArgs(['checkout', '-B', branchName, `origin/${continueBranch}`]),
+      { cwd, timeout: 30000 }
+    );
+    const { stdout: baseShaOut } = await deps.execFile(
+      'git',
+      hardenGitArgs(['rev-parse', '--verify', 'HEAD^{commit}']),
+      { cwd, timeout: 15000 }
+    );
+    const baseSha = baseShaOut.trim();
+    if (!baseSha) {
+      throw new Error(`Could not resolve continuation branch '${branchName}' to a commit`);
+    }
+    return baseSha;
+  }
+
   await deps.execFile('git', hardenGitArgs(['checkout', baseBranch]), {
     cwd,
     timeout: 30000,

@@ -54,6 +54,8 @@ export const SwarmTaskSchema = z.object({
   allowOverage: z.boolean(),
   pushBranch: z.boolean(),
   autoCreatePr: z.boolean(),
+  continueBranch: z.string().optional(),
+  existingPrUrl: z.string().optional(),
   prUrl: z.string().optional(),
   issueUrls: z.array(z.string()).optional(),
   expiresAt: z.string().optional(),
@@ -123,6 +125,8 @@ export const DispatchRequestSchema = z.object({
   allowOverage: z.boolean().optional(),
   pushBranch: z.boolean().optional(),
   autoCreatePr: z.boolean().optional(),
+  continueBranch: z.string().optional(),
+  existingPrUrl: z.string().optional(),
   expiresAt: z.string().optional(),
   standingTaskId: z.string().optional(),
 });

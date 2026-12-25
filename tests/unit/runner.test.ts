@@ -6051,3 +6051,122 @@ describe('Runner: agent child environment', () => {
     assert.equal(capturedEnv.HARMLESS_SETTING, 'keep-me');
   });
 });
+
+describe('follow-up continuation branch and existing PR handling', () => {
+  it('checks out origin/<continueBranch>, skips branch rename, and skips gh pr create when existingPrUrl is set', async () => {
+    const calls: Array<{ file: string; args: string[] }> = [];
+    let currentBranch = 'main';
+    let ghPrCreateCalled = false;
+    const targetBranch = 'agy/abc12345-original-feature';
+    const existingPrUrl = 'https://github.com/org/repo/pull/42';
+
+    const execFileFn: ExecFileAsyncFn = async (file, rawArgs) => {
+      const args = stripRunnerGitConfig(rawArgs ?? []);
+      calls.push({ file, args });
+      if (file === 'git') {
+        if (args[0] === 'status') return { stdout: '', stderr: '' };
+        if (args[0] === 'fetch' || args.includes('fetch')) return { stdout: '', stderr: '' };
+        if (args[0] === 'checkout' && args[1] === '-B') {
+          currentBranch = args[2] ?? currentBranch;
+          return { stdout: '', stderr: '' };
+        }
+        if (args[0] === 'rev-parse' && args[2] === 'HEAD^{commit}') {
+          return { stdout: 'base-sha-cont\n', stderr: '' };
+        }
+        if (args[0] === 'rev-parse' && args[2] === 'HEAD') {
+          return { stdout: `${currentBranch}\n`, stderr: '' };
+        }
+        if (args[0] === 'ls-files') return { stdout: '', stderr: '' };
+        if (args[0] === 'rev-list' && args[1] === '--count') {
+          return { stdout: '1\n', stderr: '' };
+        }
+        if (args[0] === 'log' && args[1] === '-1') {
+          return { stdout: 'Address review comments\n', stderr: '' };
+        }
+        if (
+          args[0] === 'log' &&
+          args.includes('--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%ce%x00%cI%x00%B%x1e')
+        ) {
+          return { stdout: '', stderr: '' };
+        }
+        if (args[0] === 'branch' && args[1] === '-m') {
+          throw new Error('branch rename must not run for continueBranch');
+        }
+        if (args.includes('push')) return { stdout: '', stderr: '' };
+      }
+      if (file === 'gh' && args[0] === 'pr' && args[1] === 'create') {
+        ghPrCreateCalled = true;
+        return { stdout: 'https://github.com/org/repo/pull/99\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+
+    const executor = new TaskExecutor({
+      execFileFn,
+      dirExistsFn: () => true,
+      logger: quietLogger,
+      prPolicy: 'all',
+    });
+
+    const task: SwarmTask = {
+      id: 'followup-task-1',
+      taskNumber: 12,
+      title: 'Follow up: Original feature',
+      tier: 'immediate',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      repositoryId: 'repo-1',
+      repositoryName: 'repo-1',
+      repositoryPath: '/tmp/repo-1',
+      defaultBranch: 'main',
+      prompt: 'Fix review comment in handler',
+      requestedBy: 'web-ui',
+      prPolicy: 'all',
+      scheduleMode: 'immediate',
+      requiredLabels: [],
+      model: 'gemini-4-hydrogen',
+      cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+      poolGroup: 'gemini',
+      effort: 'medium',
+      allowOverage: false,
+      pushBranch: true,
+      autoCreatePr: true,
+      continueBranch: targetBranch,
+      existingPrUrl,
+      status: 'executing',
+      durationMs: 0,
+    };
+
+    const result = await executor.execute(task, { githubToken: 'ghp_test_token' });
+    assert.equal(result.success, true);
+    assert.equal(result.branchName, targetBranch);
+    assert.equal(result.prUrl, existingPrUrl);
+    assert.equal(ghPrCreateCalled, false);
+    assert.ok(
+      calls.some(
+        (c) =>
+          c.file === 'git' &&
+          c.args.includes('fetch') &&
+          c.args.includes(`+refs/heads/${targetBranch}:refs/remotes/origin/${targetBranch}`)
+      ),
+      'expected git fetch for continueBranch refspec'
+    );
+    assert.ok(
+      calls.some(
+        (c) =>
+          c.file === 'git' &&
+          c.args[0] === 'checkout' &&
+          c.args[1] === '-B' &&
+          c.args[2] === targetBranch &&
+          c.args[3] === `origin/${targetBranch}`
+      ),
+      'expected checkout -B tracking origin/<continueBranch>'
+    );
+    assert.ok(
+      calls.some(
+        (c) => c.file === 'git' && c.args.includes('push') && c.args.includes(targetBranch)
+      ),
+      'expected push to target continueBranch'
+    );
+  });
+});

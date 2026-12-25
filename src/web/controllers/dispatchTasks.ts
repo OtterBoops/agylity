@@ -14,7 +14,8 @@ import {
 import type { WebServerOptions } from '../types.js';
 import { PR_POLICY_VALUES, type PrPolicy } from '../../shared/contracts.js';
 import { BUILTIN_DEFAULTS } from '../../config/registry.js';
-import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl } from '../../shared/urls.js';
+import { isUsableBranchRef } from '../../runner/workspace.js';
+import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl, isHttpUrl } from '../../shared/urls.js';
 import {
   annotateModelsWithQuota,
   resolveDefaultDispatchModel,
@@ -130,6 +131,24 @@ export const handlePostDispatch = async (
     return dispatchRefusal(repoLabel, CLONE_URL_VALIDATION_ERROR);
   }
 
+  const continueBranch = toTrimmedStringOrUndefined(payload.continueBranch);
+  if (continueBranch !== undefined) {
+    if (continueBranch === 'main' || continueBranch === 'master') {
+      return dispatchRefusal(repoLabel, 'continueBranch cannot target main or master');
+    }
+    if (!isUsableBranchRef(continueBranch)) {
+      return dispatchRefusal(
+        repoLabel,
+        `continueBranch '${continueBranch}' is not a usable git branch name`
+      );
+    }
+  }
+
+  const existingPrUrl = toTrimmedStringOrUndefined(payload.existingPrUrl);
+  if (existingPrUrl !== undefined && !isHttpUrl(existingPrUrl)) {
+    return dispatchRefusal(repoLabel, 'existingPrUrl must be an http(s) URL');
+  }
+
   const coordinator = resolveCoordinator(options);
   const result = await coordinator.dispatch({
     repositoryId,
@@ -150,6 +169,8 @@ export const handlePostDispatch = async (
     allowOverage: payload.allowOverage === true,
     pushBranch: typeof payload.pushBranch === 'boolean' ? payload.pushBranch : true,
     autoCreatePr: typeof payload.autoCreatePr === 'boolean' ? payload.autoCreatePr : true,
+    continueBranch,
+    existingPrUrl,
     expiresAt: toStringOrUndefined(payload.expiresAt),
     standingTaskId: toStringOrUndefined(payload.standingTaskId),
   });

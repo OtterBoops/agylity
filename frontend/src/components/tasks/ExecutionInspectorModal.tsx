@@ -62,6 +62,7 @@ interface ExecutionInspectorProps {
   onAbort?: (taskId: string) => void;
   abortArmed?: boolean;
   onRetry?: (taskId: string) => void;
+  onFollowUp?: (task: SwarmTask) => void;
   onDelete?: (taskId: string) => void;
   deleteArmed?: boolean;
   actionLoading?: boolean;
@@ -74,6 +75,7 @@ export const ExecutionInspectorContent = ({
   onAbort,
   abortArmed = false,
   onRetry,
+  onFollowUp,
   onDelete,
   deleteArmed = false,
   actionLoading,
@@ -177,6 +179,9 @@ export const ExecutionInspectorContent = ({
   const liveStatus = isLiveTaskStatus(live.status);
   const canAbort = isActiveTaskStatus(live.status);
   const canRetry = TERMINAL_STATUSES.has(live.status);
+  const canFollowUp =
+    canRetry &&
+    Boolean(live.branchName && live.branchName !== 'main' && live.branchName !== 'master');
   // resolveTaskTitle owns the prompt fallback, so the ID heading is only for a task with neither.
   const title = resolveTaskTitle(live.title, live.prompt);
   const heading =
@@ -219,6 +224,16 @@ export const ExecutionInspectorContent = ({
               class="h-9 cursor-pointer rounded-lg border border-pine-love/40 px-3 text-xs font-semibold whitespace-nowrap text-pine-love transition-colors hover:bg-pine-love/15 focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden disabled:opacity-50"
             >
               {abortArmed ? 'Confirm abort' : 'Abort'}
+            </button>
+          )}
+          {canFollowUp && onFollowUp && (
+            <button
+              type="button"
+              onClick={() => onFollowUp(live)}
+              disabled={actionLoading}
+              class="h-9 cursor-pointer rounded-lg border border-pine-iris/50 bg-pine-iris/10 px-3 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris/20 focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
+            >
+              Follow up
             </button>
           )}
           {canRetry && onRetry && (

@@ -26,6 +26,7 @@ import {
 import { SECTION_BY_PATH, settingsSectionLabel } from './utils/settingsHash';
 import { NotFoundView } from './views/NotFoundView';
 import { DEFAULT_DISPATCH_MODEL } from '../../src/shared/models.ts';
+import type { SwarmTask } from './types';
 import { checkHealth, getAuthToken } from './api';
 import {
   useStore,
@@ -120,7 +121,11 @@ export const App = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshCooldown, setRefreshCooldown] = useState(0);
   // One composer for every create/edit entry point: TopBar, Alt+D, the palette and TasksView.
-  const [composer, setComposer] = useState<{ backlog?: any; routine?: any } | null>(null);
+  const [composer, setComposer] = useState<{
+    backlog?: any;
+    routine?: any;
+    followUp?: SwarmTask;
+  } | null>(null);
   const [composerBusy, setComposerBusy] = useState(false);
   const [composerDirty, setComposerDirty] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -159,11 +164,14 @@ export const App = () => {
     };
   }, [isCheckingAuth, isLocked]);
 
-  const openComposer = useCallback((initial: { backlog?: any; routine?: any } = {}) => {
-    setComposerError(null);
-    setComposerDirty(false);
-    setComposer(initial);
-  }, []);
+  const openComposer = useCallback(
+    (initial: { backlog?: any; routine?: any; followUp?: SwarmTask } = {}) => {
+      setComposerError(null);
+      setComposerDirty(false);
+      setComposer(initial);
+    },
+    []
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -289,6 +297,8 @@ export const App = () => {
           cascade: payload.cascade,
           prPolicy: payload.prPolicy,
           autoCreatePr: payload.autoCreatePr,
+          continueBranch: payload.continueBranch,
+          existingPrUrl: payload.existingPrUrl,
           scheduleMode: payload.scheduleMode,
         });
         if (!res.success) throw new Error(res.error || 'Dispatch refused');
@@ -487,7 +497,7 @@ export const App = () => {
 
       {composer && (
         <SlideOverDrawer
-          token={`composer-${composer.backlog?.id ?? composer.routine?.id ?? 'new'}`}
+          token={`composer-${composer.backlog?.id ?? composer.routine?.id ?? (composer.followUp ? `follow-up-${composer.followUp.id}` : 'new')}`}
           label="Task"
           ariaLabel="Task composer"
           width="composer"
@@ -505,7 +515,9 @@ export const App = () => {
                 ? { mode: 'backlog', backlog: composer.backlog }
                 : composer.routine
                   ? { mode: 'routine', routine: composer.routine }
-                  : { mode: 'run' }
+                  : composer.followUp
+                    ? { mode: 'run', followUp: composer.followUp }
+                    : { mode: 'run' }
             }
             repositories={(config.resolved?.repositories ?? []).map((repo: any) => ({
               id: repo.id,
