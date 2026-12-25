@@ -85,7 +85,6 @@ export const ActiveRunCard = ({
       <p class="font-mono text-xs wrap-break-word text-pine-subtle">
         <span class="text-pine-iris">{run.model}</span>
         {run.effort !== undefined && modelSupportsEffort(run.model) ? ` · ${run.effort}` : ''}
-        {run.scheduleMode ? ` · ${run.scheduleMode}` : ''}
       </p>
 
       <div class="mt-auto flex items-center justify-between gap-2 border-t border-pine-highlight/40 pt-2.5">

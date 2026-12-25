@@ -233,6 +233,18 @@ describe('Shared: summarizeRunOutput', () => {
     assert.equal(summarizeRunOutput(output), 'Removed the stale lockfile and re-ran the checks.');
   });
 
+  it('drops agy root-agent idle background task status lines', () => {
+    const output = [
+      'Added autonomy quench controls and verified all tests pass.',
+      'root agent idle; waiting for 1 background task(s) to finish',
+    ].join('\n');
+
+    assert.equal(
+      summarizeRunOutput(output),
+      'Added autonomy quench controls and verified all tests pass.'
+    );
+  });
+
   it('renders inline Markdown as plain text instead of leaking its markers', () => {
     assert.equal(summarizeRunOutput('**Done.**'), 'Done.');
     assert.equal(summarizeRunOutput('`npm test` passes now'), 'npm test passes now');

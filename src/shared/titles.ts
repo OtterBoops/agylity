@@ -25,7 +25,8 @@ const ANSI_ESCAPE = /\u001B\[[0-9;]*[A-Za-z]/g;
 // Progress and deliverable lines the runner writes into the captured output, never the agent's words.
 const RUNNER_MARKER_LINE =
   /^\[(?:tool\]|truncated \d+ characters?\]|Deliverable\]|Policy(?: Guard\]|:))/;
-const CLI_NOISE_LINE = /^warning:\s/i;
+const CLI_NOISE_LINE =
+  /^(?:warning:\s|root agent idle;\s*waiting for \d+ background task\(s\) to finish$)/i;
 const RULE_LINE = /^[-=_*~#|]+$/;
 const SUMMARY_WINDOW = 4000;
 const WORD_CHAR = /\p{L}|\p{N}/u;
