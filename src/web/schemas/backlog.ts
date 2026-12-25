@@ -125,6 +125,7 @@ export const BacklogBulkUpdateResponseSchema = z.object({
 export const BacklogSyncRequestSchema = z.object({
   repositoryId: z.string().min(1).optional(),
   repositoryIds: z.array(z.string().min(1)).optional(),
+  cascade: z.array(CascadeHopRequestSchema).optional(),
 });
 
 export const BacklogSyncFailureSchema = z.object({

@@ -6049,6 +6049,40 @@ describe('Web: Antigravity CLI version reporting', () => {
           assert.equal(afterA.length, 1);
           assert.equal(afterA[0]?.repositoryId, 'repo-a');
           assert.deepEqual(afterA[0]?.cascade, []);
+
+          // Explicit cascade on pull stamps onto newly imported rows without overwriting existing ones
+          const repoBRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            jsonReq({
+              repositoryId: 'repo-b',
+              cascade: [{ model: 'gemini-helium', effort: 'high' }],
+            }),
+            repoBRes.res,
+            { configStore: store, coordinator, logger },
+            'POST',
+            deps
+          );
+          assert.equal(repoBRes.getStatus(), 200);
+          const afterB = coordinator.queue.listBacklogTasks();
+          assert.equal(afterB.length, 2);
+          const repoARow = afterB.find((row) => row.repositoryId === 'repo-a');
+          const repoBRow = afterB.find((row) => row.repositoryId === 'repo-b');
+          assert.deepEqual(repoARow?.cascade, []);
+          assert.deepEqual(repoBRow?.cascade, [{ model: 'gemini-helium', effort: 'high' }]);
+
+          // Invalid cascade model returns 400
+          const badCascadeRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            jsonReq({
+              repositoryId: 'repo-b',
+              cascade: [{ model: 'nonexistent-model', effort: 'medium' }],
+            }),
+            badCascadeRes.res,
+            { configStore: store, coordinator, logger },
+            'POST',
+            deps
+          );
+          assert.equal(badCascadeRes.getStatus(), 400);
         } finally {
           store.close();
         }

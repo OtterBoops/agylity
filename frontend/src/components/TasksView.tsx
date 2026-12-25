@@ -187,7 +187,7 @@ export const TasksView = ({
         githubSyncConfigured={githubSyncConfigured}
         syncingGithub={syncingGithub}
         repositories={repos}
-        onSyncGithub={(repositoryId) => void handleSyncGithub(repositoryId)}
+        onSyncGithub={(options) => void handleSyncGithub(options)}
         onNewTask={() => onOpenComposer?.({})}
       />
 

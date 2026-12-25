@@ -8329,6 +8329,29 @@
                       "type": "string",
                       "minLength": 1
                     }
+                  },
+                  "cascade": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "model": {
+                          "type": "string"
+                        },
+                        "effort": {
+                          "type": "string",
+                          "enum": [
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "model"
+                      ]
+                    }
                   }
                 }
               }

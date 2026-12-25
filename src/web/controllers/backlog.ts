@@ -15,6 +15,7 @@ import {
   BacklogStatusSchema,
   isTerminalTaskStatus,
   type BacklogStatus,
+  type CascadeHop,
 } from '../../coordinator/models.js';
 import type { BacklogScope, BacklogTaskRecord } from '../../coordinator/queue.js';
 import { FINISHED_BACKLOG_STATUS_VALUES } from '../../shared/contracts.js';
@@ -401,7 +402,8 @@ const githubBacklogSyncInFlight = new WeakMap<
 const runGithubBacklogSync = async (
   options: WebServerOptions,
   deps?: SyncGithubBacklogDeps,
-  targetRepoIds?: readonly string[]
+  targetRepoIds?: readonly string[],
+  cascade?: CascadeHop[]
 ): Promise<GithubBacklogSyncResult> => {
   const config = options.configStore.resolveConfig();
   const coordinator = resolveCoordinator(options);
@@ -491,7 +493,7 @@ const runGithubBacklogSync = async (
           title: `[GH #${issue.number}] ${issue.title.trim()}`,
           prompt: withRelationshipDirective(body, relations, issue.number),
           repositoryId: repo.id,
-          cascade: [],
+          cascade: cascade ?? [],
           autoCreatePr: true,
           githubIssueNumber: issue.number,
           githubIssueUrl: issue.html_url || issue.url,
@@ -641,6 +643,18 @@ export const handleSyncGithubBacklog = async (
     return sendJson(res, 400, { error: filter.error });
   }
 
+  let requestedCascade: CascadeHop[] | undefined;
+  if (isPlainJsonObject(rawBody)) {
+    const rawCascade = (rawBody as Record<string, unknown>).cascade;
+    if (rawCascade !== undefined && rawCascade !== null) {
+      const cascadeParse = cascadeFromBody(rawCascade, options);
+      if (!cascadeParse.ok) {
+        return sendJson(res, 400, { error: cascadeParse.error });
+      }
+      requestedCascade = cascadeParse.cascade;
+    }
+  }
+
   const scopeKey = filter.repositoryIds ? filter.repositoryIds.join(',') : '*';
   let inflightMap = githubBacklogSyncInFlight.get(options);
   if (!inflightMap) {
@@ -653,7 +667,7 @@ export const handleSyncGithubBacklog = async (
     return sendSyncResult(res, await existing);
   }
 
-  const run = runGithubBacklogSync(options, deps, filter.repositoryIds);
+  const run = runGithubBacklogSync(options, deps, filter.repositoryIds, requestedCascade);
   inflightMap.set(scopeKey, run);
   try {
     return sendSyncResult(res, await run);

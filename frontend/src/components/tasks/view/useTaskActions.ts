@@ -9,6 +9,7 @@ import {
   dispatchBacklogTask,
   retryTask,
   syncGithubBacklog,
+  type GithubSyncOptions,
   triggerRoutine,
   updateRoutine,
 } from '../../../api';
@@ -328,10 +329,10 @@ export const useTaskActions = ({
     }
   };
 
-  const handleSyncGithub = async (repositoryId?: string) => {
+  const handleSyncGithub = async (options?: GithubSyncOptions) => {
     setSyncingGithub(true);
     try {
-      const res = await syncGithubBacklog(repositoryId);
+      const res = await syncGithubBacklog(options);
       await loadBacklog();
       const canceled = res.canceledCount ? `, ${res.canceledCount} closed upstream` : '';
       if (res.success) {

@@ -516,10 +516,19 @@ interface GithubSyncResult {
   failures?: GithubSyncFailure[];
 }
 
-export const syncGithubBacklog = (repositoryId?: string): Promise<GithubSyncResult> =>
-  api
-    .post('backlog/sync-github', repositoryId ? { json: { repositoryId } } : undefined)
+export interface GithubSyncOptions {
+  repositoryId?: string;
+  cascade?: CascadeHop[];
+}
+
+export const syncGithubBacklog = (options?: GithubSyncOptions): Promise<GithubSyncResult> => {
+  const payload: Record<string, unknown> = {};
+  if (options?.repositoryId) payload.repositoryId = options.repositoryId;
+  if (options?.cascade && options.cascade.length > 0) payload.cascade = options.cascade;
+  return api
+    .post('backlog/sync-github', Object.keys(payload).length > 0 ? { json: payload } : undefined)
     .json<GithubSyncResult>();
+};
 
 export const getDispatchForecast = (): Promise<DispatchForecast> =>
   api.get('dispatch/forecast').json<DispatchForecast>();
