@@ -758,11 +758,19 @@ const submitBacklogItem = async (
     sendReply: (content: string) => Promise<void>;
   }
 ): Promise<void> => {
-  const repoId = params.repositoryInput.trim();
-  if (!repoId) {
+  const rawRepo = params.repositoryInput.trim();
+  if (!rawRepo) {
     await params.sendReply('[Error] Repository is required.');
     return;
   }
+
+  const repositories = deps.config.repositories ?? [];
+  const matchedRepo = repositories.find((r) => r.id === rawRepo || r.name === rawRepo);
+  if (repositories.length > 0 && !matchedRepo) {
+    await params.sendReply(`[Error] Unknown repository: \`${rawRepo}\`.`.slice(0, 2000));
+    return;
+  }
+  const repoId = matchedRepo?.id ?? rawRepo;
 
   const parseResult = TaskPromptSchema.safeParse(params.rawPrompt);
   if (!parseResult.success) {

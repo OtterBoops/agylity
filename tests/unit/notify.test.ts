@@ -3788,6 +3788,7 @@ describe('Discord operational controls (/status, /backlog, Abort/Retry)', () => 
     status: 'pending',
     attemptCount: 0,
     maxAttempts: 3,
+    blockedBy: [],
     createdAt: '2026-12-25T10:00:00.000Z',
     updatedAt: '2026-12-25T10:00:00.000Z',
     ...overrides,
@@ -3961,6 +3962,40 @@ describe('Discord operational controls (/status, /backlog, Abort/Retry)', () => 
     assert.equal(added[0]!.repositoryId, 'repo-1');
     assert.equal(added[0]!.title, 'Health checks');
     assert.ok(String(inlineAdd.state.editedData?.content).includes('[Success]'));
+
+    const inlineByName = createMockInteraction({
+      userId: 'owner-1',
+      channelId: 'channel-1',
+      commandName: 'backlog',
+    }) as any;
+    inlineByName.options = {
+      getSubcommand: () => 'add',
+      getString: (name: string) => {
+        if (name === 'repository') return 'Core';
+        if (name === 'prompt') return 'Resolve repo by name';
+        return null;
+      },
+    };
+    await notifier.handleInteraction(inlineByName);
+    assert.equal(added.length, 2);
+    assert.equal(added[1]!.repositoryId, 'repo-1');
+
+    const inlineUnknown = createMockInteraction({
+      userId: 'owner-1',
+      channelId: 'channel-1',
+      commandName: 'backlog',
+    }) as any;
+    inlineUnknown.options = {
+      getSubcommand: () => 'add',
+      getString: (name: string) => {
+        if (name === 'repository') return 'does-not-exist';
+        if (name === 'prompt') return 'Should fail';
+        return null;
+      },
+    };
+    await notifier.handleInteraction(inlineUnknown);
+    assert.equal(added.length, 2);
+    assert.ok(String(inlineUnknown.state.editedData?.content).includes('Unknown repository'));
   });
 
   it('handles modal_backlog submission and blocks unauthorized users', async () => {
