@@ -336,7 +336,10 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
 
     try {
       const raw = db.getRawDb();
-      assert.deepEqual(appliedVersions(raw), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      assert.deepEqual(
+        appliedVersions(raw),
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+      );
 
       const column = issueColumn(raw);
       assert.ok(column, 'swarm_tasks.issue_urls_json must exist at head');
@@ -371,7 +374,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       assert.doesNotThrow(() => applyMigrations(raw));
 
       assert.deepEqual(appliedVersions(raw), before);
-      assert.equal(Math.max(...appliedVersions(raw)), 15);
+      assert.equal(Math.max(...appliedVersions(raw)), 16);
       assert.ok(issueColumn(raw), 'the re-run must leave the column in place');
     } finally {
       db.close();
@@ -394,7 +397,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       raw.exec('ALTER TABLE swarm_tasks DROP COLUMN issue_urls_json');
       raw
         .prepare(
-          'DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15)'
+          'DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)'
         )
         .run();
       assert.equal(issueColumn(raw), undefined);
@@ -405,7 +408,10 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       const column = issueColumn(raw);
       assert.ok(column, 'the v6 migration must restore the column');
       assert.equal(column.dflt_value, "'[]'");
-      assert.deepEqual(appliedVersions(raw), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      assert.deepEqual(
+        appliedVersions(raw),
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+      );
 
       const row = raw
         .prepare('SELECT issue_urls_json FROM swarm_tasks WHERE id = ?')
