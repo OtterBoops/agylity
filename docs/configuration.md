@@ -162,7 +162,7 @@ https://discord.com/oauth2/authorize?client_id=<CLIENT_ID>&permissions=214760140
 
 Inside your Discord server, ensure the bot's role has permission to **View Channel**, **Send Messages**, and **Embed Links** in the channel matching `DISCORD_NOTIFICATION_CHANNEL_ID`.
 
-To enforce the **Single-Tenant Invariant**, set `DISCORD_OWNER_USER_ID` (or **Owner Discord User ID** in the Web UI under **Settings → General**) to your personal Discord User ID (Right-click your profile in Discord with Developer Mode enabled → **Copy User ID**). When set, all other Discord users are blocked from invoking `/quota` or submitting interactive modals. If left blank, Agylity automatically pins the first Discord user who interacts with the bot for the active session (Trust-On-First-Use).
+To enforce the **Single-Tenant Invariant**, set `DISCORD_OWNER_USER_ID` (or **Discord owner user ID** in the Web UI under **Settings → Notifications** (`/settings/notifications`)) to your personal Discord User ID (Right-click your profile in Discord with Developer Mode enabled → **Copy User ID**). When set, all other Discord users are blocked from invoking `/quota` or submitting interactive modals. If left blank, Agylity automatically pins the first Discord user who interacts with the bot for the active session (Trust-On-First-Use).
 
 ---
 
