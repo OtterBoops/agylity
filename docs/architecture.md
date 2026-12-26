@@ -484,8 +484,10 @@ A runner cycle is gated in four places, and every gate fails safe rather than bu
 
 Coordinator-side bookkeeping matches it: an executing lease with no heartbeat for **10 minutes** is
 reaped as `failed` (the reaper deliberately does not refresh `last_seen_at`, so the offline sweep still
-notices the dead runner), runners whose `last_seen_at` is older than **10 minutes** are pruned, and the
-newest **250** terminal tasks are retained. Registration tokens are kept to the 50 most recent.
+notices the dead runner). Busy runners are marked `offline` after **10 minutes** and idle runners after
+**2 minutes**; offline, token-less runners (`token_hash IS NULL`) whose `last_seen_at` is older than
+**10 minutes** are pruned, and the newest **250** terminal tasks are retained. Registration tokens are
+kept to the 50 most recent.
 
 A one-time registration token is spent by the runner's first authenticated request, not by the exchange,
 so a runner that dies before it can write `runner.json` re-exchanges the same token instead of being
