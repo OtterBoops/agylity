@@ -152,16 +152,27 @@ export const getTask = (ctx: QueueContext, id: string): SwarmTask | undefined =>
 export const getLatestTaskForOrigin = (
   ctx: QueueContext,
   originId: string,
-  poolGroup?: string
+  poolGroup?: string,
+  repositoryId?: string
 ): SwarmTask | undefined => {
+  const clauses = ['origin_id = ?'];
+  const params: string[] = [originId];
+  if (poolGroup) {
+    clauses.push('pool_group = ?');
+    params.push(poolGroup);
+  }
+  if (repositoryId) {
+    clauses.push('repository_id = ?');
+    params.push(repositoryId);
+  }
   const row = ctx.rawDb
     .prepare(
       `SELECT * FROM swarm_tasks
-       WHERE origin_id = ?${poolGroup ? ' AND pool_group = ?' : ''}
+       WHERE ${clauses.join(' AND ')}
        ORDER BY created_at DESC, rowid DESC
        LIMIT 1`
     )
-    .get(...(poolGroup ? [originId, poolGroup] : [originId])) as Record<string, any> | undefined;
+    .get(...params) as Record<string, any> | undefined;
   return row ? mapRowToTask(row) : undefined;
 };
 

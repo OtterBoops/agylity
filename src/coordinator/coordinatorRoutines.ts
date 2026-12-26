@@ -25,6 +25,7 @@ import {
   routineCycleStamp,
   routineLimits as routineLimitsFromPolicy,
   routineMayTriggerAgain as routineMayTriggerAgainFromPolicy,
+  routineRepoMayTriggerInCycle,
   routineSpawnTargets,
   type RoutinePolicyDeps,
 } from './routinePolicy.js';
@@ -33,8 +34,8 @@ const routineDeps = (core: CoordinatorCore): RoutinePolicyDeps => ({
   config: { resolveConfig: () => core.configStore.resolveConfig() },
   queue: {
     hasActiveTaskForOrigin: (originId) => core.queue.hasActiveTaskForOrigin(originId),
-    getLatestTaskForOrigin: (originId, poolGroup) =>
-      core.queue.getLatestTaskForOrigin(originId, poolGroup),
+    getLatestTaskForOrigin: (originId, poolGroup, repositoryId) =>
+      core.queue.getLatestTaskForOrigin(originId, poolGroup, repositoryId),
     getTask: (id) => core.queue.getTask(id),
   },
   getActivePools: () => core.getActivePools(),
@@ -272,12 +273,18 @@ export const triggerEligibleRoutines = (
     }
 
     const selection = routineSpawnTargets(rt);
+    const burnedPoolKey = targetPool.poolId || targetPool.poolGroup;
+    const cycleStamp = routineCycleStamp(targetPool, rt.triggerMode)!;
+    const policyDeps = routineDeps(core);
     const repositories = selection.repositoryIds.filter(
-      (repositoryId) => !core.queue.hasActiveTaskForOriginRepo(rt.id, repositoryId)
+      (repositoryId) =>
+        !core.queue.hasActiveTaskForOriginRepo(rt.id, repositoryId) &&
+        (rt.repoStrategy !== 'parallel' ||
+          routineRepoMayTriggerInCycle(rt, repositoryId, burnedPoolKey, cycleStamp, policyDeps))
     );
     if (repositories.length === 0) {
       core.log.debug(
-        'Routine #%d: every target repository already has an active run',
+        'Routine #%d: every target repository already has an active or settled run for this cycle',
         rt.taskNumber
       );
       continue;
@@ -325,8 +332,6 @@ export const triggerEligibleRoutines = (
     if (firstTask === undefined) continue;
     dispatchedPools.add(choice.poolGroup);
 
-    const burnedPoolKey = targetPool.poolId || targetPool.poolGroup;
-    const cycleStamp = routineCycleStamp(targetPool, rt.triggerMode)!;
     core.queue.updateRoutineTask(rt.id, {
       lastTriggeredResetTime: cycleStamp,
       lastTriggeredCycles: {

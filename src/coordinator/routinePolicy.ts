@@ -22,7 +22,11 @@ export interface RoutinePolicyDeps {
   config: { resolveConfig(): ResolvedConfig };
   queue: {
     hasActiveTaskForOrigin(originId: string): boolean;
-    getLatestTaskForOrigin(originId: string, poolGroup?: string): SwarmTask | undefined;
+    getLatestTaskForOrigin(
+      originId: string,
+      poolGroup?: string,
+      repositoryId?: string
+    ): SwarmTask | undefined;
     getTask(id: string): SwarmTask | undefined;
   };
   getActivePools(): QuotaSnapshot[];
@@ -80,6 +84,30 @@ const normalizeCycleStamp = (stamp: string | undefined): string => {
   return normalizeResetTime(stamp) || stamp.trim();
 };
 
+export const routineRepoMayTriggerInCycle = (
+  rt: RoutineTaskRecord,
+  repositoryId: string,
+  poolKey: string,
+  resetTime: string,
+  deps: RoutinePolicyDeps
+): boolean => {
+  const cycles = rt.lastTriggeredCycles ?? {};
+  const normalizedTarget = normalizeCycleStamp(resetTime);
+  const stamped = Object.keys(cycles).length > 0 ? cycles[poolKey] : rt.lastTriggeredResetTime;
+  if (!stamped || normalizeCycleStamp(stamped) !== normalizedTarget) {
+    return true;
+  }
+  if (rt.triggerMode === 'on_reset') return false;
+
+  const previous = deps.queue.getLatestTaskForOrigin(
+    rt.id,
+    poolGroupOfPoolId(poolKey),
+    repositoryId
+  );
+  if (!previous) return false;
+  return (ROUTINE_CYCLE_REARM_STATUSES as readonly string[]).includes(previous.status);
+};
+
 export const routineMayTriggerAgain = (
   rt: RoutineTaskRecord,
   poolKey: string,
@@ -99,6 +127,15 @@ export const routineMayTriggerAgain = (
   const stamped = Object.keys(cycles).length > 0 ? cycles[poolKey] : rt.lastTriggeredResetTime;
   if (!stamped || normalizeCycleStamp(stamped) !== normalizedTarget) {
     return true;
+  }
+
+  if (rt.repoStrategy === 'parallel') {
+    const repos = routineRepositoryIds(rt);
+    if (repos.length > 0) {
+      return repos.some((repoId) =>
+        routineRepoMayTriggerInCycle(rt, repoId, poolKey, resetTime, deps)
+      );
+    }
   }
 
   const previous = cycleRun(rt, poolGroupOfPoolId(poolKey), deps);

@@ -1357,3 +1357,90 @@ describe('Backlog origin settlement', () => {
     assert.deepEqual(recorder.patches, []);
   });
 });
+
+describe('Parallel routine per-repo cycle gating', () => {
+  it('skips repos that already failed or returned no_changes while still burning completed siblings', async () => {
+    const { dir, cleanup } = makeTempDir('agylity_parallel_repo_gate_');
+    const store = new ConfigStore(path.join(dir, 'config.db'), {
+      coordinatorEnabled: true,
+      routinesEnabled: true,
+      repositories: [
+        {
+          id: 'repo-a',
+          name: 'OtterBoops/repo-a',
+          path: path.join(dir, 'a'),
+          defaultBranch: 'main',
+        },
+        {
+          id: 'repo-b',
+          name: 'OtterBoops/repo-b',
+          path: path.join(dir, 'b'),
+          defaultBranch: 'main',
+        },
+        {
+          id: 'repo-c',
+          name: 'OtterBoops/repo-c',
+          path: path.join(dir, 'c'),
+          defaultBranch: 'main',
+        },
+      ],
+    });
+    const coordinator = new Coordinator({ configStore: store });
+    const resetTime = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const quotas: QuotaSnapshot[] = [
+      {
+        poolId: 'gemini',
+        poolGroup: 'gemini',
+        displayName: 'Gemini',
+        remainingFraction: 0.5,
+        resetTime,
+        hoursUntilReset: 2,
+      } as QuotaSnapshot,
+    ];
+
+    try {
+      coordinator.onQuotaUpdated(quotas);
+      coordinator.queue.createRoutineTask({
+        title: 'Docs Check',
+        prompt: 'Check docs',
+        repositoryId: 'repo-a',
+        repositoryIds: ['repo-a', 'repo-b', 'repo-c'],
+        repoStrategy: 'parallel',
+        cascade: [{ model: 'gemini-helium', effort: 'medium' }],
+        triggerMode: 'pre_reset',
+        triggerBeforeResetHours: 4,
+        minHeadroomPercent: 10,
+      });
+
+      // Wave 1: all 3 repos spawn
+      const wave1 = await coordinator.triggerEligibleRoutines(quotas);
+      assert.deepEqual(wave1.map((t) => t.repositoryId).sort(), ['repo-a', 'repo-b', 'repo-c']);
+
+      // repo-b fails first, repo-c has no changes, repo-a completes last
+      const taskB = wave1.find((t) => t.repositoryId === 'repo-b')!;
+      const taskC = wave1.find((t) => t.repositoryId === 'repo-c')!;
+      const taskA = wave1.find((t) => t.repositoryId === 'repo-a')!;
+      coordinator.queue.updateTaskStatus(taskB.id, {
+        status: 'failed',
+        error: 'Policy Guard rejected',
+      });
+      coordinator.queue.updateTaskStatus(taskC.id, { status: 'no_changes' });
+      coordinator.queue.updateTaskStatus(taskA.id, { status: 'completed' });
+
+      // Wave 2: only repo-a re-arms; failed repo-b and no_changes repo-c are skipped
+      const wave2 = await coordinator.triggerEligibleRoutines(quotas);
+      assert.deepEqual(
+        wave2.map((t) => t.repositoryId),
+        ['repo-a']
+      );
+
+      // Once repo-a settles as no_changes, wave 3 spawns nothing
+      coordinator.queue.updateTaskStatus(wave2[0]!.id, { status: 'no_changes' });
+      const wave3 = await coordinator.triggerEligibleRoutines(quotas);
+      assert.equal(wave3.length, 0);
+    } finally {
+      store.close();
+      cleanup();
+    }
+  });
+});

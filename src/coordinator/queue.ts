@@ -144,8 +144,12 @@ export class TaskQueue {
     return getTask(this.ctx, id);
   }
 
-  public getLatestTaskForOrigin(originId: string, poolGroup?: string): SwarmTask | undefined {
-    return getLatestTaskForOrigin(this.ctx, originId, poolGroup);
+  public getLatestTaskForOrigin(
+    originId: string,
+    poolGroup?: string,
+    repositoryId?: string
+  ): SwarmTask | undefined {
+    return getLatestTaskForOrigin(this.ctx, originId, poolGroup, repositoryId);
   }
 
   public hasDeliveredRunForOrigin(originId: string): boolean {
