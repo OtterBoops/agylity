@@ -122,7 +122,7 @@ The check **fails closed**: headroom is also treated as below the floor when it 
 
 An Antigravity Pro/Individual license represents a single developer seat and must never be exposed as a multi-tenant proxy or shared service bureau:
 
-- **Explicit Owner Binding (`DISCORD_OWNER_USER_ID`)**: When configured via `.env` or SQLite UI override (`discordOwnerUserId`), `DiscordNotifier` verifies `interaction.user.id === discordOwnerUserId` across every slash command (`/quota`), repository selector (`repo_select`), and modal submission (`modal_dispatch`). Unauthorized users are immediately rejected with an ephemeral `[Blocked] Single-User Binding` response.
+- **Explicit Owner Binding (`DISCORD_OWNER_USER_ID`)**: When configured via `.env` or SQLite UI override (`discordOwnerUserId`), `DiscordNotifier` verifies `interaction.user.id === discordOwnerUserId` across every slash command (`/quota`, `/dispatch`, `/status`, `/backlog`), repository selector (`repo_select`), task action button (`task_abort:`, `task_retry:`), and modal submission (`modal_dispatch`, `modal_backlog`). Unauthorized users are immediately rejected with an ephemeral `[Blocked] Single-User Binding` response.
 - **Trust-On-First-Use (TOFU) Session Pinning**: If `DISCORD_OWNER_USER_ID` is not explicitly set, `DiscordNotifier` automatically pins the first Discord user ID that interacts with the instance for the duration of the session and blocks any subsequent interactions from secondary Discord users in the same guild or channel.
 
 ### 3.5. Three-Tier Precedence Hierarchy with UI Overrides

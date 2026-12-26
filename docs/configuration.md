@@ -129,7 +129,7 @@ Runner credentials have a short lifecycle: the coordinator mints a one-time regi
 
 ## 3. Discord Bot Setup & Permissions
 
-Agylity uses Discord for real-time quota telemetry alerts, formatted progress bar embeds, and slash commands (`/quota`, `/dispatch`).
+Agylity uses Discord for real-time quota telemetry alerts, formatted progress bar embeds, slash commands (`/quota`, `/dispatch`, `/status`, `/backlog`), and task action buttons (`task_abort:`, `task_retry:`).
 
 Every `/dispatch` option is optional. Omit `prompt` and the bot opens a modal carrying a repository select, the prompt field, and the model/effort pickers; any `repository`, `model` or `effort` given on the command is pre-selected there. Pass `prompt` inline instead and `repository` becomes mandatory, dispatching directly without the modal round-trip. With no repositories configured at all, `/dispatch` answers ephemerally rather than opening an unusable modal.
 
@@ -147,7 +147,7 @@ https://discord.com/oauth2/authorize?client_id=<CLIENT_ID>&permissions=214760140
 
 1. **OAuth2 Scopes**:
    - `bot`
-   - `applications.commands` _(Mandatory for `/quota` and `/dispatch` to register on your server)_
+   - `applications.commands` _(Mandatory for `/quota`, `/dispatch`, `/status`, and `/backlog` to register on your server)_
 2. **Permissions Integer (`2147601408`)**:
    - **View Channels** (`1024`)
    - **Send Messages** (`2048`)
@@ -162,7 +162,7 @@ https://discord.com/oauth2/authorize?client_id=<CLIENT_ID>&permissions=214760140
 
 Inside your Discord server, ensure the bot's role has permission to **View Channel**, **Send Messages**, and **Embed Links** in the channel matching `DISCORD_NOTIFICATION_CHANNEL_ID`.
 
-To enforce the **Single-Tenant Invariant**, set `DISCORD_OWNER_USER_ID` (or **Owner Discord User ID** in the Web UI under **Settings → General**) to your personal Discord User ID (Right-click your profile in Discord with Developer Mode enabled → **Copy User ID**). When set, all other Discord users are blocked from invoking `/quota` or submitting interactive modals. If left blank, Agylity automatically pins the first Discord user who interacts with the bot for the active session (Trust-On-First-Use).
+To enforce the **Single-Tenant Invariant**, set `DISCORD_OWNER_USER_ID` (or **Owner Discord User ID** in the Web UI under **Settings → General**) to your personal Discord User ID (Right-click your profile in Discord with Developer Mode enabled → **Copy User ID**). When set, all other Discord users are blocked from invoking slash commands (`/quota`, `/dispatch`, `/status`, `/backlog`), clicking task action buttons (`task_abort:`, `task_retry:`), selecting repositories (`repo_select`), or submitting interactive modals (`modal_dispatch`, `modal_backlog`). If left blank, Agylity automatically pins the first Discord user who interacts with the bot for the active session (Trust-On-First-Use).
 
 ---
 
