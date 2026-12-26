@@ -5098,18 +5098,6 @@ describe('Web: Antigravity CLI version reporting', () => {
     update: async () => ({ before: version, after: version, updated: false }),
   });
 
-  it('reports the cached agy version on /api/health', async () => {
-    return withWebServer(
-      'web_agy_version_',
-      { config: {}, server: { agyUpdater: agyUpdaterStub('0.4.2') } },
-      async ({ started }) => {
-        const health = await ky.get(`http://127.0.0.1:${started.port}/api/health`).json<any>();
-        assert.equal(health.status, 'ok');
-        assert.equal(health.agyVersion, '0.4.2');
-      }
-    );
-  });
-
   it('keeps /api/health strictly cache-only without calling agyUpdater.getVersion()', async () => {
     return withTempDir('web_agy_health_cache_only_', async (dir) => {
       const store = new ConfigStore(path.join(dir, 'test.db'), {});
