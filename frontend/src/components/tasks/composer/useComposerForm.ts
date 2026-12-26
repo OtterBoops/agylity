@@ -55,7 +55,7 @@ export type ComposerPayload =
       autoCreatePr: boolean;
       triggerMode: RoutineTriggerMode;
       triggerBeforeResetHours: number | null;
-      minHeadroomPercent: number;
+      minHeadroomPercent: number | null;
     };
 
 export interface ComposerInitial {
@@ -140,8 +140,10 @@ export const useComposerForm = ({
   const seedTitle =
     backlog?.title ?? routine?.title ?? (followUp?.title ? `Follow up: ${followUp.title}` : '');
   const seedPrompt = backlog?.prompt ?? routine?.prompt ?? '';
-  const seedTriggerHours = String(routine?.triggerBeforeResetHours ?? 4);
-  const seedMinHeadroom = String(routine?.minHeadroomPercent ?? 10);
+  const seedTriggerHours =
+    routine?.triggerBeforeResetHours != null ? String(routine.triggerBeforeResetHours) : '';
+  const seedMinHeadroom =
+    routine?.minHeadroomPercent != null ? String(routine.minHeadroomPercent) : '';
 
   const [mode, setMode] = useState<ComposerMode>(startMode);
   const [repositoryId, setRepositoryId] = useState(seedRepo || singleRepoId);
@@ -207,10 +209,16 @@ export const useComposerForm = ({
       .map((id) => ({ id, name: `${id} (not in config)` })),
   ];
 
-  const triggerHoursValue = parseBounded(triggerHours, 1, 24);
-  const minHeadroomValue = parseBounded(minHeadroom, 1, 90);
-  const triggerHoursValid = triggerMode === 'on_reset' || triggerHoursValue !== null;
-  const routineBoundsValid = triggerHoursValid && minHeadroomValue !== null;
+  const triggerHoursTrimmed = triggerHours.trim();
+  const minHeadroomTrimmed = minHeadroom.trim();
+  const triggerHoursValue =
+    triggerHoursTrimmed === '' ? null : parseBounded(triggerHoursTrimmed, 1, 24);
+  const minHeadroomValue =
+    minHeadroomTrimmed === '' ? null : parseBounded(minHeadroomTrimmed, 1, 90);
+  const triggerHoursValid =
+    triggerMode === 'on_reset' || triggerHoursTrimmed === '' || triggerHoursValue !== null;
+  const minHeadroomValid = minHeadroomTrimmed === '' || minHeadroomValue !== null;
+  const routineBoundsValid = triggerHoursValid && minHeadroomValid;
   const primaryRepoId = repositoryIds[0] ?? '';
   const unaddedRepositories = routineRepoOptions.filter((repo) => !repositoryIds.includes(repo.id));
   const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
@@ -320,10 +328,8 @@ export const useComposerForm = ({
       autoCreatePr: prPolicy !== 'none',
       triggerMode,
       triggerBeforeResetHours:
-        triggerMode === 'on_reset'
-          ? (routine?.triggerBeforeResetHours ?? null)
-          : (triggerHoursValue ?? 4),
-      minHeadroomPercent: minHeadroomValue ?? 10,
+        triggerMode === 'on_reset' ? (routine?.triggerBeforeResetHours ?? null) : triggerHoursValue,
+      minHeadroomPercent: minHeadroomValue,
     });
   };
 

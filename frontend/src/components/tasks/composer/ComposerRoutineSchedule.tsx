@@ -49,7 +49,7 @@ export const ComposerRoutineSchedule = ({
     {triggerMode === 'pre_reset' && (
       <div class="flex flex-col gap-1.5">
         <label for="composer-trigger-hours" class={labelClass}>
-          Trigger Before Reset (hours)
+          Trigger Before Reset (hours, optional)
         </label>
         <input
           id="composer-trigger-hours"
@@ -58,16 +58,17 @@ export const ComposerRoutineSchedule = ({
           min={1}
           max={24}
           step={1}
+          placeholder="Global default"
           class={`font-mono ${fieldClass}`}
           value={triggerHours}
-          aria-invalid={triggerHoursValue === null}
+          aria-invalid={triggerHours.trim() !== '' && triggerHoursValue === null}
           onInput={(event) => onTriggerHoursChange((event.target as HTMLInputElement).value)}
         />
       </div>
     )}
     <div class="flex flex-col gap-1.5">
       <label for="composer-min-headroom" class={labelClass}>
-        Min Headroom Floor (%)
+        Min Headroom Floor (%, optional)
       </label>
       <input
         id="composer-min-headroom"
@@ -76,16 +77,17 @@ export const ComposerRoutineSchedule = ({
         min={1}
         max={90}
         step={1}
+        placeholder="Global default"
         class={`font-mono ${fieldClass}`}
         value={minHeadroom}
-        aria-invalid={minHeadroomValue === null}
+        aria-invalid={minHeadroom.trim() !== '' && minHeadroomValue === null}
         onInput={(event) => onMinHeadroomChange((event.target as HTMLInputElement).value)}
       />
       {!routineBoundsValid && (
         <p class="text-xs text-pine-love">
           {triggerMode === 'on_reset'
-            ? 'Floor is 1-90%.'
-            : 'Trigger window is 1-24h and the floor is 1-90%.'}
+            ? 'Floor is 1-90% (or leave blank for global default).'
+            : 'Trigger window is 1-24h and floor is 1-90% (or leave blank for global defaults).'}
         </p>
       )}
     </div>
