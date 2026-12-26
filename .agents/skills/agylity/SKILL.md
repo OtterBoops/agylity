@@ -333,7 +333,7 @@ Agylity uses zero external database dependencies, relying exclusively on Node 26
 
 - **Database Path:** `data/agylity.db` (enforces `PRAGMA journal_mode = WAL;` and `PRAGMA busy_timeout = 5000;`).
 - **Configuration Hierarchy:**
-  $$\text{Resolved Value} = \text{SQLite UI Overrides} \succ \text{Environment Variables (.env)} \succ \text{Built-in Defaults}$$
+  $$\text{Resolved Value} = \text{Environment Variables (.env)} \succ \text{SQLite UI Overrides} \succ \text{Built-in Defaults}$$
 - **Key Tables & State** (canonical column definitions live in `src/storage/migrations.ts`):
   - `settings`: persistent UI configuration overrides (`key`, `value`, `updated_at`).
   - `swarm_tasks`: swarm task queue and execution lifecycle (`title` defaults to `''`, `tier` defaults to `immediate`, `pr_policy` defaults to `'inherit'`, `task_number` carries a unique index, `issue_urls_json` stores created GitHub issue deliverables).
