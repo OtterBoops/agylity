@@ -377,8 +377,8 @@ export const QuotaBurnChart = ({
       };
     });
 
-    // Subtle task-run dots placed along each pool's actual burn curve (only when sample telemetry exists nearby).
-    const taskDots = (history?.tasks ?? [])
+    // Subtle task-run markers along each pool's actual burn curve, clustered when runs overlap on X.
+    const rawTaskDots = (history?.tasks ?? [])
       .map((task: QuotaHistoryTask) => {
         const ms = Date.parse(task.startedAt);
         if (!Number.isFinite(ms) || ms < cycleStartMs || ms > clampedNowMs) return null;
@@ -394,7 +394,46 @@ export const QuotaBurnChart = ({
       .filter(
         (entry): entry is { task: QuotaHistoryTask; ms: number; x: number; y: number } =>
           entry !== null
+      )
+      .sort((a, b) => a.x - b.x);
+
+    interface TaskDotCluster {
+      key: string;
+      poolGroup: PoolGroup;
+      tasks: QuotaHistoryTask[];
+      ms: number;
+      x: number;
+      y: number;
+      hasFailure: boolean;
+    }
+
+    const CLUSTER_GAP_PCT = 1.6;
+    const taskClusters: TaskDotCluster[] = [];
+    for (const dot of rawTaskDots) {
+      const failed = dot.task.status === 'failed' || dot.task.status === 'aborted';
+      const existing = taskClusters.find(
+        (c) => c.poolGroup === dot.task.poolGroup && Math.abs(dot.x - c.x) <= CLUSTER_GAP_PCT
       );
+      if (existing) {
+        const prevCount = existing.tasks.length;
+        existing.tasks.push(dot.task);
+        const nextCount = existing.tasks.length;
+        existing.ms = (existing.ms * prevCount + dot.ms) / nextCount;
+        existing.x = (existing.x * prevCount + dot.x) / nextCount;
+        existing.y = (existing.y * prevCount + dot.y) / nextCount;
+        if (failed) existing.hasFailure = true;
+      } else {
+        taskClusters.push({
+          key: dot.task.id,
+          poolGroup: dot.task.poolGroup,
+          tasks: [dot.task],
+          ms: dot.ms,
+          x: dot.x,
+          y: dot.y,
+          hasFailure: failed,
+        });
+      }
+    }
 
     // Evenly spaced X-axis ticks that adapt between full 7-day cycles and shorter early-reset windows.
     const isMultiDayWeek = spanMs >= 4.5 * 24 * 3_600_000;
@@ -430,7 +469,7 @@ export const QuotaBurnChart = ({
       floorY,
       series,
       earlyResetMarkers,
-      taskDots,
+      taskClusters,
       xTicks,
     };
   }, [quota, history, minHeadroomPercent, timeFormat]);
@@ -476,14 +515,14 @@ export const QuotaBurnChart = ({
       };
     });
 
-    const nearbyTask = chart.taskDots.reduce<{ task: QuotaHistoryTask; dist: number } | null>(
-      (best, entry) => {
-        const dist = Math.abs(entry.ms - atMs);
-        if (dist > snapWindowMs) return best;
-        return !best || dist < best.dist ? { task: entry.task, dist } : best;
-      },
-      null
-    )?.task;
+    const nearbyCluster = chart.taskClusters.reduce<{
+      tasks: QuotaHistoryTask[];
+      dist: number;
+    } | null>((best, entry) => {
+      const dist = Math.abs(entry.ms - atMs);
+      if (dist > snapWindowMs) return best;
+      return !best || dist < best.dist ? { tasks: entry.tasks, dist } : best;
+    }, null)?.tasks;
 
     const nearbyReset = chart.earlyResetMarkers.reduce<{
       reset: QuotaHistoryReset;
@@ -499,7 +538,7 @@ export const QuotaBurnChart = ({
       atMs,
       isForecast,
       readings,
-      nearbyTask,
+      nearbyTasks: nearbyCluster ?? null,
       nearbyReset,
     };
   }, [chart, hoverX]);
@@ -761,16 +800,18 @@ export const QuotaBurnChart = ({
               NOW
             </span>
 
-            {/* Subtle task-run history dots along the actual curve */}
-            {chart.taskDots.map(({ task, x, y }) => {
-              const failed = task.status === 'failed' || task.status === 'aborted';
-              const dotColor = failed ? 'bg-pine-love' : POOL_STYLE[task.poolGroup].dot;
+            {/* Subtle task-run history markers along the actual curve (clustered when overlapping) */}
+            {chart.taskClusters.map((cluster) => {
+              const dotColor = cluster.hasFailure
+                ? 'bg-pine-love'
+                : POOL_STYLE[cluster.poolGroup].dot;
+              const sizeClass = cluster.tasks.length > 1 ? 'size-1.5' : 'size-1';
               return (
                 <span
-                  key={task.id}
+                  key={cluster.key}
                   aria-hidden="true"
-                  class={`pointer-events-none absolute size-1.5 -translate-1/2 rounded-full ring-1 ring-pine-base ${dotColor}`}
-                  style={{ left: `${x}%`, top: `${y}%` }}
+                  class={`pointer-events-none absolute -translate-1/2 rounded-full ring-1 ring-pine-base ${sizeClass} ${dotColor}`}
+                  style={{ left: `${cluster.x}%`, top: `${cluster.y}%` }}
                 />
               );
             })}
@@ -842,19 +883,44 @@ export const QuotaBurnChart = ({
                     Early reset ({POOL_GROUP_SHORT_LABELS[hoverInfo.nearbyReset.poolGroup]})
                   </div>
                 )}
-                {hoverInfo.nearbyTask && (
+                {hoverInfo.nearbyTasks && hoverInfo.nearbyTasks.length > 0 && (
                   <div class="mt-1 truncate border-t border-pine-highlight/50 pt-1 text-[11px] text-pine-subtle">
-                    <span
-                      class={
-                        hoverInfo.nearbyTask.status === 'failed' ||
-                        hoverInfo.nearbyTask.status === 'aborted'
-                          ? 'text-pine-love'
-                          : 'text-pine-foam'
-                      }
-                    >
-                      #{hoverInfo.nearbyTask.taskNumber}
-                    </span>{' '}
-                    {hoverInfo.nearbyTask.title}
+                    {hoverInfo.nearbyTasks.length === 1 ? (
+                      <>
+                        <span
+                          class={
+                            hoverInfo.nearbyTasks[0].status === 'failed' ||
+                            hoverInfo.nearbyTasks[0].status === 'aborted'
+                              ? 'text-pine-love'
+                              : 'text-pine-foam'
+                          }
+                        >
+                          #{hoverInfo.nearbyTasks[0].taskNumber}
+                        </span>{' '}
+                        {hoverInfo.nearbyTasks[0].title}
+                      </>
+                    ) : (
+                      <>
+                        {hoverInfo.nearbyTasks.slice(0, 3).map((t, i) => (
+                          <span key={t.id}>
+                            {i > 0 ? ', ' : ''}
+                            <span
+                              class={
+                                t.status === 'failed' || t.status === 'aborted'
+                                  ? 'text-pine-love'
+                                  : 'text-pine-foam'
+                              }
+                            >
+                              #{t.taskNumber}
+                            </span>
+                          </span>
+                        ))}
+                        {hoverInfo.nearbyTasks.length > 3
+                          ? ` +${hoverInfo.nearbyTasks.length - 3}`
+                          : ''}{' '}
+                        ({hoverInfo.nearbyTasks.length} runs)
+                      </>
+                    )}
                   </div>
                 )}
               </div>
