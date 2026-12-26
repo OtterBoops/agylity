@@ -49,7 +49,7 @@ Dashboard: `http://localhost:8484`.
 
 ## Local Development
 
-Requires **Node.js >= 26.0.0** and **npm >= 10.0.0**.
+Requires **Node.js >= 26.0.0** (`engines` in `package.json`); the npm bundled with Node 26 is sufficient.
 
 ```bash
 git clone https://github.com/OtterBoops/agylity.git && cd agylity
