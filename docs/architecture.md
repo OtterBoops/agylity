@@ -23,7 +23,7 @@ This document details the core architectural subsystems, Connect-RPC integration
                                   +------------+------------+
                                   |   SQLite Config Store   | <----> data/agylity.db
                                   |  (AES-256-GCM Encrypted |
-                                  |   UI Overrides > .env)  |
+                                  |   .env > UI Overrides)  |
                                   +------------+------------+
                                                 |
                                                 | (Optional)
@@ -125,11 +125,11 @@ An Antigravity Pro/Individual license represents a single developer seat and mus
 - **Explicit Owner Binding (`DISCORD_OWNER_USER_ID`)**: When configured via `.env` or SQLite UI override (`discordOwnerUserId`), `DiscordNotifier` verifies `interaction.user.id === discordOwnerUserId` across every slash command (`/quota`), repository selector (`repo_select`), and modal submission (`modal_dispatch`). Unauthorized users are immediately rejected with an ephemeral `[Blocked] Single-User Binding` response.
 - **Trust-On-First-Use (TOFU) Session Pinning**: If `DISCORD_OWNER_USER_ID` is not explicitly set, `DiscordNotifier` automatically pins the first Discord user ID that interacts with the instance for the duration of the session and blocks any subsequent interactions from secondary Discord users in the same guild or channel.
 
-### 3.5. Three-Tier Precedence Hierarchy with UI Overrides
+### 3.5. Three-Tier Precedence Hierarchy
 
 Configuration is resolved dynamically across three tiers:
-$$\text{Resolved Value} = \text{SQLite UI Overrides} \mathbin{??} \text{Environment Variables} \mathbin{??} \text{Built-in Defaults}$$
-Changes made in the Web UI take immediate effect over the in-memory event bus (dynamically updating active notification channels, Language Server endpoints, and quota evaluator thresholds/milestones) without requiring process restarts.
+$$\text{Resolved Value} = \text{Environment Variables} \mathbin{??} \text{SQLite UI Overrides} \mathbin{??} \text{Built-in Defaults}$$
+Changes made in the Web UI (for keys not locked by environment variables) take immediate effect over the in-memory event bus (dynamically updating active notification channels, Language Server endpoints, and quota evaluator thresholds/milestones) without requiring process restarts.
 
 ### 3.6. Application-Native IP Filtering & Anti-Spoofing Defense (CWE-290)
 
