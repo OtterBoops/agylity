@@ -333,7 +333,7 @@ describe('ComputeDispatchForecast', () => {
       baseInput({
         runnersOnline: 3,
         backlog: backlog({
-          pendingItems: [pendingItem('repo-a')],
+          pendingItems: [{ ...pendingItem('repo-a'), title: 'Repo A task' }],
           activeRepositoryIds: ['repo-a'],
           activeCount: 1,
           concurrency: 'per_repo',
@@ -342,12 +342,17 @@ describe('ComputeDispatchForecast', () => {
     );
     assert.equal(blocked.gates.backlog.status, 'holding');
     assert.match(blocked.gates.backlog.reason, /already have an active run/);
+    assert.equal(blocked.live?.nextUp?.title, 'Repo A task');
+    assert.equal(blocked.live?.nextUp?.detail, 'repo already active');
 
     const ready = computeDispatchForecast(
       baseInput({
         runnersOnline: 3,
         backlog: backlog({
-          pendingItems: [pendingItem('repo-a'), pendingItem('repo-b')],
+          pendingItems: [
+            { ...pendingItem('repo-a'), title: 'Repo A task' },
+            { ...pendingItem('repo-b'), title: 'Repo B task' },
+          ],
           activeRepositoryIds: ['repo-a'],
           activeCount: 1,
           concurrency: 'per_repo',
@@ -356,6 +361,8 @@ describe('ComputeDispatchForecast', () => {
     );
     assert.equal(ready.gates.backlog.status, 'ready');
     assert.equal(ready.gates.backlog.reason, 'Backlog item dispatchable on Gemini');
+    assert.equal(ready.live?.nextUp?.title, 'Repo B task');
+    assert.equal(ready.live?.nextUp?.detail, 'dispatching next tick');
 
     const perRunner = computeDispatchForecast(
       baseInput({
