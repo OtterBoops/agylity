@@ -350,14 +350,21 @@ const buildNextUp = (
     };
   }
 
+  const activeRepos = new Set(input.backlog.activeRepositoryIds.map((id) => id.toLowerCase()));
   const firstUnblocked = input.backlog.pendingItems.find(
     (item) => (item.blockedBy?.length ?? 0) === 0
   );
-  const firstPending = firstUnblocked ?? input.backlog.pendingItems[0];
+  const firstEligible =
+    input.backlog.concurrency === 'per_repo'
+      ? input.backlog.pendingItems.find(
+          (item) =>
+            (item.blockedBy?.length ?? 0) === 0 && !activeRepos.has(item.repositoryId.toLowerCase())
+        )
+      : firstUnblocked;
+  const firstPending = firstEligible ?? firstUnblocked ?? input.backlog.pendingItems[0];
   if (firstPending) {
     const blockedBy = firstPending.blockedBy ?? [];
     const limit = input.backlog.concurrency === 'single' ? 1 : Math.max(1, input.runnersOnline);
-    const activeRepos = new Set(input.backlog.activeRepositoryIds.map((id) => id.toLowerCase()));
     const detail = input.authRequired
       ? 'blocked by auth'
       : input.autonomy.quenched
