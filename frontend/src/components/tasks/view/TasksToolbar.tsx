@@ -50,7 +50,7 @@ export const TasksToolbar = ({
   }, [menuOpen]);
 
   return (
-    <div class="flex flex-wrap items-center gap-2 border-b border-pine-highlight pb-4">
+    <div class="relative z-20 flex flex-wrap items-center gap-2 border-b border-pine-highlight pb-4">
       <button
         type="button"
         onClick={onSyncGithub}

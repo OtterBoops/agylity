@@ -34,7 +34,7 @@
 }
 
 :is(main > *, [data-stagger]) > *:not(:has([data-stagger])) {
-  animation: page-enter 140ms ease-out both;
+  animation: page-enter 140ms ease-out backwards;
 }
 
 :is(main > *, [data-stagger]) > *:not(:has([data-stagger])):nth-child(2) {
