@@ -168,7 +168,7 @@ To enforce the **Single-Tenant Invariant**, set `DISCORD_OWNER_USER_ID` (or **Ow
 
 ## 4. Repositories Management
 
-Repository targets for task dispatch (Discord dropdown and Web UI modal) are managed directly in the Web Dashboard under **Settings → Coordinator** and persisted in SQLite. This avoids storing complex, escaping-prone JSON arrays in `.env`.
+Repository targets for task dispatch (Discord dropdown and Web UI modal) are managed directly in the Web Dashboard under **Coordinator → Repositories** (`/settings/repositories`) and persisted in SQLite. This avoids storing complex, escaping-prone JSON arrays in `.env`.
 
 When configured, each repository record includes:
 
