@@ -119,7 +119,7 @@ The table below and `.env.example` are generated from `CONFIG_REGISTRY` in `src/
 
 <!-- config-reference:end -->
 
-Everything in the **Swarm Runner** group is read directly by `src/runner-cli.ts`, not through `src/config/registry.ts`. None of them can be set from the dashboard: put them in the runner's `.env` or container environment. The coordinator-side knobs that _are_ schema-driven (`COORDINATOR_ENABLED`, `GITHUB_TOKEN`, `RUNNER_SHARED_SECRET`, `ALLOW_TOKENLESS_RUNNER`, `PR_POLICY`) live in the coordinator group above.
+Most entries in the **Swarm Runner** group are read directly by `src/runner-cli.ts`, not through `src/config/registry.ts`, and cannot be set from the dashboard—put them in the runner's `.env` or container environment. The exceptions are `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`, which are schema-driven coordinator keys (`gitAuthorName`, `gitAuthorEmail`) editable in the dashboard (and also read by `src/runner/executor.ts` from the runner environment). The other coordinator-side knobs that _are_ schema-driven (`COORDINATOR_ENABLED`, `GITHUB_TOKEN`, `RUNNER_SHARED_SECRET`, `ALLOW_TOKENLESS_RUNNER`, `PR_POLICY`) live in the coordinator group above.
 
 A runner's own `GITHUB_TOKEN` is vestigial: a runner that still carries the variable in its environment logs a warning at startup and ignores it, because the credential is leased from the coordinator per task. Nothing about the GitHub token belongs in the runner's `.env`, compose `environment:` or state file.
 
