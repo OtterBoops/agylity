@@ -5642,6 +5642,73 @@ describe('Web: Antigravity CLI version reporting', () => {
       });
     });
 
+    it('skips relationship refreshes for pending backlog rows absent from a non-truncated listing', async () => {
+      return withTempDir('web_backlog_sync_skip_closed_refresh_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          repositories: [
+            {
+              id: 'repo-one',
+              name: 'OtterBoops/agylity',
+              path: path.join(dir, 'one'),
+              defaultBranch: 'main',
+            },
+          ],
+        });
+        const coordinator = new Coordinator({ configStore: store });
+
+        try {
+          const openRow = coordinator.queue.createBacklogTask({
+            title: '[GH #31] Still open',
+            prompt: 'Open body',
+            repositoryId: 'repo-one',
+            githubIssueNumber: 31,
+          });
+          const closedRow = coordinator.queue.createBacklogTask({
+            title: '[GH #32] Closed on GitHub',
+            prompt:
+              'Closed body\n\n[Relationships: #32 is blocked by #50 ("old", open). Treat this as context only: nothing.]',
+            repositoryId: 'repo-one',
+            githubIssueNumber: 32,
+          });
+
+          const relationLookups: number[] = [];
+          const mockRes = createMockResponse();
+          await handleSyncGithubBacklog(
+            {} as http.IncomingMessage,
+            mockRes.res,
+            { configStore: store, coordinator },
+            'POST',
+            {
+              listOpenIssues: async () => ({
+                ok: true,
+                truncated: false,
+                issues: [{ number: 31, title: 'Still open', body: 'Open body' }],
+              }),
+              listIssueRelations: async (_slug: string, issueNumber: number) => {
+                relationLookups.push(issueNumber);
+                return { ok: true, relations: { blockedBy: [], blocking: [], subIssues: [] } };
+              },
+            }
+          );
+
+          assert.equal(mockRes.getStatus(), 200);
+          const body = mockRes.getBody() as {
+            importedCount: number;
+            canceledCount: number;
+          };
+          assert.equal(body.importedCount, 0);
+          assert.equal(body.canceledCount, 1);
+          assert.deepEqual(relationLookups, [31]);
+          assert.equal(coordinator.queue.getBacklogTask(openRow.id)?.status, 'pending');
+          const canceled = coordinator.queue.getBacklogTask(closedRow.id);
+          assert.equal(canceled?.status, 'canceled');
+          assert.match(canceled?.prompt ?? '', /#32 is blocked by #50/);
+        } finally {
+          store.close();
+        }
+      });
+    });
+
     it('POST /api/backlog/sync-github passes the coordinator config token to the issue listing', async () => {
       return withTempDir('web_backlog_sync_config_token_', async (dir) => {
         const store = new ConfigStore(path.join(dir, 'test.db'), {
