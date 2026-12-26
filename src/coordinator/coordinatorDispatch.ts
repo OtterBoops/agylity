@@ -497,6 +497,8 @@ export const retryTask = async (
     allowOverage: task.allowOverage,
     pushBranch: task.pushBranch,
     autoCreatePr: task.autoCreatePr,
+    continueBranch: task.continueBranch,
+    existingPrUrl: task.existingPrUrl,
   });
 
   if (result.success && result.taskId && task.tier === 'routine' && task.originId) {
