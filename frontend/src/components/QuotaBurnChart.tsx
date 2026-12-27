@@ -154,6 +154,14 @@ const buildCycleSegments = (
   return segments;
 };
 
+type ChartRange = 'cycle' | '14d' | '30d';
+
+const RANGE_OPTIONS: Array<{ id: ChartRange; label: string; days: number }> = [
+  { id: 'cycle', label: 'Cycle', days: 7 },
+  { id: '14d', label: '14d', days: 14 },
+  { id: '30d', label: '30d', days: 30 },
+];
+
 export const QuotaBurnChart = ({
   quota = [],
   syncKey = null,
@@ -161,6 +169,7 @@ export const QuotaBurnChart = ({
   parentOffline = false,
 }: QuotaBurnChartProps) => {
   const gradPrefix = `pace-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const [range, setRange] = useState<ChartRange>('cycle');
   const [history, setHistory] = useState<QuotaHistoryResponse | null>(() =>
     readUiCache<QuotaHistoryResponse>(HISTORY_CACHE_KEY)
   );
@@ -171,11 +180,14 @@ export const QuotaBurnChart = ({
 
   useEffect(() => {
     let cancelled = false;
-    getQuotaHistory(7)
+    const days = RANGE_OPTIONS.find((opt) => opt.id === range)?.days ?? 7;
+    getQuotaHistory(days)
       .then((res) => {
         if (cancelled) return;
         setHistory(res);
-        writeUiCache(HISTORY_CACHE_KEY, res);
+        if (range === 'cycle') {
+          writeUiCache(HISTORY_CACHE_KEY, res);
+        }
         setError(null);
       })
       .catch((err: unknown) => {
@@ -185,7 +197,7 @@ export const QuotaBurnChart = ({
     return () => {
       cancelled = true;
     };
-  }, [syncKey]);
+  }, [syncKey, range]);
 
   const chart = useMemo(() => {
     const poolDescriptors =
@@ -206,6 +218,7 @@ export const QuotaBurnChart = ({
     if (poolDescriptors.length === 0) return null;
 
     const nowMs = Date.now();
+    const showForecast = range === 'cycle';
     const activeResetTimes = poolDescriptors
       .map((entry) => resetTimeMs(entry.livePool?.resetTime))
       .filter((ms): ms is number => ms !== null);
@@ -215,21 +228,31 @@ export const QuotaBurnChart = ({
     const latestResetMs =
       activeResetTimes.length > 0 ? Math.max(...activeResetTimes) : nowMs + WEEKLY_CYCLE_MS;
     const defaultCycleStartMs = earliestResetMs - WEEKLY_CYCLE_MS;
-    const cycleEndMs = Math.max(latestResetMs, nowMs + 3_600_000);
 
     const allResets: QuotaHistoryReset[] = history?.resets ?? [];
-    const inWindowEarlyResets = allResets
-      .filter((reset) => reset.kind === 'early_reset')
-      .map((reset) => Date.parse(reset.at))
-      .filter(
-        (ms) =>
-          Number.isFinite(ms) &&
-          ms > defaultCycleStartMs &&
-          ms <= nowMs &&
-          cycleEndMs - ms >= 6 * 3_600_000
-      );
-    const cycleStartMs =
-      inWindowEarlyResets.length > 0 ? Math.max(...inWindowEarlyResets) : defaultCycleStartMs;
+    let cycleStartMs: number;
+    let cycleEndMs: number;
+    if (showForecast) {
+      cycleEndMs = Math.max(latestResetMs, nowMs + 3_600_000);
+      const inWindowEarlyResets = allResets
+        .filter((reset) => reset.kind === 'early_reset')
+        .map((reset) => Date.parse(reset.at))
+        .filter(
+          (ms) =>
+            Number.isFinite(ms) &&
+            ms > defaultCycleStartMs &&
+            ms <= nowMs &&
+            cycleEndMs - ms >= 6 * 3_600_000
+        );
+      const rawCycleStartMs =
+        inWindowEarlyResets.length > 0 ? Math.max(...inWindowEarlyResets) : defaultCycleStartMs;
+      // Keep at least 24h of history visible so Day 1 after a reset still shows last cycle's burn.
+      cycleStartMs = Math.min(rawCycleStartMs, nowMs - 24 * 3_600_000);
+    } else {
+      const lookbackDays = range === '30d' ? 30 : 14;
+      cycleStartMs = nowMs - lookbackDays * 24 * 3_600_000;
+      cycleEndMs = nowMs;
+    }
 
     const spanMs = Math.max(1, cycleEndMs - cycleStartMs);
     const clampedNowMs = clamp(nowMs, cycleStartMs, cycleEndMs);
@@ -263,8 +286,9 @@ export const QuotaBurnChart = ({
         .filter((ms) => Number.isFinite(ms));
 
       const livePool = entry.livePool;
-      const resetMs = resetTimeMs(livePool?.resetTime);
+      const resetMs = showForecast ? resetTimeMs(livePool?.resetTime) : null;
       const hasActiveCycle = resetMs !== null;
+      const hasLivePoint = livePool !== null;
       const resetX = resetMs !== null ? toX(resetMs) : null;
 
       const remainingFraction = livePool
@@ -285,7 +309,7 @@ export const QuotaBurnChart = ({
         toY
       );
       const lastSeg = segments[segments.length - 1];
-      if (lastSeg && hasActiveCycle) {
+      if (lastSeg && hasLivePoint) {
         const lastPt = lastSeg[lastSeg.length - 1];
         if (!lastPt || Math.abs(lastPt.x - nowX) > 0.2 || Math.abs(lastPt.y - nowY) > 0.2) {
           lastSeg.push({
@@ -296,7 +320,7 @@ export const QuotaBurnChart = ({
             resetTime: livePool?.resetTime ?? '',
           });
         }
-      } else if (hasActiveCycle) {
+      } else if (hasLivePoint) {
         segments.push([
           {
             ms: clampedNowMs,
@@ -460,6 +484,7 @@ export const QuotaBurnChart = ({
     });
 
     return {
+      showForecast,
       cycleStartMs,
       cycleEndMs,
       spanMs,
@@ -472,7 +497,7 @@ export const QuotaBurnChart = ({
       taskClusters,
       xTicks,
     };
-  }, [quota, history, minHeadroomPercent, timeFormat]);
+  }, [quota, history, minHeadroomPercent, timeFormat, range]);
 
   const hoverInfo = useMemo(() => {
     if (!chart || hoverX === null) return null;
@@ -577,7 +602,31 @@ export const QuotaBurnChart = ({
           ))}
         </div>
 
-        <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-pine-subtle">
+        <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-pine-subtle">
+          <div
+            role="group"
+            aria-label="Chart time range"
+            class="flex items-center gap-0.5 rounded-md border border-pine-highlight bg-pine-base/40 p-0.5"
+          >
+            {RANGE_OPTIONS.map((opt) => {
+              const active = range === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setRange(opt.id)}
+                  class={`cursor-pointer rounded-sm px-2 py-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-pine-iris/15 text-pine-iris'
+                      : 'text-pine-subtle hover:text-pine-text'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
           {chart.series.map((s) => (
             <span key={s.poolId} class="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span
@@ -688,15 +737,17 @@ export const QuotaBurnChart = ({
               )}
 
               {/* Subtle vertical NOW hairline */}
-              <line
-                x1={chart.nowX}
-                y1="0"
-                x2={chart.nowX}
-                y2="100"
-                vector-effect="non-scaling-stroke"
-                class="stroke-pine-highlight/80"
-                stroke-width="1"
-              />
+              {chart.showForecast && (
+                <line
+                  x1={chart.nowX}
+                  y1="0"
+                  x2={chart.nowX}
+                  y2="100"
+                  vector-effect="non-scaling-stroke"
+                  class="stroke-pine-highlight/80"
+                  stroke-width="1"
+                />
+              )}
 
               {/* Early reset markers */}
               {chart.earlyResetMarkers.map((marker, idx) => (
@@ -793,12 +844,14 @@ export const QuotaBurnChart = ({
             </svg>
 
             {/* Pinned NOW label cleanly above the 100% gridline */}
-            <span
-              class="pointer-events-none absolute -top-5 -translate-x-1/2 rounded-sm bg-pine-overlay/90 px-1.5 py-0.5 font-mono text-[10px] leading-none text-pine-subtle"
-              style={{ left: `${clamp(chart.nowX, 6, 94)}%` }}
-            >
-              NOW
-            </span>
+            {chart.showForecast && (
+              <span
+                class="pointer-events-none absolute -top-5 -translate-x-1/2 rounded-sm bg-pine-overlay/90 px-1.5 py-0.5 font-mono text-[10px] leading-none text-pine-subtle"
+                style={{ left: `${clamp(chart.nowX, 6, 94)}%` }}
+              >
+                NOW
+              </span>
+            )}
 
             {/* Subtle task-run history markers along the actual curve (clustered when overlapping) */}
             {chart.taskClusters.map((cluster) => {
