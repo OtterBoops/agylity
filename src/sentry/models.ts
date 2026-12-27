@@ -200,7 +200,10 @@ const BURN_MIN_SPAN_MS = 5 * 60_000;
 /** Minimum upward jump inside the same resetTime that marks an early reset / refill. */
 const BURN_REFILL_JUMP = 0.05;
 /** Below this drain the pool is flat or refilling, which has no meaningful projection. */
-const BURN_MIN_RATE_PER_HOUR = 0.001;
+const BURN_MIN_RATE_PER_HOUR = 0.0002;
+/** Weekly cycles (>72h left) damp early-cycle burn over 24h so a Day-1 burst does not scream 0%. */
+const BURN_DAY1_DAMP_THRESHOLD_HOURS = 72;
+const BURN_DAY1_DAMP_HOURS = 24;
 
 export const computeBurnProjection = (input: {
   samples?: BurnSample[];
@@ -209,12 +212,18 @@ export const computeBurnProjection = (input: {
   floorPercent?: number;
 }): QuotaBurnProjection | undefined => {
   const nowMs = input.nowMs ?? Date.now();
+  const allSamples = input.samples ?? [];
   // Samples from an earlier cycle describe a different pool balance and are excluded.
-  const sameCycle = (input.samples ?? []).filter((s) => {
-    if (s.resetTime !== input.resetTime) return false;
+  const sameCycle: BurnSample[] = [];
+  let firstSameCycleIdx = -1;
+  for (let i = 0; i < allSamples.length; i += 1) {
+    const s = allSamples[i]!;
+    if (s.resetTime !== input.resetTime) continue;
     const atMs = Date.parse(s.at);
-    return Number.isFinite(atMs) && atMs <= nowMs;
-  });
+    if (!Number.isFinite(atMs) || atMs > nowMs) continue;
+    if (firstSameCycleIdx === -1) firstSameCycleIdx = i;
+    sameCycle.push(s);
+  }
   if (sameCycle.length < 2) return undefined;
 
   // If the pool refilled mid-cycle under the same resetTime (early reset), measure from the refill onward.
@@ -235,11 +244,26 @@ export const computeBurnProjection = (input: {
   const elapsedMs = lastMs - firstMs;
   if (elapsedMs < BURN_MIN_SPAN_MS) return undefined;
 
-  const elapsedHours = elapsedMs / (1000 * 60 * 60);
-  const burnRatePerHour = (first.remainingFraction - last.remainingFraction) / elapsedHours;
-  if (burnRatePerHour <= BURN_MIN_RATE_PER_HOUR) return undefined;
+  // "Starts on first use" pools (e.g. Claude) carry resetTime="" while idle at 100% and stamp their
+  // resetTime on the same poll as the first burn, so sameCycle[0] is already < 1.0. Anchor the
+  // starting fraction to that immediately preceding idle sample when present.
+  let startFraction = first.remainingFraction;
+  if (startIdx === 0 && firstSameCycleIdx > 0) {
+    const preCycle = allSamples[firstSameCycleIdx - 1];
+    if (preCycle && preCycle.resetTime === '' && preCycle.remainingFraction > startFraction) {
+      startFraction = preCycle.remainingFraction;
+    }
+  }
 
   const hoursUntilReset = calculateHoursUntilReset(input.resetTime, nowMs);
+  const rawElapsedHours = elapsedMs / (1000 * 60 * 60);
+  const elapsedHours =
+    hoursUntilReset >= BURN_DAY1_DAMP_THRESHOLD_HOURS
+      ? Math.max(rawElapsedHours, BURN_DAY1_DAMP_HOURS)
+      : rawElapsedHours;
+  const burnRatePerHour = (startFraction - last.remainingFraction) / elapsedHours;
+  if (burnRatePerHour <= BURN_MIN_RATE_PER_HOUR) return undefined;
+
   const projectedFraction = last.remainingFraction - burnRatePerHour * hoursUntilReset;
 
   const floorFraction = (input.floorPercent ?? BURN_FLOOR_PERCENT) / 100;

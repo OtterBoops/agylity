@@ -3022,6 +3022,34 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.ok(Math.abs(projection.burnRatePerHour - 0.05) < 1e-9);
     });
 
+    it('projects a first-use pool from its preceding idle 100% sample and damps Day-1 weekly bursts', () => {
+      const weeklyReset = new Date(NOW_MS + 166 * 3600 * 1000).toISOString();
+      // Claude idle at 100% (resetTime=""), then first run drops to 99% and stamps weeklyReset.
+      const claudeProj = computeBurnProjection({
+        samples: [
+          sampleAt(180, 1.0, ''),
+          sampleAt(120, 0.99, weeklyReset),
+          sampleAt(0, 0.99, weeklyReset),
+        ],
+        resetTime: weeklyReset,
+        nowMs: NOW_MS,
+      });
+      assert.ok(claudeProj);
+      // 1% burned damped over 24h = 0.01/24 per hour -> ~92% left at reset.
+      assert.ok(Math.abs(claudeProj.burnRatePerHour - 0.01 / 24) < 1e-9);
+      assert.equal(claudeProj.projectedRemainingAtResetPercent, 92);
+
+      // Gemini 6% Day-1 burst over 2 hours damps over 24h instead of screaming 0%.
+      const geminiProj = computeBurnProjection({
+        samples: [sampleAt(120, 1.0, weeklyReset), sampleAt(0, 0.94, weeklyReset)],
+        resetTime: weeklyReset,
+        nowMs: NOW_MS,
+      });
+      assert.ok(geminiProj);
+      assert.ok(Math.abs(geminiProj.burnRatePerHour - 0.06 / 24) < 1e-9);
+      assert.equal(geminiProj.projectedRemainingAtResetPercent, 52);
+    });
+
     it('attaches a burn projection only to pools carrying enough samples', () => {
       const snapshots = snapshotsFromSentryState(
         {

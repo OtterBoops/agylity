@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type {
   BurnSample,
   PoolGroup,
@@ -138,10 +138,10 @@ const buildCycleSegments = (
 
     const prev = current[current.length - 1];
     if (prev) {
-      const cycleChanged =
-        prev.resetTime !== '' && point.resetTime !== '' && prev.resetTime !== point.resetTime;
+      const cycleChanged = prev.resetTime !== point.resetTime;
       const crossedReset = resetsMs.some((resetMs) => resetMs > prev.ms && resetMs <= point.ms);
-      if (cycleChanged || crossedReset) {
+      const jumpedUp = point.remaining - prev.remaining >= 30;
+      if (cycleChanged || crossedReset || jumpedUp) {
         if (current.length > 0) segments.push(current);
         current = [point];
         continue;
@@ -152,6 +152,84 @@ const buildCycleSegments = (
 
   if (current.length > 0) segments.push(current);
   return segments;
+};
+
+/** Simplify sub-pixel micro-jitter and emit a clamped monotone cubic SVG path. */
+const buildSmoothPath = (points: PlotPoint[]): string => {
+  if (points.length < 2) return '';
+
+  // Drop tiny 1-2% rolling-window jitters inside tight X spans while preserving real drops.
+  const simplified: PlotPoint[] = [points[0]];
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = simplified[simplified.length - 1];
+    const pt = points[i];
+    const next = points[i + 1];
+    const dx = pt.x - prev.x;
+    const dyPrev = Math.abs(pt.y - prev.y);
+    const dyNext = Math.abs(next.y - pt.y);
+    if (dx < 0.45 && dyPrev < 1.8 && dyNext < 1.8) continue;
+    if (dx < 0.15 && dyPrev < 0.5) continue;
+    simplified.push(pt);
+  }
+  const lastPt = points[points.length - 1];
+  if (simplified[simplified.length - 1] !== lastPt) simplified.push(lastPt);
+
+  if (simplified.length === 2) {
+    const a = simplified[0];
+    const b = simplified[1];
+    return `M${a.x.toFixed(2)},${a.y.toFixed(2)} L${b.x.toFixed(2)},${b.y.toFixed(2)}`;
+  }
+
+  // Fritsch-Carlson monotone cubic interpolation: smooth curves that never overshoot 0..100%.
+  const n = simplified.length;
+  const dx: number[] = [];
+  const slopes: number[] = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const d = Math.max(1e-4, simplified[i + 1].x - simplified[i].x);
+    dx.push(d);
+    slopes.push((simplified[i + 1].y - simplified[i].y) / d);
+  }
+  const tangents: number[] = new Array(n).fill(0);
+  tangents[0] = slopes[0]!;
+  tangents[n - 1] = slopes[n - 2]!;
+  for (let i = 1; i < n - 1; i += 1) {
+    const s0 = slopes[i - 1];
+    const s1 = slopes[i];
+    if (s0 * s1 <= 0) {
+      tangents[i] = 0;
+    } else {
+      tangents[i] = (s0 + s1) / 2;
+    }
+  }
+  for (let i = 0; i < n - 1; i += 1) {
+    const m = slopes[i];
+    if (Math.abs(m) < 1e-6) {
+      tangents[i] = 0;
+      tangents[i + 1] = 0;
+    } else {
+      const a = tangents[i] / m;
+      const b = tangents[i + 1] / m;
+      const h = Math.hypot(a, b);
+      if (h > 3) {
+        const scale = 3 / h;
+        tangents[i] = scale * a * m;
+        tangents[i + 1] = scale * b * m;
+      }
+    }
+  }
+
+  let d = `M${simplified[0].x.toFixed(2)},${simplified[0].y.toFixed(2)}`;
+  for (let i = 0; i < n - 1; i += 1) {
+    const p0 = simplified[i];
+    const p1 = simplified[i + 1];
+    const step = dx[i];
+    const cp1x = p0.x + step / 3;
+    const cp1y = clamp(p0.y + (tangents[i] * step) / 3, 0, 100);
+    const cp2x = p1.x - step / 3;
+    const cp2y = clamp(p1.y - (tangents[i + 1] * step) / 3, 0, 100);
+    d += ` C${cp1x.toFixed(2)},${cp1y.toFixed(2)} ${cp2x.toFixed(2)},${cp2y.toFixed(2)} ${p1.x.toFixed(2)},${p1.y.toFixed(2)}`;
+  }
+  return d;
 };
 
 type ChartRange = 'cycle' | '14d' | '30d';
@@ -168,8 +246,9 @@ export const QuotaBurnChart = ({
   minHeadroomPercent = 10,
   parentOffline = false,
 }: QuotaBurnChartProps) => {
-  const gradPrefix = `pace-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const [range, setRange] = useState<ChartRange>('cycle');
+  const [loadedRange, setLoadedRange] = useState<ChartRange>('cycle');
+  const [loadingRange, setLoadingRange] = useState(false);
   const [history, setHistory] = useState<QuotaHistoryResponse | null>(() =>
     readUiCache<QuotaHistoryResponse>(HISTORY_CACHE_KEY)
   );
@@ -181,10 +260,13 @@ export const QuotaBurnChart = ({
   useEffect(() => {
     let cancelled = false;
     const days = RANGE_OPTIONS.find((opt) => opt.id === range)?.days ?? 7;
+    if (range !== loadedRange) setLoadingRange(true);
     getQuotaHistory(days)
       .then((res) => {
         if (cancelled) return;
         setHistory(res);
+        setLoadedRange(range);
+        setLoadingRange(false);
         if (range === 'cycle') {
           writeUiCache(HISTORY_CACHE_KEY, res);
         }
@@ -192,6 +274,7 @@ export const QuotaBurnChart = ({
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        setLoadingRange(false);
         setError(err instanceof Error ? err.message : 'Failed to load quota history');
       });
     return () => {
@@ -231,7 +314,7 @@ export const QuotaBurnChart = ({
 
     const allResets: QuotaHistoryReset[] = history?.resets ?? [];
     let cycleStartMs: number;
-    if (range === 'cycle') {
+    if (loadedRange === 'cycle') {
       const inWindowEarlyResets = allResets
         .filter((reset) => reset.kind === 'early_reset')
         .map((reset) => Date.parse(reset.at))
@@ -247,7 +330,7 @@ export const QuotaBurnChart = ({
       // Keep at least 24h of history visible so Day 1 after a reset still shows last cycle's burn.
       cycleStartMs = Math.min(rawCycleStartMs, nowMs - 24 * 3_600_000);
     } else {
-      const lookbackDays = range === '30d' ? 30 : 14;
+      const lookbackDays = loadedRange === '30d' ? 30 : 14;
       cycleStartMs = nowMs - lookbackDays * 24 * 3_600_000;
     }
 
@@ -260,8 +343,7 @@ export const QuotaBurnChart = ({
     const nowX = toX(clampedNowMs);
     const floorY = toY(floorPct);
 
-    const earlyResetMarkers = allResets
-      .filter((reset) => reset.kind === 'early_reset')
+    const resetMarkers = allResets
       .map((reset) => ({ reset, ms: Date.parse(reset.at) }))
       .filter(
         (entry) =>
@@ -421,6 +503,7 @@ export const QuotaBurnChart = ({
       key: string;
       poolGroup: PoolGroup;
       tasks: QuotaHistoryTask[];
+      anchorX: number;
       ms: number;
       x: number;
       y: number;
@@ -432,21 +515,26 @@ export const QuotaBurnChart = ({
     for (const dot of rawTaskDots) {
       const failed = dot.task.status === 'failed' || dot.task.status === 'aborted';
       const existing = taskClusters.find(
-        (c) => c.poolGroup === dot.task.poolGroup && Math.abs(dot.x - c.x) <= CLUSTER_GAP_PCT
+        (c) => c.poolGroup === dot.task.poolGroup && Math.abs(dot.x - c.anchorX) <= CLUSTER_GAP_PCT
       );
       if (existing) {
         const prevCount = existing.tasks.length;
         existing.tasks.push(dot.task);
         const nextCount = existing.tasks.length;
         existing.ms = (existing.ms * prevCount + dot.ms) / nextCount;
-        existing.x = (existing.x * prevCount + dot.x) / nextCount;
-        existing.y = (existing.y * prevCount + dot.y) / nextCount;
+        existing.x = toX(existing.ms);
+        const match = series.find((s) => s.poolGroup === existing.poolGroup);
+        const curveSample = match ? nearestSample(match.rawSamples, existing.ms) : null;
+        if (curveSample) {
+          existing.y = toY(clamp(curveSample.remainingFraction * 100, 0, 100));
+        }
         if (failed) existing.hasFailure = true;
       } else {
         taskClusters.push({
           key: dot.task.id,
           poolGroup: dot.task.poolGroup,
           tasks: [dot.task],
+          anchorX: dot.x,
           ms: dot.ms,
           x: dot.x,
           y: dot.y,
@@ -455,29 +543,56 @@ export const QuotaBurnChart = ({
       }
     }
 
-    // Evenly spaced X-axis ticks that adapt between full 7-day cycles and shorter early-reset windows.
+    // Calendar-aligned day ticks for Cycle so an 8-day lookback span never skips a date (e.g. JAN 1).
     const isMultiDayWeek = spanMs >= 4.5 * 24 * 3_600_000;
-    const tickCount = isMultiDayWeek ? 8 : 5;
-    let prevDayLabel = '';
-    const xTicks = Array.from({ length: tickCount }, (_, idx) => {
-      const ms = cycleStartMs + (spanMs * idx) / (tickCount - 1);
-      const dayLabel = formatShortDate(ms);
-      const isEdge = idx === 0 || idx === tickCount - 1;
-      const roundedHourMs = Math.round(ms / 3_600_000) * 3_600_000;
-      const label =
-        isMultiDayWeek || isEdge || dayLabel !== prevDayLabel
-          ? dayLabel
-          : formatTime(roundedHourMs, { timeFormat });
-      prevDayLabel = dayLabel;
-      return {
+    let xTicks: Array<{ idx: number; ms: number; label: string; mobileVisible: boolean }>;
+    if (loadedRange === 'cycle' && isMultiDayWeek) {
+      const startDay = new Date(cycleStartMs);
+      startDay.setHours(0, 0, 0, 0);
+      const endDay = new Date(cycleEndMs);
+      endDay.setHours(0, 0, 0, 0);
+      const days: number[] = [];
+      for (
+        let cur = new Date(startDay.getTime());
+        cur.getTime() <= endDay.getTime();
+        cur.setDate(cur.getDate() + 1)
+      ) {
+        days.push(cur.getTime());
+      }
+      const lastIdx = Math.max(1, days.length - 1);
+      xTicks = days.map((ms, idx) => ({
         idx,
         ms,
-        label,
-        mobileVisible: isMultiDayWeek
-          ? idx === 0 || idx === 3 || idx === 5 || idx === 7
-          : idx % 2 === 0,
-      };
-    });
+        label: formatShortDate(ms),
+        mobileVisible:
+          idx === 0 ||
+          idx === lastIdx ||
+          idx === Math.round(lastIdx / 3) ||
+          idx === Math.round((lastIdx * 2) / 3),
+      }));
+    } else {
+      const tickCount = isMultiDayWeek ? 8 : 5;
+      let prevDayLabel = '';
+      xTicks = Array.from({ length: tickCount }, (_, idx) => {
+        const ms = cycleStartMs + (spanMs * idx) / (tickCount - 1);
+        const dayLabel = formatShortDate(ms);
+        const isEdge = idx === 0 || idx === tickCount - 1;
+        const roundedHourMs = Math.round(ms / 3_600_000) * 3_600_000;
+        const label =
+          isMultiDayWeek || isEdge || dayLabel !== prevDayLabel
+            ? dayLabel
+            : formatTime(roundedHourMs, { timeFormat });
+        prevDayLabel = dayLabel;
+        return {
+          idx,
+          ms,
+          label,
+          mobileVisible: isMultiDayWeek
+            ? idx === 0 || idx === 3 || idx === 5 || idx === 7
+            : idx % 2 === 0,
+        };
+      });
+    }
 
     return {
       cycleStartMs,
@@ -488,18 +603,21 @@ export const QuotaBurnChart = ({
       floorPct,
       floorY,
       series,
-      earlyResetMarkers,
+      resetMarkers,
       taskClusters,
       xTicks,
     };
-  }, [quota, history, minHeadroomPercent, timeFormat, range]);
+  }, [quota, history, minHeadroomPercent, timeFormat, loadedRange]);
 
   const hoverInfo = useMemo(() => {
     if (!chart || hoverX === null) return null;
     const pct = clamp(hoverX, 0, 100);
     const atMs = chart.cycleStartMs + (pct / 100) * chart.spanMs;
     const isForecast = atMs > chart.nowMs;
-    const snapWindowMs = Math.max(15 * 60_000, chart.spanMs * 0.02);
+    const snapWindowMs =
+      loadedRange === 'cycle'
+        ? Math.min(45 * 60_000, Math.max(15 * 60_000, chart.spanMs * 0.012))
+        : Math.max(30 * 60_000, chart.spanMs * 0.014);
 
     const readings = chart.series.map((s) => {
       if (isForecast && s.hasActiveCycle && s.resetMs !== null) {
@@ -544,7 +662,7 @@ export const QuotaBurnChart = ({
       return !best || dist < best.dist ? { tasks: entry.tasks, dist } : best;
     }, null)?.tasks;
 
-    const nearbyReset = chart.earlyResetMarkers.reduce<{
+    const nearbyReset = chart.resetMarkers.reduce<{
       reset: QuotaHistoryReset;
       dist: number;
     } | null>((best, entry) => {
@@ -561,7 +679,7 @@ export const QuotaBurnChart = ({
       nearbyTasks: nearbyCluster ?? null,
       nearbyReset,
     };
-  }, [chart, hoverX]);
+  }, [chart, hoverX, loadedRange]);
 
   const updateHoverFromClientX = (clientX: number): void => {
     if (!plotRef.current) return;
@@ -625,7 +743,7 @@ export const QuotaBurnChart = ({
           {chart.series.map((s) => (
             <span key={s.poolId} class="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span
-                class={`h-3 w-0.5 rounded-full ${POOL_STYLE[s.poolGroup].bar}`}
+                class={`h-0.5 w-3 rounded-full ${POOL_STYLE[s.poolGroup].bar}`}
                 aria-hidden="true"
               />
               <span>{s.label}</span>
@@ -664,7 +782,9 @@ export const QuotaBurnChart = ({
             role="img"
             tabIndex={0}
             aria-label="Weekly quota pacing and forecast chart"
-            class="relative h-48 min-w-0 flex-1 cursor-crosshair touch-pan-y outline-hidden select-none focus-visible:ring-2 focus-visible:ring-pine-iris sm:h-52"
+            class={`relative h-48 min-w-0 flex-1 cursor-default touch-pan-y outline-hidden transition-opacity duration-200 select-none focus-visible:ring-2 focus-visible:ring-pine-iris sm:h-52 ${
+              loadingRange ? 'opacity-60' : 'opacity-100'
+            }`}
             onPointerMove={(event) => updateHoverFromClientX(event.clientX)}
             onPointerDown={(event) => updateHoverFromClientX(event.clientX)}
             onPointerLeave={() => setHoverX(null)}
@@ -686,21 +806,6 @@ export const QuotaBurnChart = ({
               preserveAspectRatio="none"
               class="block size-full overflow-visible"
             >
-              <defs>
-                <linearGradient id={`${gradPrefix}-gemini`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="var(--color-pine-iris)" stop-opacity="0.18" />
-                  <stop offset="100%" stop-color="var(--color-pine-iris)" stop-opacity="0" />
-                </linearGradient>
-                <linearGradient id={`${gradPrefix}-claude`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="var(--color-pine-foam)" stop-opacity="0.18" />
-                  <stop offset="100%" stop-color="var(--color-pine-foam)" stop-opacity="0" />
-                </linearGradient>
-                <linearGradient id={`${gradPrefix}-warn`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="var(--color-pine-gold)" stop-opacity="0.2" />
-                  <stop offset="100%" stop-color="var(--color-pine-gold)" stop-opacity="0" />
-                </linearGradient>
-              </defs>
-
               {/* Horizontal gridlines */}
               {Y_TICKS.map((tick) => {
                 const y = 100 - tick;
@@ -742,8 +847,8 @@ export const QuotaBurnChart = ({
                 stroke-width="1"
               />
 
-              {/* Early reset markers */}
-              {chart.earlyResetMarkers.map((marker, idx) => (
+              {/* Reset markers (subtle gold for early resets, subtle highlight for cycle rolls) */}
+              {chart.resetMarkers.map((marker, idx) => (
                 <line
                   key={`${marker.reset.poolId}-${marker.ms}-${idx}`}
                   x1={marker.x}
@@ -751,65 +856,52 @@ export const QuotaBurnChart = ({
                   x2={marker.x}
                   y2="100"
                   vector-effect="non-scaling-stroke"
-                  class="stroke-pine-gold/35"
+                  class={
+                    marker.reset.kind === 'early_reset'
+                      ? 'stroke-pine-gold/35'
+                      : 'stroke-pine-highlight/55'
+                  }
                   stroke-width="1"
                 />
               ))}
 
-              {/* Forecast gradient + projection line per pool */}
+              {/* Forecast projection line per pool (solid, softer opacity, ending cleanly at resetX) */}
               {chart.series.map((s) => {
                 if (s.endY === null || s.resetX === null) return null;
-                const gradId = s.hitsFloorEarly
-                  ? `${gradPrefix}-warn`
-                  : `${gradPrefix}-${s.poolGroup}`;
-                const strokeClass = s.hitsFloorEarly
-                  ? 'stroke-pine-gold'
-                  : POOL_STYLE[s.poolGroup].stroke;
+                const strokeClass = POOL_STYLE[s.poolGroup].stroke;
                 const forecastLinePoints = [
                   `${s.nowX.toFixed(2)},${s.nowY.toFixed(2)}`,
                   ...(s.zeroX !== null ? [`${s.zeroX.toFixed(2)},100`] : []),
                   `${s.resetX.toFixed(2)},${s.endY.toFixed(2)}`,
-                  ...(s.resetX < 99.5 ? [`${s.resetX.toFixed(2)},0`, '100,0'] : []),
                 ].join(' ');
-                const forecastPolyEndX = s.zeroX ?? s.resetX;
-                const forecastPolyEndY = s.zeroX !== null ? 100 : s.endY;
                 return (
-                  <g key={`${s.poolId}-forecast`}>
-                    {s.hasActiveBurn && (
-                      <polygon
-                        points={`${s.nowX.toFixed(2)},${s.nowY.toFixed(2)} ${forecastPolyEndX.toFixed(2)},${forecastPolyEndY.toFixed(2)} ${forecastPolyEndX.toFixed(2)},100 ${s.nowX.toFixed(2)},100`}
-                        fill={`url(#${gradId})`}
-                      />
-                    )}
-                    <polyline
-                      fill="none"
-                      points={forecastLinePoints}
-                      vector-effect="non-scaling-stroke"
-                      class={strokeClass}
-                      stroke-width={s.hasActiveBurn ? '2.5' : '2'}
-                      stroke-opacity={s.hasActiveBurn ? '0.75' : '0.4'}
-                      stroke-linejoin="round"
-                      stroke-linecap="round"
-                    />
-                  </g>
+                  <polyline
+                    key={`${s.poolId}-forecast`}
+                    fill="none"
+                    points={forecastLinePoints}
+                    vector-effect="non-scaling-stroke"
+                    class={strokeClass}
+                    stroke-width="2"
+                    stroke-opacity="0.48"
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                  />
                 );
               })}
 
-              {/* Actual remaining % curves per pool */}
+              {/* Actual remaining % curves per pool (smoothed, clamped to 0..100%) */}
               {chart.series.map((s) => {
                 const style = POOL_STYLE[s.poolGroup];
                 return (
                   <g key={`${s.poolId}-actual`}>
                     {s.segments.map((segment, idx) => {
-                      if (segment.length < 2) return null;
-                      const points = segment
-                        .map((pt) => `${pt.x.toFixed(2)},${pt.y.toFixed(2)}`)
-                        .join(' ');
+                      const pathD = buildSmoothPath(segment);
+                      if (!pathD) return null;
                       return (
-                        <polyline
+                        <path
                           key={idx}
                           fill="none"
-                          points={points}
+                          d={pathD}
                           vector-effect="non-scaling-stroke"
                           class={style.stroke}
                           stroke-width="2.5"
@@ -838,7 +930,7 @@ export const QuotaBurnChart = ({
 
             {/* Pinned NOW label cleanly above the 100% gridline */}
             <span
-              class="pointer-events-none absolute -top-5 -translate-x-1/2 rounded-sm bg-pine-overlay/90 px-1.5 py-0.5 font-mono text-[10px] leading-none text-pine-subtle"
+              class="pointer-events-none absolute -top-5 -translate-x-1/2 rounded-sm bg-pine-overlay/90 px-1.5 py-0.5 font-mono text-[10px] leading-none text-pine-subtle transition-[left] duration-200 ease-out"
               style={{ left: `${clamp(chart.nowX, 6, 94)}%` }}
             >
               NOW
@@ -854,7 +946,7 @@ export const QuotaBurnChart = ({
                 <span
                   key={cluster.key}
                   aria-hidden="true"
-                  class={`pointer-events-none absolute -translate-1/2 rounded-full ring-1 ring-pine-base ${sizeClass} ${dotColor}`}
+                  class={`pointer-events-none absolute -translate-1/2 rounded-full ring-1 ring-pine-base transition-[left,top] duration-200 ease-out ${sizeClass} ${dotColor}`}
                   style={{ left: `${cluster.x}%`, top: `${cluster.y}%` }}
                 />
               );
@@ -868,14 +960,14 @@ export const QuotaBurnChart = ({
                   {s.hasActiveCycle && (
                     <span
                       aria-hidden="true"
-                      class={`pointer-events-none absolute size-3 -translate-1/2 rounded-full border-2 ${style.ring}`}
+                      class={`pointer-events-none absolute size-3 -translate-1/2 rounded-full border-2 transition-[left,top] duration-200 ease-out ${style.ring}`}
                       style={{ left: `${s.nowX}%`, top: `${s.nowY}%` }}
                     />
                   )}
                   {s.hitX !== null && s.hitY !== null && (
                     <span
                       aria-hidden="true"
-                      class="pointer-events-none absolute size-2.5 -translate-1/2 rounded-full border-2 border-pine-gold bg-pine-base"
+                      class="pointer-events-none absolute size-2.5 -translate-1/2 rounded-full border-2 border-pine-gold bg-pine-base transition-[left,top] duration-200 ease-out"
                       style={{ left: `${s.hitX}%`, top: `${s.hitY}%` }}
                     />
                   )}
@@ -883,13 +975,13 @@ export const QuotaBurnChart = ({
                     <>
                       <span
                         aria-hidden="true"
-                        class={`pointer-events-none absolute size-2.5 -translate-1/2 rounded-full border-2 bg-pine-base ${
+                        class={`pointer-events-none absolute size-2.5 -translate-1/2 rounded-full border-2 bg-pine-base transition-[left,top] duration-200 ease-out ${
                           s.hitsFloorEarly ? 'border-pine-gold' : style.ring
                         }`}
                         style={{ left: `${s.resetX}%`, top: `${s.endY}%` }}
                       />
                       <span
-                        class={`pointer-events-none absolute -translate-x-full rounded-xs bg-pine-surface/90 px-1 font-mono text-[11px] font-bold whitespace-nowrap ${
+                        class={`pointer-events-none absolute -translate-x-full rounded-xs bg-pine-surface/90 px-1 font-mono text-[11px] font-bold whitespace-nowrap transition-[left,top] duration-200 ease-out ${
                           s.endY < 16 ? 'mt-2' : '-mt-1.5 -translate-y-full'
                         } ${s.hitsFloorEarly ? 'text-pine-gold' : style.text}`}
                         style={{ left: `${s.resetX}%`, top: `${s.endY}%` }}
@@ -902,9 +994,16 @@ export const QuotaBurnChart = ({
               );
             })}
 
-            {/* Unified hover readout pinned in the bottom-left pocket */}
+            {/* Hover readout anchored to the crosshair, flipping left when past 60% */}
             {hoverInfo && (
-              <div class="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[calc(100%-1.5rem)] min-w-44 rounded-lg border border-pine-highlight bg-pine-overlay/95 px-2.5 py-1.5 text-xs shadow-lg sm:max-w-72">
+              <div
+                class="pointer-events-none absolute bottom-3 z-10 max-w-[calc(100%-1.5rem)] min-w-44 rounded-lg border border-pine-highlight bg-pine-overlay/95 px-2.5 py-1.5 text-xs shadow-lg sm:max-w-72"
+                style={
+                  hoverInfo.pct > 60
+                    ? { right: `calc(${(100 - hoverInfo.pct).toFixed(2)}% + 10px)` }
+                    : { left: `calc(${hoverInfo.pct.toFixed(2)}% + 10px)` }
+                }
+              >
                 <div class="font-mono text-[11px] whitespace-nowrap text-pine-subtle">
                   {formatTooltipTimestamp(hoverInfo.atMs, timeFormat)}
                   {hoverInfo.isForecast ? ' · Forecast' : ''}
@@ -923,8 +1022,15 @@ export const QuotaBurnChart = ({
                   ))}
                 </div>
                 {hoverInfo.nearbyReset && (
-                  <div class="mt-1 border-t border-pine-highlight/50 pt-1 text-[11px] text-pine-gold">
-                    Early reset ({POOL_GROUP_SHORT_LABELS[hoverInfo.nearbyReset.poolGroup]})
+                  <div
+                    class={`mt-1 border-t border-pine-highlight/50 pt-1 text-[11px] ${
+                      hoverInfo.nearbyReset.kind === 'early_reset'
+                        ? 'text-pine-gold'
+                        : 'text-pine-subtle'
+                    }`}
+                  >
+                    {hoverInfo.nearbyReset.kind === 'early_reset' ? 'Early reset' : 'Cycle reset'} (
+                    {POOL_GROUP_SHORT_LABELS[hoverInfo.nearbyReset.poolGroup]})
                   </div>
                 )}
                 {hoverInfo.nearbyTasks && hoverInfo.nearbyTasks.length > 0 && (
@@ -936,7 +1042,7 @@ export const QuotaBurnChart = ({
                             hoverInfo.nearbyTasks[0].status === 'failed' ||
                             hoverInfo.nearbyTasks[0].status === 'aborted'
                               ? 'text-pine-love'
-                              : 'text-pine-foam'
+                              : POOL_STYLE[hoverInfo.nearbyTasks[0].poolGroup].text
                           }
                         >
                           #{hoverInfo.nearbyTasks[0].taskNumber}
@@ -952,7 +1058,7 @@ export const QuotaBurnChart = ({
                               class={
                                 t.status === 'failed' || t.status === 'aborted'
                                   ? 'text-pine-love'
-                                  : 'text-pine-foam'
+                                  : POOL_STYLE[t.poolGroup].text
                               }
                             >
                               #{t.taskNumber}
@@ -960,9 +1066,8 @@ export const QuotaBurnChart = ({
                           </span>
                         ))}
                         {hoverInfo.nearbyTasks.length > 3
-                          ? ` +${hoverInfo.nearbyTasks.length - 3}`
-                          : ''}{' '}
-                        ({hoverInfo.nearbyTasks.length} runs)
+                          ? ` +${hoverInfo.nearbyTasks.length - 3} more`
+                          : ''}
                       </>
                     )}
                   </div>

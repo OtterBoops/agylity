@@ -321,11 +321,27 @@ export const QuotaGrid = ({
                 )}
                 {paceTickPos !== null && expectedWeeklyPct !== null && (
                   <span
-                    class="pointer-events-none absolute -inset-y-0.5 z-10 w-0.5 -translate-x-1/2 rounded-full bg-pine-text/60"
+                    class="group absolute -inset-y-2 z-10 flex -translate-x-1/2 cursor-help items-center px-1.5"
                     style={{ left: `${paceTickPos.toFixed(2)}%` }}
                     title={`7-day linear pace target: ${Math.round(expectedWeeklyPct)}% remaining`}
-                    aria-hidden="true"
-                  />
+                  >
+                    <span
+                      class="block h-2 w-0.5 rounded-full bg-pine-text/60 transition-colors group-hover:bg-pine-text"
+                      aria-hidden="true"
+                    />
+                    <span
+                      role="tooltip"
+                      class={`pointer-events-none absolute bottom-full mb-1.5 rounded-md border border-pine-highlight bg-pine-overlay/95 px-2 py-1 font-mono text-[11px] whitespace-nowrap text-pine-text opacity-0 shadow-md transition-opacity group-hover:opacity-100 ${
+                        paceTickPos > 75
+                          ? 'right-0'
+                          : paceTickPos < 25
+                            ? 'left-0'
+                            : 'left-1/2 -translate-x-1/2'
+                      }`}
+                    >
+                      7-day linear pace: {Math.round(expectedWeeklyPct)}% expected
+                    </span>
+                  </span>
                 )}
               </div>
               <div class="mt-0.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-pine-subtle">

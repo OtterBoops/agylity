@@ -1,3 +1,5 @@
+import type { SwarmTask } from '../../types';
+import { resolveTaskTitle } from '../../../../src/shared/titles.ts';
 import type { TimeFormat } from '../../utils/time';
 
 const SHORT_MONTHS = [
@@ -76,4 +78,35 @@ export const summarizeIssueLinks = (urls: readonly string[] | undefined): IssueL
       .map((url) => ({ url, label: githubIssueLabel(url) })),
     overflow: Math.max(0, list.length - MAX_VISIBLE_ISSUE_LINKS),
   };
+};
+
+export const taskOriginChip = (task: SwarmTask): { label: string; title: string } => {
+  if (task.tier === 'routine') {
+    return {
+      label: 'Routine',
+      title: task.originTitle ? `Routine: ${task.originTitle}` : 'Routine',
+    };
+  }
+  if (task.tier === 'backlog') {
+    return {
+      label: 'Backlog',
+      title: task.originTitle ? `Backlog: ${task.originTitle}` : 'Backlog',
+    };
+  }
+  const requester = (task.requestedBy ?? '').toLowerCase();
+  if (requester.includes('discord')) {
+    return { label: 'Discord', title: task.requestedBy || 'Discord' };
+  }
+  if (requester.includes('webhook')) {
+    return { label: 'Webhook', title: task.requestedBy || 'Webhook' };
+  }
+  return { label: 'Manual', title: task.requestedBy || 'Manual dispatch' };
+};
+
+export const executionRowDisplayTitle = (task: SwarmTask): { text: string; muted: boolean } => {
+  const summary = task.summary?.trim();
+  if (task.status === 'no_changes' && summary) {
+    return { text: summary, muted: true };
+  }
+  return { text: resolveTaskTitle(task.title, task.prompt), muted: false };
 };

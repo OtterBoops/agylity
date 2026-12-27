@@ -1,11 +1,16 @@
 import type { SwarmTask } from '../../types';
-import { resolveTaskTitle } from '../../../../src/shared/titles.ts';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { formatDuration, useTimeFormat } from '../../utils/time';
 import { Checkbox } from '../Checkbox';
 import { TableHeadRow, TableRow, TableShell, TH } from '../TableShell';
 import { ACTIVE_TASK_STATUSES } from './badges';
-import { formatCompactDateTime, githubPrLabel, summarizeIssueLinks } from './executionRow';
+import {
+  executionRowDisplayTitle,
+  formatCompactDateTime,
+  githubPrLabel,
+  summarizeIssueLinks,
+  taskOriginChip,
+} from './executionRow';
 import { taskDisplayDotTextClass, taskDisplayStatusLabel } from './statusLabels';
 import { moveRowIndex, resolveRowKey } from './TaskKeyboardNav';
 
@@ -136,7 +141,8 @@ export const ExecutionTable = ({
               const isActive = task.id === activeTaskId;
               const tabbable = isActive || (activeTaskId === null && index === 0);
               const issues = summarizeIssueLinks(task.issueUrls);
-              const title = resolveTaskTitle(task.title, task.prompt);
+              const origin = taskOriginChip(task);
+              const display = executionRowDisplayTitle(task);
               return (
                 <TableRow
                   key={task.id}
@@ -164,22 +170,21 @@ export const ExecutionTable = ({
                   <td class={`${CELL} font-mono text-xs text-pine-muted`}>
                     #{task.taskNumber ?? 0}
                   </td>
-                  <td class={`${CELL} text-sm text-pine-text ${task.summary ? 'py-1' : ''}`}>
-                    {task.summary ? (
-                      <div class="min-w-0">
-                        <div class="truncate" title={title}>
-                          {title}
-                        </div>
-                        <div
-                          class="mt-0.5 truncate text-xs/tight text-pine-subtle"
-                          title={task.summary}
-                        >
-                          {task.summary}
-                        </div>
-                      </div>
-                    ) : (
-                      <span title={title}>{title}</span>
-                    )}
+                  <td class={`${CELL} text-sm text-pine-text`}>
+                    <div class="flex min-w-0 items-center gap-2">
+                      <span
+                        class="shrink-0 rounded-xs border border-pine-highlight bg-pine-overlay/70 px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap text-pine-subtle"
+                        title={origin.title}
+                      >
+                        {origin.label}
+                      </span>
+                      <span
+                        class={`min-w-0 truncate ${display.muted ? 'text-pine-subtle' : ''}`}
+                        title={display.text}
+                      >
+                        {display.text}
+                      </span>
+                    </div>
                   </td>
                   <td class={CELL}>
                     <span class="flex items-center gap-1.5">

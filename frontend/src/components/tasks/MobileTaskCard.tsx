@@ -1,11 +1,16 @@
 import type { SwarmTask } from '../../types';
-import { resolveTaskTitle } from '../../../../src/shared/titles.ts';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { formatDuration, useTimeFormat } from '../../utils/time';
 import { Card } from '../Card';
 import { Checkbox } from '../Checkbox';
 import { ACTIVE_TASK_STATUSES } from './badges';
-import { formatCompactDateTime, githubPrLabel, summarizeIssueLinks } from './executionRow';
+import {
+  executionRowDisplayTitle,
+  formatCompactDateTime,
+  githubPrLabel,
+  summarizeIssueLinks,
+  taskOriginChip,
+} from './executionRow';
 import { taskDisplayDotTextClass, taskDisplayStatusLabel } from './statusLabels';
 
 interface MobileTaskCardProps {
@@ -31,7 +36,8 @@ export const MobileTaskCard = ({
 }: MobileTaskCardProps) => {
   const [timeFormat] = useTimeFormat();
   const stoppable = ACTIVE_TASK_STATUSES.has(task.status);
-  const title = resolveTaskTitle(task.title, task.prompt);
+  const origin = taskOriginChip(task);
+  const display = executionRowDisplayTitle(task);
   // Anchors cannot nest inside the card's open-task button, so issues live in the action row.
   const issues = summarizeIssueLinks(task.issueUrls);
 
@@ -52,7 +58,15 @@ export const MobileTaskCard = ({
           class="flex min-w-0 flex-1 cursor-pointer flex-col gap-1.5 text-left"
         >
           <div class="flex items-center justify-between gap-2">
-            <span class="font-mono text-xs text-pine-muted">#{task.taskNumber ?? 0}</span>
+            <span class="flex items-center gap-1.5">
+              <span class="font-mono text-xs text-pine-muted">#{task.taskNumber ?? 0}</span>
+              <span
+                class="rounded-xs border border-pine-highlight bg-pine-overlay/70 px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap text-pine-subtle"
+                title={origin.title}
+              >
+                {origin.label}
+              </span>
+            </span>
             <span class="flex min-w-0 items-center gap-1.5">
               <span class={taskDisplayDotTextClass(task)}>
                 <span class="inline-block size-[6px] rounded-full bg-current" />
@@ -63,9 +77,15 @@ export const MobileTaskCard = ({
             </span>
           </div>
 
-          <h3 class="line-clamp-2 text-sm font-medium text-pine-text">{title}</h3>
+          <h3
+            class={`line-clamp-2 text-sm font-medium ${
+              display.muted ? 'text-pine-subtle' : 'text-pine-text'
+            }`}
+          >
+            {display.text}
+          </h3>
 
-          {task.summary && (
+          {task.summary && !display.muted && (
             <p class="line-clamp-2 text-xs/tight text-pine-subtle">{task.summary}</p>
           )}
 
