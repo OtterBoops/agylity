@@ -18,6 +18,7 @@ export interface RemoteTaskRunContext {
   executor: TaskExecutor;
   githubToken?: string;
   gitIdentity?: { name?: string; email?: string };
+  githubFooterEnabled?: boolean;
 }
 
 export class RemoteTaskRun {
@@ -94,6 +95,7 @@ export class RemoteTaskRun {
         // Held in memory for this task only: the lease is never written to runner.json or a log.
         githubToken: context.githubToken,
         gitIdentity: context.gitIdentity,
+        githubFooterEnabled: context.githubFooterEnabled,
       });
     } catch (execErr: unknown) {
       const message = gitErrorText(execErr, [context.githubToken]);

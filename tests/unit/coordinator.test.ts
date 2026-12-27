@@ -1013,7 +1013,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(invocations[6]?.file, 'agy');
         assert.deepEqual(invocations[6]?.args, [
           '-p',
-          'Implement swarm poller unit tests\n\n[Policy: Implement the requested changes on this branch, run the checks the repository defines (its formatter, linter, dead-code check, typecheck and test suite, as AGENTS.md or the project manifest describes), fix any failures, and commit your changes with a concise, descriptive commit message (referencing #<issue> if fixing an issue). Write the commit subject as a plain, natural imperative sentence such as "Add swarm poller unit tests", never prefixed with a conventional-commit type (fix:, feat:, docs(scope):, chore:, refactor:, or any type(scope): form). Do NOT add Co-authored-by trailers, override git author/committer identity, push, or open a pull request yourself.]\n\n[Instruction: If you create or edit any GitHub PR or Issue description directly, keep it minimal: simply append a footer: "---\n*Dispatched via Agylity (immediate) with `gemini-4-argon` (high reasoning) — please review carefully.*". Never mention runner hostnames, internal server paths, or worker IDs.]',
+          'Implement swarm poller unit tests\n\n[Policy: Implement the requested changes on this branch, run the checks the repository defines (its formatter, linter, dead-code check, typecheck and test suite, as AGENTS.md or the project manifest describes), fix any failures, and commit your changes with a concise, descriptive commit message (referencing #<issue> if fixing an issue). Write the commit subject as a plain, natural imperative sentence such as "Add swarm poller unit tests", never prefixed with a conventional-commit type (fix:, feat:, docs(scope):, chore:, refactor:, or any type(scope): form). Do NOT add Co-authored-by trailers, override git author/committer identity, push, or open a pull request yourself.]\n\n[Instruction: If you create or edit any GitHub PR, Issue, or comment directly, append this footer on a new line at the end: "<sub>Automated by [Agylity](https://github.com/OtterBoops/agylity) · `gemini-4-argon` (high)<br>Independent review recommended.</sub>". Never mention runner hostnames, internal server paths, or worker IDs.]',
           '--dangerously-skip-permissions',
           '--settings',
           '{"enableTerminalSandbox":false}',
@@ -4965,7 +4965,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         assert.equal(res.prUrl, 'https://github.com/OtterBoops/agylity/pull/42');
         assert.ok(
           capturedPrompts[0]?.includes(
-            '*Dispatched via Agylity (immediate) with `gemini-4-hydrogen` (medium reasoning) — please review carefully.*'
+            '<sub>Automated by [Agylity](https://github.com/OtterBoops/agylity) · `gemini-4-hydrogen` (medium)<br>Independent review recommended.</sub>'
           )
         );
         assert.notEqual(capturedCommitEnv?.GIT_AUTHOR_NAME, 'agylity[bot]');
@@ -4985,7 +4985,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         await executor.execute(userTask);
         assert.ok(
           capturedPrompts[1]?.includes(
-            '*Dispatched via Agylity (immediate) with `gemini-4-hydrogen` (low reasoning) — please review carefully.*'
+            '<sub>Automated by [Agylity](https://github.com/OtterBoops/agylity) · `gemini-4-hydrogen` (low)<br>Independent review recommended.</sub>'
           )
         );
       });

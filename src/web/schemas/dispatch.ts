@@ -198,6 +198,7 @@ export const PollResponseSchema = z.object({
   gitIdentity: z.object({ name: z.string().optional(), email: z.string().optional() }).optional(),
   /** Lease-only: the coordinator's GitHub token reaches the runner on this response, never a row. */
   githubToken: z.string().optional(),
+  githubFooterEnabled: z.boolean().optional(),
   leaseBlocked: z.enum(['missing_github_token']).optional(),
 });
 

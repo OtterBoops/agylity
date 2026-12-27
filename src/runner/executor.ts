@@ -73,6 +73,8 @@ export interface TaskExecuteOptions {
   githubToken?: string;
   /** The coordinator's configured commit identity, when it has one: dashboard override, then its env. */
   gitIdentity?: { name?: string; email?: string };
+  /** Whether to append the visible Agylity footer on GitHub PRs, issues, and comments (default true). */
+  githubFooterEnabled?: boolean;
 }
 
 export interface TaskExecutionResult {
@@ -237,13 +239,13 @@ export class TaskExecutor {
         model: task.model,
         effort: resolveReasoningEffortForModel(task.model, task.effort),
       };
-      const tierLabel = task.tier || 'immediate';
       const effectivePrPolicy: PrPolicy = normalizePrPolicy(task.prPolicy) ?? this.prPolicy;
+      const githubFooterEnabled = options.githubFooterEnabled ?? true;
       const { prompt, policySuffix, attributionSuffix } = buildPrompt(
         task,
         effectivePrPolicy,
-        tierLabel,
-        modelSupportsEffort(task.model) ? primaryHop.effort : undefined
+        modelSupportsEffort(task.model) ? primaryHop.effort : undefined,
+        githubFooterEnabled
       );
 
       const { env: gitIdentityEnv, owned: ownedIdentity } = await resolveGitIdentityEnv({
@@ -465,6 +467,7 @@ export class TaskExecutor {
               tier: task.tier || 'immediate',
               issueNumber: task.originIssueNumber,
               prompt: task.prompt,
+              githubFooterEnabled,
             },
             this.gitDeps()
           );

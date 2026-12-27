@@ -229,6 +229,14 @@ export const GIT_GITHUB_FIELDS: FieldDef[] = [
     options: PR_POLICY_OPTIONS,
     hint: 'Restricts autonomous runs (routines and pre-reset) from opening code PRs; code issues are filed instead.',
   },
+  {
+    key: 'githubFooterEnabled',
+    label: 'GitHub attribution footer',
+    type: 'boolean',
+    onLabel: 'Enabled',
+    offLabel: 'Hidden',
+    hint: 'Appends a muted Agylity and independent-review footer to PRs, issues, and comments; off uses only an invisible issue marker.',
+  },
 ];
 
 export const COORDINATOR_FIELDS: FieldDef[] = [

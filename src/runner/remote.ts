@@ -318,6 +318,7 @@ export class RemoteSwarmRunner {
       executor: this.executor,
       githubToken: res.githubToken,
       gitIdentity: res.gitIdentity,
+      githubFooterEnabled: res.githubFooterEnabled,
     });
   }
 

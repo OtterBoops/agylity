@@ -455,6 +455,20 @@ export const CONFIG_REGISTRY = [
   },
   {
     group: 'coordinator',
+    type: 'boolean',
+    defaultLabel: 'true',
+    example: 'comment',
+    key: 'githubFooterEnabled',
+    value: true,
+    overrideSchema: z.boolean(),
+    env: 'GITHUB_FOOTER_ENABLED',
+    envSchema: booleanEnv,
+    invalidReason: 'invalid boolean value',
+    description:
+      'Appends a muted Agylity attribution and independent-review footer to GitHub PRs, issues, and comments. When `false`, visible footers are omitted and issues carry only an invisible `<!-- agylity -->` tracking comment.',
+  },
+  {
+    group: 'coordinator',
     type: 'string',
     defaultLabel: '-',
     example: 'comment',

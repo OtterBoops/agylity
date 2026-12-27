@@ -5,7 +5,7 @@ import type { PrPolicy } from '../shared/contracts.js';
 import { resolveTaskTitle } from '../shared/titles.js';
 import { resolveGithubRepoSlug } from '../shared/github.js';
 import { scrubCredentialEnv } from '../shared/childEnv.js';
-import { AGYLITY_FOOTER_MARKER } from './prompt.js';
+import { hasAgylityFooter } from './prompt.js';
 import { discardBranch, discardWorkingTree, prPolicySuppressionDetail } from './publish.js';
 import { gitErrorText, redactGitSecrets } from './git.js';
 import { strayWorkingTreePaths } from './workspace.js';
@@ -134,7 +134,7 @@ const collectIssueDeliverables = async (
     const body = typeof entry.body === 'string' ? entry.body : '';
     const createdAt = typeof entry.createdAt === 'string' ? Date.parse(entry.createdAt) : NaN;
     if (!url || !Number.isFinite(createdAt) || createdAt < sinceMs) continue;
-    if (!body.includes(AGYLITY_FOOTER_MARKER)) continue;
+    if (!hasAgylityFooter(body)) continue;
     if (created.some((existing) => existing.url === url)) continue;
     created.push({ url, title, createdAt });
   }

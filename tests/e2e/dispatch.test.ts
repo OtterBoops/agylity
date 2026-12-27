@@ -274,7 +274,7 @@ const runDispatchE2e = async (): Promise<void> => {
     console.log(`[E2E Test] - Binary: ${call.binary}`);
     console.log(`[E2E Test] - Args: ${JSON.stringify(call.args)}`);
     const expectedFooter =
-      '*Dispatched via Agylity (immediate) with `gemini-4-hydrogen` (medium reasoning) — please review carefully.*';
+      '<sub>Automated by [Agylity](https://github.com/OtterBoops/agylity) · `gemini-4-hydrogen` (medium)<br>Independent review recommended.</sub>';
     if (
       call.args[0] !== '-p' ||
       !call.args[1]?.startsWith(samplePrompt) ||

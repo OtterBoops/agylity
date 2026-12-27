@@ -196,14 +196,13 @@ export const openPullRequest = async (
     tier: TaskTier;
     issueNumber?: number;
     prompt: string;
+    githubFooterEnabled?: boolean;
   },
   deps: PublishDeps
 ): Promise<PullRequestResult> => {
   try {
     // A failover hop is the model that actually wrote the branch, so the footer names that one.
-    const effortNote = modelSupportsEffort(input.hop.model)
-      ? ` (${input.hop.effort} reasoning)`
-      : '';
+    const effort = modelSupportsEffort(input.hop.model) ? input.hop.effort : undefined;
     // First, so the footer check still sees the prompt's own tail.
     const closes = input.issueNumber ? `Closes #${input.issueNumber}\n\n` : '';
     const rawBody = `${closes}${buildPullRequestBody(
@@ -212,9 +211,10 @@ export const openPullRequest = async (
       input.capturedOutput
     )}`;
     // Avoid stacking a second Agylity footer when the source prompt/output already ends with one.
-    const prBody = AGYLITY_FOOTER_TAIL_RE.test(rawBody)
-      ? rawBody
-      : [rawBody, '', '---', agylityFooter(input.tier, input.hop.model, effortNote)].join('\n');
+    const prBody =
+      input.githubFooterEnabled === false || AGYLITY_FOOTER_TAIL_RE.test(rawBody)
+        ? rawBody
+        : `${rawBody}\n\n${agylityFooter(input.hop.model, effort)}`;
 
     // A routine is a recurring autonomous run, so its PR waits for review instead of merging.
     const draft = input.tier === 'routine' ? ['--draft'] : [];

@@ -66,6 +66,7 @@ export interface PollResponse {
   leaseBlocked?: 'missing_github_token';
   githubToken?: string;
   gitIdentity?: { name?: string; email?: string };
+  githubFooterEnabled?: boolean;
 }
 
 export interface RunnerRegistrationRequest {

@@ -656,7 +656,7 @@ describe('Runner: effortless models', () => {
         const args = calls[0]?.args ?? [];
         const effortIndex = args.indexOf('--effort');
         assert.equal(effortIndex === -1 ? '' : args[effortIndex + 1], 'high');
-        assert.ok(promptOf(calls[0]).includes('(high reasoning)'));
+        assert.ok(promptOf(calls[0]).includes('`gemini-4-argon` (high)'));
       } finally {
         db.close();
       }
@@ -2388,8 +2388,7 @@ describe('Runner: push, pull request and policy guards', () => {
       [
         prompt,
         '',
-        '---',
-        '*Dispatched via Agylity (immediate) with `gemini-4-argon` (high reasoning) — please review carefully.*',
+        '<sub>Automated by [Agylity](https://github.com/OtterBoops/agylity) · `gemini-4-argon` (high)<br>Independent review recommended.</sub>',
       ].join('\n')
     );
   });
@@ -2398,8 +2397,7 @@ describe('Runner: push, pull request and policy guards', () => {
     const prompt = [
       'Root cause: the scheduler re-armed a settled cycle.',
       '',
-      '---',
-      '*Dispatched via Agylity (backlog) with `gemini-4-argon` — please review carefully.*',
+      '<sub>Automated by [Agylity](https://github.com/OtterBoops/agylity) · `gemini-4-argon`<br>Independent review recommended.</sub>',
     ].join('\n');
     const { exec } = await runWithWorkspace(
       { prompt, tier: 'backlog' },
@@ -2408,7 +2406,41 @@ describe('Runner: push, pull request and policy guards', () => {
 
     const body = prCreateFrom(exec).body ?? '';
     assert.equal(body, prompt);
-    assert.equal(body.split('Dispatched via Agylity').length - 1, 1, `body was: ${body}`);
+    assert.equal(body.split('Automated by [Agylity](').length - 1, 1, `body was: ${body}`);
+  });
+
+  it('omits the visible PR footer and switches issue instructions to the hidden marker when githubFooterEnabled is false', async () => {
+    return withTempDir('agylity_footer_off_', async (dir) => {
+      const { task, db } = enqueueTask(dir, {
+        prompt: 'Tighten error handling',
+        pushBranch: true,
+        autoCreatePr: true,
+      });
+      try {
+        const exec = createWorkspaceExecFile({
+          status: () => ' M src/a.ts\n',
+          revList: () => '1\n',
+          onGh: () => 'https://github.com/OtterBoops/agylity/pull/14\n',
+        });
+        const { spawnFn, calls } = recordSpawn((call) => finishChild(call.child, 0, 'done\n'));
+        const executor = new TaskExecutor({
+          agyBinPath: 'agy',
+          dirExistsFn: () => true,
+          spawnFn,
+          killProcessTreeFn: async () => {},
+          execFileFn: exec.execFileFn,
+        });
+
+        const result = await executor.execute(task, { githubFooterEnabled: false });
+        assert.equal(result.success, true);
+        assert.equal(prCreateFrom(exec).body, 'Tighten error handling');
+        const sentPrompt = promptOf(calls[0]);
+        assert.ok(sentPrompt.includes('<!-- agylity -->'));
+        assert.equal(sentPrompt.includes('Automated by [Agylity]('), false);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('uses the resolved title as the commit subject', async () => {
@@ -2593,7 +2625,11 @@ describe('Runner: push, pull request and policy guards', () => {
 
         assert.equal(result.prUrl, 'https://github.com/OtterBoops/agylity/pull/7');
         assert.equal(footer.includes('`gemini-4-hydrogen`'), true, `footer was: ${footer}`);
-        assert.equal(footer.includes('(medium reasoning)'), true);
+        assert.equal(
+          footer.includes('`gemini-4-hydrogen` (medium)'),
+          true,
+          `footer was: ${footer}`
+        );
         assert.equal(footer.includes('`gemini-4-argon`'), false);
       } finally {
         db.close();
@@ -2742,7 +2778,13 @@ describe('Runner: push, pull request and policy guards', () => {
         {
           number: 14,
           url: 'https://github.com/OtterBoops/agylity/issues/14',
-          body: 'Root cause found.\n\n---\n*Dispatched via Agylity (backlog) — please review carefully.*',
+          body: 'Root cause found.\n\n<sub>Automated by [Agylity](https://github.com/OtterBoops/agylity) · `gemini-4-argon`<br>Independent review recommended.</sub>',
+          createdAt: duringRun,
+        },
+        {
+          number: 16,
+          url: 'https://github.com/OtterBoops/agylity/issues/16',
+          body: 'Tracked with hidden marker.\n\n<!-- agylity -->',
           createdAt: duringRun,
         },
         {
@@ -2762,7 +2804,10 @@ describe('Runner: push, pull request and policy guards', () => {
 
     assert.equal(result.success, true);
     assert.equal(result.noChanges, undefined);
-    assert.deepEqual(result.issueUrls, ['https://github.com/OtterBoops/agylity/issues/14']);
+    assert.deepEqual(result.issueUrls, [
+      'https://github.com/OtterBoops/agylity/issues/14',
+      'https://github.com/OtterBoops/agylity/issues/16',
+    ]);
     assert.match(String(result.output), /\[Deliverable\] Filed GitHub issues/);
     assert.equal(exec.pushed(), false);
   });
@@ -3065,7 +3110,7 @@ describe('Runner: capacity handoff prompt', () => {
         assert.equal(calls.length, 2);
         assert.ok(handoff.startsWith('[CONTINUATION CONTEXT]'));
         assert.ok(handoff.includes('[Policy: Issues Only'));
-        assert.ok(handoff.includes('Dispatched via Agylity'));
+        assert.ok(handoff.includes('Automated by [Agylity]('));
       } finally {
         db.close();
       }

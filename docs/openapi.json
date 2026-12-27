@@ -5424,6 +5424,9 @@
                     "githubToken": {
                       "type": "string"
                     },
+                    "githubFooterEnabled": {
+                      "type": "boolean"
+                    },
                     "leaseBlocked": {
                       "type": "string",
                       "enum": [

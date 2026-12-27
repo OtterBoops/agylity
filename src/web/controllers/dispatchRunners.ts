@@ -116,6 +116,7 @@ export const handlePollTasks = async (
           ...(task && gitIdentity ? { gitIdentity } : {}),
           // The lease travels in memory on this response only: never a row, never a log.
           ...(task && githubToken ? { githubToken } : {}),
+          ...(task ? { githubFooterEnabled: resolved.githubFooterEnabled } : {}),
           ...(task ? {} : leaseBlocked ? { leaseBlocked } : {}),
         },
         NO_STORE

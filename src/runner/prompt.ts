@@ -14,16 +14,23 @@ const PR_POLICY_DIRECTIVES: Record<PrPolicy, string> = {
   none: '\n\n[Policy: Read-only analysis — do NOT modify repository files, push branches, or open pull requests; report findings in your final response.]',
 };
 
-// The footer the prompt asks the agent to append, which marks an issue as this fleet's deliverable.
-export const AGYLITY_FOOTER_MARKER = 'Dispatched via Agylity';
-// A prompt that already ends with that footer block must not get a second one appended to its PR.
-export const AGYLITY_FOOTER_TAIL_RE = new RegExp(
-  `---\\s*\\n\\*${AGYLITY_FOOTER_MARKER}[^\\n]*\\*\\s*$`,
-  'i'
-);
+export const AGYLITY_FOOTER_URL = 'https://github.com/OtterBoops/agylity';
+// Substring markers that identify an issue filed by this fleet as a deliverable.
+export const AGYLITY_FOOTER_MARKER = 'Automated by [Agylity](';
+export const AGYLITY_HIDDEN_MARKER = '<!-- agylity -->';
+const AGYLITY_LEGACY_FOOTER_MARKER = 'Dispatched via Agylity';
+export const hasAgylityFooter = (body: string): boolean =>
+  body.includes(AGYLITY_FOOTER_MARKER) ||
+  body.includes(AGYLITY_HIDDEN_MARKER) ||
+  body.includes(AGYLITY_LEGACY_FOOTER_MARKER);
+// A prompt or agent summary that already ends with an Agylity footer must not get a second one on its PR.
+export const AGYLITY_FOOTER_TAIL_RE =
+  /(?:(?:---\s*\n)?<sub>Automated by \[Agylity\]\([^\n]*<\/sub>|---\s*\n\*Dispatched via Agylity[^\n]*\*)\s*$/i;
 /** The Agylity footer, written once because `AGYLITY_FOOTER_TAIL_RE` recognises it in a PR body. */
-export const agylityFooter = (tierLabel: string, model: string, effortNote: string): string =>
-  `*Dispatched via Agylity (${tierLabel}) with \`${model}\`${effortNote} — please review carefully.*`;
+export const agylityFooter = (model: string, effort?: string): string => {
+  const effortPart = effort ? ` (${effort})` : '';
+  return `<sub>Automated by [Agylity](${AGYLITY_FOOTER_URL}) · \`${model}\`${effortPart}<br>Independent review recommended.</sub>`;
+};
 
 const ROUTINE_PR_BODY_CAP = 4000;
 
@@ -46,12 +53,13 @@ export const buildPullRequestBody = (
 export const buildPrompt = (
   task: SwarmTask,
   prPolicy: PrPolicy,
-  tierLabel: string,
-  effort: CascadeHop['effort'] | undefined
+  effort: CascadeHop['effort'] | undefined,
+  githubFooterEnabled = true
 ): { prompt: string; policySuffix: string; attributionSuffix: string } => {
   const policySuffix = PR_POLICY_DIRECTIVES[prPolicy];
-  const effortNote = effort ? ` (${effort} reasoning)` : '';
-  const attributionSuffix = `\n\n[Instruction: If you create or edit any GitHub PR or Issue description directly, keep it minimal: simply append a footer: "---\n${agylityFooter(tierLabel, task.model, effortNote)}". Never mention runner hostnames, internal server paths, or worker IDs.]`;
+  const attributionSuffix = githubFooterEnabled
+    ? `\n\n[Instruction: If you create or edit any GitHub PR, Issue, or comment directly, append this footer on a new line at the end: "${agylityFooter(task.model, effort)}". Never mention runner hostnames, internal server paths, or worker IDs.]`
+    : `\n\n[Instruction: Do not append any visible Agylity footer to GitHub PRs, Issues, or comments. If you create a GitHub Issue, append only the hidden marker "${AGYLITY_HIDDEN_MARKER}" on a new line at the end so Agylity can track it. Never mention runner hostnames, internal server paths, or worker IDs.]`;
   return {
     prompt: `${task.prompt}${policySuffix}${attributionSuffix}`,
     policySuffix,
