@@ -37,8 +37,9 @@ export const routineLimits = (
   rt: RoutineTaskRecord,
   resolved: ResolvedConfig
 ): { triggerHours: number; minHeadroom: number } => {
+  const safetyFloor = resolved.minDispatchHeadroomPercent ?? 10;
   const defaultMinHeadroom =
-    resolved.quotaBurnMinHeadroomPercent > 0 ? resolved.quotaBurnMinHeadroomPercent : 10;
+    resolved.quotaBurnMinHeadroomPercent > 0 ? resolved.quotaBurnMinHeadroomPercent : safetyFloor;
   return {
     triggerHours:
       rt.triggerBeforeResetHours !== null && rt.triggerBeforeResetHours > 0

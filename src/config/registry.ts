@@ -605,7 +605,7 @@ export const CONFIG_REGISTRY = [
     env: 'QUOTA_BURN_MIN_HEADROOM_PERCENT',
     envSchema: z.coerce.number().min(0).max(100),
     description:
-      'Pre-reset burn floor: minimum remaining pool headroom percentage for a manual `pre_reset` dispatch to be released once its window opens. Falls back to `MIN_DISPATCH_HEADROOM_PERCENT` when unset or `0`; routines gate on their own `min_headroom_percent` instead.',
+      'Pre-reset burn floor: minimum remaining pool headroom percentage for a manual `pre_reset` dispatch to be released once its window opens, and the fallback floor for any Tier 3 routine that sets no `min_headroom_percent` of its own (always floored by `MIN_DISPATCH_HEADROOM_PERCENT`). Falls back to `MIN_DISPATCH_HEADROOM_PERCENT` when unset or `0`.',
   },
   {
     group: 'coordinator',

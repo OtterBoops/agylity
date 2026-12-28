@@ -314,6 +314,40 @@ describe('Tier lifecycle: untyped patches and unknown models', () => {
     }
   });
 
+  it('inherits quotaBurnMinHeadroomPercent for routines without minHeadroomPercent and falls back to minDispatchHeadroomPercent when 0', async () => {
+    const { dir, cleanup } = makeTempDir('tier_routine_inherit_floor_');
+    const { db, configStore, coordinator } = makeCoordinator(dir, {
+      quotaBurnMaxHours: 4,
+      minDispatchHeadroomPercent: 5,
+    });
+    configStore.setOverride('quotaBurnMinHeadroomPercent', 30);
+    try {
+      coordinator.queue.createRoutineTask({
+        title: 'Inherited floor sweep',
+        prompt: 'Sweep with global floor',
+        repositoryId: 'agylity',
+        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+      });
+
+      // 20% headroom is above minDispatchHeadroomPercent (5%) but below inherited quotaBurnMinHeadroomPercent (30%).
+      const blockedByBurnFloor = await coordinator.triggerEligibleAutonomousTasks([
+        poolAt('gemini', 0.2, 2),
+      ]);
+      assert.equal(blockedByBurnFloor.length, 0);
+
+      // Setting quotaBurnMinHeadroomPercent to 0 falls back to minDispatchHeadroomPercent (5%), not 10%.
+      configStore.setOverride('quotaBurnMinHeadroomPercent', 0);
+      const spawnedAtSevenPercent = await coordinator.triggerEligibleAutonomousTasks([
+        poolAt('gemini', 0.07, 2),
+      ]);
+      assert.equal(spawnedAtSevenPercent.length, 1);
+      assert.equal(spawnedAtSevenPercent[0]?.tier, 'routine');
+    } finally {
+      db.close();
+      cleanup();
+    }
+  });
+
   it("dispatches a cascade's first hop with that hop's own effort", async () => {
     const { dir, cleanup } = makeTempDir('tier_cascade_first_');
     const { db, coordinator } = makeCoordinator(dir);
