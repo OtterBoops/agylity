@@ -216,7 +216,7 @@ export const NotificationChannelsSchema = z.preprocess((val) => {
   if (Array.isArray(val)) {
     return val
       .map((v) => String(v).trim().toLowerCase())
-      .filter((v) => ['discord', 'webhook', 'none'].includes(v));
+      .filter((v) => ['discord', 'webhook'].includes(v));
   }
   if (typeof val === 'string') {
     const trimmed = val.trim();
