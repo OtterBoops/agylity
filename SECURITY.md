@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Security fixes and dependency updates target the latest `0.12.x` release and the `main` branch. Older minor releases do not receive backports.
+Security fixes and dependency updates target the latest `0.13.x` release and the `main` branch. Older minor releases do not receive backports.
 
 | Version           | Supported |
 | :---------------- | :-------- |
-| `0.12.x` (`main`) | Yes       |
-| `< 0.12.0`        | No        |
+| `0.13.x` (`main`) | Yes       |
+| `< 0.13.0`        | No        |
 
 ## Reporting a Vulnerability
 
