@@ -1,5 +1,6 @@
 import { faArrowUpRightFromSquare, faRotateRight } from '@fortawesome/free-solid-svg-icons';
 import type { TrackedPrRecord } from '../../../types';
+import { Button } from '../../Button';
 import { Card } from '../../Card';
 import { Icon } from '../../Icon';
 import { PrStatusBadge } from '../PrStatusBadge';
@@ -45,15 +46,16 @@ export const OpenPrsPanel = ({
   return (
     <section aria-labelledby="open-prs-heading" class={SECTION}>
       <SectionHeader id="open-prs-heading" title="Open PRs" count={prs.length}>
-        <button
-          type="button"
+        <Button
+          tone="neutral"
+          variant="surface"
+          size="sm"
+          icon={faRotateRight}
+          loading={refreshing}
           onClick={onRefresh}
-          disabled={refreshing}
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-surface px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-subtle transition-colors hover:border-pine-iris/50 hover:text-pine-text disabled:cursor-default disabled:opacity-60"
         >
-          <Icon icon={faRotateRight} class={`size-3 ${refreshing ? 'animate-spin' : ''}`} />
           <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
-        </button>
+        </Button>
       </SectionHeader>
 
       <Card class="divide-y divide-pine-highlight/40">

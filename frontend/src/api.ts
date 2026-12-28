@@ -400,6 +400,8 @@ export const deleteExtension = (id: string): Promise<{ success: boolean; deleted
 export const testDestination = async (payload: {
   destinationId?: string;
   destination?: NotificationDestination;
+  preview?:
+    'alert' | 'queued' | 'completed' | 'failed' | 'early_reset' | 'runner_health' | 'notice';
 }): Promise<{ success: boolean; channel: string; message: string }> => {
   try {
     return await api

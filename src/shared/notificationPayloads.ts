@@ -24,8 +24,11 @@ export interface DispatchStatusUpdate {
   scheduleMode?: 'immediate' | 'pre_reset';
   repositoryName?: string;
   repositoryPath?: string;
+  cloneUrl?: string;
   prompt?: string;
   branchName?: string;
+  prUrl?: string;
+  originIssueNumber?: number;
   issueUrls?: string[];
   output?: string;
   error?: string;

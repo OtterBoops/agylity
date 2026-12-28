@@ -19,10 +19,12 @@ import { UnifiedTaskComposer, type ComposerPayload } from './components/tasks/Un
 import {
   createBacklogTask,
   createRoutine,
+  setAutonomyQuench,
   updateBacklogTask,
   updateRoutine,
   triggerDispatch,
 } from './api';
+import { pushToast } from './state/toastStore';
 import { SECTION_BY_PATH, settingsSectionLabel } from './utils/settingsHash';
 import { NotFoundView } from './views/NotFoundView';
 import { DEFAULT_DISPATCH_MODEL } from '../../src/shared/models.ts';
@@ -75,7 +77,7 @@ const TITLES: Record<string, string> = {
   '/settings/coordinator': 'Coordinator',
   '/settings/runners': 'Runners',
   '/settings/repositories': 'Repositories',
-  '/settings/extensions': 'Extensions',
+  '/settings/extensions': 'Skills & Rules',
 };
 
 export const App = () => {
@@ -284,6 +286,33 @@ export const App = () => {
     return () => clearInterval(timer);
   }, [refreshCooldown]);
 
+  const [pausingAutonomy, setPausingAutonomy] = useState(false);
+
+  const handlePauseAutonomy = async (durationMinutes: number) => {
+    setPausingAutonomy(true);
+    try {
+      await setAutonomyQuench(durationMinutes);
+      const label =
+        durationMinutes >= 60 && durationMinutes % 60 === 0
+          ? `${durationMinutes / 60}h`
+          : `${durationMinutes}m`;
+      pushToast({
+        tone: 'success',
+        title: `Autonomy paused for ${label}`,
+        message: 'Manual dispatches still run immediately.',
+      });
+      handleManualRefresh();
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Failed to pause autonomy',
+        message: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setPausingAutonomy(false);
+    }
+  };
+
   const onSettings = currentUrl.startsWith('/settings');
 
   const submitComposer = async (payload: ComposerPayload) => {
@@ -418,7 +447,11 @@ export const App = () => {
               title={title}
               isRefreshing={isRefreshing}
               refreshCooldown={refreshCooldown}
+              pausingAutonomy={pausingAutonomy}
               onRefresh={handleManualRefresh}
+              onPauseAutonomy={
+                isCoordinatorEnabled ? (minutes) => void handlePauseAutonomy(minutes) : undefined
+              }
               onOpenCommandPalette={() => setCommandPaletteOpen(true)}
             />
           </div>

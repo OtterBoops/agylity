@@ -1,7 +1,7 @@
 import type { BacklogTaskRecord } from '../../../types';
+import { Button } from '../../Button';
 import { BacklogCard } from '../BacklogCard';
 import { CARD_GRID, SECTION } from './constants';
-import { ImportIssueForm } from './ImportIssueForm';
 import { EmptyCard, SectionHeader } from './Section';
 
 interface BacklogPanelProps {
@@ -10,13 +10,10 @@ interface BacklogPanelProps {
   items: BacklogTaskRecord[];
   emptyCopy: string;
   finishedCount: number;
-  repositories: Array<{ id: string; name: string }>;
-  importingIssue: boolean;
   highlightedId: string | null;
   actionId: string | null;
   pendingDelete: string | null;
   repositoryLabel: (repositoryId: string) => string;
-  onImportIssue: (repositoryId: string, issueNumber: number) => Promise<boolean>;
   onOpenFinished: () => void;
   onDispatch: (item: BacklogTaskRecord) => void;
   onEdit: (item: BacklogTaskRecord) => void;
@@ -31,13 +28,10 @@ export const BacklogPanel = ({
   items,
   emptyCopy,
   finishedCount,
-  repositories,
-  importingIssue,
   highlightedId,
   actionId,
   pendingDelete,
   repositoryLabel,
-  onImportIssue,
   onOpenFinished,
   onDispatch,
   onEdit,
@@ -47,19 +41,10 @@ export const BacklogPanel = ({
 }: BacklogPanelProps) => (
   <section aria-labelledby="backlog-heading" class={SECTION}>
     <SectionHeader id="backlog-heading" title="Backlog" count={items.length}>
-      <ImportIssueForm
-        repositories={repositories}
-        importing={importingIssue}
-        onImport={onImportIssue}
-      />
       {finishedCount > 0 && (
-        <button
-          type="button"
-          onClick={onOpenFinished}
-          class="min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-2.5 text-xs font-semibold whitespace-nowrap text-pine-subtle transition-colors hover:bg-pine-highlight hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden sm:min-h-8"
-        >
+        <Button tone="neutral" variant="ghost" size="sm" onClick={onOpenFinished}>
           Finished ({finishedCount > 99 ? '99+' : finishedCount})
-        </button>
+        </Button>
       )}
     </SectionHeader>
 

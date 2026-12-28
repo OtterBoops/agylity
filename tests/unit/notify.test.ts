@@ -491,7 +491,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.ok(embed.data.fields?.[0]?.value.includes('**49%** remaining'));
       assert.ok(embed.data.fields?.[0]?.value.includes('▰'));
       assert.ok(embed.data.fields?.[0]?.value.includes('-# resets <t:'));
-      assert.ok(embed.data.fields?.[0]?.value.includes('`Claude Sonnet 5.5`'));
+      assert.ok(embed.data.fields?.[0]?.value.includes('Claude Sonnet 5.5'));
 
       assert.equal(embed.data.fields?.[1]?.name, 'Gemini 4 Argon · weekly');
       assert.ok(embed.data.fields?.[1]?.value.includes('**17%** remaining'));
@@ -511,7 +511,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.equal(embed.fields?.length, 1);
       assert.equal(embed.fields?.[0]?.name, 'Remaining · weekly');
       assert.ok(embed.fields?.[0]?.value.includes('**25%** remaining'));
-      assert.ok(embed.fields?.[0]?.value.includes('Gemini `4 Hydrogen` • `4 Neon`'));
+      assert.ok(embed.fields?.[0]?.value.includes('Gemini: 4 Hydrogen · 4 Neon'));
       assert.equal(embed.footer?.text, 'Agylity v0.8.8 • Test notification');
       assert.equal(embed.url, 'https://agylity.example/overview');
     });
@@ -1080,7 +1080,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
 
       assert.equal(
         description({ step: 'completed', model: 'gemini-pro-orchestrator-g1-pro', effort: 'high' }),
-        '-# `gemini-pro-orchestrator-g1-pro`'
+        '-# gemini-pro-orchestrator-g1-pro'
       );
       assert.equal(
         description({
@@ -1089,7 +1089,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
           effort: 'high',
           repositoryName: 'agylity',
         }),
-        '-# `agylity` · `gemini-4-hydrogen · high`'
+        '-# agylity · gemini-4-hydrogen · high'
       );
     });
 
@@ -2087,13 +2087,10 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         completedEmbed.data.fields.find((f: any) => f.name === 'Repository'),
         undefined
       );
-      assert.equal(
-        completedEmbed.data.description,
-        '-# `test-repo` · `gemini-4-hydrogen · medium`'
-      );
+      assert.equal(completedEmbed.data.description, '-# test-repo · gemini-4-hydrogen · medium');
 
       const timelineField = completedEmbed.data.fields.find((f: any) => f.name === 'Timeline');
-      assert.ok(timelineField);
+      assert.equal(timelineField, undefined);
 
       assert.ok(String(completedEmbed.data.footer?.text).startsWith('Agylity v'));
 
@@ -2431,7 +2428,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
 
       const short = 'https://github.com/o/r/issues/7';
       const value = deliverables([short]);
-      assert.equal(value, `[Issue #7](${short})`);
+      assert.equal(value, `[IS #7](${short})`);
     });
 
     it('omits the link entirely when no base URL is configured', () => {
@@ -2518,7 +2515,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.equal(queued.description?.startsWith('**Restore the sidebar rail tooltip**'), true);
       assert.equal(queued.description?.includes('**Prompt:** *'), true);
       assert.equal(
-        queued.description?.endsWith('-# `OtterBoops/agylity` · `claude-sonnet-5-5 · low`'),
+        queued.description?.endsWith('-# OtterBoops/agylity · claude-sonnet-5-5 · low'),
         true
       );
 
@@ -2556,7 +2553,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
         [
           '**Split coordinator settings**',
           'Split the sixteen-field form into four cards and moved runner auth next to the runners.',
-          '-# `OtterBoops/agylity` · `gemini-4-hydrogen`',
+          '-# OtterBoops/agylity · gemini-4-hydrogen',
         ].join('\n')
       );
       assert.equal(completed.description?.includes('**Prompt:**'), false);
@@ -2591,7 +2588,7 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.equal(value.includes('-# resets <t:'), true);
       assert.equal(value.includes('weekly · resets'), false);
       assert.equal(
-        value.endsWith('Gemini `4 Hydrogen` • `4 Neon` • `4 Carbon` • `4 Argon` • `3.8 Flash`'),
+        value.endsWith('Gemini: 4 Hydrogen · 4 Neon · 4 Carbon · 4 Argon · 3.8 Flash'),
         true
       );
     });

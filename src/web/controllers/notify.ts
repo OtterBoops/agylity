@@ -12,19 +12,117 @@ import type { NotificationDestination } from '../../shared/contracts.js';
 type OverridableStringKey =
   'notificationWebhookUrl' | 'webhookSecret' | 'discordToken' | 'discordNotificationChannelId';
 
+type PreviewKind =
+  'alert' | 'queued' | 'completed' | 'failed' | 'early_reset' | 'runner_health' | 'notice';
+
+const PREVIEW_KINDS: ReadonlySet<string> = new Set([
+  'alert',
+  'queued',
+  'completed',
+  'failed',
+  'early_reset',
+  'runner_health',
+  'notice',
+]);
+
+const parsePreviewKind = (raw: unknown): PreviewKind | undefined =>
+  typeof raw === 'string' && PREVIEW_KINDS.has(raw) ? (raw as PreviewKind) : undefined;
+
 const sampleAlert = () => ({
   pool: {
     poolId: 'test-pool',
-    poolGroup: 'claude' as const,
-    displayName: 'Test Notification — Claude',
-    remainingFraction: 0.45,
-    resetTime: new Date(Date.now() + 3 * 3600 * 1000).toISOString(),
-    hoursUntilReset: 3.0,
-    models: ['claude-sonnet'],
+    poolGroup: 'gemini' as const,
+    displayName: 'Gemini Models',
+    remainingFraction: 0.15,
+    resetTime: new Date(Date.now() + 45 * 60 * 1000).toISOString(),
+    hoursUntilReset: 0.75,
+    models: [
+      'Gemini Helium',
+      'Gemini 4 Hydrogen',
+      'Gemini 4 Neon',
+      'Gemini 4 Carbon',
+      'Gemini 4 Argon',
+      'Gemini 3.8 Flash',
+    ],
   },
-  milestoneHours: 3,
-  remainingPercentage: 45,
+  milestoneHours: 1,
+  remainingPercentage: 15,
   triggeredAt: new Date().toISOString(),
+});
+
+const sampleDispatch = (kind: 'queued' | 'completed' | 'failed') => {
+  const now = Date.now();
+  const base = {
+    taskId: `task-test-${kind}`,
+    repositoryName: 'OtterBoops/agylity',
+    model: 'gemini-helium',
+    effort: 'high',
+    timestamp: new Date(now).toISOString(),
+  };
+  if (kind === 'queued') {
+    return {
+      ...base,
+      status: 'polling' as const,
+      title: 'Split coordinator settings',
+      tier: 'immediate' as const,
+      scheduleMode: 'pre_reset' as const,
+      prompt:
+        'Split the settings form into focused cards and keep runner auth next to the runners.',
+    };
+  }
+  if (kind === 'failed') {
+    return {
+      ...base,
+      status: 'failed' as const,
+      title: 'Split coordinator settings',
+      tier: 'backlog' as const,
+      durationMs: 96_000,
+      runnerName: 'runner-2',
+      createdAt: new Date(now - 2 * 60_000).toISOString(),
+      error: 'npm run lint failed: prettier --check . (2 files)',
+    };
+  }
+  return {
+    ...base,
+    status: 'completed' as const,
+    title: 'Split coordinator settings',
+    tier: 'backlog' as const,
+    durationMs: 254_000,
+    branchName: 'agy/preview-split-coordinator-settings',
+    prUrl: 'https://github.com/OtterBoops/agylity/pull/142',
+    originIssueNumber: 118,
+    runnerName: 'runner-2',
+    createdAt: new Date(now - 6 * 60_000).toISOString(),
+    output:
+      'Split the sixteen-field form into four cards and moved runner auth next to the runners.',
+  };
+};
+
+const sampleNotice = () => ({
+  kind: 'early_reset' as const,
+  title: 'Quota reset early',
+  message: 'Gemini Models refilled ahead of its advertised deadline.',
+  path: '/overview',
+  poolGroup: 'gemini',
+  poolName: 'Gemini Models',
+  models: [
+    'Gemini Helium',
+    'Gemini 4 Hydrogen',
+    'Gemini 4 Neon',
+    'Gemini 4 Carbon',
+    'Gemini 4 Argon',
+    'Gemini 3.8 Flash',
+  ],
+  resetTime: new Date(Date.now() + 6 * 3600 * 1000).toISOString(),
+  timestamp: new Date().toISOString(),
+});
+
+const sampleRunnerHealth = () => ({
+  kind: 'runner_health' as const,
+  title: 'Swarm runner offline',
+  message: 'runner-2 missed heartbeats for 2 minutes and was marked offline.',
+  path: '/settings/runners',
+  timestamp: new Date().toISOString(),
 });
 
 type TestNotifier = {
@@ -35,13 +133,45 @@ type TestNotifier = {
     target?: string
   ) => Promise<{ success: boolean; message: string; channel?: string }>;
   notifyQuotaAlert?: (alert: any) => Promise<unknown>;
+  notifyDispatchStatus?: (status: any) => Promise<unknown>;
+  notifyInfo?: (notice: any) => Promise<unknown>;
 };
 
 type TestResult = { success: boolean; message: string; channel: string };
 
-const deliverTest = async (notifier: TestNotifier, channel: string): Promise<TestResult> => {
+const dispatchPreview = async (
+  notifier: TestNotifier,
+  preview: PreviewKind,
+  channel: string
+): Promise<TestResult> => {
+  if (preview === 'alert' && notifier.notifyQuotaAlert) {
+    await notifier.notifyQuotaAlert(sampleAlert());
+  } else if ((preview === 'notice' || preview === 'early_reset') && notifier.notifyInfo) {
+    await notifier.notifyInfo(sampleNotice());
+  } else if (preview === 'runner_health' && notifier.notifyInfo) {
+    await notifier.notifyInfo(sampleRunnerHealth());
+  } else if (
+    (preview === 'queued' || preview === 'completed' || preview === 'failed') &&
+    notifier.notifyDispatchStatus
+  ) {
+    await notifier.notifyDispatchStatus(sampleDispatch(preview));
+  } else if (notifier.testNotification) {
+    const res = await notifier.testNotification();
+    return { success: res.success, message: res.message, channel };
+  }
+  return { success: true, message: `Sent ${preview} preview via ${channel}`, channel };
+};
+
+const deliverTest = async (
+  notifier: TestNotifier,
+  channel: string,
+  preview?: PreviewKind
+): Promise<TestResult> => {
   await notifier.initialize();
   try {
+    if (preview) {
+      return await dispatchPreview(notifier, preview, channel);
+    }
     if (notifier.testNotification) {
       const res = await notifier.testNotification();
       return { success: res.success, message: res.message, channel };
@@ -88,6 +218,7 @@ export const handleTestNotify = async (
       }
       draft = parsedDraft.data;
     }
+    const preview = parsePreviewKind(payload.preview);
     const destinationId =
       typeof payload.destinationId === 'string' ? payload.destinationId.trim() : '';
     const masterKey = options.configStore.getDatabase().getMasterKey();
@@ -107,7 +238,7 @@ export const handleTestNotify = async (
       }
       const channel = destinationChannelName(destination);
       const notifier = await createNotifierForDestination(destination, baseResolved, {});
-      const result = await deliverTest(notifier, channel);
+      const result = await deliverTest(notifier, channel, preview);
       log.info(
         'Test notification executed via Web API (destination: %s, success: %s)',
         channel,
@@ -196,7 +327,11 @@ export const handleTestNotify = async (
     let resultMessage = `Test notification sent via ${channel}!`;
     try {
       if (shouldShutdown) await activeNotifier.initialize();
-      if (activeNotifier.testNotification) {
+      if (preview) {
+        const previewRes = await dispatchPreview(activeNotifier, preview, channel);
+        isSuccess = previewRes.success;
+        resultMessage = previewRes.message;
+      } else if (activeNotifier.testNotification) {
         const testRes = await activeNotifier.testNotification(targetChannel);
         isSuccess = testRes.success;
         resultMessage = testRes.message;

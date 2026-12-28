@@ -6,6 +6,10 @@ export const NotifyTestRequestSchema = z.object({
   destinationId: z.string().optional(),
   /** Test an unsaved draft instance; never persisted. */
   destination: NotificationDestinationSchema.optional(),
+  /** Optional simulator preview kind to dispatch instead of the default ping. */
+  preview: z
+    .enum(['alert', 'queued', 'completed', 'failed', 'early_reset', 'runner_health', 'notice'])
+    .optional(),
   channel: z.string().optional(),
   notificationWebhookUrl: z.string().optional(),
   webhookUrl: z.string().optional(),

@@ -1,36 +1,52 @@
 import { useEffect, useState } from 'preact/hooks';
-import { faCloudArrowDown, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faCloudArrowDown, faHashtag, faXmark } from '@fortawesome/free-solid-svg-icons';
 import type { GithubSyncOptions } from '../../../api';
 import type { CascadeHop } from '../../../types';
+import { Button } from '../../Button';
 import { Icon } from '../../Icon';
 import { ModalDialog } from '../../ModalDialog';
 import { ModelCascadeField } from '../ModelCascadeField';
 import { moveOrderedItem } from '../OrderedItemList';
 import { ComposerRoutineTargets } from '../composer/ComposerRoutineTargets';
 
+export const parseIssueNumberInput = (raw: string): number | null => {
+  const cleaned = raw.trim().replace(/^#/, '');
+  if (!/^\d+$/.test(cleaned)) return null;
+  const parsed = Number(cleaned);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 interface PullIssuesModalProps {
   isOpen: boolean;
   syncing: boolean;
+  importingIssue: boolean;
   repositories: Array<{ id: string; name: string }>;
   onClose: () => void;
   onPull: (options?: GithubSyncOptions) => void;
+  onImportIssue: (repositoryId: string, issueNumber: number) => Promise<boolean>;
 }
 
 export const PullIssuesModal = ({
   isOpen,
   syncing,
+  importingIssue,
   repositories,
   onClose,
   onPull,
+  onImportIssue,
 }: PullIssuesModalProps) => {
   const [repositoryIds, setRepositoryIds] = useState<string[]>([]);
   const [cascade, setCascade] = useState<CascadeHop[]>([]);
+  const [singleRepoId, setSingleRepoId] = useState(repositories[0]?.id ?? '');
+  const [rawIssueNumber, setRawIssueNumber] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setRepositoryIds([]);
     setCascade([]);
-  }, [isOpen]);
+    setSingleRepoId(repositories[0]?.id ?? '');
+    setRawIssueNumber('');
+  }, [isOpen, repositories]);
 
   const unaddedRepositories = repositories.filter((repo) => !repositoryIds.includes(repo.id));
 
@@ -66,6 +82,18 @@ export const PullIssuesModal = ({
     }
     onClose();
     onPull(Object.keys(options).length > 0 ? options : undefined);
+  };
+
+  const singleIssueNumber = parseIssueNumberInput(rawIssueNumber);
+  const canImportSingle = !importingIssue && Boolean(singleRepoId) && singleIssueNumber !== null;
+
+  const handleImportSingle = async () => {
+    if (!canImportSingle || singleIssueNumber === null) return;
+    const ok = await onImportIssue(singleRepoId, singleIssueNumber);
+    if (ok) {
+      setRawIssueNumber('');
+      onClose();
+    }
   };
 
   return (
@@ -116,22 +144,71 @@ export const PullIssuesModal = ({
           onChange={setCascade}
         />
 
+        <div class="flex flex-col gap-2 border-t border-pine-highlight/60 pt-4">
+          <span class="text-xs font-semibold text-pine-subtle">Or import a single issue</span>
+          <div class="flex flex-wrap items-center gap-2">
+            {repositories.length > 1 && (
+              <select
+                aria-label="Repository for single issue import"
+                value={singleRepoId}
+                disabled={importingIssue}
+                onChange={(event) => setSingleRepoId(event.currentTarget.value)}
+                class="min-h-9 max-w-52 flex-1 rounded-lg border border-pine-highlight bg-pine-base px-2.5 text-xs text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
+              >
+                {repositories.map((repo) => (
+                  <option key={repo.id} value={repo.id}>
+                    {repo.name || repo.id}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div class="flex min-h-9 w-36 items-center rounded-lg border border-pine-highlight bg-pine-base px-2.5 focus-within:ring-2 focus-within:ring-pine-iris">
+              <Icon icon={faHashtag} class="size-3 text-pine-muted" />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={rawIssueNumber}
+                disabled={importingIssue}
+                onInput={(event) => setRawIssueNumber(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && canImportSingle) {
+                    event.preventDefault();
+                    void handleImportSingle();
+                  }
+                }}
+                placeholder="issue number"
+                aria-label="GitHub issue number"
+                class="w-full bg-transparent pl-1.5 text-xs text-pine-text placeholder:text-pine-muted focus:outline-hidden disabled:opacity-50"
+              />
+            </div>
+            <Button
+              tone="neutral"
+              variant="soft"
+              size="sm"
+              loading={importingIssue}
+              disabled={!canImportSingle}
+              onClick={() => void handleImportSingle()}
+            >
+              {importingIssue ? 'Importing...' : 'Import #'}
+            </Button>
+          </div>
+        </div>
+
         <div class="flex items-center justify-end gap-2 border-t border-pine-highlight/60 pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            class="min-h-10 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-4 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden sm:min-h-9 sm:text-sm"
-          >
+          <Button tone="neutral" variant="soft" size="md" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            disabled={syncing || repositoryIds.length === 0}
-            class="flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-pine-iris px-4 text-xs font-semibold text-pine-base transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:text-sm"
+            tone="iris"
+            variant="solid"
+            size="md"
+            icon={faCloudArrowDown}
+            loading={syncing}
+            disabled={repositoryIds.length === 0}
           >
-            <Icon icon={faCloudArrowDown} class="size-3.5" />
             <span>{syncing ? 'Pulling...' : 'Pull Issues'}</span>
-          </button>
+          </Button>
         </div>
       </form>
     </ModalDialog>

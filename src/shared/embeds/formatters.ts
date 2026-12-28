@@ -28,12 +28,12 @@ export const formatResetWindow = (rawResetTime?: string): string => {
 
 export const formatModelPills = (models?: string[]): string => {
   if (!models || models.length === 0) return '';
-  return models.map((m) => `\`${m}\``).join(' • ');
+  return models.join(' · ');
 };
 
 /**
- * The same pills with the leading word every model shares lifted out in front, so a pool of five
- * `Gemini 4 ...` entries fits on one line: `Gemini` then `` `4 Hydrogen` • `4 Neon` ``.
+ * The same list with the leading word every model shares lifted out in front, so a pool of
+ * `Gemini ...` entries reads cleanly as `Gemini: 4 Hydrogen · 4 Neon` without bordered chip spam.
  */
 export const formatCompactModelPills = (models?: string[]): string => {
   if (!models || models.length === 0) return '';
@@ -49,7 +49,7 @@ export const formatCompactModelPills = (models?: string[]): string => {
     );
   if (!liftable) return formatModelPills(models);
   const rest = models.map((model) => model.trim().slice(shared.length).trim());
-  return `${shared} ${formatModelPills(rest)}`;
+  return `${shared}: ${formatModelPills(rest)}`;
 };
 
 const PROMPT_LINE_PREFIX = /^(?:\s*(?:#{1,6}|[-*+>]|\d+[.)])\s*)+/;

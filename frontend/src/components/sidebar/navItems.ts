@@ -7,7 +7,6 @@ import {
   faGear,
   faList,
   faNetworkWired,
-  faPuzzlePiece,
   faServer,
   type IconDefinition,
 } from '@fortawesome/free-solid-svg-icons';
@@ -73,12 +72,6 @@ export const buildNavItems = (currentPath: string, coordinatorEnabled: boolean) 
       label: 'Repositories',
       icon: faCodeBranch,
       active: sectionActive('repositories'),
-    },
-    {
-      href: '/settings/extensions',
-      label: 'Extensions',
-      icon: faPuzzlePiece,
-      active: sectionActive('extensions'),
     },
   ];
 

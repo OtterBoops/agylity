@@ -3,7 +3,7 @@ const SETTINGS_SECTIONS = [
   { id: 'coordinator', label: 'Coordinator' },
   { id: 'runners', label: 'Runners' },
   { id: 'repositories', label: 'Repositories' },
-  { id: 'extensions', label: 'Extensions' },
+  { id: 'extensions', label: 'Skills & Rules' },
 ] as const;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];

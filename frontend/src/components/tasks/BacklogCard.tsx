@@ -10,6 +10,7 @@ import { useModelCatalog } from '../../state/modelCatalogStore';
 import { configStore, useStore } from '../../state';
 import { DEFAULT_DISPATCH_MODEL } from '../../../../src/shared/models.ts';
 import { modelChainLabel, retiredCascadeModels } from './ModelCascadeField';
+import { stripGhTitlePrefix } from './executionRow';
 
 const backlogStatusBadgeClass = (status: BacklogStatus): string =>
   status === 'completed'
@@ -89,10 +90,10 @@ export const BacklogCard = ({
             event.stopPropagation();
             onEdit?.();
           }}
-          aria-label={`Edit ${item.title}`}
+          aria-label={`Edit ${stripGhTitlePrefix(item.title)}`}
           class="w-full cursor-pointer rounded-sm text-left wrap-break-word focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
         >
-          {item.title}
+          {stripGhTitlePrefix(item.title)}
         </button>
       </h3>
       <p class="line-clamp-2 text-xs text-pine-subtle" title={item.prompt}>

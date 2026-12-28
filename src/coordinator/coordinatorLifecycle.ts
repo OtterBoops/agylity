@@ -254,6 +254,10 @@ export const reportTaskStatus = async (
     }
   }
 
+  const runnerName = updated.runnerId
+    ? (core.queue.runners.getRunner(updated.runnerId)?.name ?? updated.runnerId)
+    : undefined;
+
   await core.notifyBestEffort({
     taskId: updated.id,
     status: statusStep,
@@ -262,11 +266,15 @@ export const reportTaskStatus = async (
     scheduleMode: updated.scheduleMode,
     repositoryName: updated.repositoryName,
     repositoryPath: updated.repositoryPath,
+    cloneUrl: updated.cloneUrl,
     prompt: updated.prompt,
     branchName: updated.branchName,
+    prUrl: updated.prUrl,
+    originIssueNumber: updated.originIssueNumber,
     issueUrls: updated.issueUrls,
     model: updated.model,
     effort: modelSupportsEffort(updated.model) ? updated.effort : undefined,
+    runnerName,
     output: updated.output,
     error: updated.error,
     durationMs: updated.durationMs,

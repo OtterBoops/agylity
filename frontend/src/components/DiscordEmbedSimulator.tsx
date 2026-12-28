@@ -1,4 +1,5 @@
-import { faEye } from '@fortawesome/free-solid-svg-icons';
+import { faEye, faPaperPlane } from '@fortawesome/free-solid-svg-icons';
+import { Button } from './Button';
 import { Card } from './Card';
 import { Icon } from './Icon';
 import {
@@ -39,6 +40,8 @@ interface DiscordEmbedSimulatorProps {
   onPreviewChange: (preview: SimulatorPreview) => void;
   pingOwner: boolean;
   ownerUserId: string;
+  testing?: boolean;
+  onSendTest?: () => void;
 }
 
 const EMBED_OPTIONS = { baseUrl: 'https://agylity.example', version: APP_VERSION };
@@ -138,6 +141,8 @@ const buildPreview = (preview: SimulatorPreview): StandardEmbed => {
       effort: 'high',
       durationMs: 254_000,
       branchName: 'agy/preview-split-coordinator-settings',
+      prUrl: 'https://github.com/OtterBoops/agylity/pull/142',
+      originIssueNumber: 118,
       runnerName: 'runner-2',
       createdAt: minutesAgo(6, now),
       timestamp: new Date(now).toISOString(),
@@ -165,25 +170,47 @@ const stampText = (token: string): string => {
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 
-/** Discord markdown, in the two flavours the builders emit: bold/italic/code inline, `-#` subtext. */
+/** Discord markdown, in the flavours the builders emit: links, timestamps, bold/italic/code, `-#` subtext. */
 const renderInline = (text: string) => {
   const nodes: (string | preact.JSX.Element)[] = [];
-  const pattern = /(<t:\d+:[RTFtdf]>|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+  const pattern =
+    /(\[[^\]]+\]\(https?:\/\/[^)]+\)|<t:\d+:[RTFtdf]>|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
     if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
     const token = match[0];
     const key = `${match.index}-${token}`;
-    if (token.startsWith('<t:')) {
-      nodes.push(stampText(token));
+    if (token.startsWith('[')) {
+      const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/.exec(token);
+      if (linkMatch) {
+        nodes.push(
+          <a
+            key={key}
+            href={linkMatch[2]}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-[#00a8fc] hover:underline"
+          >
+            {linkMatch[1]}
+          </a>
+        );
+      } else {
+        nodes.push(token);
+      }
+    } else if (token.startsWith('<t:')) {
+      nodes.push(
+        <span key={key} class="rounded-[3px] bg-white/10 px-1 py-0.5 text-[12px] text-[#dbdee1]">
+          {stampText(token)}
+        </span>
+      );
     } else if (token.startsWith('**')) {
       nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
     } else if (token.startsWith('`')) {
       nodes.push(
         <code
           key={key}
-          class="rounded-sm bg-[#1e1f22] px-1 py-0.5 font-mono text-[12px] text-[#dbdee1]"
+          class="rounded-[3px] border border-white/10 bg-[#1e1f22] px-1 py-0.5 font-mono text-[12px] text-[#dbdee1]"
         >
           {token.slice(1, -1)}
         </code>
@@ -244,6 +271,8 @@ export const DiscordEmbedSimulator = ({
   onPreviewChange,
   pingOwner,
   ownerUserId,
+  testing = false,
+  onSendTest,
 }: DiscordEmbedSimulatorProps) => {
   const embed = buildPreview(preview);
   const accent = `#${(embed.color ?? 0x5865f2).toString(16).padStart(6, '0')}`;
@@ -256,22 +285,37 @@ export const DiscordEmbedSimulator = ({
           <Icon icon={faEye} class="size-4.5 text-pine-iris" />
           <h2 class="text-lg font-semibold text-pine-text">Live Embed Simulator</h2>
         </div>
-        <div class="flex flex-wrap items-center gap-1">
-          {PREVIEWS.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              onClick={() => onPreviewChange(entry.id)}
-              aria-pressed={preview === entry.id}
-              class={`cursor-pointer rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                preview === entry.id
-                  ? 'border-pine-iris bg-pine-overlay font-semibold text-pine-text'
-                  : 'border-pine-highlight text-pine-subtle hover:bg-pine-overlay hover:text-pine-text'
-              }`}
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-1">
+            {PREVIEWS.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => onPreviewChange(entry.id)}
+                aria-pressed={preview === entry.id}
+                class={`inline-flex min-h-11 cursor-pointer items-center rounded-sm border px-2.5 text-xs font-semibold transition-colors sm:min-h-7 ${
+                  preview === entry.id
+                    ? 'border-pine-iris bg-pine-overlay text-pine-text'
+                    : 'border-pine-highlight text-pine-subtle hover:bg-pine-overlay hover:text-pine-text'
+                }`}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+          {onSendTest && (
+            <Button
+              tone="iris"
+              variant="soft"
+              size="xs"
+              icon={faPaperPlane}
+              loading={testing}
+              onClick={onSendTest}
+              title="Send this preview embed to your active notification channels"
             >
-              {entry.label}
-            </button>
-          ))}
+              <span>{testing ? 'Sending...' : 'Send test'}</span>
+            </Button>
+          )}
         </div>
       </div>
       <p class="text-xs text-pine-subtle">

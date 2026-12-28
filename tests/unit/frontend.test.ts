@@ -168,8 +168,8 @@ describe('Frontend: derived issue-filed display status', () => {
 
 describe('Frontend: GitHub link labels', () => {
   it('shortens an issue URL to its number', () => {
-    assert.equal(githubIssueLabel('https://github.com/OtterBoops/agylity/issues/14'), '#14');
-    assert.equal(githubIssueLabel('https://github.com/OtterBoops/agylity/issues/14?x=1'), '#14');
+    assert.equal(githubIssueLabel('https://github.com/OtterBoops/agylity/issues/14'), 'IS #14');
+    assert.equal(githubIssueLabel('https://github.com/OtterBoops/agylity/issues/14?x=1'), 'IS #14');
   });
 
   it('labels a pull request with its number, distinct from an issue label', () => {
@@ -622,7 +622,7 @@ describe('Frontend hardening: bulk action selection pruning', () => {
 
 describe('Frontend: single GitHub issue import', () => {
   it('parses positive integers with or without a leading # and rejects invalid input', async () => {
-    const form = await importClient('../../frontend/src/components/tasks/view/ImportIssueForm.tsx');
+    const form = await importClient('../../frontend/src/components/tasks/view/PullIssuesModal.tsx');
     const parse = form.parseIssueNumberInput as (raw: string) => number | null;
 
     assert.equal(parse('42'), 42);

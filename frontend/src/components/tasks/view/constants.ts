@@ -5,7 +5,7 @@ export const ABORT_CONFIRM_WINDOW_MS = 3000;
 
 export const CARD_GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
 
-export const TASK_PAGE_SIZE = 100;
+export const TASK_PAGE_SIZE = 50;
 export const MAX_VISIBLE_TASKS = 500;
 export const BULK_PAUSE_CHUNK = 200;
 export const HIGHLIGHT_MS = 2500;

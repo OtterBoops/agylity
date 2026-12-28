@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'preact/hooks';
-import { setAutonomyQuench } from '../api';
 import type { BacklogTaskRecord, RepositoryConfig, RoutineTaskRecord, SwarmTask } from '../types';
 import { configStore, useStore } from '../state';
 import { pushToast, type ToastTone } from '../state/toastStore';
@@ -49,39 +48,10 @@ export const TasksView = ({
   const githubSyncConfigured = repos.length > 0;
   const routinesEnabled = config.resolved?.routinesEnabled !== false;
   const [pullModalOpen, setPullModalOpen] = useState(false);
-  const [pausingAutonomy, setPausingAutonomy] = useState(false);
 
   const showNotification = useCallback((tone: ToastTone, title: string, message?: string) => {
     pushToast({ tone, title, message });
   }, []);
-
-  const handlePauseAutonomy = useCallback(
-    async (durationMinutes: number) => {
-      setPausingAutonomy(true);
-      try {
-        await setAutonomyQuench(durationMinutes);
-        const label =
-          durationMinutes >= 60 && durationMinutes % 60 === 0
-            ? `${durationMinutes / 60}h`
-            : `${durationMinutes}m`;
-        showNotification(
-          'success',
-          `Autonomy paused for ${label}`,
-          'Manual dispatches still run immediately.'
-        );
-        onRefresh?.();
-      } catch (err) {
-        showNotification(
-          'error',
-          'Failed to pause autonomy',
-          err instanceof Error ? err.message : undefined
-        );
-      } finally {
-        setPausingAutonomy(false);
-      }
-    },
-    [onRefresh, showNotification]
-  );
 
   const {
     tasks,
@@ -231,18 +201,18 @@ export const TasksView = ({
       <TasksToolbar
         githubSyncConfigured={githubSyncConfigured}
         syncingGithub={syncingGithub}
-        pausingAutonomy={pausingAutonomy}
         onSyncGithub={() => setPullModalOpen(true)}
-        onPauseAutonomy={(minutes) => void handlePauseAutonomy(minutes)}
         onNewTask={() => onOpenComposer?.({})}
       />
 
       <PullIssuesModal
         isOpen={pullModalOpen}
         syncing={syncingGithub}
+        importingIssue={importingIssue}
         repositories={repos}
         onClose={() => setPullModalOpen(false)}
         onPull={(options) => void handleSyncGithub(options)}
+        onImportIssue={handleImportIssue}
       />
 
       <div class="flex flex-col">
@@ -269,13 +239,10 @@ export const TasksView = ({
           items={shownBacklog}
           emptyCopy={backlogEmptyCopy}
           finishedCount={finishedCount}
-          repositories={repos}
-          importingIssue={importingIssue}
           highlightedId={highlightedId}
           actionId={backlogActionId}
           pendingDelete={pendingDelete}
           repositoryLabel={repoLabel}
-          onImportIssue={handleImportIssue}
           onOpenFinished={openFinishedDrawer}
           onDispatch={handleDispatchBacklog}
           onEdit={(item) => onOpenComposer?.({ backlog: item })}
@@ -308,7 +275,6 @@ export const TasksView = ({
               void handleDeleteRoutine(id);
             }}
             onCancelDelete={() => setPendingDelete(null)}
-            onRoutinesChanged={() => void loadRoutines()}
           />
         )}
 

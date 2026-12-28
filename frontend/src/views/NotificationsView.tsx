@@ -161,6 +161,27 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
     }
   };
 
+  const [testingPreview, setTestingPreview] = useState(false);
+
+  const handleTestPreview = async () => {
+    setTestingPreview(true);
+    try {
+      const res = await testDestination({ preview });
+      if (res.success) {
+        pushSuccessToast(`Sent ${preview} preview`, res.message);
+      } else {
+        pushErrorToast('Preview test failed', res.message);
+      }
+    } catch (err: any) {
+      pushErrorToast(
+        'Preview test failed',
+        err?.message || 'Delivery failed or target unreachable'
+      );
+    } finally {
+      setTestingPreview(false);
+    }
+  };
+
   return (
     <SettingsLayout>
       <section class="flex flex-col gap-4">
@@ -357,6 +378,8 @@ export const NotificationsView = ({ config, onSaved }: NotificationsViewProps) =
         onPreviewChange={setPreview}
         pingOwner={pingsEnabled && pingEvents.includes(previewKind(preview))}
         ownerUserId={ownerUserId}
+        testing={testingPreview}
+        onSendTest={() => void handleTestPreview()}
       />
     </SettingsLayout>
   );

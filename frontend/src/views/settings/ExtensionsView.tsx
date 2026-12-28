@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import {
   faArrowRight,
+  faBook,
   faChevronDown,
   faChevronUp,
   faMinus,
   faPlus,
-  faPuzzlePiece,
   faTrash,
 } from '@fortawesome/free-solid-svg-icons';
 import { Link } from 'preact-router/match';
 import { RUNNER_EXTENSION_NAME_RE } from '../../../../src/shared/contracts.ts';
 import { createExtension, deleteExtension, getExtensions, updateExtension } from '../../api';
 import type { ConfigData, RunnerExtensionKind, RunnerExtensionRecord } from '../../types';
+import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Checkbox } from '../../components/Checkbox';
 import { Icon } from '../../components/Icon';
@@ -328,8 +329,11 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
       <SettingsLayout>
         <Card class="p-6">
           <div class="mb-1 flex flex-wrap items-center gap-2">
-            <Icon icon={faPuzzlePiece} class="size-5 text-pine-subtle" />
-            <h2 class="text-lg font-semibold text-pine-text">Extensions</h2>
+            <Icon icon={faBook} class="size-5 text-pine-subtle" />
+            <h2 class="text-lg font-semibold text-pine-text">Skills &amp; Rules</h2>
+            <span class="rounded-full border border-pine-gold/40 bg-pine-gold/15 px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-gold uppercase">
+              Beta
+            </span>
             <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
               Coordinator Off
             </span>
@@ -346,7 +350,7 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
               <span>General Settings</span>
               <Icon icon={faArrowRight} class="size-3" />
             </Link>{' '}
-            to sync extensions to runners.
+            to sync skills and rules to runners.
           </p>
         </Card>
       </SettingsLayout>
@@ -358,8 +362,11 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
       <Card class="flex flex-col gap-4 p-4">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <Icon icon={faPuzzlePiece} class="size-5 shrink-0 text-pine-iris" />
-            <h2 class="text-lg font-semibold text-pine-text">Extensions</h2>
+            <Icon icon={faBook} class="size-5 shrink-0 text-pine-iris" />
+            <h2 class="text-lg font-semibold text-pine-text">Skills &amp; Rules</h2>
+            <span class="rounded-full border border-pine-gold/40 bg-pine-gold/15 px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-gold uppercase">
+              Beta
+            </span>
             {bundleHash && (
               <span
                 title={`Bundle SHA-256: ${bundleHash}`}
@@ -370,14 +377,20 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
             )}
           </div>
 
-          <button
-            type="button"
+          <Button
+            tone="iris"
+            variant="soft"
+            size="md"
+            icon={showCreateForm ? faMinus : faPlus}
             onClick={() => setShowCreateForm((prev) => !prev)}
-            class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-pine-iris/40 bg-pine-iris/15 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris hover:text-pine-base sm:text-sm"
           >
-            <Icon icon={showCreateForm ? faMinus : faPlus} class="size-3" />
-            <span>{showCreateForm ? 'Hide Form' : 'New Extension'}</span>
-          </button>
+            <span>{showCreateForm ? 'Hide Form' : 'New Skill or Rule'}</span>
+          </Button>
+        </div>
+
+        <div class="rounded-lg border border-pine-gold/30 bg-pine-gold/10 px-3 py-2 text-xs text-pine-gold">
+          [Beta] This screen is hidden from navigation while the skills and rules workflow is still
+          settling. Format, sync behavior, and layout may change.
         </div>
 
         <p class="text-xs text-pine-subtle">
@@ -390,7 +403,7 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
             <ExtensionForm
               draft={createDraft}
               busy={createBusy}
-              submitLabel="Create Extension"
+              submitLabel="Create"
               onChange={setCreateDraft}
               onSubmit={() => void handleCreate()}
               onCancel={() => {
@@ -417,7 +430,7 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
 
       {!loading && extensions.length === 0 && !loadError && (
         <Card class="p-6 text-sm text-pine-subtle">
-          No runner extensions defined yet. Create a skill or rule above to distribute it to your
+          No skills or rules defined yet. Create a skill or rule above to distribute it to your
           swarm runners.
         </Card>
       )}

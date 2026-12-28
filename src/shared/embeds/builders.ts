@@ -1,7 +1,6 @@
 import type { StandardEmbed, EmbedField } from './types.js';
 import {
   formatCompactModelPills,
-  formatModelPills,
   formatPromptPreview,
   formatResetWindow,
   isTerminalStep,
@@ -102,19 +101,19 @@ export const buildInfoNoticeEmbed = (
     });
   }
 
-  if (notice.models && notice.models.length > 0) {
-    fields.push({
-      name: 'Models',
-      value: formatModelPills(notice.models).slice(0, 1024),
-      inline: true,
-    });
-  }
-
   if (notice.resetTime) {
     fields.push({
       name: 'Reset',
       value: formatResetWindow(notice.resetTime),
       inline: true,
+    });
+  }
+
+  if (notice.models && notice.models.length > 0) {
+    fields.push({
+      name: 'Models',
+      value: formatCompactModelPills(notice.models).slice(0, 1024),
+      inline: false,
     });
   }
 
@@ -197,25 +196,56 @@ export const formatDurationHuman = (durationMs?: number): string => {
   return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
 };
 
+const GH_TITLE_PREFIX_RE = /^\[GH #(\d+)\]\s*/i;
+
+const stripGhTitlePrefix = (text: string): string => text.replace(GH_TITLE_PREFIX_RE, '');
+
+const renderPrLink = (url: string): string => {
+  const number = /\/pull\/(\d+)/.exec(url)?.[1];
+  return number ? `[PR #${number}](${url})` : `[PR](${url})`;
+};
+
+const renderSourceIssueLink = (status: DispatchStatusUpdate): string => {
+  const match = GH_TITLE_PREFIX_RE.exec(status.title ?? '');
+  const issueNum =
+    typeof status.originIssueNumber === 'number' && status.originIssueNumber > 0
+      ? status.originIssueNumber
+      : match?.[1]
+        ? Number(match[1])
+        : undefined;
+  if (!issueNum) return '';
+  const clone = (status.cloneUrl ?? '').trim();
+  const httpsSlug = /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(clone)?.[1];
+  const sshSlug = /^git@github\.com:([^/\s]+\/[^/\s]+?)(?:\.git)?$/i.exec(clone)?.[1];
+  const repoName = (status.repositoryName ?? '').trim();
+  const slug =
+    httpsSlug ??
+    sshSlug ??
+    (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoName) ? repoName : undefined);
+  return slug
+    ? `[IS #${issueNum}](https://github.com/${slug}/issues/${issueNum})`
+    : `IS #${issueNum}`;
+};
+
 /** The run's own name, falling back to its prompt only where the prompt is not routine boilerplate. */
 export const formatDispatchTitle = (status: DispatchStatusUpdate): string => {
-  const explicit = status.title?.trim();
+  const explicit = stripGhTitlePrefix(status.title?.trim() ?? '');
   if (explicit) return explicit.slice(0, 100);
   if (status.tier === 'routine') return '';
   return formatPromptPreview(status.prompt ?? '', 100);
 };
 
-/** Repository and model formatted as a single Discord subtext pill line. */
+/** Repository and model formatted as a single Discord subtext line. */
 export const formatDispatchMeta = (status: DispatchStatusUpdate): string => {
-  const pills: string[] = [];
+  const parts: string[] = [];
   const repository = status.repositoryName?.trim();
-  if (repository) pills.push(`\`${repository.slice(0, 100)}\``);
+  if (repository) parts.push(repository.slice(0, 100));
   if (status.model) {
     // A model with no effort variants never ran at one, so the line must not claim it did.
     const effort = status.effort && modelSupportsEffort(status.model) ? ` · ${status.effort}` : '';
-    pills.push(`\`${status.model}${effort}\``);
+    parts.push(`${status.model}${effort}`);
   }
-  return pills.length > 0 ? `-# ${pills.join(' · ')}` : '';
+  return parts.length > 0 ? `-# ${parts.join(' · ')}` : '';
 };
 
 // One labelled link per issue, fitted to the 100-char value budget the other dispatch fields use;
@@ -223,7 +253,7 @@ export const formatDispatchMeta = (status: DispatchStatusUpdate): string => {
 const renderIssueLinks = (urls: readonly string[]): string => {
   const links = urls.map((url) => {
     const number = /\/issues\/(\d+)/.exec(url)?.[1];
-    return number ? `[Issue #${number}](${url})` : `[Issue](${url})`;
+    return number ? `[IS #${number}](${url})` : `[IS](${url})`;
   });
   const fitted: string[] = [];
   for (const link of links) {
@@ -253,16 +283,21 @@ export const buildDispatchStatusEmbed = (
 
   const fields: EmbedField[] = [];
 
-  if (status.createdAt && isTerminal) {
-    const startEpoch = Math.floor(new Date(status.createdAt).getTime() / 1000);
-    const endEpoch = Math.floor(new Date(status.timestamp || Date.now()).getTime() / 1000);
-    if (!Number.isNaN(startEpoch) && !Number.isNaN(endEpoch)) {
-      fields.push({
-        name: 'Timeline',
-        value: `<t:${startEpoch}:T> → <t:${endEpoch}:T>`,
-        inline: true,
-      });
-    }
+  if (status.prUrl) {
+    fields.push({
+      name: 'Pull Request',
+      value: renderPrLink(status.prUrl),
+      inline: true,
+    });
+  }
+
+  const sourceIssue = renderSourceIssueLink(status);
+  if (sourceIssue) {
+    fields.push({
+      name: 'Source Issue',
+      value: sourceIssue,
+      inline: true,
+    });
   }
 
   if (status.runnerName) {

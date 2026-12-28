@@ -14,9 +14,15 @@ import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { resolveTaskTitle, UNTITLED_TASK_TITLE } from '../../../../src/shared/titles.ts';
 import { getTask } from '../../api';
 import { formatDateTime, formatDuration, useTimeFormat } from '../../utils/time';
+import { Button } from '../Button';
 import { Icon } from '../Icon';
 import { isActiveTaskStatus, isLiveTaskStatus } from './badges';
-import { githubIssueLabel } from './executionRow';
+import {
+  githubIssueLabel,
+  githubPrLabel,
+  stripGhTitlePrefix,
+  taskSourceIssue,
+} from './executionRow';
 import { taskDisplayBadgeClass, taskDisplayStatusLabel } from './statusLabels';
 import { PrStatusBadge } from './PrStatusBadge';
 
@@ -186,82 +192,83 @@ export const ExecutionInspectorContent = ({
     canRetry &&
     Boolean(live.branchName && live.branchName !== 'main' && live.branchName !== 'master');
   // resolveTaskTitle owns the prompt fallback, so the ID heading is only for a task with neither.
-  const title = resolveTaskTitle(live.title, live.prompt);
+  const title = stripGhTitlePrefix(resolveTaskTitle(live.title, live.prompt));
   const heading =
     title === UNTITLED_TASK_TITLE
       ? live.taskNumber
         ? `Task #${live.taskNumber}`
         : 'Task details'
       : title;
+  const sourceIssue = taskSourceIssue(live);
 
   return (
     <>
-      <div class="flex items-start justify-between border-b border-pine-highlight pb-3">
+      <div class="flex items-start justify-between gap-3 border-b border-pine-highlight pb-3">
         <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <h2
-              id="execution-inspector-title"
-              tabIndex={-1}
-              data-drawer-focus
-              class="text-base font-bold wrap-break-word text-pine-text focus:outline-hidden"
-            >
-              {heading}
-            </h2>
+          <h2
+            id="execution-inspector-title"
+            tabIndex={-1}
+            data-drawer-focus
+            class="text-base/snug font-bold wrap-break-word text-pine-text focus:outline-hidden"
+          >
+            {heading}
+          </h2>
+          <div class="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-xs text-pine-subtle">
             <span
-              class={`rounded-sm border px-2 py-0.5 text-xs font-bold whitespace-nowrap uppercase ${taskDisplayBadgeClass(live)}`}
+              class={`rounded-sm border px-2 py-0.5 font-sans text-xs font-bold whitespace-nowrap uppercase ${taskDisplayBadgeClass(live)}`}
             >
               {taskDisplayStatusLabel(live)}
             </span>
+            <span>
+              #{live.taskNumber ?? 0} &bull; {live.repositoryName} &bull; {live.model}
+              {modelSupportsEffort(live.model) ? ` (${live.effort})` : ''}
+            </span>
           </div>
-          <p class="mt-1 font-mono text-xs text-pine-subtle">
-            #{live.taskNumber ?? 0} &bull; {live.repositoryName} &bull; {live.model}
-            {modelSupportsEffort(live.model) ? ` (${live.effort})` : ''}
-          </p>
         </div>
-        <div class="ml-2 flex shrink-0 items-center gap-2">
+        <div class="flex shrink-0 items-center gap-2">
           {canAbort && onAbort && (
-            <button
-              type="button"
+            <Button
+              tone="danger"
+              variant="soft"
+              size="md"
               onClick={() => onAbort(live.id)}
               disabled={actionLoading}
-              class="h-9 cursor-pointer rounded-lg border border-pine-love/40 px-3 text-xs font-semibold whitespace-nowrap text-pine-love transition-colors hover:bg-pine-love/15 focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden disabled:opacity-50"
             >
               {abortArmed ? 'Confirm abort' : 'Abort'}
-            </button>
+            </Button>
           )}
           {canFollowUp && onFollowUp && (
-            <button
-              type="button"
+            <Button
+              tone="iris"
+              variant="soft"
+              size="md"
               onClick={() => onFollowUp(live)}
               disabled={actionLoading}
-              class="h-9 cursor-pointer rounded-lg border border-pine-iris/50 bg-pine-iris/10 px-3 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris/20 focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
             >
               Follow up
-            </button>
+            </Button>
           )}
           {canRetry && onRetry && (
-            <button
-              type="button"
+            <Button
+              tone="neutral"
+              variant="soft"
+              size="md"
               onClick={() => onRetry(live.id)}
               disabled={actionLoading}
-              class="h-9 cursor-pointer rounded-lg border border-pine-highlight px-3 text-xs font-semibold whitespace-nowrap text-pine-text transition-colors hover:bg-pine-overlay focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
             >
               Retry
-            </button>
+            </Button>
           )}
           {!canAbort && onDelete && (
-            <button
-              type="button"
+            <Button
+              tone="danger"
+              variant={deleteArmed ? 'solid' : 'soft'}
+              size="md"
               onClick={() => onDelete(live.id)}
               disabled={actionLoading}
-              class={`h-9 cursor-pointer rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden disabled:opacity-50 ${
-                deleteArmed
-                  ? 'border-pine-love bg-pine-love text-pine-base'
-                  : 'border-pine-love/40 text-pine-love hover:bg-pine-love/15'
-              }`}
             >
               {deleteArmed ? 'Confirm delete' : 'Delete'}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -296,18 +303,27 @@ export const ExecutionInspectorContent = ({
           live.numTurns !== undefined) && (
           <div>
             <h3 class="mb-1 text-xs font-semibold text-pine-subtle uppercase">Token Usage</h3>
-            <div class="grid grid-cols-1 gap-3 rounded-lg border border-pine-highlight bg-pine-overlay/30 p-3 sm:grid-cols-3">
-              <DetailItem label="Turns">
-                {live.numTurns !== undefined ? live.numTurns : '\u2014'}
-              </DetailItem>
-              <DetailItem label="Total Tokens">
-                {live.totalTokens !== undefined ? formatTokenCount(live.totalTokens) : '\u2014'}
-              </DetailItem>
-              <DetailItem label="Thinking Tokens">
-                {live.thinkingTokens !== undefined
-                  ? formatTokenCount(live.thinkingTokens)
-                  : '\u2014'}
-              </DetailItem>
+            <div class="grid grid-cols-1 divide-y divide-pine-highlight/60 rounded-lg border border-pine-highlight bg-pine-overlay/30 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              <div class="flex flex-col items-center justify-center px-3 py-2.5 text-center">
+                <span class="text-pine-subtle">Turns</span>
+                <span class="mt-0.5 font-mono text-sm font-semibold text-pine-text tabular-nums">
+                  {live.numTurns !== undefined ? live.numTurns : '\u2014'}
+                </span>
+              </div>
+              <div class="flex flex-col items-center justify-center px-3 py-2.5 text-center">
+                <span class="text-pine-subtle">Total Tokens</span>
+                <span class="mt-0.5 font-mono text-sm font-semibold text-pine-text tabular-nums">
+                  {live.totalTokens !== undefined ? formatTokenCount(live.totalTokens) : '\u2014'}
+                </span>
+              </div>
+              <div class="flex flex-col items-center justify-center px-3 py-2.5 text-center">
+                <span class="text-pine-subtle">Thinking Tokens</span>
+                <span class="mt-0.5 font-mono text-sm font-semibold text-pine-text tabular-nums">
+                  {live.thinkingTokens !== undefined
+                    ? formatTokenCount(live.thinkingTokens)
+                    : '\u2014'}
+                </span>
+              </div>
             </div>
           </div>
         )}
@@ -331,6 +347,23 @@ export const ExecutionInspectorContent = ({
             <DetailItem label="Branch" span>
               {live.branchName || '\u2014'}
             </DetailItem>
+            {sourceIssue && (
+              <DetailItem label="Source Issue">
+                {sourceIssue.url && isHttpUrl(sourceIssue.url) ? (
+                  <a
+                    href={sourceIssue.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    class="inline-flex items-center gap-1 text-pine-iris hover:underline"
+                  >
+                    <span>{sourceIssue.label}</span>
+                    <Icon icon={faExternalLinkAlt} class="size-2.5" />
+                  </a>
+                ) : (
+                  <span>{sourceIssue.label}</span>
+                )}
+              </DetailItem>
+            )}
             <DetailItem label="Pull Request">
               {live.prUrl ? (
                 <span class="flex flex-wrap items-center gap-2">
@@ -340,7 +373,7 @@ export const ExecutionInspectorContent = ({
                     rel="noreferrer"
                     class="inline-flex items-center gap-1 text-pine-iris hover:underline"
                   >
-                    <span>View PR</span>
+                    <span>{githubPrLabel(live.prUrl)}</span>
                     <Icon icon={faExternalLinkAlt} class="size-2.5" />
                   </a>
                   {trackedPr && <PrStatusBadge pr={trackedPr} />}
@@ -351,7 +384,7 @@ export const ExecutionInspectorContent = ({
                 </span>
               )}
             </DetailItem>
-            <DetailItem label="Issues">
+            <DetailItem label="Filed Issues">
               {live.issueUrls && live.issueUrls.length > 0 ? (
                 <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
                   {live.issueUrls.map((url) => (

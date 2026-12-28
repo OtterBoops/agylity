@@ -1,10 +1,14 @@
-import { faArrowRight, faNetworkWired } from '@fortawesome/free-solid-svg-icons';
+import { useCallback, useState } from 'preact/hooks';
+import { faArrowRight, faClipboardCheck, faNetworkWired } from '@fortawesome/free-solid-svg-icons';
 import { Link } from 'preact-router/match';
-import type { ConfigData } from '../../types';
+import { getRoutines } from '../../api';
+import type { ConfigData, RoutineTaskRecord } from '../../types';
+import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Icon } from '../../components/Icon';
 import { SettingsForm } from '../../components/SettingsForm';
 import { SettingsLayout } from '../../components/SettingsLayout';
+import { RoutineAuditDrawer } from '../../components/tasks/RoutineAuditDrawer';
 import { DISPATCH_SAFETY_FIELDS, GIT_GITHUB_FIELDS, SCHEDULING_FIELDS } from '../../config/fields';
 import { toModelOptions, useModelCatalog } from '../../state/modelCatalogStore';
 
@@ -15,6 +19,22 @@ interface CoordinatorViewProps {
 
 export const CoordinatorView = ({ config, onChanged }: CoordinatorViewProps) => {
   const catalog = useModelCatalog();
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [routines, setRoutines] = useState<RoutineTaskRecord[]>([]);
+
+  const loadRoutines = useCallback(async () => {
+    try {
+      const list = await getRoutines();
+      setRoutines(list);
+    } catch {
+      // Drawer handles audit fetch errors directly.
+    }
+  }, []);
+
+  const handleOpenAudit = () => {
+    setAuditOpen(true);
+    void loadRoutines();
+  };
 
   if (!config.resolved?.coordinatorEnabled) {
     return (
@@ -72,6 +92,37 @@ export const CoordinatorView = ({ config, onChanged }: CoordinatorViewProps) => 
         onSaved={onChanged}
         modelOptions={toModelOptions(catalog.models)}
       />
+
+      <Card class="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+        <div class="flex min-w-0 flex-1 flex-col gap-1">
+          <div class="flex items-center gap-2">
+            <Icon icon={faClipboardCheck} class="size-4 text-pine-iris" />
+            <h3 class="text-sm font-semibold text-pine-text">Routine Audit</h3>
+          </div>
+          <p class="text-xs text-pine-subtle">
+            Inspect per-routine run stats, no-op rates, and PR outcomes, or run an optional
+            on-demand LLM audit to catch overlapping prompts and stale schedules.
+          </p>
+        </div>
+        <Button
+          tone="neutral"
+          variant="soft"
+          size="sm"
+          icon={faClipboardCheck}
+          iconClass="text-pine-iris"
+          onClick={handleOpenAudit}
+        >
+          <span>Audit Routines</span>
+        </Button>
+      </Card>
+
+      {auditOpen && (
+        <RoutineAuditDrawer
+          routines={routines}
+          onClose={() => setAuditOpen(false)}
+          onRoutinesChanged={() => void loadRoutines()}
+        />
+      )}
     </SettingsLayout>
   );
 };

@@ -96,15 +96,7 @@ export const ExecutionsPanel = ({
         id="executions-heading"
         title="Execution History"
         count={executionsInitialLoaded ? bucketTotal : loadedCount}
-      >
-        {(hasMoreTasks || cappedTasks) && (
-          <span class="font-mono text-xs text-pine-subtle tabular-nums">
-            {cappedTasks
-              ? `showing ${loadedCount} of ${totalTasks}`
-              : `showing ${visibleTasks.length}`}
-          </span>
-        )}
-      </SectionHeader>
+      />
 
       <div class="flex flex-col">
         <div ref={filterSentinelRef} aria-hidden="true" class="h-0" />

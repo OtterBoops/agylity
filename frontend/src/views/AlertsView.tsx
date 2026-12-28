@@ -26,8 +26,8 @@ const KIND_LABEL: Record<string, string> = {
   early_reset: 'Early reset',
 };
 
-// Channels logged before instances existed carry a bare type name instead of `<type>:<id>`.
-const LEGACY_CHANNEL_LABELS: Record<string, string> = {
+// Fallback labels for legacy bare keys (`discord`) and deleted/unconfigured `<type>:<id>` instances.
+const CHANNEL_TYPE_LABELS: Record<string, string> = {
   discord: 'Discord',
   webhook: 'Webhook',
   console: 'Console',
@@ -63,7 +63,7 @@ const ChannelChip = ({ name, result }: ChannelChipProps) => {
 const channelLabel = (key: string, destinations: readonly NotificationDestination[]): string => {
   const [type, id] = key.split(':');
   const destination = destinations.find((entry) => entry.type === type && entry.id === id);
-  return destination?.label || destination?.type || LEGACY_CHANNEL_LABELS[key] || key;
+  return destination?.label || CHANNEL_TYPE_LABELS[type ?? key] || key;
 };
 
 // A pool id is the group id or `<group>:<slug>`, so only the prefix names the group.

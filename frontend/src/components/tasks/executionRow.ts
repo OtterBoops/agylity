@@ -54,7 +54,7 @@ export const githubIssueLabel = (url: string): string => {
     .split('/')
     .filter((part) => part !== '')
     .pop();
-  return segment ? `#${segment}` : url;
+  return segment ? `IS #${segment}` : url;
 };
 
 // A PR URL carries its number after `/pull/`; a browser may append a tab path such as `/files`.
@@ -80,6 +80,44 @@ export const summarizeIssueLinks = (urls: readonly string[] | undefined): IssueL
   };
 };
 
+const GH_TITLE_PREFIX_RE = /^\[GH #(\d+)\]\s*/i;
+
+export const stripGhTitlePrefix = (text: string): string => text.replace(GH_TITLE_PREFIX_RE, '');
+
+const extractIssueNumber = (task: SwarmTask): number | undefined => {
+  if (typeof task.originIssueNumber === 'number' && task.originIssueNumber > 0) {
+    return task.originIssueNumber;
+  }
+  const match = GH_TITLE_PREFIX_RE.exec(task.title ?? '');
+  return match?.[1] ? Number(match[1]) : undefined;
+};
+
+const githubRepoWebBase = (task: SwarmTask): string | undefined => {
+  const clone = (task.cloneUrl ?? '').trim();
+  const httpsMatch = /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(clone);
+  if (httpsMatch?.[1]) return `https://github.com/${httpsMatch[1]}`;
+  const sshMatch = /^git@github\.com:([^/\s]+\/[^/\s]+?)(?:\.git)?$/i.exec(clone);
+  if (sshMatch?.[1]) return `https://github.com/${sshMatch[1]}`;
+  const repoName = (task.repositoryName ?? '').trim();
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoName)) {
+    return `https://github.com/${repoName}`;
+  }
+  return undefined;
+};
+
+export const taskSourceIssue = (
+  task: SwarmTask
+): { number: number; label: string; url?: string } | undefined => {
+  const number = extractIssueNumber(task);
+  if (!number) return undefined;
+  const base = githubRepoWebBase(task);
+  return {
+    number,
+    label: `IS #${number}`,
+    url: base ? `${base}/issues/${number}` : undefined,
+  };
+};
+
 export const taskOriginChip = (task: SwarmTask): { label: string; title: string } => {
   if (task.tier === 'routine') {
     return {
@@ -88,9 +126,11 @@ export const taskOriginChip = (task: SwarmTask): { label: string; title: string 
     };
   }
   if (task.tier === 'backlog') {
+    const issueNum = extractIssueNumber(task);
+    const label = issueNum ? `Backlog #${issueNum}` : 'Backlog';
     return {
-      label: 'Backlog',
-      title: task.originTitle ? `Backlog: ${task.originTitle}` : 'Backlog',
+      label,
+      title: task.originTitle ? `${label}: ${stripGhTitlePrefix(task.originTitle)}` : label,
     };
   }
   const requester = (task.requestedBy ?? '').toLowerCase();
@@ -108,5 +148,5 @@ export const executionRowDisplayTitle = (task: SwarmTask): { text: string; muted
   if (task.status === 'no_changes' && summary) {
     return { text: summary, muted: true };
   }
-  return { text: resolveTaskTitle(task.title, task.prompt), muted: false };
+  return { text: stripGhTitlePrefix(resolveTaskTitle(task.title, task.prompt)), muted: false };
 };

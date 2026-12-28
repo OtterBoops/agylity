@@ -2696,6 +2696,18 @@
                       "type"
                     ]
                   },
+                  "preview": {
+                    "type": "string",
+                    "enum": [
+                      "alert",
+                      "queued",
+                      "completed",
+                      "failed",
+                      "early_reset",
+                      "runner_health",
+                      "notice"
+                    ]
+                  },
                   "channel": {
                     "type": "string"
                   },
