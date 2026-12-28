@@ -907,6 +907,99 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       assert.equal(allowedChannelInline.state.deferred, true);
     });
 
+    it('slash command /dispatch with an inline prompt resolves repository name to configured ID and name', async () => {
+      let received: DispatchRequest | null = null;
+      const interaction = createMockInteraction({
+        commandName: 'dispatch',
+        commandOptions: { repository: 'Agylity Sentry', prompt: '  Run inline task  ' },
+      });
+
+      const notifier = new DiscordNotifier(
+        {
+          repositories: [
+            { id: 'repo-1', name: 'Agylity Sentry', path: '/opt/agylity', defaultBranch: 'main' },
+          ],
+        },
+        {
+          onDispatchRequested: async (req: DispatchRequest) => {
+            received = req;
+            return { success: true, status: 'queued', taskId: 'task-12345678', durationMs: 5 };
+          },
+        }
+      );
+
+      await notifier.handleInteraction(interaction);
+
+      assert.equal(interaction.state.deferred, true);
+      assert.equal((received as any)?.repositoryId, 'repo-1');
+      assert.equal((received as any)?.repositoryName, 'Agylity Sentry');
+      assert.equal((received as any)?.repositoryPath, '/opt/agylity');
+      assert.equal((received as any)?.prompt, 'Run inline task');
+      assert.ok(
+        (interaction.state.editedData?.content ?? '').includes('queued for `Agylity Sentry`')
+      );
+    });
+
+    it('slash command /dispatch rejects an unknown repository when repositories are configured', async () => {
+      let dispatched = false;
+      const interaction = createMockInteraction({
+        commandName: 'dispatch',
+        commandOptions: { repository: 'nonexistent-repo', prompt: 'Run inline task' },
+      });
+
+      const notifier = new DiscordNotifier(
+        {
+          repositories: [
+            { id: 'repo-1', name: 'Agylity Sentry', path: '/opt/agylity', defaultBranch: 'main' },
+          ],
+        },
+        {
+          onDispatchRequested: async () => {
+            dispatched = true;
+            return { success: true, branchName: 'main', durationMs: 5 };
+          },
+        }
+      );
+
+      await notifier.handleInteraction(interaction);
+
+      assert.equal(dispatched, false);
+      assert.equal(interaction.state.deferred, false);
+      assert.deepEqual(interaction.state.replyData, {
+        content: '[Error] Unknown repository: `nonexistent-repo`.',
+        ephemeral: true,
+      });
+    });
+
+    it('slash command /dispatch rejects an inline prompt exceeding 4000 characters', async () => {
+      let dispatched = false;
+      const interaction = createMockInteraction({
+        commandName: 'dispatch',
+        commandOptions: { repository: 'repo-1', prompt: 'a'.repeat(4001) },
+      });
+
+      const notifier = new DiscordNotifier(
+        {
+          repositories: [
+            { id: 'repo-1', name: 'Agylity Sentry', path: '/opt/agylity', defaultBranch: 'main' },
+          ],
+        },
+        {
+          onDispatchRequested: async () => {
+            dispatched = true;
+            return { success: true, branchName: 'main', durationMs: 5 };
+          },
+        }
+      );
+
+      await notifier.handleInteraction(interaction);
+
+      assert.equal(dispatched, false);
+      assert.equal(interaction.state.deferred, false);
+      assert.equal(interaction.state.replyData?.ephemeral, true);
+      assert.ok((interaction.state.replyData?.content ?? '').startsWith('[Error] Invalid prompt:'));
+    });
+
     it('modal_dispatch submission reads the repository from the task_repository select', async () => {
       let received: DispatchRequest | null = null;
       const interaction = createMockInteraction({
