@@ -179,7 +179,11 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
   public get<T = unknown>(key: string): T | undefined {
     const normKey = normalizeKey(key) as keyof AppConfig;
 
-    if (normKey === 'notificationChannel' || normKey === 'notificationChannels') {
+    if (
+      normKey === 'notificationChannel' ||
+      normKey === 'notificationChannels' ||
+      normKey === 'destinations'
+    ) {
       return this.resolveConfig()[normKey] as unknown as T;
     }
 
