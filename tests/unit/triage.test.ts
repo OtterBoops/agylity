@@ -397,11 +397,11 @@ describe('Triage: sensitive paths', () => {
     }
   });
 
-  it('routes sensitive findings to manual-review instead of backlog', () => {
+  it('routes sensitive findings to manual-review instead of agylity', () => {
     const ordinary: IssueLabel = classifyFinding(finding({ file: 'src/web/web.ts' }));
     const sensitive: IssueLabel = classifyFinding(finding({ file: 'src/auth/token.ts' }));
 
-    assert.equal(ordinary, 'backlog');
+    assert.equal(ordinary, 'agylity');
     assert.equal(sensitive, 'manual-review');
   });
 

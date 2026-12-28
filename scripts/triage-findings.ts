@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 type Tool = 'eslint' | 'knip' | 'semgrep' | 'codeql';
-export type IssueLabel = 'backlog' | 'manual-review';
+export type IssueLabel = 'agylity' | 'manual-review';
 
 export interface Finding {
   tool: Tool;
@@ -59,8 +59,8 @@ export interface CliOptions {
 const DEFAULT_MAX_ISSUES = 3;
 const FINGERPRINT_MARKER_RE = /<!--\s*(?:triage|hermes-fix)-fingerprint:\s*([^\s]+)\s*-->/;
 
-// manual-review issues carry the same marker; without them the weekly run would refile every sensitive finding.
-const FINGERPRINT_LABELS: readonly IssueLabel[] = ['backlog', 'manual-review'];
+// manual-review and legacy backlog issues carry the same marker; scanning all three prevents refiling.
+const FINGERPRINT_LABELS: readonly string[] = ['agylity', 'backlog', 'manual-review'];
 
 const SENSITIVE_TOKENS: ReadonlySet<string> = new Set([
   'auth',
@@ -326,7 +326,7 @@ export const sensitivePathMatches = (file: string): string[] => {
 };
 
 export const classifyFinding = (finding: Finding): IssueLabel =>
-  sensitivePathMatches(finding.file).length > 0 ? 'manual-review' : 'backlog';
+  sensitivePathMatches(finding.file).length > 0 ? 'manual-review' : 'agylity';
 
 const shellArgument = (value: string): string =>
   /[\s"']/.test(value) ? JSON.stringify(value) : value;
@@ -354,7 +354,7 @@ export const buildIssueBody = (finding: Finding): string => {
   const routing =
     label === 'manual-review'
       ? `Sensitive path (${sensitive.join(', ')}) — routed to \`manual-review\`; a human must approve any change here.`
-      : 'Routed to `backlog` for automated remediation.';
+      : 'Routed to `agylity` for automated remediation.';
   return [
     '## Automated security triage',
     '',
@@ -596,9 +596,9 @@ const createGithubDeps = ({
     try {
       await request('POST', `/repos/${repo}/labels`, {
         name: label,
-        color: label === 'backlog' ? '1D76DB' : 'B60205',
+        color: label === 'agylity' ? '1D76DB' : 'B60205',
         description:
-          label === 'backlog'
+          label === 'agylity'
             ? 'Automated fix eligible; fingerprints are tracked in the issue body'
             : 'Finding in a sensitive path; a human must review it',
       });
