@@ -584,7 +584,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'coordinator',
     type: 'number',
-    defaultLabel: '4',
+    defaultLabel: '12',
     example: 'comment',
     key: 'quotaBurnMaxHours',
     value: DEFAULT_QUOTA_BURN_MAX_HOURS,
