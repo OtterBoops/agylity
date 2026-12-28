@@ -430,10 +430,10 @@ export const CONFIG_REGISTRY = [
   {
     group: 'coordinator',
     type: 'string',
-    defaultLabel: 'backlog',
+    defaultLabel: 'agylity',
     example: 'set',
     key: 'githubBacklogLabel',
-    value: 'backlog',
+    value: 'agylity',
     overrideSchema: z.string().min(1),
     env: 'GITHUB_BACKLOG_LABEL',
     envSchema: z.string(),

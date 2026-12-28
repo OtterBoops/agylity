@@ -134,7 +134,7 @@ const clearBacklogLabelForPr = async (core: CoordinatorCore, originId: string): 
   if (!repoSlug) return;
 
   const resolved = core.configStore.resolveConfig();
-  const label = resolved.githubBacklogLabel || 'backlog';
+  const label = resolved.githubBacklogLabel || 'agylity';
   const outcome = await core.issueLabelRemover({
     repoSlug,
     issueNumber,

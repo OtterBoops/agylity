@@ -212,8 +212,8 @@ export const GIT_GITHUB_FIELDS: FieldDef[] = [
     key: 'githubBacklogLabel',
     label: 'GitHub backlog label',
     type: 'text',
-    placeholder: 'backlog',
-    hint: 'Issue label the backlog sync imports as pending work (default: backlog).',
+    placeholder: 'agylity',
+    hint: 'Issue label the backlog sync imports as pending work (default: agylity).',
   },
   {
     key: 'githubBacklogSyncIntervalMinutes',

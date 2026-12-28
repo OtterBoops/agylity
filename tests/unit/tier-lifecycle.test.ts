@@ -843,7 +843,7 @@ describe('Tier lifecycle: origin runs stack, execution serialized', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
 
       assert.deepEqual(removed, [
-        { repoSlug: 'OtterBoops/agylity', issueNumber: 25, label: 'backlog' },
+        { repoSlug: 'OtterBoops/agylity', issueNumber: 25, label: 'agylity' },
       ]);
     } finally {
       db.close();
