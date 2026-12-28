@@ -157,7 +157,7 @@ export const SCHEDULING_FIELDS: FieldDef[] = [
     label: 'Pre-reset dispatch floor (%)',
     type: 'number',
     placeholder: '30',
-    hint: 'Minimum headroom for manual pre-reset dispatch once its window opens (default: 30%).',
+    hint: 'Minimum headroom for manual pre-reset dispatch and fallback floor for routines that set none (default: 30%).',
   },
   {
     key: 'autonomyQuenchMinutes',
