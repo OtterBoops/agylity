@@ -506,16 +506,20 @@ const runGithubBacklogSync = async (
         importedCount++;
       }
 
+      const openNumbers = new Set(issues.map((issue) => issue.number));
+
       // A pending row still carries the directive and blockers its import rendered, so a blocker
       // that closed since would keep holding the task and telling the agent to wait.
       for (const snapshotRow of existingBacklog) {
         if (snapshotRow.repositoryId !== repo.id || snapshotRow.githubIssueNumber === undefined)
           continue;
         if (snapshotRow.status !== 'pending') continue;
+        if (!listing.truncated && !openNumbers.has(snapshotRow.githubIssueNumber)) continue;
         const relations = await readRelations(snapshotRow.githubIssueNumber);
         if (!relations) continue;
         const row = coordinator.queue.getBacklogTask(snapshotRow.id);
         if (!row || row.repositoryId !== repo.id || row.githubIssueNumber === undefined) continue;
+        if (!listing.truncated && !openNumbers.has(row.githubIssueNumber)) continue;
         if (row.status !== 'pending' || hasInFlightRun(coordinator, row)) continue;
         const prompt = withRelationshipDirective(row.prompt, relations, row.githubIssueNumber);
         const blockedBy = openBlockerNumbers(relations);
@@ -527,7 +531,6 @@ const runGithubBacklogSync = async (
       }
 
       if (!listing.truncated) {
-        const openNumbers = new Set(issues.map((issue) => issue.number));
         for (const snapshotRow of existingBacklog) {
           if (snapshotRow.repositoryId !== repo.id || snapshotRow.githubIssueNumber === undefined)
             continue;
