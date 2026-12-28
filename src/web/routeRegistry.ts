@@ -39,6 +39,7 @@ import {
   handleBacklogTaskById,
   handleBulkBacklogTasks,
   handleClearFinishedBacklog,
+  handleImportGithubIssue,
   handleSyncGithubBacklog,
 } from './controllers/backlog.js';
 import { handleRoutineTasks, handleRoutineTaskById } from './controllers/routines.js';
@@ -109,6 +110,9 @@ import {
   BacklogClearFinishedResponseSchema,
   BacklogCreateRequestSchema,
   BacklogDeleteResponseSchema,
+  BacklogImportIssueConflictResponseSchema,
+  BacklogImportIssueRequestSchema,
+  BacklogImportIssueResponseSchema,
   BacklogListQuerySchema,
   BacklogListResponseSchema,
   BacklogPatchRequestSchema,
@@ -544,6 +548,25 @@ export const ROUTES: readonly RouteSpec[] = [
       },
     },
     invoke: ({ req, res, options, method }) => handleSyncGithubBacklog(req, res, options, method),
+  },
+  {
+    path: '/api/backlog/import-issue',
+    methods: ['POST'],
+    auth: 'bearer',
+    summary: 'Import a single open GitHub issue into the backlog.',
+    operations: {
+      POST: {
+        request: { body: BacklogImportIssueRequestSchema },
+        responses: {
+          201: BacklogImportIssueResponseSchema,
+          400: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          409: BacklogImportIssueConflictResponseSchema,
+          502: ErrorResponseSchema,
+        },
+      },
+    },
+    invoke: ({ req, res, options, method }) => handleImportGithubIssue(req, res, options, method),
   },
   {
     path: '/api/backlog/bulk',

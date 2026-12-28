@@ -7,6 +7,7 @@ import {
   deleteRoutine,
   deleteTask,
   dispatchBacklogTask,
+  importBacklogIssue,
   retryTask,
   syncGithubBacklog,
   type GithubSyncOptions,
@@ -57,6 +58,7 @@ export const useTaskActions = ({
   const [bulkBusy, setBulkBusy] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [syncingGithub, setSyncingGithub] = useState(false);
+  const [importingIssue, setImportingIssue] = useState(false);
   const [backlogActionId, setBacklogActionId] = useState<string | null>(null);
   const [routineActionId, setRoutineActionId] = useState<string | null>(null);
 
@@ -359,6 +361,33 @@ export const useTaskActions = ({
     }
   };
 
+  const handleImportIssue = async (repositoryId: string, issueNumber: number): Promise<boolean> => {
+    setImportingIssue(true);
+    try {
+      const res = await importBacklogIssue(repositoryId, issueNumber);
+      await loadBacklog();
+      if (res.alreadyExists) {
+        pushToast({
+          tone: 'success',
+          title: `Issue #${issueNumber} is already in the backlog`,
+          message: `Existing item is ${res.item.status}.`,
+        });
+        return true;
+      }
+      pushToast({
+        tone: 'success',
+        title: `Imported issue #${issueNumber}`,
+        message: res.item.title,
+      });
+      return true;
+    } catch (err: any) {
+      pushErrorToast(`Failed to import issue #${issueNumber}`, err?.message || String(err));
+      return false;
+    } finally {
+      setImportingIssue(false);
+    }
+  };
+
   const handleDispatchBacklog = async (item: BacklogTaskRecord) => {
     setBacklogActionId(item.id);
     try {
@@ -459,6 +488,7 @@ export const useTaskActions = ({
     backlogActionId,
     routineActionId,
     syncingGithub,
+    importingIssue,
     requestAbort,
     requestDeleteTask,
     handleRetryTask,
@@ -467,6 +497,7 @@ export const useTaskActions = ({
     handleStopAndPause,
     clearSelection,
     handleSyncGithub,
+    handleImportIssue,
     handleDispatchBacklog,
     handleDeleteBacklog,
     handleToggleRoutineItem,

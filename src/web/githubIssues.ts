@@ -15,6 +15,8 @@ export interface GithubIssue {
   body?: string;
   html_url?: string;
   url?: string;
+  state?: string;
+  pull_request?: unknown;
 }
 
 export interface GithubIssueListing {
@@ -28,6 +30,103 @@ const GH_CLI_ISSUE_LIMIT = 500;
 
 export type GithubIssueFetchResult =
   ({ ok: true } & GithubIssueListing) | { ok: false; reason: string };
+
+export type GithubSingleIssueFetchResult =
+  { ok: true; issue: GithubIssue } | { ok: false; reason: string; notFound?: boolean };
+
+export const fetchGithubRestIssue = async (
+  repoSlug: string,
+  issueNumber: number,
+  ghToken: string
+): Promise<GithubIssue> =>
+  ky
+    .get(`https://api.github.com/repos/${repoSlug}/issues/${issueNumber}`, {
+      headers: {
+        Authorization: `Bearer ${ghToken}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Agylity-Backlog-Sync',
+      },
+      timeout: 15000,
+      retry: 0,
+    })
+    .json<GithubIssue>();
+
+const fetchGhCliIssue = async (
+  repoSlug: string,
+  issueNumber: number,
+  execFileAsync: typeof defaultExecFileAsync = defaultExecFileAsync,
+  ghToken?: string
+): Promise<GithubIssue> => {
+  const { stdout } = await execFileAsync(
+    'gh',
+    ['api', `/repos/${repoSlug}/issues/${issueNumber}`],
+    {
+      timeout: 20000,
+      env: { ...scrubCredentialEnv(process.env), GITHUB_TOKEN: ghToken ?? '' },
+    }
+  );
+  return JSON.parse(stdout) as GithubIssue;
+};
+
+const isNotFoundMessage = (message: string): boolean => /\b404\b|not found/i.test(message);
+
+export const getGithubIssue = async (
+  repoSlug: string,
+  issueNumber: number,
+  ghToken: string | undefined,
+  logger?: WebServerOptions['logger'],
+  execFileAsync: typeof defaultExecFileAsync = defaultExecFileAsync
+): Promise<GithubSingleIssueFetchResult> => {
+  let restError: string | undefined;
+  let restNotFound = false;
+
+  if (ghToken) {
+    try {
+      return { ok: true, issue: await fetchGithubRestIssue(repoSlug, issueNumber, ghToken) };
+    } catch (err: any) {
+      restNotFound = err?.response?.status === 404;
+      restError = restNotFound
+        ? `Issue #${issueNumber} not found in ${repoSlug}`
+        : describeError(err);
+      logger?.warn?.(
+        'GitHub REST issue read failed for %s#%d, falling back to gh CLI: %s',
+        repoSlug,
+        issueNumber,
+        restError
+      );
+    }
+
+    try {
+      return {
+        ok: true,
+        issue: await fetchGhCliIssue(repoSlug, issueNumber, execFileAsync, ghToken),
+      };
+    } catch (err) {
+      const cliMessage = describeError(err);
+      const notFound = restNotFound || isNotFoundMessage(cliMessage);
+      const reason = restNotFound
+        ? restError
+        : `GitHub REST API failed (${restError}) and the gh CLI failed (${cliMessage})`;
+      logger?.warn?.('GitHub issue read failed for %s#%d: %s', repoSlug, issueNumber, reason);
+      return { ok: false, reason, notFound };
+    }
+  }
+
+  try {
+    return {
+      ok: true,
+      issue: await fetchGhCliIssue(repoSlug, issueNumber, execFileAsync, ghToken),
+    };
+  } catch (err) {
+    const cliMessage = describeError(err);
+    const notFound = isNotFoundMessage(cliMessage);
+    const reason = notFound
+      ? `Issue #${issueNumber} not found in ${repoSlug}`
+      : `no GitHub token is configured on the coordinator and the gh CLI is unavailable (${cliMessage})`;
+    logger?.warn?.('GitHub issue read failed for %s#%d: %s', repoSlug, issueNumber, reason);
+    return { ok: false, reason, notFound };
+  }
+};
 
 export const fetchGithubRestIssues = async (
   repoSlug: string,

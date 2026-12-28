@@ -619,3 +619,70 @@ describe('Frontend hardening: bulk action selection pruning', () => {
     assert.equal(pruneSelection(new Set(['a']), new Set()).size, 0);
   });
 });
+
+describe('Frontend: single GitHub issue import', () => {
+  it('parses positive integers with or without a leading # and rejects invalid input', async () => {
+    const form = await importClient('../../frontend/src/components/tasks/view/ImportIssueForm.tsx');
+    const parse = form.parseIssueNumberInput as (raw: string) => number | null;
+
+    assert.equal(parse('42'), 42);
+    assert.equal(parse(' #123 '), 123);
+    assert.equal(parse('0'), null);
+    assert.equal(parse('-3'), null);
+    assert.equal(parse('12.5'), null);
+    assert.equal(parse('abc'), null);
+    assert.equal(parse(''), null);
+  });
+
+  it('maps a 409 alreadyExists conflict to a structured result and throws other errors', async () => {
+    const api = await importClient('../../frontend/src/api.ts');
+    const originalFetch = globalThis.fetch;
+    const existingItem = {
+      id: 'b-1',
+      taskNumber: 1,
+      title: '[GH #42] Existing',
+      prompt: 'body',
+      repositoryId: 'repo-one',
+      cascade: [],
+      autoCreatePr: true,
+      priorityOrder: 0,
+      status: 'pending',
+      attemptCount: 0,
+      maxAttempts: 2,
+      blockedBy: [],
+      createdAt: '2026-12-28T00:00:00Z',
+      updatedAt: '2026-12-28T00:00:00Z',
+    };
+
+    try {
+      globalThis.fetch = async () =>
+        new Response(
+          JSON.stringify({
+            imported: false,
+            alreadyExists: true,
+            error: 'Issue #42 is already in the backlog',
+            item: existingItem,
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } }
+        );
+
+      const dup = await api.importBacklogIssue('repo-one', 42);
+      assert.equal(dup.imported, false);
+      assert.equal(dup.alreadyExists, true);
+      assert.equal(dup.item.id, 'b-1');
+
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Issue #99 is closed and cannot be imported' }), {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      await assert.rejects(
+        () => api.importBacklogIssue('repo-one', 99),
+        (err: any) => err?.message === 'Issue #99 is closed and cannot be imported'
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

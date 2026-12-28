@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   BacklogStatusSchema,
   CascadeHopSchema,
+  ErrorResponseSchema,
   ScheduleModeSchema,
   SuccessSchema,
   TaskStatusSchema,
@@ -142,6 +143,29 @@ export const BacklogSyncResponseSchema = z.object({
   failedRepos: z.array(z.string()),
   failures: z.array(BacklogSyncFailureSchema),
 });
+
+export const BacklogImportIssueRequestSchema = z.object({
+  repositoryId: z.string().min(1),
+  issueNumber: z.number().int().positive(),
+});
+
+export const BacklogImportIssueResponseSchema = z.object({
+  imported: z.literal(true),
+  alreadyExists: z.literal(false),
+  item: BacklogTaskSchema,
+});
+
+export const BacklogImportIssueConflictSchema = z.object({
+  imported: z.literal(false),
+  alreadyExists: z.literal(true),
+  error: z.string(),
+  item: BacklogTaskSchema,
+});
+
+export const BacklogImportIssueConflictResponseSchema = z.union([
+  BacklogImportIssueConflictSchema,
+  ErrorResponseSchema,
+]);
 
 /** The bulk handler answers with one of the two bodies above, selected by `action`. */
 export const BacklogBulkResponseSchema = z.union([

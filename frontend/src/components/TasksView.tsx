@@ -163,6 +163,7 @@ export const TasksView = ({
     backlogActionId,
     routineActionId,
     syncingGithub,
+    importingIssue,
     requestAbort,
     requestDeleteTask,
     handleRetryTask,
@@ -171,6 +172,7 @@ export const TasksView = ({
     handleStopAndPause,
     clearSelection,
     handleSyncGithub,
+    handleImportIssue,
     handleDispatchBacklog,
     handleDeleteBacklog,
     handleToggleRoutineItem,
@@ -267,10 +269,13 @@ export const TasksView = ({
           items={shownBacklog}
           emptyCopy={backlogEmptyCopy}
           finishedCount={finishedCount}
+          repositories={repos}
+          importingIssue={importingIssue}
           highlightedId={highlightedId}
           actionId={backlogActionId}
           pendingDelete={pendingDelete}
           repositoryLabel={repoLabel}
+          onImportIssue={handleImportIssue}
           onOpenFinished={openFinishedDrawer}
           onDispatch={handleDispatchBacklog}
           onEdit={(item) => onOpenComposer?.({ backlog: item })}

@@ -16,8 +16,11 @@ import { clearAuthFailures } from '../../src/web/routes.js';
 import { ROUTES } from '../../src/web/routeRegistry.js';
 import type { QuotaClient, QuotaSnapshot } from '../../src/sentry/models.js';
 import { DynamicModelCatalog } from '../../src/coordinator/catalog.js';
-import { handleSyncGithubBacklog } from '../../src/web/controllers/backlog.js';
-import { listOpenIssues } from '../../src/web/githubIssues.js';
+import {
+  handleImportGithubIssue,
+  handleSyncGithubBacklog,
+} from '../../src/web/controllers/backlog.js';
+import { getGithubIssue, listOpenIssues } from '../../src/web/githubIssues.js';
 import { resolveGithubRepoSlug } from '../../src/shared/github.js';
 import { Coordinator } from '../../src/coordinator/coordinator.js';
 import { planRepositoryReconciliation } from '../../src/coordinator/repositoryReconcile.js';
@@ -7718,5 +7721,396 @@ describe('GET /api/quota/history', () => {
         assert.equal(body.resets[1].kind, 'early_reset');
       }
     );
+  });
+});
+
+describe('POST /api/backlog/import-issue', () => {
+  const makeJsonReq = async (body: unknown): Promise<http.IncomingMessage> => {
+    const { Readable } = await import('node:stream');
+    const req = Readable.from([
+      Buffer.from(JSON.stringify(body)),
+    ]) as unknown as http.IncomingMessage;
+    (req as any).headers = { 'content-type': 'application/json' };
+    return req;
+  };
+
+  it('imports a single open issue with relationships, blockers, and coordinator token', async () => {
+    await withTempDir('web_import_issue_ok_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        githubToken: 'ghp_coord_secret',
+        repositories: [
+          {
+            id: 'repo-one',
+            name: 'OtterBoops/agylity',
+            path: path.join(dir, 'repo-one'),
+            defaultBranch: 'main',
+          },
+        ],
+      });
+      const coordinator = new Coordinator({ configStore: store });
+      let seenIssueToken: string | undefined;
+      let seenRelationToken: string | undefined;
+      let seenSlug: string | undefined;
+      let seenNumber: number | undefined;
+
+      try {
+        const mockRes = createMockResponse();
+        await handleImportGithubIssue(
+          await makeJsonReq({ repositoryId: 'repo-one', issueNumber: 42 }),
+          mockRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            getIssue: async (slug, issueNumber, token) => {
+              seenSlug = slug;
+              seenNumber = issueNumber;
+              seenIssueToken = token;
+              return {
+                ok: true,
+                issue: {
+                  number: 42,
+                  title: 'Fix race in scheduler',
+                  body: 'Details here.',
+                  html_url: 'https://github.com/OtterBoops/agylity/issues/42',
+                  state: 'open',
+                },
+              };
+            },
+            listIssueRelations: async (_slug, _num, token) => {
+              seenRelationToken = token;
+              return {
+                ok: true,
+                relations: {
+                  blockedBy: [
+                    { number: 10, title: 'Open blocker', state: 'open' },
+                    { number: 7, title: 'Closed blocker', state: 'closed' },
+                  ],
+                  blocking: [],
+                  subIssues: [],
+                  parent: { number: 3, title: 'Parent epic', state: 'open' },
+                },
+              };
+            },
+          }
+        );
+
+        assert.equal(mockRes.getStatus(), 201);
+        assert.equal(seenSlug, 'OtterBoops/agylity');
+        assert.equal(seenNumber, 42);
+        assert.equal(seenIssueToken, 'ghp_coord_secret');
+        assert.equal(seenRelationToken, 'ghp_coord_secret');
+
+        const body = mockRes.getBody();
+        assert.equal(body.imported, true);
+        assert.equal(body.alreadyExists, false);
+        assert.equal(body.item.title, '[GH #42] Fix race in scheduler');
+        assert.equal(body.item.repositoryId, 'repo-one');
+        assert.equal(body.item.githubIssueNumber, 42);
+        assert.equal(body.item.githubIssueUrl, 'https://github.com/OtterBoops/agylity/issues/42');
+        assert.equal(body.item.maxAttempts, 2);
+        assert.equal(body.item.autoCreatePr, true);
+        assert.deepEqual(body.item.blockedBy, [10]);
+        assert.match(body.item.prompt, /^Details here\./);
+        assert.match(body.item.prompt, /\[Relationships: #42 is blocked by #10/);
+        assert.match(body.item.prompt, /a sub-issue of #3/);
+      } finally {
+        store.close();
+      }
+    });
+  });
+
+  it('prevents duplicating an active issue while allowing re-import of a canceled one', async () => {
+    await withTempDir('web_import_issue_dup_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        repositories: [
+          {
+            id: 'repo-one',
+            name: 'OtterBoops/agylity',
+            path: path.join(dir, 'repo-one'),
+            defaultBranch: 'main',
+          },
+        ],
+      });
+      const coordinator = new Coordinator({ configStore: store });
+
+      try {
+        const canceled = coordinator.queue.createBacklogTask({
+          title: '[GH #15] Old canceled',
+          prompt: 'old',
+          repositoryId: 'repo-one',
+          githubIssueNumber: 15,
+        });
+        coordinator.queue.updateBacklogTask(canceled.id, { status: 'canceled' });
+
+        const active = coordinator.queue.createBacklogTask({
+          title: '[GH #16] Already pending',
+          prompt: 'active',
+          repositoryId: 'repo-one',
+          githubIssueNumber: 16,
+        });
+
+        let fetchCalls = 0;
+        const dupRes = createMockResponse();
+        await handleImportGithubIssue(
+          await makeJsonReq({ repositoryId: 'repo-one', issueNumber: 16 }),
+          dupRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            getIssue: async () => {
+              fetchCalls += 1;
+              return { ok: false, reason: 'must not fetch' };
+            },
+          }
+        );
+
+        assert.equal(fetchCalls, 0);
+        assert.equal(dupRes.getStatus(), 409);
+        assert.equal(dupRes.getBody().imported, false);
+        assert.equal(dupRes.getBody().alreadyExists, true);
+        assert.equal(dupRes.getBody().item.id, active.id);
+
+        const reimportRes = createMockResponse();
+        await handleImportGithubIssue(
+          await makeJsonReq({ repositoryId: 'repo-one', issueNumber: 15 }),
+          reimportRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            getIssue: async () => ({
+              ok: true,
+              issue: { number: 15, title: 'Reopened', body: 'New body', state: 'open' },
+            }),
+            listIssueRelations: async () => ({
+              ok: true,
+              relations: { blockedBy: [], blocking: [], subIssues: [] },
+            }),
+          }
+        );
+        assert.equal(reimportRes.getStatus(), 201);
+        assert.equal(reimportRes.getBody().imported, true);
+        assert.notEqual(reimportRes.getBody().item.id, canceled.id);
+      } finally {
+        store.close();
+      }
+    });
+  });
+
+  it('rejects pull requests, closed issues, unknown repos, non-GitHub repos, and invalid numbers', async () => {
+    await withTempDir('web_import_issue_reject_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        repositories: [
+          {
+            id: 'repo-gh',
+            name: 'OtterBoops/agylity',
+            path: path.join(dir, 'repo-gh'),
+            defaultBranch: 'main',
+          },
+          {
+            id: 'repo-local',
+            name: 'local-only',
+            path: path.join(dir, 'repo-local'),
+            defaultBranch: 'main',
+          },
+        ],
+      });
+      const coordinator = new Coordinator({ configStore: store });
+
+      try {
+        const prRes = createMockResponse();
+        await handleImportGithubIssue(
+          await makeJsonReq({ repositoryId: 'repo-gh', issueNumber: 99 }),
+          prRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            getIssue: async () => ({
+              ok: true,
+              issue: {
+                number: 99,
+                title: 'A pull request',
+                state: 'open',
+                pull_request: { url: 'https://api.github.com/repos/OtterBoops/agylity/pulls/99' },
+              },
+            }),
+          }
+        );
+        assert.equal(prRes.getStatus(), 400);
+        assert.match(prRes.getBody().error, /pull request/i);
+
+        const closedRes = createMockResponse();
+        await handleImportGithubIssue(
+          await makeJsonReq({ repositoryId: 'repo-gh', issueNumber: 88 }),
+          closedRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            getIssue: async () => ({
+              ok: true,
+              issue: { number: 88, title: 'Done already', state: 'closed' },
+            }),
+          }
+        );
+        assert.equal(closedRes.getStatus(), 409);
+        assert.match(closedRes.getBody().error, /closed/i);
+
+        const missingRepoRes = createMockResponse();
+        await handleImportGithubIssue(
+          await makeJsonReq({ repositoryId: 'no-such-repo', issueNumber: 1 }),
+          missingRepoRes.res,
+          { configStore: store, coordinator },
+          'POST'
+        );
+        assert.equal(missingRepoRes.getStatus(), 404);
+
+        const nonGhRes = createMockResponse();
+        await handleImportGithubIssue(
+          await makeJsonReq({ repositoryId: 'repo-local', issueNumber: 1 }),
+          nonGhRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            execFileAsync: async () => {
+              throw new Error('not a git repo');
+            },
+          }
+        );
+        assert.equal(nonGhRes.getStatus(), 400);
+        assert.match(nonGhRes.getBody().error, /GitHub/i);
+
+        for (const badNumber of [0, -5, 1.5, '42']) {
+          const badRes = createMockResponse();
+          await handleImportGithubIssue(
+            await makeJsonReq({ repositoryId: 'repo-gh', issueNumber: badNumber }),
+            badRes.res,
+            { configStore: store, coordinator },
+            'POST'
+          );
+          assert.equal(badRes.getStatus(), 400);
+        }
+
+        assert.deepEqual(coordinator.queue.listBacklogTasks(), []);
+      } finally {
+        store.close();
+      }
+    });
+  });
+
+  it('guards against concurrent duplicate creation while reading issue relationships', async () => {
+    await withTempDir('web_import_issue_race_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), {
+        coordinatorEnabled: true,
+        repositories: [
+          {
+            id: 'repo-one',
+            name: 'OtterBoops/agylity',
+            path: path.join(dir, 'repo-one'),
+            defaultBranch: 'main',
+          },
+        ],
+      });
+      const coordinator = new Coordinator({ configStore: store });
+
+      try {
+        const mockRes = createMockResponse();
+        let insertedId = '';
+        await handleImportGithubIssue(
+          await makeJsonReq({ repositoryId: 'repo-one', issueNumber: 55 }),
+          mockRes.res,
+          { configStore: store, coordinator },
+          'POST',
+          {
+            getIssue: async () => ({
+              ok: true,
+              issue: { number: 55, title: 'Raced issue', body: 'Body', state: 'open' },
+            }),
+            listIssueRelations: async () => {
+              const row = coordinator.queue.createBacklogTask({
+                title: '[GH #55] Winner',
+                prompt: 'Winner',
+                repositoryId: 'repo-one',
+                githubIssueNumber: 55,
+              });
+              insertedId = row.id;
+              return {
+                ok: true,
+                relations: { blockedBy: [], blocking: [], subIssues: [] },
+              };
+            },
+          }
+        );
+
+        assert.equal(mockRes.getStatus(), 409);
+        assert.equal(mockRes.getBody().alreadyExists, true);
+        assert.equal(mockRes.getBody().item.id, insertedId);
+        assert.equal(coordinator.queue.listBacklogTasks().length, 1);
+      } finally {
+        store.close();
+      }
+    });
+  });
+
+  it('routes POST /api/backlog/import-issue ahead of /api/backlog/{id}', async () => {
+    await withWebServer(
+      'web_import_issue_route_',
+      {
+        config: {
+          coordinatorEnabled: true,
+          webUiAuthToken: 'test-token',
+          repositories: [],
+        },
+      },
+      async ({ port }) => {
+        const res = await ky.post(`http://127.0.0.1:${port}/api/backlog/import-issue`, {
+          headers: { Authorization: 'Bearer test-token' },
+          json: { repositoryId: 'missing', issueNumber: 12 },
+          throwHttpErrors: false,
+          retry: 0,
+        });
+        assert.equal(res.status, 404);
+        const body = await res.json<{ error: string }>();
+        assert.match(body.error, /Unknown repository ID: missing/);
+      }
+    );
+  });
+
+  it('sends Bearer token to GitHub REST issue endpoint and flags 404 as notFound', async () => {
+    const originalFetch = globalThis.fetch;
+    let seenUrl = '';
+    let seenAuth = '';
+
+    try {
+      globalThis.fetch = async (input, init) => {
+        const req = input instanceof Request ? input : new Request(input, init);
+        seenUrl = req.url;
+        seenAuth = req.headers.get('authorization') ?? '';
+        return new Response(JSON.stringify({ message: 'Not Found' }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      };
+
+      const result = await getGithubIssue(
+        'OtterBoops/agylity',
+        777,
+        'ghp_test_token',
+        undefined,
+        async () => {
+          throw new Error('gh not installed');
+        }
+      );
+
+      assert.equal(seenUrl, 'https://api.github.com/repos/OtterBoops/agylity/issues/777');
+      assert.equal(seenAuth, 'Bearer ghp_test_token');
+      assert.equal(result.ok, false);
+      if (result.ok) return;
+      assert.equal(result.notFound, true);
+      assert.match(result.reason, /Issue #777 not found/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

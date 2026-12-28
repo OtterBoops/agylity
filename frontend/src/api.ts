@@ -566,6 +566,41 @@ export const syncGithubBacklog = (options?: GithubSyncOptions): Promise<GithubSy
     .json<GithubSyncResult>();
 };
 
+export type BacklogIssueImportResult =
+  | { imported: true; alreadyExists: false; item: BacklogTaskRecord }
+  | { imported: false; alreadyExists: true; error: string; item: BacklogTaskRecord };
+
+export const importBacklogIssue = async (
+  repositoryId: string,
+  issueNumber: number
+): Promise<BacklogIssueImportResult> => {
+  try {
+    return await api
+      .post('backlog/import-issue', { json: { repositoryId, issueNumber }, retry: 0 })
+      .json<BacklogIssueImportResult>();
+  } catch (err) {
+    const body = errorBody(err);
+    if (
+      isHTTPError(err) &&
+      err.response?.status === 409 &&
+      body?.alreadyExists === true &&
+      body.item &&
+      typeof body.item === 'object'
+    ) {
+      return {
+        imported: false,
+        alreadyExists: true,
+        error:
+          typeof body.error === 'string' && body.error
+            ? body.error
+            : `Issue #${issueNumber} is already in the backlog`,
+        item: body.item as BacklogTaskRecord,
+      };
+    }
+    throw err;
+  }
+};
+
 export const getDispatchForecast = (): Promise<DispatchForecast> =>
   api.get('dispatch/forecast').json<DispatchForecast>();
 

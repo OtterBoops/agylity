@@ -10,7 +10,13 @@ import {
 import type { WebServerOptions } from '../types.js';
 import { cascadeFromBody, configuredCascade, resolveCoordinator } from './dispatchShared.js';
 import { defaultExecFileAsync } from '../../sentry/discovery.js';
-import { describeError, listIssueRelations, listOpenIssues } from '../githubIssues.js';
+import {
+  describeError,
+  getGithubIssue,
+  listIssueRelations,
+  listOpenIssues,
+  type GithubIssue,
+} from '../githubIssues.js';
 import {
   BacklogStatusSchema,
   isTerminalTaskStatus,
@@ -19,7 +25,11 @@ import {
 } from '../../coordinator/models.js';
 import type { BacklogScope, BacklogTaskRecord } from '../../coordinator/queue.js';
 import { FINISHED_BACKLOG_STATUS_VALUES } from '../../shared/contracts.js';
-import { openBlockerNumbers, withRelationshipDirective } from '../../shared/relationships.js';
+import {
+  openBlockerNumbers,
+  withRelationshipDirective,
+  type IssueRelations,
+} from '../../shared/relationships.js';
 import { resolveGithubRepoSlug } from '../../shared/github.js';
 import type { ConfigStore } from '../../config/store.js';
 import type { Coordinator } from '../../coordinator/index.js';
@@ -253,19 +263,67 @@ const hasInFlightRun = (
   return Boolean(liveRun && !isTerminalTaskStatus(liveRun.status));
 };
 
-const activeIssueRowExists = (
+const findActiveIssueRow = (
   coordinator: ReturnType<typeof resolveCoordinator>,
   repositoryId: string,
   issueNumber: number
-): boolean =>
+): BacklogTaskRecord | undefined =>
   coordinator.queue
     .listBacklogTasks()
-    .some(
+    .find(
       (row) =>
         row.repositoryId === repositoryId &&
         row.githubIssueNumber === issueNumber &&
         !isTerminalBacklogStatus(row.status)
     );
+
+const activeIssueRowExists = (
+  coordinator: ReturnType<typeof resolveCoordinator>,
+  repositoryId: string,
+  issueNumber: number
+): boolean => findActiveIssueRow(coordinator, repositoryId, issueNumber) !== undefined;
+
+const readIssueRelations = async (
+  fetchRelations: typeof listIssueRelations,
+  repoSlug: string,
+  issueNumber: number,
+  ghToken: string | undefined,
+  logger: Logger | undefined,
+  execFileAsync: typeof defaultExecFileAsync
+): Promise<IssueRelations | undefined> => {
+  const result = await fetchRelations(repoSlug, issueNumber, ghToken, logger, execFileAsync);
+  if (result.ok) return result.relations;
+  // Undefined (not an empty set) keeps a failed read from stripping a directive that may still
+  // be true.
+  logger?.warn?.(
+    'Could not read relationships for %s#%d; importing without them: %s',
+    repoSlug,
+    issueNumber,
+    result.reason
+  );
+  return undefined;
+};
+
+const createBacklogTaskFromIssue = (
+  coordinator: ReturnType<typeof resolveCoordinator>,
+  repositoryId: string,
+  issue: GithubIssue,
+  relations: IssueRelations | undefined,
+  cascade: CascadeHop[] = []
+): BacklogTaskRecord => {
+  const body = (issue.body || issue.title).trim();
+  return coordinator.queue.createBacklogTask({
+    title: `[GH #${issue.number}] ${issue.title.trim()}`,
+    prompt: withRelationshipDirective(body, relations, issue.number),
+    repositoryId,
+    cascade,
+    autoCreatePr: true,
+    githubIssueNumber: issue.number,
+    githubIssueUrl: issue.html_url || issue.url,
+    blockedBy: openBlockerNumbers(relations),
+    maxAttempts: 2,
+  });
+};
 
 const BACKLOG_PATCH_FIELDS = [
   'title',
@@ -463,46 +521,18 @@ const runGithubBacklogSync = async (
     }
     const issues = listing.issues;
 
-    const readRelations = async (issueNumber: number) => {
-      const result = await fetchRelations(
-        repoSlug,
-        issueNumber,
-        ghToken,
-        ctx.logger,
-        execFileAsync
-      );
-      if (result.ok) return result.relations;
-      // Undefined (not an empty set) keeps a failed read from stripping a directive that may still
-      // be true.
-      ctx.logger?.warn?.(
-        'Could not read relationships for %s#%d; importing without them: %s',
-        repoSlug,
-        issueNumber,
-        result.reason
-      );
-      return undefined;
-    };
+    const readRelations = (issueNumber: number) =>
+      readIssueRelations(fetchRelations, repoSlug, issueNumber, ghToken, ctx.logger, execFileAsync);
 
     try {
       for (const issue of issues) {
         if (activeIssueRowExists(coordinator, repo.id, issue.number)) continue;
 
-        const body = (issue.body || issue.title).trim();
         const relations = await readRelations(issue.number);
 
         if (activeIssueRowExists(coordinator, repo.id, issue.number)) continue;
 
-        coordinator.queue.createBacklogTask({
-          title: `[GH #${issue.number}] ${issue.title.trim()}`,
-          prompt: withRelationshipDirective(body, relations, issue.number),
-          repositoryId: repo.id,
-          cascade: cascade ?? [],
-          autoCreatePr: true,
-          githubIssueNumber: issue.number,
-          githubIssueUrl: issue.html_url || issue.url,
-          blockedBy: openBlockerNumbers(relations),
-          maxAttempts: 2,
-        });
+        createBacklogTaskFromIssue(coordinator, repo.id, issue, relations, cascade);
         importedCount++;
       }
 
@@ -706,4 +736,108 @@ export const handleSyncGithubBacklog = async (
     requestedCascade
   );
   return sendSyncResult(res, result);
+};
+
+interface ImportGithubIssueDeps {
+  getIssue?: typeof getGithubIssue;
+  listIssueRelations?: typeof listIssueRelations;
+  execFileAsync?: typeof defaultExecFileAsync;
+}
+
+export const handleImportGithubIssue = async (
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: WebServerOptions,
+  method: string,
+  deps?: ImportGithubIssueDeps
+): Promise<void> => {
+  if (method !== 'POST') return methodNotAllowed(res);
+
+  const parsed = await readJsonBody(req, res, { emptyBody: 'malformed' });
+  if (!parsed.ok) return;
+  const payload: any = parsed.body;
+  if (!isPlainJsonObject(payload)) {
+    return sendJson(res, 400, { error: 'Request body must be a JSON object' });
+  }
+
+  const repositoryId = typeof payload.repositoryId === 'string' ? payload.repositoryId.trim() : '';
+  const issueNumber = payload.issueNumber;
+  if (!repositoryId) {
+    return sendJson(res, 400, { error: 'repositoryId is required and must be a non-empty string' });
+  }
+  if (typeof issueNumber !== 'number' || !Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
+    return sendJson(res, 400, { error: 'issueNumber must be a positive integer' });
+  }
+
+  const config = options.configStore.resolveConfig();
+  const repo = config.repositories.find((entry) => entry.id === repositoryId);
+  if (!repo) {
+    return sendJson(res, 404, { error: `Unknown repository ID: ${repositoryId}` });
+  }
+
+  const execFileAsync = deps?.execFileAsync ?? defaultExecFileAsync;
+  const repoSlug = await resolveGithubRepoSlug(repo, execFileAsync);
+  if (!repoSlug) {
+    return sendJson(res, 400, {
+      error: `Repository "${repositoryId}" is not configured with a resolvable GitHub owner/repo slug`,
+    });
+  }
+
+  const coordinator = resolveCoordinator(options);
+  const existing = findActiveIssueRow(coordinator, repo.id, issueNumber);
+  if (existing) {
+    return sendJson(res, 409, {
+      imported: false,
+      alreadyExists: true,
+      error: `Issue #${issueNumber} is already in the backlog`,
+      item: existing,
+    });
+  }
+
+  const ghToken = config.githubToken?.trim();
+  const fetchIssue = deps?.getIssue ?? getGithubIssue;
+  const fetchRelations = deps?.listIssueRelations ?? listIssueRelations;
+
+  const result = await fetchIssue(repoSlug, issueNumber, ghToken, options.logger, execFileAsync);
+  if (!result.ok) {
+    return sendJson(res, result.notFound ? 404 : 502, { error: result.reason });
+  }
+
+  const issue = result.issue;
+  if (issue.pull_request) {
+    return sendJson(res, 400, {
+      error: `#${issueNumber} in ${repoSlug} is a pull request, not an issue`,
+    });
+  }
+  if (issue.state !== undefined && issue.state.trim().toLowerCase() !== 'open') {
+    return sendJson(res, 409, {
+      error: `Issue #${issueNumber} in ${repoSlug} is ${issue.state.trim().toLowerCase()} and cannot be imported`,
+    });
+  }
+
+  const relations = await readIssueRelations(
+    fetchRelations,
+    repoSlug,
+    issue.number,
+    ghToken,
+    options.logger,
+    execFileAsync
+  );
+
+  const raced = findActiveIssueRow(coordinator, repo.id, issue.number);
+  if (raced) {
+    return sendJson(res, 409, {
+      imported: false,
+      alreadyExists: true,
+      error: `Issue #${issue.number} is already in the backlog`,
+      item: raced,
+    });
+  }
+
+  const item = createBacklogTaskFromIssue(coordinator, repo.id, issue, relations);
+  return sendJson(res, 201, {
+    imported: true,
+    alreadyExists: false,
+    item,
+  });
 };

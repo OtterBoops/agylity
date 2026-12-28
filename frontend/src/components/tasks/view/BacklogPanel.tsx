@@ -1,6 +1,7 @@
 import type { BacklogTaskRecord } from '../../../types';
 import { BacklogCard } from '../BacklogCard';
 import { CARD_GRID, SECTION } from './constants';
+import { ImportIssueForm } from './ImportIssueForm';
 import { EmptyCard, SectionHeader } from './Section';
 
 interface BacklogPanelProps {
@@ -9,10 +10,13 @@ interface BacklogPanelProps {
   items: BacklogTaskRecord[];
   emptyCopy: string;
   finishedCount: number;
+  repositories: Array<{ id: string; name: string }>;
+  importingIssue: boolean;
   highlightedId: string | null;
   actionId: string | null;
   pendingDelete: string | null;
   repositoryLabel: (repositoryId: string) => string;
+  onImportIssue: (repositoryId: string, issueNumber: number) => Promise<boolean>;
   onOpenFinished: () => void;
   onDispatch: (item: BacklogTaskRecord) => void;
   onEdit: (item: BacklogTaskRecord) => void;
@@ -27,10 +31,13 @@ export const BacklogPanel = ({
   items,
   emptyCopy,
   finishedCount,
+  repositories,
+  importingIssue,
   highlightedId,
   actionId,
   pendingDelete,
   repositoryLabel,
+  onImportIssue,
   onOpenFinished,
   onDispatch,
   onEdit,
@@ -40,6 +47,11 @@ export const BacklogPanel = ({
 }: BacklogPanelProps) => (
   <section aria-labelledby="backlog-heading" class={SECTION}>
     <SectionHeader id="backlog-heading" title="Backlog" count={items.length}>
+      <ImportIssueForm
+        repositories={repositories}
+        importing={importingIssue}
+        onImport={onImportIssue}
+      />
       {finishedCount > 0 && (
         <button
           type="button"
