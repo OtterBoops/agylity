@@ -15,7 +15,12 @@ import {
   validateConfigOverridePatch,
   BUILTIN_DEFAULTS,
 } from '../../src/config/registry.js';
-import { booleanEnv, milestoneHoursEnv, RepositoriesJsonSchema } from '../../src/config/env.js';
+import {
+  booleanEnv,
+  milestoneHoursEnv,
+  NotificationChannelsSchema,
+  RepositoriesJsonSchema,
+} from '../../src/config/env.js';
 import { applyConfigReference, renderEnvExample } from '../../src/config/docs.js';
 import { PR_POLICIES, PR_POLICY_HINTS } from '../../src/shared/policies.js';
 import { PR_POLICY_VALUES } from '../../src/shared/contracts.js';
@@ -901,6 +906,39 @@ describe('Notification destination seeding from explicit channel lists', () => {
       assert.deepEqual(store.get('destinations'), updated);
     } finally {
       store.close();
+    }
+  });
+
+  it("drops 'none' from array notificationChannels and resolves to empty destinations", () => {
+    assert.deepEqual(NotificationChannelsSchema.parse(['none']), []);
+    assert.deepEqual(NotificationChannelsSchema.parse(['none', 'webhook']), ['webhook']);
+
+    const envStore = new ConfigStore(':memory:', {
+      notificationChannels: ['none'],
+      discordToken: 'tok_legacy',
+      notificationWebhookUrl: 'https://hooks.example/x',
+    });
+    try {
+      const resolved = envStore.resolveConfig();
+      assert.deepEqual(resolved.notificationChannels, []);
+      assert.equal(resolved.notificationChannel, 'none');
+      assert.deepEqual(resolved.destinations, []);
+    } finally {
+      envStore.close();
+    }
+
+    const overrideStore = new ConfigStore(':memory:', {
+      discordToken: 'tok_legacy',
+      notificationWebhookUrl: 'https://hooks.example/x',
+    });
+    try {
+      overrideStore.setOverride('notificationChannels', ['none']);
+      const resolved = overrideStore.resolveConfig();
+      assert.deepEqual(resolved.notificationChannels, []);
+      assert.equal(resolved.notificationChannel, 'none');
+      assert.deepEqual(resolved.destinations, []);
+    } finally {
+      overrideStore.close();
     }
   });
 });

@@ -99,14 +99,16 @@ export class ConfigStore extends EventEmitter implements IConfigStore {
 
     // Environment variables win over SQLite overrides; within each layer plural wins over singular.
     if (this.envConfig.notificationChannels !== undefined) {
-      resolved.notificationChannels = this.envConfig.notificationChannels;
+      resolved.notificationChannels = this.envConfig.notificationChannels.filter(
+        (c) => c !== 'none'
+      );
       resolved.notificationChannel = resolved.notificationChannels[0] ?? 'none';
     } else if (this.envConfig.notificationChannel !== undefined) {
       resolved.notificationChannel = this.envConfig.notificationChannel;
       resolved.notificationChannels =
         this.envConfig.notificationChannel !== 'none' ? [this.envConfig.notificationChannel] : [];
     } else if (overrides.notificationChannels !== undefined) {
-      resolved.notificationChannels = overrides.notificationChannels;
+      resolved.notificationChannels = overrides.notificationChannels.filter((c) => c !== 'none');
       resolved.notificationChannel = resolved.notificationChannels[0] ?? 'none';
     } else if (overrides.notificationChannel !== undefined) {
       resolved.notificationChannel = overrides.notificationChannel;
