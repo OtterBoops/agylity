@@ -898,7 +898,8 @@ describe('Routine audit HTTP routes', () => {
         });
         assert.equal(failingRes.status, 502);
         const failingBody = (await failingRes.json()) as { error: string };
-        assert.match(failingBody.error, /agy failed/);
+        assert.match(failingBody.error, /Routine audit runner failed/);
+        assert.doesNotMatch(failingBody.error, /agy failed/);
 
         const clearedRes = await fetch(`${baseUrl}/api/routines/audit`, { headers: authHeaders });
         const clearedBody = (await clearedRes.json()) as { inFlight: boolean };

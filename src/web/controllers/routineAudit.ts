@@ -1,4 +1,5 @@
 import type http from 'node:http';
+import { logger } from '../../logs/logger.js';
 import { methodNotAllowed, readJsonBody, sendJson } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { NO_STORE, resolveCoordinator } from './dispatchShared.js';
@@ -126,8 +127,15 @@ export const handleRoutineAudit = async (
       NO_STORE
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return sendJson(res, 502, { error: message });
+    logger
+      .child('web')
+      .error(
+        'Routine audit failed: %s',
+        err instanceof Error ? (err.stack ?? err.message) : String(err)
+      );
+    return sendJson(res, 502, {
+      error: 'Routine audit runner failed; check server logs for details',
+    });
   } finally {
     auditsInFlight.delete(coordinator);
   }
