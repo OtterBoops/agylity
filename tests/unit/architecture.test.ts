@@ -128,6 +128,7 @@ const AMBIENT_ENV_READS: Record<string, readonly string[]> = {
   'src/index.ts': ['NODE_TEST_CONTEXT', 'VITEST'],
   'src/cli/main.ts': ['WEB_UI_AUTH_TOKEN', 'GITHUB_TOKEN', 'AGYLITY_SECRET_KEY'],
   'src/coordinator/catalog.ts': ['AGY_BIN_PATH'],
+  'src/coordinator/routineAudit.ts': ['AGY_BIN_PATH'],
   'src/daemon/daemon.ts': ['DATABASE_PATH'],
   'src/logs/logger.ts': ['LOG_LEVEL'],
   'src/runner/executor.ts': ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'],

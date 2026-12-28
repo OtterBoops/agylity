@@ -170,4 +170,11 @@ interface RoutineTaskPatch {
   lastTaskId: string | null;
 }
 
+export interface RoutineAuditRunRow {
+  originId: string | null;
+  status: TaskStatus;
+  durationMs: number;
+  totalTokens: number | null;
+}
+
 export type UpdateRoutineTaskPatch = Partial<RoutineTaskPatch>;

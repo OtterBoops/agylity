@@ -43,6 +43,7 @@ import {
   handleSyncGithubBacklog,
 } from './controllers/backlog.js';
 import { handleRoutineTasks, handleRoutineTaskById } from './controllers/routines.js';
+import { handleRoutineAudit, handleRoutineAuditApply } from './controllers/routineAudit.js';
 import {
   handleGetRunnerExtensionsBundle,
   handleRunnerExtensionById,
@@ -127,6 +128,10 @@ import {
   DispatchResultSchema,
 } from './schemas/backlog.js';
 import {
+  RoutineAuditApplyRequestSchema,
+  RoutineAuditApplyResponseSchema,
+  RoutineAuditRequestSchema,
+  RoutineAuditResponseSchema,
   RoutineCreateRequestSchema,
   RoutineDeleteResponseSchema,
   RoutineListResponseSchema,
@@ -689,6 +694,43 @@ export const ROUTES: readonly RouteSpec[] = [
     },
     invoke: ({ req, res, options, url, method }) =>
       handleRoutineTasks(req, res, options, url, method),
+  },
+  {
+    // Registered before /api/routines/{id}, which would otherwise capture the literal segment.
+    path: '/api/routines/audit',
+    methods: ['GET', 'POST'],
+    auth: 'bearer',
+    summary: 'Deterministic routine stats, the persisted audit report, or a fresh on-demand audit.',
+    operations: {
+      GET: { responses: { 200: RoutineAuditResponseSchema } },
+      POST: {
+        request: { body: RoutineAuditRequestSchema, bodyOptional: true },
+        responses: {
+          200: RoutineAuditResponseSchema,
+          400: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+          502: ErrorResponseSchema,
+        },
+      },
+    },
+    invoke: ({ req, res, options, method }) => handleRoutineAudit(req, res, options, method),
+  },
+  {
+    path: '/api/routines/audit/apply',
+    methods: ['POST'],
+    auth: 'bearer',
+    summary: 'Apply a previewed routine audit action.',
+    operations: {
+      POST: {
+        request: { body: RoutineAuditApplyRequestSchema },
+        responses: {
+          200: RoutineAuditApplyResponseSchema,
+          400: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+        },
+      },
+    },
+    invoke: ({ req, res, options, method }) => handleRoutineAuditApply(req, res, options, method),
   },
   {
     path: '/api/routines/{id}/dispatch',

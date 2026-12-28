@@ -21,6 +21,10 @@ import type {
   DispatchForecast,
   CascadeHop,
   NotificationDestination,
+  ReasoningEffort,
+  RoutineAuditAction,
+  RoutineAuditApplyResult,
+  RoutineAuditResponse,
   TrackedPrRecord,
   TrackedPrState,
 } from './types';
@@ -488,6 +492,31 @@ export const triggerRoutine = async (
     throw err;
   }
 };
+
+export const getRoutineAudit = (): Promise<RoutineAuditResponse> =>
+  api.get('routines/audit').json<RoutineAuditResponse>();
+
+export const runRoutineAudit = async (payload?: {
+  model?: string;
+  effort?: ReasoningEffort;
+}): Promise<RoutineAuditResponse> => {
+  try {
+    return await api
+      .post('routines/audit', payload ? { json: payload, timeout: false } : { timeout: false })
+      .json<RoutineAuditResponse>();
+  } catch (err) {
+    const body = errorBody(err);
+    if (body && typeof body.error === 'string' && body.error) {
+      throw new Error(body.error);
+    }
+    throw err;
+  }
+};
+
+export const applyRoutineAuditAction = (
+  action: RoutineAuditAction
+): Promise<RoutineAuditApplyResult> =>
+  api.post('routines/audit/apply', { json: { action } }).json<RoutineAuditApplyResult>();
 
 export interface BacklogPage {
   tasks: BacklogTaskRecord[];

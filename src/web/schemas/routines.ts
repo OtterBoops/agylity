@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import {
+  ROUTINE_AUDIT_CATEGORY_VALUES,
+  ROUTINE_AUDIT_SEVERITY_VALUES,
+} from '../../shared/contracts.js';
+import {
   CascadeHopSchema,
   PrPolicySchema,
+  ReasoningEffortSchema,
   RoutineEligibilityStateSchema,
   RoutinePrModeSchema,
   RoutineRepoStrategySchema,
@@ -87,3 +92,101 @@ export const RoutineDeleteResponseSchema = z.object({
 });
 
 export { DispatchResultSchema as RoutineTriggerResponseSchema };
+
+export const RoutineAuditRoutineStatsSchema = z.object({
+  routineId: z.string(),
+  title: z.string(),
+  enabled: z.boolean(),
+  runs: z.number(),
+  noOpPercent: z.number(),
+  failPercent: z.number(),
+  prsOpened: z.number(),
+  prsMerged: z.number(),
+  prsClosed: z.number(),
+  avgDurationMs: z.number(),
+  avgTokens: z.number(),
+});
+
+export const RoutineAuditRepoOverlapSchema = z.object({
+  repositoryId: z.string(),
+  routineIds: z.array(z.string()),
+});
+
+export const RoutineAuditStatsSchema = z.object({
+  generatedAt: z.string(),
+  routines: z.array(RoutineAuditRoutineStatsSchema),
+  repoOverlap: z.array(RoutineAuditRepoOverlapSchema),
+});
+
+export const RoutineAuditRoutinePatchSchema = z.object({
+  title: z.string().optional(),
+  prompt: z.string().optional(),
+  repositoryIds: z.array(z.string()).optional(),
+  repoStrategy: RoutineRepoStrategySchema.optional(),
+  cascade: z.array(CascadeHopSchema).optional(),
+  prMode: RoutinePrModeSchema.optional(),
+  prPolicy: PrPolicySchema.nullable().optional(),
+  enabled: z.boolean().optional(),
+  triggerMode: RoutineTriggerModeSchema.optional(),
+  triggerBeforeResetHours: z.number().nullable().optional(),
+  minHeadroomPercent: z.number().nullable().optional(),
+});
+
+export const RoutineAuditActionSchema = z.union([
+  z.object({
+    type: z.literal('update_routine'),
+    routineId: z.string(),
+    patch: RoutineAuditRoutinePatchSchema,
+  }),
+  z.object({
+    type: z.literal('disable_routine'),
+    routineId: z.string(),
+  }),
+  z.object({
+    type: z.literal('merge_routines'),
+    targetRoutineId: z.string(),
+    absorbedRoutineIds: z.array(z.string()),
+    patch: RoutineAuditRoutinePatchSchema.optional(),
+  }),
+]);
+
+export const RoutineAuditFindingSchema = z.object({
+  id: z.string(),
+  severity: z.enum(ROUTINE_AUDIT_SEVERITY_VALUES),
+  category: z.enum(ROUTINE_AUDIT_CATEGORY_VALUES),
+  title: z.string(),
+  detail: z.string(),
+  routineIds: z.array(z.string()),
+  evidence: z.string(),
+  action: RoutineAuditActionSchema.optional(),
+});
+
+export const RoutineAuditReportSchema = z.object({
+  generatedAt: z.string(),
+  model: z.string(),
+  effort: ReasoningEffortSchema,
+  routinesHash: z.string(),
+  summary: z.string(),
+  findings: z.array(RoutineAuditFindingSchema),
+});
+
+export const RoutineAuditResponseSchema = z.object({
+  stats: RoutineAuditStatsSchema,
+  report: RoutineAuditReportSchema.nullable(),
+  stale: z.boolean(),
+  inFlight: z.boolean(),
+});
+
+export const RoutineAuditRequestSchema = z.object({
+  model: z.string().optional(),
+  effort: ReasoningEffortSchema.optional(),
+});
+
+export const RoutineAuditApplyRequestSchema = z.object({
+  action: RoutineAuditActionSchema,
+});
+
+export const RoutineAuditApplyResponseSchema = z.object({
+  success: z.boolean(),
+  updated: z.array(RoutineTaskSchema),
+});

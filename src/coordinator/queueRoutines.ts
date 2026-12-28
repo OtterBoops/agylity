@@ -2,7 +2,11 @@ import { randomBytes } from 'node:crypto';
 import type { RoutineTaskRecord } from '../shared/contracts.js';
 import { deleteRowById, type QueueContext } from './queueContext.js';
 import { mapRowToRoutineTask } from './queueRows.js';
-import type { CreateRoutineTaskInput, UpdateRoutineTaskPatch } from './queueTypes.js';
+import type {
+  CreateRoutineTaskInput,
+  RoutineAuditRunRow,
+  UpdateRoutineTaskPatch,
+} from './queueTypes.js';
 import {
   bitFlag,
   coerceCascade,
@@ -206,3 +210,17 @@ export const updateRoutineTask = (
 
 export const deleteRoutineTask = (ctx: QueueContext, id: string): boolean =>
   deleteRowById(ctx.rawDb, 'routine_tasks', id);
+
+export const listRoutineAuditRuns = (ctx: QueueContext): RoutineAuditRunRow[] => {
+  const rows = ctx.rawDb
+    .prepare(
+      "SELECT origin_id, status, duration_ms, total_tokens FROM swarm_tasks WHERE tier = 'routine' ORDER BY created_at ASC, id ASC"
+    )
+    .all() as Array<Record<string, any>>;
+  return rows.map((row) => ({
+    originId: row.origin_id == null ? null : String(row.origin_id),
+    status: (row.status as RoutineAuditRunRow['status']) || 'queued',
+    durationMs: Number(row.duration_ms ?? 0) || 0,
+    totalTokens: row.total_tokens == null ? null : Number(row.total_tokens),
+  }));
+};

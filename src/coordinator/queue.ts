@@ -36,6 +36,7 @@ import {
   createRoutineTask,
   deleteRoutineTask,
   getRoutineTask,
+  listRoutineAuditRuns,
   listRoutineTasks,
   updateRoutineTask,
 } from './queueRoutines.js';
@@ -93,6 +94,7 @@ import type {
   CreateBacklogTaskInput,
   CreateRoutineTaskInput,
   EnqueueTaskInput as EnqueueTaskInputBase,
+  RoutineAuditRunRow,
   TaskListFilters,
   TaskListOptions,
   TaskStatusPatch,
@@ -114,7 +116,7 @@ export type {
   SwarmTask,
 };
 
-export type { BacklogScope, TaskStatusPatch };
+export type { BacklogScope, RoutineAuditRunRow, TaskStatusPatch };
 
 export interface EnqueueTaskInput extends EnqueueTaskInputBase {
   tier?: TaskTier;
@@ -323,6 +325,10 @@ export class TaskQueue {
 
   public deleteRoutineTask(id: string): boolean {
     return deleteRoutineTask(this.ctx, id);
+  }
+
+  public listRoutineAuditRuns(): RoutineAuditRunRow[] {
+    return listRoutineAuditRuns(this.ctx);
   }
 
   public reconcileRepositoryReferences(

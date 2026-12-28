@@ -308,6 +308,7 @@ export const TasksView = ({
               void handleDeleteRoutine(id);
             }}
             onCancelDelete={() => setPendingDelete(null)}
+            onRoutinesChanged={() => void loadRoutines()}
           />
         )}
 

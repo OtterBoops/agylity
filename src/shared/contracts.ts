@@ -375,6 +375,102 @@ export interface RoutineTaskRecord {
   eligibility?: RoutineEligibilityStatus;
 }
 
+export const ROUTINE_AUDIT_SEVERITY_VALUES = ['info', 'warning', 'critical'] as const;
+
+export type RoutineAuditSeverity = (typeof ROUTINE_AUDIT_SEVERITY_VALUES)[number];
+
+export const ROUTINE_AUDIT_CATEGORY_VALUES = [
+  'overlap',
+  'prompt',
+  'schedule',
+  'reliability',
+  'policy',
+  'other',
+] as const;
+
+export type RoutineAuditCategory = (typeof ROUTINE_AUDIT_CATEGORY_VALUES)[number];
+
+export interface RoutineAuditRoutineStats {
+  routineId: string;
+  title: string;
+  enabled: boolean;
+  runs: number;
+  noOpPercent: number;
+  failPercent: number;
+  prsOpened: number;
+  prsMerged: number;
+  prsClosed: number;
+  avgDurationMs: number;
+  avgTokens: number;
+}
+
+export interface RoutineAuditRepoOverlap {
+  repositoryId: string;
+  routineIds: string[];
+}
+
+export interface RoutineAuditStats {
+  generatedAt: string;
+  routines: RoutineAuditRoutineStats[];
+  repoOverlap: RoutineAuditRepoOverlap[];
+}
+
+export interface RoutineAuditRoutinePatch {
+  title?: string;
+  prompt?: string;
+  repositoryIds?: string[];
+  repoStrategy?: RoutineRepoStrategy;
+  cascade?: CascadeHop[];
+  prMode?: RoutinePrMode;
+  prPolicy?: PrPolicy | null;
+  enabled?: boolean;
+  triggerMode?: RoutineTriggerMode;
+  triggerBeforeResetHours?: number | null;
+  minHeadroomPercent?: number | null;
+}
+
+export type RoutineAuditAction =
+  | { type: 'update_routine'; routineId: string; patch: RoutineAuditRoutinePatch }
+  | { type: 'disable_routine'; routineId: string }
+  | {
+      type: 'merge_routines';
+      targetRoutineId: string;
+      absorbedRoutineIds: string[];
+      patch?: RoutineAuditRoutinePatch;
+    };
+
+export interface RoutineAuditFinding {
+  id: string;
+  severity: RoutineAuditSeverity;
+  category: RoutineAuditCategory;
+  title: string;
+  detail: string;
+  routineIds: string[];
+  evidence: string;
+  action?: RoutineAuditAction;
+}
+
+export interface RoutineAuditReport {
+  generatedAt: string;
+  model: string;
+  effort: ReasoningEffort;
+  routinesHash: string;
+  summary: string;
+  findings: RoutineAuditFinding[];
+}
+
+export interface RoutineAuditResponse {
+  stats: RoutineAuditStats;
+  report: RoutineAuditReport | null;
+  stale: boolean;
+  inFlight: boolean;
+}
+
+export interface RoutineAuditApplyResult {
+  success: boolean;
+  updated: RoutineTaskRecord[];
+}
+
 export interface DeliveryChannelResult {
   success: boolean;
   error?: string;
