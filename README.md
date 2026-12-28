@@ -9,6 +9,10 @@
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-blue.svg)](./LICENSE)
 
+![Agylity Overview Dashboard: dual-bucket quota pools, weekly pacing chart, and dispatch forecast](./docs/assets/dashboard-overview.png)
+
+![Agylity Tasks View: active runs, tracked open PRs with live CI status, and GitHub issue backlog](./docs/assets/dashboard-tasks.png)
+
 ## What is this thing?
 
 Google Antigravity gives you generous rolling quotas across **Claude**, **Gemini**, and **GPT**, on aggressive 5-hour sprint throttles and weekly deadlines. Finishing the day with 80% headroom left means donating free compute back to the ether; leaving an unattended script running overnight with flex credits enabled means waking up to a surprise bill.
