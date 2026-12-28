@@ -237,6 +237,14 @@ export const GIT_GITHUB_FIELDS: FieldDef[] = [
     offLabel: 'Hidden',
     hint: 'Appends a muted Agylity and independent-review footer to PRs, issues, and comments; off uses only an invisible issue marker.',
   },
+  {
+    key: 'prAutoHealEnabled',
+    label: 'PR CI & conflict auto-heal',
+    type: 'boolean',
+    onLabel: 'Enabled',
+    offLabel: 'Disabled',
+    hint: 'Polls open tracked PRs every 5 minutes and dispatches one bounded continuation run per failing or conflicted commit SHA (skips PRs updated by another author).',
+  },
 ];
 
 export const COORDINATOR_FIELDS: FieldDef[] = [

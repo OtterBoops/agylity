@@ -4,6 +4,7 @@ import type { BacklogTaskRecord, RepositoryConfig, RoutineTaskRecord, SwarmTask 
 import { configStore, useStore } from '../state';
 import { pushToast, type ToastTone } from '../state/toastStore';
 import { STATUS_BUCKETS, statusMatchesBucket } from './tasks/statusLabels';
+import { buildTrackedPrMap, normalizePrUrlKey } from './tasks/PrStatusBadge';
 import { TaskOriginLabel, type TaskOriginLists } from './tasks/TaskOrigin';
 import { ActiveRunsPanel } from './tasks/view/ActiveRunsPanel';
 import { BacklogPanel } from './tasks/view/BacklogPanel';
@@ -105,6 +106,7 @@ export const TasksView = ({
     routinesInitialLoaded,
     routinesError,
     runners,
+    trackedPrs,
     pendingRoutineToggles,
     loadExecutions,
     loadBacklog,
@@ -113,6 +115,7 @@ export const TasksView = ({
   } = useTasksData(showNotification);
 
   const visibleTasks = tasks.filter((task) => statusMatchesBucket(task.status, bucket));
+  const trackedPrsByUrl = buildTrackedPrMap(trackedPrs);
   const allKnownTasks =
     activeRuns.length > 0
       ? [...activeRuns, ...tasks.filter((t) => !activeRuns.some((a) => a.id === t.id))]
@@ -274,6 +277,7 @@ export const TasksView = ({
             error={routinesError}
             routines={routines}
             tasks={tasks}
+            trackedPrs={trackedPrs}
             highlightedId={highlightedId}
             actionId={routineActionId}
             pendingDelete={pendingDelete}
@@ -293,6 +297,7 @@ export const TasksView = ({
 
         <ExecutionsPanel
           visibleTasks={visibleTasks}
+          trackedPrsByUrl={trackedPrsByUrl}
           loadedCount={tasks.length}
           executionsInitialLoaded={executionsInitialLoaded}
           bucketTotal={bucketTotal}
@@ -330,6 +335,11 @@ export const TasksView = ({
       {selectedTask && (
         <TaskInspectorDrawer
           task={selectedTask}
+          trackedPr={
+            selectedTask.prUrl
+              ? trackedPrsByUrl.get(normalizePrUrlKey(selectedTask.prUrl))
+              : undefined
+          }
           requestAbort={requestAbort}
           handleRetryTask={handleRetryTask}
           onFollowUp={(task) => {

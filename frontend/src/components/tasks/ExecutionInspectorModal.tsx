@@ -7,7 +7,7 @@ import {
   faExternalLinkAlt,
   faTriangleExclamation,
 } from '@fortawesome/free-solid-svg-icons';
-import type { SwarmTask } from '../../types';
+import type { SwarmTask, TrackedPrRecord } from '../../types';
 import { modelSupportsEffort } from '../../../../src/shared/models.ts';
 import { PR_POLICY_SHORT_LABELS } from '../../../../src/shared/policies.ts';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
@@ -18,6 +18,7 @@ import { Icon } from '../Icon';
 import { isActiveTaskStatus, isLiveTaskStatus } from './badges';
 import { githubIssueLabel } from './executionRow';
 import { taskDisplayBadgeClass, taskDisplayStatusLabel } from './statusLabels';
+import { PrStatusBadge } from './PrStatusBadge';
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -59,6 +60,7 @@ const TERMINAL_STATUSES: ReadonlySet<string> = new Set([
 
 interface ExecutionInspectorProps {
   task: SwarmTask;
+  trackedPr?: TrackedPrRecord;
   onAbort?: (taskId: string) => void;
   abortArmed?: boolean;
   onRetry?: (taskId: string) => void;
@@ -72,6 +74,7 @@ interface ExecutionInspectorProps {
 
 export const ExecutionInspectorContent = ({
   task,
+  trackedPr,
   onAbort,
   abortArmed = false,
   onRetry,
@@ -330,15 +333,18 @@ export const ExecutionInspectorContent = ({
             </DetailItem>
             <DetailItem label="Pull Request">
               {live.prUrl ? (
-                <a
-                  href={isHttpUrl(live.prUrl) ? live.prUrl : undefined}
-                  target="_blank"
-                  rel="noreferrer"
-                  class="inline-flex items-center gap-1 text-pine-iris hover:underline"
-                >
-                  <span>View PR</span>
-                  <Icon icon={faExternalLinkAlt} class="size-2.5" />
-                </a>
+                <span class="flex flex-wrap items-center gap-2">
+                  <a
+                    href={isHttpUrl(live.prUrl) ? live.prUrl : undefined}
+                    target="_blank"
+                    rel="noreferrer"
+                    class="inline-flex items-center gap-1 text-pine-iris hover:underline"
+                  >
+                    <span>View PR</span>
+                    <Icon icon={faExternalLinkAlt} class="size-2.5" />
+                  </a>
+                  {trackedPr && <PrStatusBadge pr={trackedPr} />}
+                </span>
               ) : (
                 <span class="text-pine-subtle">
                   {live.autoCreatePr === false ? 'Off' : '\u2014'}

@@ -42,6 +42,7 @@ import {
   handleSyncGithubBacklog,
 } from './controllers/backlog.js';
 import { handleRoutineTasks, handleRoutineTaskById } from './controllers/routines.js';
+import { handleGetTrackedPrs } from './controllers/trackedPrs.js';
 import { methodNotAllowed, sendJson } from './http.js';
 import { handleHealth } from './controllers/health.js';
 import { buildOpenApiDocument } from './openapi.js';
@@ -124,6 +125,7 @@ import {
   RoutineTaskSchema,
   RoutineTriggerResponseSchema,
 } from './schemas/routines.js';
+import { TrackedPrListQuerySchema, TrackedPrListResponseSchema } from './schemas/trackedPrs.js';
 
 export type RouteAuth = 'public' | 'bearer' | 'runner';
 
@@ -666,6 +668,20 @@ export const ROUTES: readonly RouteSpec[] = [
       handleRoutineTaskById(req, res, options, pathname, method),
   },
   {
+    path: '/api/tracked-prs',
+    methods: ['GET'],
+    auth: 'bearer',
+    summary: 'Tracked pull requests and their latest polled GitHub state.',
+    operations: {
+      GET: {
+        request: { query: TrackedPrListQuerySchema },
+        responses: { 200: TrackedPrListResponseSchema, 400: ErrorResponseSchema },
+      },
+    },
+    invoke: ({ req, res, options, url, method }) =>
+      handleGetTrackedPrs(req, res, options, url, method),
+  },
+  {
     path: '/api/routines/{id}',
     methods: ['GET', 'PATCH', 'DELETE'],
     auth: 'bearer',
@@ -686,6 +702,20 @@ export const ROUTES: readonly RouteSpec[] = [
     },
     invoke: ({ req, res, options, pathname, method }) =>
       handleRoutineTaskById(req, res, options, pathname, method),
+  },
+  {
+    path: '/api/tracked-prs',
+    methods: ['GET'],
+    auth: 'bearer',
+    summary: 'Tracked pull requests and their latest polled GitHub state.',
+    operations: {
+      GET: {
+        request: { query: TrackedPrListQuerySchema },
+        responses: { 200: TrackedPrListResponseSchema, 400: ErrorResponseSchema },
+      },
+    },
+    invoke: ({ req, res, options, url, method }) =>
+      handleGetTrackedPrs(req, res, options, url, method),
   },
   {
     path: '/api/runners/registration-token',

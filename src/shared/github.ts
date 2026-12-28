@@ -56,3 +56,34 @@ export const resolveGithubRepoSlug = async (
 };
 
 export const GITHUB_WEB_HOSTS: ReadonlySet<string> = new Set(['github.com', 'www.github.com']);
+
+export interface ParsedGithubPrUrl {
+  repoSlug: string;
+  owner: string;
+  repo: string;
+  prNumber: number;
+}
+
+export const parseGithubPrUrl = (value: string | undefined): ParsedGithubPrUrl | undefined => {
+  if (!value) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(value.trim());
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined;
+  if (!GITHUB_WEB_HOSTS.has(parsed.hostname.toLowerCase())) return undefined;
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  if (segments.length < 4) return undefined;
+  const [owner, repo, kind, rawNumber] = segments;
+  if (!owner || !repo || owner === '.' || owner === '..' || repo === '.' || repo === '..') {
+    return undefined;
+  }
+  if (kind?.toLowerCase() !== 'pull' || !rawNumber || !/^\d+$/.test(rawNumber)) return undefined;
+  const prNumber = Number(rawNumber);
+  if (!Number.isSafeInteger(prNumber) || prNumber <= 0) return undefined;
+  const repoSlug = `${owner}/${repo}`;
+  if (!OWNER_REPO_SLUG_RE.test(repoSlug)) return undefined;
+  return { repoSlug, owner, repo, prNumber };
+};

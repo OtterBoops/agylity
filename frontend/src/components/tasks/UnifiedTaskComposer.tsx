@@ -63,6 +63,8 @@ export const UnifiedTaskComposer = ({
     moveRepository,
     triggerMode,
     setTriggerMode,
+    prMode,
+    setPrMode,
     triggerHours,
     setTriggerHours,
     triggerHoursValue,
@@ -229,12 +231,14 @@ export const UnifiedTaskComposer = ({
         {mode === 'routine' && (
           <ComposerRoutineSchedule
             triggerMode={triggerMode}
+            prMode={prMode}
             triggerHours={triggerHours}
             triggerHoursValue={triggerHoursValue}
             minHeadroom={minHeadroom}
             minHeadroomValue={minHeadroomValue}
             routineBoundsValid={routineBoundsValid}
             onTriggerModeChange={setTriggerMode}
+            onPrModeChange={setPrMode}
             onTriggerHoursChange={setTriggerHours}
             onMinHeadroomChange={setMinHeadroom}
           />

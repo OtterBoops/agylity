@@ -257,6 +257,23 @@ export const hasActiveTaskForOriginRepo = (
   return row?.active === 1;
 };
 
+export const hasActiveTaskForBranch = (
+  ctx: QueueContext,
+  repositoryId: string,
+  branchName: string
+): boolean => {
+  const row = ctx.rawDb
+    .prepare(
+      `SELECT 1 AS active FROM swarm_tasks
+       WHERE repository_id = ?
+         AND (branch_name = ? OR continue_branch = ?)
+         AND status NOT IN (${TERMINAL_STATUS_SQL})
+       LIMIT 1`
+    )
+    .get(repositoryId, branchName, branchName) as { active?: number } | undefined;
+  return row?.active === 1;
+};
+
 // Counted over the same terminal set the reconciler settles on so an inline status list can never drift.
 export const countActiveBacklogTasks = (ctx: QueueContext): number => {
   const row = ctx.rawDb

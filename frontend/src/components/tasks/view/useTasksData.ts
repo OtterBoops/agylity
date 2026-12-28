@@ -4,8 +4,9 @@ import type {
   RoutineTaskRecord,
   SwarmRunnerRecord,
   SwarmTask,
+  TrackedPrRecord,
 } from '../../../types';
-import { getBacklogPage, getRoutines, getRunners, getTasks } from '../../../api';
+import { getBacklogPage, getRoutines, getRunners, getTasks, getTrackedPrs } from '../../../api';
 import type { ToastTone } from '../../../state/toastStore';
 import type { StatusBucketId } from '../statusLabels';
 import {
@@ -51,6 +52,7 @@ export const useTasksData = (showNotification: ShowNotification) => {
   const [backlogError, setBacklogError] = useState<string | null>(null);
   const [routinesError, setRoutinesError] = useState<string | null>(null);
   const [runners, setRunners] = useState<SwarmRunnerRecord[]>([]);
+  const [trackedPrs, setTrackedPrs] = useState<TrackedPrRecord[]>([]);
 
   const loadedTasksLimit = useRef(TASK_PAGE_SIZE);
   const executionsRequest = useRef(0);
@@ -197,6 +199,14 @@ export const useTasksData = (showNotification: ShowNotification) => {
     }
   }, []);
 
+  const loadTrackedPrs = useCallback(async () => {
+    try {
+      setTrackedPrs(await getTrackedPrs({ limit: 200 }));
+    } catch {
+      // Keep last known PR states when a background poll fails.
+    }
+  }, []);
+
   useEffect(() => {
     const refreshAll = () => {
       // A background tab has nobody reading it: skip the tick rather than refetch four endpoints.
@@ -205,6 +215,7 @@ export const useTasksData = (showNotification: ShowNotification) => {
       void loadBacklog();
       void loadRoutines();
       void loadRunners();
+      void loadTrackedPrs();
     };
     refreshAll();
     const timer = setInterval(refreshAll, 4000);
@@ -214,7 +225,7 @@ export const useTasksData = (showNotification: ShowNotification) => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshAll);
     };
-  }, [loadExecutions, loadBacklog, loadRoutines, loadRunners]);
+  }, [loadExecutions, loadBacklog, loadRoutines, loadRunners, loadTrackedPrs]);
 
   const appliedSearchTerm = useRef(searchTerm);
   const appliedBucket = useRef(bucket);
@@ -250,6 +261,7 @@ export const useTasksData = (showNotification: ShowNotification) => {
     routinesInitialLoaded,
     routinesError,
     runners,
+    trackedPrs,
     pendingRoutineToggles,
     loadExecutions,
     loadBacklog,

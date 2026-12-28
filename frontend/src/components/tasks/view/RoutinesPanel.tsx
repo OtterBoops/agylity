@@ -1,4 +1,4 @@
-import type { RoutineTaskRecord, SwarmTask } from '../../../types';
+import type { RoutineTaskRecord, SwarmTask, TrackedPrRecord } from '../../../types';
 import { RoutineCard } from '../RoutineCard';
 import { CARD_GRID, SECTION } from './constants';
 import { EmptyCard, SectionHeader } from './Section';
@@ -8,6 +8,7 @@ interface RoutinesPanelProps {
   error: string | null;
   routines: RoutineTaskRecord[];
   tasks: SwarmTask[];
+  trackedPrs: TrackedPrRecord[];
   highlightedId: string | null;
   actionId: string | null;
   pendingDelete: string | null;
@@ -30,6 +31,7 @@ export const RoutinesPanel = ({
   error,
   routines,
   tasks,
+  trackedPrs,
   highlightedId,
   actionId,
   pendingDelete,
@@ -64,6 +66,7 @@ export const RoutinesPanel = ({
               : [routine.repositoryId]
             ).map(repositoryLabel)}
             lastTask={latestRoutineRun(routine, tasks)}
+            openPr={trackedPrs.find((pr) => pr.originId === routine.id && pr.state === 'open')}
             highlighted={highlightedId === routine.id}
             busy={actionId === routine.id}
             confirmingDelete={pendingDelete === routine.id}

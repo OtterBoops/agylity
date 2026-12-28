@@ -8,6 +8,7 @@ import type {
   CascadeHop,
   PrPolicy,
   ReasoningEffort,
+  RoutinePrMode,
   RoutineRepoStrategy,
   RoutineTaskRecord,
   RoutineTriggerMode,
@@ -52,6 +53,7 @@ export type ComposerPayload =
       prompt: string;
       cascade: CascadeHop[];
       prPolicy: PrPolicy | null;
+      prMode: RoutinePrMode;
       autoCreatePr: boolean;
       triggerMode: RoutineTriggerMode;
       triggerBeforeResetHours: number | null;
@@ -137,6 +139,7 @@ export const useComposerForm = ({
         : [];
   const seedRepoStrategy: RoutineRepoStrategy = routine?.repoStrategy ?? 'first_only';
   const seedTriggerMode: RoutineTriggerMode = routine?.triggerMode ?? 'pre_reset';
+  const seedPrMode: RoutinePrMode = routine?.prMode ?? 'per_run';
   const seedTitle =
     backlog?.title ?? routine?.title ?? (followUp?.title ? `Follow up: ${followUp.title}` : '');
   const seedPrompt = backlog?.prompt ?? routine?.prompt ?? '';
@@ -150,6 +153,7 @@ export const useComposerForm = ({
   const [repositoryIds, setRepositoryIds] = useState<string[]>(seedRepositoryIds);
   const [repoStrategy, setRepoStrategy] = useState<RoutineRepoStrategy>(seedRepoStrategy);
   const [triggerMode, setTriggerMode] = useState<RoutineTriggerMode>(seedTriggerMode);
+  const [prMode, setPrMode] = useState<RoutinePrMode>(seedPrMode);
   const [title, setTitle] = useState(seedTitle);
   const [prompt, setPrompt] = useState(seedPrompt);
   const [cascade, setCascade] = useState<CascadeHop[]>(seedCascade);
@@ -168,6 +172,7 @@ export const useComposerForm = ({
     repositoryIds,
     repoStrategy,
     triggerMode,
+    prMode,
     title,
     prompt,
     cascade,
@@ -183,6 +188,7 @@ export const useComposerForm = ({
       seedRepositoryIds,
       seedRepoStrategy,
       seedTriggerMode,
+      seedPrMode,
       seedTitle,
       seedPrompt,
       seedCascade,
@@ -325,6 +331,7 @@ export const useComposerForm = ({
       prompt: cleanPrompt,
       cascade: chain,
       prPolicy,
+      prMode,
       autoCreatePr: prPolicy !== 'none',
       triggerMode,
       triggerBeforeResetHours:
@@ -352,6 +359,8 @@ export const useComposerForm = ({
     moveRepository,
     triggerMode,
     setTriggerMode,
+    prMode,
+    setPrMode,
     triggerHours,
     setTriggerHours,
     triggerHoursValue,

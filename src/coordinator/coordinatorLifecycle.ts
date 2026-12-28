@@ -231,6 +231,14 @@ export const reportTaskStatus = async (
     );
   }
 
+  if (isTerminalTaskStatus(updated.status) && updated.prUrl) {
+    try {
+      core.queue.upsertTrackedPrFromTask(updated);
+    } catch (trackErr) {
+      core.log.warn('Could not track PR for task %s: %s', updated.id, trackErr);
+    }
+  }
+
   if (updated.tier === 'backlog' && updated.originId) {
     applyBacklogOutcome(core, {
       originId: updated.originId,

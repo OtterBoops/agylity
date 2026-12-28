@@ -323,6 +323,7 @@ export const App = () => {
           triggerMode: payload.triggerMode,
           cascade: payload.cascade,
           prPolicy: payload.prPolicy,
+          prMode: payload.prMode,
           autoCreatePr: payload.autoCreatePr,
           triggerBeforeResetHours: payload.triggerBeforeResetHours,
           minHeadroomPercent: payload.minHeadroomPercent,

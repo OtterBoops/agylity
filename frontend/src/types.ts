@@ -36,6 +36,7 @@ export type {
   QuotaSnapshot,
   RoutineEligibilityState,
   RoutineEligibilityStatus,
+  RoutinePrMode,
   RoutineRepoStrategy,
   RoutineTaskRecord,
   RoutineTriggerMode,
@@ -49,6 +50,10 @@ export type {
   SwarmTask,
   TaskStatus,
   TaskTier,
+  TrackedPrCiState,
+  TrackedPrMergeable,
+  TrackedPrRecord,
+  TrackedPrState,
 } from '../../src/shared/contracts.ts';
 
 export type { PoolGroup, ReasoningEffort };

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { SwarmTask } from '../../../types';
+import type { SwarmTask, TrackedPrRecord } from '../../../types';
 import { BulkActionBar } from '../../BulkActionBar';
 import { Card } from '../../Card';
 import { ACTIVE_TASK_STATUSES } from '../badges';
 import { ExecutionTable } from '../ExecutionTable';
 import { MobileTaskCard } from '../MobileTaskCard';
+import { normalizePrUrlKey } from '../PrStatusBadge';
 import { STATUS_BUCKETS, type StatusBucketId } from '../statusLabels';
 import { MAX_VISIBLE_TASKS, SECTION } from './constants';
 import { SectionHeader } from './Section';
@@ -31,6 +32,7 @@ interface ExecutionsBulk {
 
 interface ExecutionsPanelProps {
   visibleTasks: SwarmTask[];
+  trackedPrsByUrl: Map<string, TrackedPrRecord>;
   loadedCount: number;
   executionsInitialLoaded: boolean;
   bucketTotal: number;
@@ -50,6 +52,7 @@ interface ExecutionsPanelProps {
 
 export const ExecutionsPanel = ({
   visibleTasks,
+  trackedPrsByUrl,
   loadedCount,
   executionsInitialLoaded,
   bucketTotal,
@@ -175,6 +178,7 @@ export const ExecutionsPanel = ({
           <div class="hidden lg:block">
             <ExecutionTable
               tasks={visibleTasks}
+              trackedPrsByUrl={trackedPrsByUrl}
               loadError={executionsError}
               activeTaskId={activeTaskId}
               onActiveTaskId={setActiveTaskId}
@@ -198,6 +202,9 @@ export const ExecutionsPanel = ({
               <MobileTaskCard
                 key={task.id}
                 task={task}
+                trackedPr={
+                  task.prUrl ? trackedPrsByUrl.get(normalizePrUrlKey(task.prUrl)) : undefined
+                }
                 busy={actionLoading.has(task.id)}
                 abortArmed={pendingAbortId === task.id}
                 onOpen={onOpen}

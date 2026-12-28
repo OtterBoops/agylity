@@ -1,5 +1,5 @@
 import { faCodeBranch } from '@fortawesome/free-solid-svg-icons';
-import type { RoutineTaskRecord, SwarmTask } from '../../types';
+import type { RoutineTaskRecord, SwarmTask, TrackedPrRecord } from '../../types';
 import { formatDateTime, useTimeFormat } from '../../utils/time';
 import { Card } from '../Card';
 import { Icon } from '../Icon';
@@ -13,11 +13,13 @@ import {
 import { useModelCatalog } from '../../state/modelCatalogStore';
 import { modelChainLabel, retiredCascadeModels } from './ModelCascadeField';
 import { CardActionButtons } from './CardActionButtons';
+import { PrStatusBadge } from './PrStatusBadge';
 
 interface RoutineCardProps {
   routine: RoutineTaskRecord;
   repositoryLabels: string[];
   lastTask?: SwarmTask;
+  openPr?: TrackedPrRecord;
   highlighted: boolean;
   busy: boolean;
   confirmingDelete: boolean;
@@ -40,6 +42,7 @@ export const RoutineCard = ({
   routine,
   repositoryLabels,
   lastTask,
+  openPr,
   highlighted,
   busy,
   confirmingDelete,
@@ -119,6 +122,15 @@ export const RoutineCard = ({
           </>
         )}
         <span class="whitespace-nowrap text-pine-iris">{modelChainLabel(routine.cascade)}</span>
+        {routine.prMode === 'rolling' && (
+          <span
+            title="Reuses its open tracked PR branch across runs until merged or closed"
+            class="inline-block rounded-sm border border-pine-iris/40 bg-pine-iris/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-iris"
+          >
+            Rolling PR
+          </span>
+        )}
+        {openPr && <PrStatusBadge pr={openPr} />}
         {retiredModels.length > 0 && (
           <span
             title={`Unavailable in live agy models: ${retiredModels.join(', ')}. Dispatch will skip to the next live hop or substitute within the same pool.`}

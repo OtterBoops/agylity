@@ -24,7 +24,7 @@ test('applies the migration set in order and keeps the pr_policy sentinel on all
     ).map((row) => row.version);
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
       'every migration must be applied, in order'
     );
 
@@ -365,8 +365,8 @@ test('opening AppDatabase alone applies every migration and creates the coordina
     ).map((row) => Number(row.version));
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
-      'AppDatabase must take the database to v15 on open'
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+      'AppDatabase must take the database to v17 on open'
     );
 
     const tables = new Set(
@@ -384,6 +384,7 @@ test('opening AppDatabase alone applies every migration and creates the coordina
       'swarm_runners',
       'swarm_runner_registrations',
       'runtime_state',
+      'tracked_prs',
       'pool_state',
       'pool_milestones',
       'pool_samples',
@@ -539,7 +540,7 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
         version: number;
       }>
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
 
     const columns = new Map(columnsOf(raw, 'routine_tasks').map((column) => [column.name, column]));
     assert.ok(columns.has('repository_ids_json'), 'routine_tasks.repository_ids_json must exist');
@@ -641,6 +642,77 @@ test('migration v14 restores a missing routine task number index on a head datab
     raw.prepare('DELETE FROM schema_migrations WHERE version = 14').run();
     assert.doesNotThrow(() => applyMigrations(raw));
     assert.ok(routineNumberIndex(raw), 'replaying v14 over an existing index must stay idempotent');
+  } finally {
+    raw.close();
+    cleanup();
+  }
+});
+
+test('migration v17 creates tracked_prs and adds routine_tasks.pr_mode with per_run default', () => {
+  const { dir, cleanup } = makeTempDir('schema_v17_tracked_prs_');
+  const raw = new DatabaseSync(path.join(dir, 'legacy.db'));
+  try {
+    raw.exec(LEGACY_ROUTINE_TASKS);
+    raw.exec(`
+      CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      )
+    `);
+    const record = raw.prepare(
+      'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)'
+    );
+    for (let version = 1; version <= 16; version += 1) {
+      record.run(version, `legacy_${version}`, '2026-01-01T00:00:00.000Z');
+    }
+    raw
+      .prepare(
+        `INSERT INTO routine_tasks (id, task_number, title, prompt, repository_id, created_at, updated_at)
+         VALUES ('rt-v16', 1, 'Routine', 'Run', 'agylity', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
+      )
+      .run();
+
+    applyMigrations(raw);
+
+    const prModeCol = columnsOf(raw, 'routine_tasks').find((col) => col.name === 'pr_mode');
+    assert.ok(prModeCol, 'routine_tasks.pr_mode must exist after v17');
+    assert.equal(prModeCol.notnull, 1);
+    assert.equal(prModeCol.dflt_value, "'per_run'");
+
+    const row = raw.prepare("SELECT pr_mode FROM routine_tasks WHERE id = 'rt-v16'").get() as {
+      pr_mode: string;
+    };
+    assert.equal(row.pr_mode, 'per_run');
+
+    const trackedCols = new Set(columnsOf(raw, 'tracked_prs').map((col) => col.name));
+    for (const name of [
+      'repository_id',
+      'pr_number',
+      'pr_url',
+      'branch_name',
+      'head_sha',
+      'origin_tier',
+      'origin_id',
+      'latest_task_id',
+      'state',
+      'is_draft',
+      'mergeable',
+      'ci_state',
+      'failing_checks_json',
+      'heal_attempts',
+      'last_healed_sha',
+      'last_author_login',
+      'last_polled_at',
+      'created_at',
+      'updated_at',
+    ]) {
+      assert.ok(trackedCols.has(name), `tracked_prs.${name} must exist after v17`);
+    }
+
+    // Replaying v17 must be idempotent.
+    raw.prepare('DELETE FROM schema_migrations WHERE version = 17').run();
+    assert.doesNotThrow(() => applyMigrations(raw));
   } finally {
     raw.close();
     cleanup();

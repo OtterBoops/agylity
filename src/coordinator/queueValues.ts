@@ -3,8 +3,12 @@ import {
   ROUTINE_REPO_STRATEGY_VALUES,
   type CascadeHop,
   type PrPolicy,
+  type RoutinePrMode,
   type RoutineRepoStrategy,
   type RoutineTriggerMode,
+  type TrackedPrCiState,
+  type TrackedPrMergeable,
+  type TrackedPrState,
 } from '../shared/contracts.js';
 import { tailWindow } from '../shared/text.js';
 import { DEFAULT_DISPATCH_MODEL } from '../shared/models.js';
@@ -64,6 +68,18 @@ export const coerceTriggerMode = (
   value: unknown,
   fallback: RoutineTriggerMode
 ): RoutineTriggerMode => (value === 'on_reset' || value === 'pre_reset' ? value : fallback);
+
+export const coercePrMode = (value: unknown, fallback: RoutinePrMode): RoutinePrMode =>
+  value === 'rolling' || value === 'per_run' ? value : fallback;
+
+export const coerceTrackedPrState = (value: unknown): TrackedPrState =>
+  value === 'merged' || value === 'closed' ? value : 'open';
+
+export const coerceTrackedPrMergeable = (value: unknown): TrackedPrMergeable =>
+  value === 'MERGEABLE' || value === 'CONFLICTING' ? value : 'UNKNOWN';
+
+export const coerceTrackedPrCiState = (value: unknown): TrackedPrCiState =>
+  value === 'passing' || value === 'failing' || value === 'pending' ? value : 'unknown';
 
 const REPO_STRATEGY_SET: ReadonlySet<string> = new Set(ROUTINE_REPO_STRATEGY_VALUES);
 

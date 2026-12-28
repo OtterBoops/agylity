@@ -13,6 +13,7 @@ import {
 } from './models.js';
 import {
   coerceCascade,
+  coercePrMode,
   coerceRepoStrategy,
   coerceStoredPrPolicy,
   coerceTriggerMode,
@@ -137,6 +138,7 @@ export const mapRowToRoutineTask = (r: Record<string, any>): RoutineTaskRecord =
     repoCursor: Math.max(0, Math.trunc(Number(r.repo_cursor ?? 0))),
     triggerMode: coerceTriggerMode(r.trigger_mode, 'pre_reset'),
     prPolicy: coerceStoredPrPolicy(r.pr_policy),
+    prMode: coercePrMode(r.pr_mode, 'per_run'),
     enabled: r.enabled !== 0,
     sortOrder: Number(r.sort_order ?? 0),
     triggerBeforeResetHours:

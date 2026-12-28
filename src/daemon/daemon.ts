@@ -10,6 +10,7 @@ import { LogBuffer } from '../logs/buffer.js';
 import { logger, DefaultLogger, type Logger, type LogLevel } from '../logs/logger.js';
 import { Coordinator } from '../coordinator/index.js';
 import { DynamicModelCatalog } from '../coordinator/catalog.js';
+import { PR_POLL_INTERVAL_MS, pollTrackedPrs } from '../coordinator/prPoller.js';
 import { sharedAgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
 import {
   enqueueConfigSync,
@@ -63,11 +64,13 @@ export class AgylityDaemon {
   private timer: NodeJS.Timeout | null = null;
   private agyUpdateTimer: NodeJS.Timeout | null = null;
   private githubBacklogSyncTimer: NodeJS.Timeout | null = null;
+  private prPollTimer: NodeJS.Timeout | null = null;
   private probeInFlight = false;
   private agyUpdateInFlight = false;
   private probeInFlightPromise: Promise<QuotaAlert[]> | null = null;
   private agyUpdateInFlightPromise: Promise<boolean> | null = null;
   private githubBacklogSyncInFlightPromise: Promise<void> | null = null;
+  private prPollInFlightPromise: Promise<void> | null = null;
   private configSyncChain: Promise<void> = Promise.resolve();
   private webServerStartPromise: Promise<http.Server | undefined> | null = null;
   private shutdownPromise?: Promise<void>;
@@ -257,6 +260,7 @@ export class AgylityDaemon {
     }
     this.scheduleAgyUpdateTimer(resolved.agyUpdateIntervalHours);
     this.scheduleGithubBacklogSyncTimer(resolved.githubBacklogSyncIntervalMinutes);
+    this.schedulePrPollTimer();
 
     if (this.autoCheckOnStart) {
       await this.checkQuota().catch((err) => {
@@ -391,6 +395,41 @@ export class AgylityDaemon {
     }
   }
 
+  private schedulePrPollTimer(): void {
+    if (this.shutdownRequested) return;
+    if (this.prPollTimer) {
+      clearInterval(this.prPollTimer);
+      this.prPollTimer = null;
+    }
+    this.prPollTimer = setInterval(() => {
+      void this.runScheduledPrPoll();
+    }, PR_POLL_INTERVAL_MS);
+    this.prPollTimer.unref();
+  }
+
+  public async runScheduledPrPoll(): Promise<void> {
+    if (this.shutdownRequested || this.prPollInFlightPromise) return;
+    const poll = (async () => {
+      try {
+        await pollTrackedPrs({
+          configStore: this.configStore,
+          coordinator: this.coordinator,
+          logger: this.logger.child('pr-poller'),
+        });
+      } catch (err: any) {
+        this.logger.warn('Scheduled PR poll failed: %s', err?.message ?? err);
+      }
+    })();
+    this.prPollInFlightPromise = poll;
+    try {
+      await poll;
+    } finally {
+      if (this.prPollInFlightPromise === poll) {
+        this.prPollInFlightPromise = null;
+      }
+    }
+  }
+
   /** Idle-only: a probe or an in-flight refresh already owns the binary, so this tick is skipped. */
   public async runScheduledAgyUpdate(): Promise<boolean> {
     if (this.probeInFlight || this.agyUpdateInFlight) {
@@ -451,6 +490,10 @@ export class AgylityDaemon {
       clearInterval(this.githubBacklogSyncTimer);
       this.githubBacklogSyncTimer = null;
     }
+    if (this.prPollTimer) {
+      clearInterval(this.prPollTimer);
+      this.prPollTimer = null;
+    }
     this.isSentryStopped = true;
 
     // A queued config sync may still append work, so it drains under the shutdown deadline.
@@ -461,6 +504,7 @@ export class AgylityDaemon {
       this.probeInFlightPromise,
       this.agyUpdateInFlightPromise,
       this.githubBacklogSyncInFlightPromise,
+      this.prPollInFlightPromise,
     ]);
 
     if (!this.isNotifierShutdown) {

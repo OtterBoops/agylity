@@ -1,4 +1,4 @@
-import type { SwarmTask } from '../../types';
+import type { SwarmTask, TrackedPrRecord } from '../../types';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { formatDuration, useTimeFormat } from '../../utils/time';
 import { Checkbox } from '../Checkbox';
@@ -12,10 +12,12 @@ import {
   taskOriginChip,
 } from './executionRow';
 import { taskDisplayDotTextClass, taskDisplayStatusLabel } from './statusLabels';
+import { normalizePrUrlKey, PrStatusBadge } from './PrStatusBadge';
 import { moveRowIndex, resolveRowKey } from './TaskKeyboardNav';
 
 interface ExecutionTableProps {
   tasks: SwarmTask[];
+  trackedPrsByUrl?: Map<string, TrackedPrRecord>;
   loadError: string | null;
   activeTaskId: string | null;
   onActiveTaskId: (taskId: string | null) => void;
@@ -34,6 +36,7 @@ const CELL = 'truncate px-2.5 align-middle';
 
 export const ExecutionTable = ({
   tasks,
+  trackedPrsByUrl,
   loadError,
   activeTaskId,
   onActiveTaskId,
@@ -222,16 +225,23 @@ export const ExecutionTable = ({
                   <td class={`${CELL} text-right`}>
                     <div class="flex items-center justify-end gap-1.5">
                       {task.prUrl ? (
-                        <a
-                          href={isHttpUrl(task.prUrl) ? task.prUrl : undefined}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(event) => event.stopPropagation()}
-                          aria-label="Open pull request"
-                          class="inline-flex items-center rounded-md border border-pine-iris/30 bg-pine-iris/10 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-iris tabular-nums transition-colors hover:bg-pine-iris/20 hover:text-pine-foam"
-                        >
-                          {githubPrLabel(task.prUrl)}
-                        </a>
+                        <>
+                          {trackedPrsByUrl?.get(normalizePrUrlKey(task.prUrl)) && (
+                            <PrStatusBadge
+                              pr={trackedPrsByUrl.get(normalizePrUrlKey(task.prUrl))!}
+                            />
+                          )}
+                          <a
+                            href={isHttpUrl(task.prUrl) ? task.prUrl : undefined}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(event) => event.stopPropagation()}
+                            aria-label="Open pull request"
+                            class="inline-flex items-center rounded-md border border-pine-iris/30 bg-pine-iris/10 px-2 py-0.5 font-mono text-xs whitespace-nowrap text-pine-iris tabular-nums transition-colors hover:bg-pine-iris/20 hover:text-pine-foam"
+                          >
+                            {githubPrLabel(task.prUrl)}
+                          </a>
+                        </>
                       ) : issues.links.length > 0 ? (
                         <>
                           {issues.links.map((issue) => (

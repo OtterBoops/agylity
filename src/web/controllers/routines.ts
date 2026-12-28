@@ -12,11 +12,13 @@ import { cascadeFromBody, resolveCoordinator } from './dispatchShared.js';
 import { PrPolicyEnum } from '../../config/env.js';
 import {
   type PrPolicy,
+  type RoutinePrMode,
   type RoutineRepoStrategy,
   type RoutineTriggerMode,
 } from '../../shared/contracts.js';
 import {
   PR_POLICY_VALUES,
+  ROUTINE_PR_MODE_VALUES,
   ROUTINE_REPO_STRATEGY_VALUES,
   ROUTINE_TRIGGER_MODE_VALUES,
 } from '../../shared/contracts.js';
@@ -35,6 +37,7 @@ const ROUTINE_PATCH_FIELDS = [
   'cascade',
   'autoCreatePr',
   'prPolicy',
+  'prMode',
   'enabled',
   'sortOrder',
   'triggerBeforeResetHours',
@@ -44,6 +47,7 @@ const ROUTINE_PATCH_FIELDS = [
 
 const REPO_STRATEGIES: ReadonlySet<string> = new Set(ROUTINE_REPO_STRATEGY_VALUES);
 const TRIGGER_MODES: ReadonlySet<string> = new Set(ROUTINE_TRIGGER_MODE_VALUES);
+const PR_MODES: ReadonlySet<string> = new Set(ROUTINE_PR_MODE_VALUES);
 
 interface RoutineTargetPatch {
   repositoryIds?: string[];
@@ -155,6 +159,14 @@ const validateTriggerMode = (body: any): string | undefined => {
   return undefined;
 };
 
+const validatePrMode = (body: any): string | undefined => {
+  if (body?.prMode === undefined) return undefined;
+  if (typeof body.prMode !== 'string' || !PR_MODES.has(body.prMode)) {
+    return "prMode must be 'per_run' or 'rolling'";
+  }
+  return undefined;
+};
+
 export const handleRoutineTasks = async (
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -202,6 +214,10 @@ export const handleRoutineTasks = async (
     if (triggerModeError) {
       return sendJson(res, 400, { error: triggerModeError });
     }
+    const prModeError = validatePrMode(payload);
+    if (prModeError) {
+      return sendJson(res, 400, { error: prModeError });
+    }
 
     const cascadeParse = cascadeFromBody(payload.cascade, options);
     if (!cascadeParse.ok) {
@@ -224,6 +240,7 @@ export const handleRoutineTasks = async (
       cascade: cascadeParse.cascade,
       autoCreatePr: payload.autoCreatePr !== false,
       prPolicy: policyParsed.value,
+      prMode: (payload.prMode as RoutinePrMode | undefined) ?? 'per_run',
       enabled: payload.enabled !== false,
       sortOrder: toFiniteNumberOrUndefined(payload.sortOrder) ?? 0,
       triggerBeforeResetHours:
@@ -305,6 +322,8 @@ export const handleRoutineTaskById = async (
     if (limitError) return sendJson(res, 400, { error: limitError });
     const triggerModeError = validateTriggerMode(patch);
     if (triggerModeError) return sendJson(res, 400, { error: triggerModeError });
+    const prModeError = validatePrMode(patch);
+    if (prModeError) return sendJson(res, 400, { error: prModeError });
 
     const policyParsed = parseOptionalPrPolicy(patch?.prPolicy);
     if (!policyParsed.ok) {

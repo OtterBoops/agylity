@@ -1,4 +1,4 @@
-import type { RoutineRepoStrategy, RoutineTriggerMode } from '../../../types';
+import type { RoutinePrMode, RoutineRepoStrategy, RoutineTriggerMode } from '../../../types';
 
 export type ComposerMode = 'run' | 'backlog' | 'routine';
 
@@ -34,6 +34,23 @@ export const TRIGGER_MODE_OPTIONS: Array<{
     value: 'on_reset',
     label: 'On reset',
     hint: 'Fires once on a fresh pool (unopened or after the weekly reset).',
+  },
+];
+
+export const PR_MODE_OPTIONS: Array<{
+  value: RoutinePrMode;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: 'per_run',
+    label: 'New PR per run',
+    hint: 'Each run cuts a fresh branch and opens its own pull request.',
+  },
+  {
+    value: 'rolling',
+    label: 'Rolling PR',
+    hint: 'Reuses the open tracked PR branch for this routine until it merges or closes.',
   },
 ];
 

@@ -46,6 +46,7 @@ export interface AppConfig {
   githubBacklogLabel: string;
   githubBacklogSyncIntervalMinutes: number;
   githubFooterEnabled: boolean;
+  prAutoHealEnabled: boolean;
   defaultDispatchModel: string;
   defaultDispatchEffort: 'low' | 'medium' | 'high' | 'xhigh';
   runnerSharedSecret?: string;

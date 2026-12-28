@@ -1,6 +1,7 @@
 import type { ResolvedConfig } from '../config/types.js';
 import type { QuotaSnapshot } from '../sentry/models.js';
 import {
+  findConfiguredRepository,
   onResetExpiry,
   preResetExpiry,
   repositoryTarget,
@@ -29,6 +30,33 @@ import {
   routineSpawnTargets,
   type RoutinePolicyDeps,
 } from './routinePolicy.js';
+
+const rollingDispatchPlan = (
+  core: CoordinatorCore,
+  rt: RoutineTaskRecord,
+  repositoryId: string,
+  defaultBranch: string
+):
+  | { skip: true }
+  | { skip: false; prompt: string; continueBranch?: string; existingPrUrl?: string } => {
+  if (rt.prMode !== 'rolling') {
+    return { skip: false, prompt: rt.prompt };
+  }
+  const openPr = core.queue.findOpenTrackedPrForOriginRepo(rt.id, repositoryId);
+  const branchName = openPr?.branchName?.trim();
+  if (!openPr || !branchName || branchName === 'main' || branchName === 'master') {
+    return { skip: false, prompt: rt.prompt };
+  }
+  if (core.queue.hasActiveTaskForBranch(repositoryId, branchName)) {
+    return { skip: true };
+  }
+  return {
+    skip: false,
+    prompt: `[Rolling PR: Check \`git log origin/${defaultBranch}..HEAD\` first so you do not repeat prior commits already on this branch.]\n\n${rt.prompt}`,
+    continueBranch: branchName,
+    existingPrUrl: openPr.prUrl,
+  };
+};
 
 const routineDeps = (core: CoordinatorCore): RoutinePolicyDeps => ({
   config: { resolveConfig: () => core.configStore.resolveConfig() },
@@ -305,11 +333,21 @@ export const triggerEligibleRoutines = (
         continue;
       }
 
+      const rolling = rollingDispatchPlan(core, rt, repositoryId, target.defaultBranch);
+      if (rolling.skip) {
+        core.log.debug(
+          'Routine #%d: skipping %s while its rolling PR branch already has an active run',
+          rt.taskNumber,
+          repositoryId
+        );
+        continue;
+      }
+
       tasks.push(
         core.queue.enqueue({
           repositoryId,
           ...target,
-          prompt: rt.prompt,
+          prompt: rolling.prompt,
           title: rt.title,
           tier: 'routine',
           originId: rt.id,
@@ -318,6 +356,8 @@ export const triggerEligibleRoutines = (
           cascade,
           autoCreatePr: rt.autoCreatePr,
           prPolicy: rt.prPolicy ?? resolved.prPolicy,
+          continueBranch: rolling.continueBranch,
+          existingPrUrl: rolling.existingPrUrl,
           // The routine's own window and headroom floor already gated this spawn, so the queue must
           // not re-litigate it against the global burn window; the deadline still bounds the wait.
           scheduleMode: 'immediate',
@@ -384,10 +424,13 @@ export const triggerRoutineRun = async (
   const results: DispatchTaskResponse[] = [];
   for (const repositoryId of repositories) {
     if (core.queue.hasActiveTaskForOriginRepo(rt.id, repositoryId)) continue;
+    const defaultBranch = findConfiguredRepository(resolved, repositoryId)?.defaultBranch || 'main';
+    const rolling = rollingDispatchPlan(core, rt, repositoryId, defaultBranch);
+    if (rolling.skip) continue;
     results.push(
       await dispatch({
         repositoryId,
-        prompt: rt.prompt,
+        prompt: rolling.prompt,
         title: rt.title,
         tier: 'routine',
         originId: rt.id,
@@ -396,6 +439,8 @@ export const triggerRoutineRun = async (
         cascade: rt.cascade,
         autoCreatePr: rt.autoCreatePr,
         prPolicy: rt.prPolicy ?? resolved.prPolicy,
+        continueBranch: rolling.continueBranch,
+        existingPrUrl: rolling.existingPrUrl,
         scheduleMode: 'immediate',
         requestedBy: `routine:${rt.id}`,
       })

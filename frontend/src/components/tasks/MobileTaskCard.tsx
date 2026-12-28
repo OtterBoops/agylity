@@ -1,4 +1,4 @@
-import type { SwarmTask } from '../../types';
+import type { SwarmTask, TrackedPrRecord } from '../../types';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { formatDuration, useTimeFormat } from '../../utils/time';
 import { Card } from '../Card';
@@ -12,9 +12,11 @@ import {
   taskOriginChip,
 } from './executionRow';
 import { taskDisplayDotTextClass, taskDisplayStatusLabel } from './statusLabels';
+import { normalizePrUrlKey, PrStatusBadge } from './PrStatusBadge';
 
 interface MobileTaskCardProps {
   task: SwarmTask;
+  trackedPr?: TrackedPrRecord;
   busy: boolean;
   abortArmed: boolean;
   onOpen: (task: SwarmTask) => void;
@@ -26,6 +28,7 @@ interface MobileTaskCardProps {
 
 export const MobileTaskCard = ({
   task,
+  trackedPr,
   busy,
   abortArmed,
   onOpen,
@@ -103,15 +106,20 @@ export const MobileTaskCard = ({
 
       <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2">
         {task.prUrl ? (
-          <a
-            href={isHttpUrl(task.prUrl) ? task.prUrl : undefined}
-            target="_blank"
-            rel="noreferrer"
-            aria-label="Open pull request"
-            class="inline-flex min-h-7 items-center rounded-md border border-pine-iris/30 bg-pine-iris/10 px-2 font-mono text-xs whitespace-nowrap text-pine-iris tabular-nums transition-colors hover:bg-pine-iris/20 hover:text-pine-foam"
-          >
-            {githubPrLabel(task.prUrl)}
-          </a>
+          <span class="flex flex-wrap items-center gap-1.5">
+            <a
+              href={isHttpUrl(task.prUrl) ? task.prUrl : undefined}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open pull request"
+              class="inline-flex min-h-7 items-center rounded-md border border-pine-iris/30 bg-pine-iris/10 px-2 font-mono text-xs whitespace-nowrap text-pine-iris tabular-nums transition-colors hover:bg-pine-iris/20 hover:text-pine-foam"
+            >
+              {githubPrLabel(task.prUrl)}
+            </a>
+            {trackedPr && normalizePrUrlKey(trackedPr.prUrl) === normalizePrUrlKey(task.prUrl) && (
+              <PrStatusBadge pr={trackedPr} />
+            )}
+          </span>
         ) : issues.links.length > 0 ? (
           <span class="flex min-w-0 flex-wrap items-center gap-1 font-mono text-xs">
             {issues.links.map((issue) => (

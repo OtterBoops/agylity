@@ -11441,6 +11441,13 @@
                           "none"
                         ]
                       },
+                      "prMode": {
+                        "type": "string",
+                        "enum": [
+                          "per_run",
+                          "rolling"
+                        ]
+                      },
                       "enabled": {
                         "type": "boolean"
                       },
@@ -11530,6 +11537,7 @@
                       "repoCursor",
                       "cascade",
                       "autoCreatePr",
+                      "prMode",
                       "enabled",
                       "sortOrder",
                       "triggerBeforeResetHours",
@@ -11690,6 +11698,13 @@
                       }
                     ]
                   },
+                  "prMode": {
+                    "type": "string",
+                    "enum": [
+                      "per_run",
+                      "rolling"
+                    ]
+                  },
                   "enabled": {
                     "type": "boolean"
                   },
@@ -11801,6 +11816,13 @@
                         "none"
                       ]
                     },
+                    "prMode": {
+                      "type": "string",
+                      "enum": [
+                        "per_run",
+                        "rolling"
+                      ]
+                    },
                     "enabled": {
                       "type": "boolean"
                     },
@@ -11890,6 +11912,7 @@
                     "repoCursor",
                     "cascade",
                     "autoCreatePr",
+                    "prMode",
                     "enabled",
                     "sortOrder",
                     "triggerBeforeResetHours",
@@ -12420,6 +12443,301 @@
         }
       }
     },
+    "/api/tracked-prs": {
+      "get": {
+        "summary": "Tracked pull requests and their latest polled GitHub state.",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "merged",
+                "closed"
+              ]
+            }
+          },
+          {
+            "name": "repositoryId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "originId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "prs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repositoryId": {
+                            "type": "string"
+                          },
+                          "prNumber": {
+                            "type": "number"
+                          },
+                          "prUrl": {
+                            "type": "string"
+                          },
+                          "branchName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "headSha": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "originTier": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "immediate",
+                                  "backlog",
+                                  "routine"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "originId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "latestTaskId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "merged",
+                              "closed"
+                            ]
+                          },
+                          "isDraft": {
+                            "type": "boolean"
+                          },
+                          "mergeable": {
+                            "type": "string",
+                            "enum": [
+                              "MERGEABLE",
+                              "CONFLICTING",
+                              "UNKNOWN"
+                            ]
+                          },
+                          "ciState": {
+                            "type": "string",
+                            "enum": [
+                              "passing",
+                              "failing",
+                              "pending",
+                              "unknown"
+                            ]
+                          },
+                          "failingChecks": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "healAttempts": {
+                            "type": "number"
+                          },
+                          "lastHealedSha": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "lastAuthorLogin": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "lastPolledAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "repositoryId",
+                          "prNumber",
+                          "prUrl",
+                          "branchName",
+                          "headSha",
+                          "originTier",
+                          "originId",
+                          "latestTaskId",
+                          "state",
+                          "isDraft",
+                          "mergeable",
+                          "ciState",
+                          "failingChecks",
+                          "healAttempts",
+                          "lastHealedSha",
+                          "lastAuthorLogin",
+                          "lastPolledAt",
+                          "createdAt",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "prs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Blocked by the IP allowlist or the cross-site guard",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "clientIp": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Brute-force lockout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "retryAfterSeconds"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/routines/{id}": {
       "get": {
         "summary": "One routine template: read, edit or delete.",
@@ -12515,6 +12833,13 @@
                         "none"
                       ]
                     },
+                    "prMode": {
+                      "type": "string",
+                      "enum": [
+                        "per_run",
+                        "rolling"
+                      ]
+                    },
                     "enabled": {
                       "type": "boolean"
                     },
@@ -12604,6 +12929,7 @@
                     "repoCursor",
                     "cascade",
                     "autoCreatePr",
+                    "prMode",
                     "enabled",
                     "sortOrder",
                     "triggerBeforeResetHours",
@@ -12798,6 +13124,13 @@
                       }
                     ]
                   },
+                  "prMode": {
+                    "type": "string",
+                    "enum": [
+                      "per_run",
+                      "rolling"
+                    ]
+                  },
                   "enabled": {
                     "type": "boolean"
                   },
@@ -12905,6 +13238,13 @@
                         "none"
                       ]
                     },
+                    "prMode": {
+                      "type": "string",
+                      "enum": [
+                        "per_run",
+                        "rolling"
+                      ]
+                    },
                     "enabled": {
                       "type": "boolean"
                     },
@@ -12994,6 +13334,7 @@
                     "repoCursor",
                     "cascade",
                     "autoCreatePr",
+                    "prMode",
                     "enabled",
                     "sortOrder",
                     "triggerBeforeResetHours",

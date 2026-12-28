@@ -279,6 +279,44 @@ export const ROUTINE_TRIGGER_MODE_VALUES = ['pre_reset', 'on_reset'] as const;
 
 export type RoutineTriggerMode = (typeof ROUTINE_TRIGGER_MODE_VALUES)[number];
 
+export const ROUTINE_PR_MODE_VALUES = ['per_run', 'rolling'] as const;
+
+export type RoutinePrMode = (typeof ROUTINE_PR_MODE_VALUES)[number];
+
+export const TRACKED_PR_STATE_VALUES = ['open', 'merged', 'closed'] as const;
+
+export type TrackedPrState = (typeof TRACKED_PR_STATE_VALUES)[number];
+
+export const TRACKED_PR_MERGEABLE_VALUES = ['MERGEABLE', 'CONFLICTING', 'UNKNOWN'] as const;
+
+export type TrackedPrMergeable = (typeof TRACKED_PR_MERGEABLE_VALUES)[number];
+
+export const TRACKED_PR_CI_STATE_VALUES = ['passing', 'failing', 'pending', 'unknown'] as const;
+
+export type TrackedPrCiState = (typeof TRACKED_PR_CI_STATE_VALUES)[number];
+
+export interface TrackedPrRecord {
+  repositoryId: string;
+  prNumber: number;
+  prUrl: string;
+  branchName: string | null;
+  headSha: string | null;
+  originTier: TaskTier | null;
+  originId: string | null;
+  latestTaskId: string | null;
+  state: TrackedPrState;
+  isDraft: boolean;
+  mergeable: TrackedPrMergeable;
+  ciState: TrackedPrCiState;
+  failingChecks: string[];
+  healAttempts: number;
+  lastHealedSha: string | null;
+  lastAuthorLogin: string | null;
+  lastPolledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface RoutineTaskRecord {
   id: string;
   taskNumber: number;
@@ -293,6 +331,7 @@ export interface RoutineTaskRecord {
   cascade: CascadeHop[];
   autoCreatePr: boolean;
   prPolicy?: PrPolicy;
+  prMode: RoutinePrMode;
   enabled: boolean;
   sortOrder: number;
   triggerBeforeResetHours: number | null;

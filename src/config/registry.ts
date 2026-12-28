@@ -469,6 +469,20 @@ export const CONFIG_REGISTRY = [
   },
   {
     group: 'coordinator',
+    type: 'boolean',
+    defaultLabel: 'false',
+    example: 'comment',
+    key: 'prAutoHealEnabled',
+    value: false,
+    overrideSchema: z.boolean(),
+    env: 'PR_AUTO_HEAL_ENABLED',
+    envSchema: booleanEnv,
+    invalidReason: 'invalid boolean value',
+    description:
+      'When `true` and `GITHUB_TOKEN` is configured, polls open tracked PRs every 5 minutes and dispatches one bounded continuation run per failing or conflicted commit SHA (skipped when a different author pushed the latest commit).',
+  },
+  {
+    group: 'coordinator',
     type: 'string',
     defaultLabel: '-',
     example: 'comment',

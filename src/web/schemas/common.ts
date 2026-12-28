@@ -5,11 +5,15 @@ import type {
   ProbeSource,
   PrPolicy,
   RoutineEligibilityState,
+  RoutinePrMode,
   RoutineRepoStrategy,
   RoutineTriggerMode,
   ScheduleMode,
   TaskStatus,
   TaskTier,
+  TrackedPrCiState,
+  TrackedPrMergeable,
+  TrackedPrState,
 } from '../../shared/contracts.js';
 import type { PoolGroup, ReasoningEffort } from '../../shared/models.js';
 
@@ -97,6 +101,30 @@ export const ROUTINE_TRIGGER_MODE_VALUES = [
   'on_reset',
 ] as const satisfies readonly RoutineTriggerMode[];
 
+export const ROUTINE_PR_MODE_VALUES = [
+  'per_run',
+  'rolling',
+] as const satisfies readonly RoutinePrMode[];
+
+export const TRACKED_PR_STATE_VALUES = [
+  'open',
+  'merged',
+  'closed',
+] as const satisfies readonly TrackedPrState[];
+
+export const TRACKED_PR_MERGEABLE_VALUES = [
+  'MERGEABLE',
+  'CONFLICTING',
+  'UNKNOWN',
+] as const satisfies readonly TrackedPrMergeable[];
+
+export const TRACKED_PR_CI_STATE_VALUES = [
+  'passing',
+  'failing',
+  'pending',
+  'unknown',
+] as const satisfies readonly TrackedPrCiState[];
+
 export const TaskStatusSchema = z.enum(TASK_STATUS_VALUES);
 export const BacklogStatusSchema = z.enum(BACKLOG_STATUS_VALUES);
 export const TaskTierSchema = z.enum(TASK_TIER_VALUES);
@@ -109,6 +137,10 @@ export const LogLevelSchema = z.enum(LOG_LEVEL_VALUES);
 export const RoutineEligibilityStateSchema = z.enum(ROUTINE_ELIGIBILITY_STATE_VALUES);
 export const RoutineRepoStrategySchema = z.enum(ROUTINE_REPO_STRATEGY_VALUES);
 export const RoutineTriggerModeSchema = z.enum(ROUTINE_TRIGGER_MODE_VALUES);
+export const RoutinePrModeSchema = z.enum(ROUTINE_PR_MODE_VALUES);
+export const TrackedPrStateSchema = z.enum(TRACKED_PR_STATE_VALUES);
+export const TrackedPrMergeableSchema = z.enum(TRACKED_PR_MERGEABLE_VALUES);
+export const TrackedPrCiStateSchema = z.enum(TRACKED_PR_CI_STATE_VALUES);
 
 /** Every non-2xx body the control plane emits: `code` and `message` appear only where present. */
 export const ErrorResponseSchema = z.object({

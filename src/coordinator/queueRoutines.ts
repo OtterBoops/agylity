@@ -9,6 +9,7 @@ import {
   coerceNonNegativeInt,
   coerceNullableString,
   coerceNumber,
+  coercePrMode,
   coercePrPolicy,
   coerceRepoStrategy,
   coerceRepositoryIds,
@@ -39,6 +40,7 @@ export const createRoutineTask = (
   const cascade = coerceCascade(input.cascade);
   const autoCreatePr = bitFlag(input.autoCreatePr !== false);
   const prPolicy = coercePrPolicy(input.prPolicy) ?? 'inherit';
+  const prMode = coercePrMode(input.prMode, 'per_run');
   const enabled = bitFlag(input.enabled !== false);
   const sortOrder = coerceNumber(input.sortOrder, 0);
   const triggerMode = coerceTriggerMode(input.triggerMode, 'pre_reset');
@@ -69,9 +71,9 @@ export const createRoutineTask = (
         `INSERT INTO routine_tasks (
           id, task_number, title, prompt, repository_id, repository_ids_json,
           repo_strategy, repo_cursor, models_json,
-          auto_create_pr, pr_policy, enabled, sort_order,
+          auto_create_pr, pr_policy, pr_mode, enabled, sort_order,
           trigger_before_reset_hours, trigger_mode, min_headroom_percent, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -85,6 +87,7 @@ export const createRoutineTask = (
         JSON.stringify(cascade),
         autoCreatePr,
         prPolicy,
+        prMode,
         enabled,
         sortOrder,
         triggerHours,
@@ -126,6 +129,7 @@ export const updateRoutineTask = (
     patch.prPolicy === null
       ? 'inherit'
       : (coercePrPolicy(patch.prPolicy) ?? existing.prPolicy ?? 'inherit');
+  const prMode = coercePrMode(patch.prMode, existing.prMode);
   const enabled = patchFlag(patch.enabled, existing.enabled);
   const sortOrder = coerceNumber(patch.sortOrder, existing.sortOrder);
   const triggerMode = coerceTriggerMode(patch.triggerMode, existing.triggerMode);
@@ -162,6 +166,7 @@ export const updateRoutineTask = (
            models_json = ?,
            auto_create_pr = ?,
            pr_policy = ?,
+           pr_mode = ?,
            enabled = ?,
            sort_order = ?,
            trigger_before_reset_hours = ?,
@@ -183,6 +188,7 @@ export const updateRoutineTask = (
       JSON.stringify(cascade),
       autoCreatePr,
       prPolicy,
+      prMode,
       enabled,
       sortOrder,
       triggerHours,

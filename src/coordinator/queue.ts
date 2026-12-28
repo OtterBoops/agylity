@@ -9,6 +9,7 @@ import type {
   RunnerSystemInfo,
   SwarmRunnerRecord,
   SwarmTask,
+  TrackedPrRecord,
 } from '../shared/contracts.js';
 import type {
   RepositoryReconciliationPlan,
@@ -43,6 +44,7 @@ import {
   deleteTask,
   getLatestTaskForOrigin,
   getTask,
+  hasActiveTaskForBranch,
   hasActiveTaskForOrigin,
   hasActiveTaskForOriginRepo,
   hasDeliveredRunForOrigin,
@@ -58,6 +60,18 @@ import {
   transferSpawnSpentAttempt,
   updateTaskStatus,
 } from './queueSwarm.js';
+import {
+  findOpenTrackedPrForOriginRepo,
+  getTrackedPr,
+  listOpenTrackedPrs,
+  listTrackedPrs,
+  pruneOldTrackedPrs,
+  recordTrackedPrHealAttempt,
+  updateTrackedPrState,
+  upsertTrackedPrFromTask,
+  type TrackedPrListOptions,
+  type UpdateTrackedPrStateInput,
+} from './queueTrackedPrs.js';
 import type {
   BacklogListOptions as BacklogListOptionsBase,
   BacklogScope,
@@ -170,6 +184,10 @@ export class TaskQueue {
 
   public hasActiveTaskForOriginRepo(originId: string, repositoryId: string): boolean {
     return hasActiveTaskForOriginRepo(this.ctx, originId, repositoryId);
+  }
+
+  public hasActiveTaskForBranch(repositoryId: string, branchName: string): boolean {
+    return hasActiveTaskForBranch(this.ctx, repositoryId, branchName);
   }
 
   public countActiveBacklogTasks(): number {
@@ -295,6 +313,45 @@ export class TaskQueue {
     plan: RepositoryReconciliationPlan
   ): RepositoryReconciliationResult {
     return reconcileRepositoryReferences(this.ctx, plan);
+  }
+
+  public upsertTrackedPrFromTask(task: SwarmTask): TrackedPrRecord | undefined {
+    return upsertTrackedPrFromTask(this.ctx, task);
+  }
+
+  public getTrackedPr(repositoryId: string, prNumber: number): TrackedPrRecord | undefined {
+    return getTrackedPr(this.ctx, repositoryId, prNumber);
+  }
+
+  public listTrackedPrs(options: TrackedPrListOptions = {}): TrackedPrRecord[] {
+    return listTrackedPrs(this.ctx, options);
+  }
+
+  public listOpenTrackedPrs(): TrackedPrRecord[] {
+    return listOpenTrackedPrs(this.ctx);
+  }
+
+  public findOpenTrackedPrForOriginRepo(
+    originId: string,
+    repositoryId: string
+  ): TrackedPrRecord | undefined {
+    return findOpenTrackedPrForOriginRepo(this.ctx, originId, repositoryId);
+  }
+
+  public updateTrackedPrState(input: UpdateTrackedPrStateInput): TrackedPrRecord | undefined {
+    return updateTrackedPrState(this.ctx, input);
+  }
+
+  public recordTrackedPrHealAttempt(
+    repositoryId: string,
+    prNumber: number,
+    headSha: string | null
+  ): TrackedPrRecord | undefined {
+    return recordTrackedPrHealAttempt(this.ctx, repositoryId, prNumber, headSha);
+  }
+
+  public pruneOldTrackedPrs(olderThanDays = 7, nowMs = Date.now()): number {
+    return pruneOldTrackedPrs(this.ctx, olderThanDays, nowMs);
   }
 }
 

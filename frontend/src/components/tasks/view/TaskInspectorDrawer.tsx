@@ -1,11 +1,12 @@
 import type { ComponentChildren } from 'preact';
-import type { SwarmRunnerRecord, SwarmTask } from '../../../types';
+import type { SwarmRunnerRecord, SwarmTask, TrackedPrRecord } from '../../../types';
 import { SlideOverDrawer } from '../../SlideOverDrawer';
 import { ExecutionInspectorContent } from '../ExecutionInspectorModal';
 import { runnerCoversRepo } from '../runners';
 
 interface TaskInspectorDrawerProps {
   task: SwarmTask;
+  trackedPr?: TrackedPrRecord;
   requestAbort: (taskId: string) => void;
   handleRetryTask: (taskId: string) => void;
   onFollowUp?: (task: SwarmTask) => void;
@@ -20,6 +21,7 @@ interface TaskInspectorDrawerProps {
 
 export const TaskInspectorDrawer = ({
   task,
+  trackedPr,
   requestAbort,
   handleRetryTask,
   onFollowUp,
@@ -40,6 +42,7 @@ export const TaskInspectorDrawer = ({
   >
     <ExecutionInspectorContent
       task={task}
+      trackedPr={trackedPr}
       onAbort={requestAbort}
       abortArmed={pendingAbortId === task.id}
       onRetry={handleRetryTask}

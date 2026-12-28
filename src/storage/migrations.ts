@@ -105,6 +105,7 @@ const ROUTINE_TASK_COLUMNS: readonly ColumnSpec[] = [
   { name: 'models_json', ddl: "models_json TEXT NOT NULL DEFAULT '[]'" },
   { name: 'auto_create_pr', ddl: 'auto_create_pr INTEGER NOT NULL DEFAULT 1' },
   { name: 'pr_policy', ddl: "pr_policy TEXT NOT NULL DEFAULT 'inherit'" },
+  { name: 'pr_mode', ddl: "pr_mode TEXT NOT NULL DEFAULT 'per_run'" },
   { name: 'enabled', ddl: 'enabled INTEGER NOT NULL DEFAULT 1' },
   { name: 'sort_order', ddl: 'sort_order INTEGER NOT NULL DEFAULT 0' },
   { name: 'trigger_before_reset_hours', ddl: 'trigger_before_reset_hours REAL' },
@@ -164,6 +165,35 @@ const RUNTIME_STATE_COLUMNS: readonly ColumnSpec[] = [
   { name: 'updated_at', ddl: 'updated_at TEXT NOT NULL' },
 ];
 
+const TRACKED_PRS_COLUMNS: readonly ColumnSpec[] = [
+  { name: 'repository_id', ddl: 'repository_id TEXT NOT NULL' },
+  { name: 'pr_number', ddl: 'pr_number INTEGER NOT NULL' },
+  { name: 'pr_url', ddl: 'pr_url TEXT NOT NULL' },
+  { name: 'branch_name', ddl: 'branch_name TEXT' },
+  { name: 'head_sha', ddl: 'head_sha TEXT' },
+  { name: 'origin_tier', ddl: 'origin_tier TEXT' },
+  { name: 'origin_id', ddl: 'origin_id TEXT' },
+  { name: 'latest_task_id', ddl: 'latest_task_id TEXT' },
+  { name: 'state', ddl: "state TEXT NOT NULL DEFAULT 'open'" },
+  { name: 'is_draft', ddl: 'is_draft INTEGER NOT NULL DEFAULT 0' },
+  { name: 'mergeable', ddl: "mergeable TEXT NOT NULL DEFAULT 'UNKNOWN'" },
+  { name: 'ci_state', ddl: "ci_state TEXT NOT NULL DEFAULT 'unknown'" },
+  { name: 'failing_checks_json', ddl: "failing_checks_json TEXT NOT NULL DEFAULT '[]'" },
+  { name: 'heal_attempts', ddl: 'heal_attempts INTEGER NOT NULL DEFAULT 0' },
+  { name: 'last_healed_sha', ddl: 'last_healed_sha TEXT' },
+  { name: 'last_author_login', ddl: 'last_author_login TEXT' },
+  { name: 'last_polled_at', ddl: 'last_polled_at TEXT' },
+  {
+    name: 'created_at',
+    ddl: "created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+  },
+  {
+    name: 'updated_at',
+    ddl: "updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+  },
+  { name: 'pk_tracked_prs', ddl: 'PRIMARY KEY (repository_id, pr_number)' },
+];
+
 const SCHEMA_TABLES: ReadonlyArray<{ name: string; columns: readonly ColumnSpec[] }> = [
   { name: 'swarm_tasks', columns: SWARM_TASK_COLUMNS },
   { name: 'backlog_tasks', columns: BACKLOG_TASK_COLUMNS },
@@ -171,6 +201,7 @@ const SCHEMA_TABLES: ReadonlyArray<{ name: string; columns: readonly ColumnSpec[
   { name: 'swarm_runners', columns: SWARM_RUNNER_COLUMNS },
   { name: 'swarm_runner_registrations', columns: RUNNER_REGISTRATION_COLUMNS },
   { name: 'runtime_state', columns: RUNTIME_STATE_COLUMNS },
+  { name: 'tracked_prs', columns: TRACKED_PRS_COLUMNS },
 ];
 
 const SCHEMA_MIGRATIONS_COLUMNS: readonly ColumnSpec[] = [
@@ -763,8 +794,10 @@ const MIGRATIONS: readonly Migration[] = [
           "ALTER TABLE routine_tasks ADD COLUMN trigger_mode TEXT NOT NULL DEFAULT 'pre_reset'"
         );
       }
-      const colDefs = ROUTINE_TASK_COLUMNS.map((c) => c.ddl).join(', ');
-      const colNames = ROUTINE_TASK_COLUMNS.map((c) => c.name).join(', ');
+      // Exclude columns added after v12 so legacy pre-v12 rebuilds copy only columns that exist.
+      const v12Columns = ROUTINE_TASK_COLUMNS.filter((c) => c.name !== 'pr_mode');
+      const colDefs = v12Columns.map((c) => c.ddl).join(', ');
+      const colNames = v12Columns.map((c) => c.name).join(', ');
       db.exec(`CREATE TABLE routine_tasks_next (${colDefs})`);
       db.exec(`INSERT INTO routine_tasks_next (${colNames}) SELECT ${colNames} FROM routine_tasks`);
       db.exec('DROP TABLE routine_tasks');
@@ -815,6 +848,22 @@ const MIGRATIONS: readonly Migration[] = [
       if (!tableExists(db, 'backlog_tasks')) return;
       if (tableHasColumn(db, 'backlog_tasks', 'blocked_by_json')) return;
       db.exec("ALTER TABLE backlog_tasks ADD COLUMN blocked_by_json TEXT NOT NULL DEFAULT '[]'");
+    },
+  },
+  {
+    version: 17,
+    name: 'v17_tracked_prs',
+    up: (db) => {
+      ensureTableSchema(db, 'tracked_prs', TRACKED_PRS_COLUMNS);
+      db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_tracked_prs_state_updated ON tracked_prs (state, updated_at DESC)'
+      );
+      db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_tracked_prs_origin ON tracked_prs (origin_id, repository_id, state)'
+      );
+      if (tableExists(db, 'routine_tasks') && !tableHasColumn(db, 'routine_tasks', 'pr_mode')) {
+        db.exec("ALTER TABLE routine_tasks ADD COLUMN pr_mode TEXT NOT NULL DEFAULT 'per_run'");
+      }
     },
   },
 ];

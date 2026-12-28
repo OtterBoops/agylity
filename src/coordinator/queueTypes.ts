@@ -1,6 +1,7 @@
 import type { BacklogStatus, CascadeHop, ScheduleMode, TaskStatus, TaskTier } from './models.js';
 import type {
   PrPolicy,
+  RoutinePrMode,
   RoutineRepoStrategy,
   RoutineTriggerMode,
   RunnerSystemInfo,
@@ -140,6 +141,7 @@ export interface CreateRoutineTaskInput {
   cascade?: readonly CascadeHop[];
   autoCreatePr?: boolean;
   prPolicy?: PrPolicy | null;
+  prMode?: RoutinePrMode;
   enabled?: boolean;
   sortOrder?: number;
   triggerBeforeResetHours?: number | null;
@@ -157,6 +159,7 @@ interface RoutineTaskPatch {
   cascade: CascadeHop[];
   autoCreatePr: boolean;
   prPolicy: PrPolicy | null;
+  prMode: RoutinePrMode;
   enabled: boolean;
   sortOrder: number;
   triggerBeforeResetHours: number | null;

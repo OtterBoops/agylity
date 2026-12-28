@@ -19,6 +19,8 @@ import type {
   DispatchForecast,
   CascadeHop,
   NotificationDestination,
+  TrackedPrRecord,
+  TrackedPrState,
 } from './types';
 
 export const getAuthToken = (): string | null => {
@@ -384,6 +386,21 @@ export const getLogs = (
 
 export const getRoutines = (): Promise<RoutineTaskRecord[]> =>
   api.get('routines').json<RoutineTaskRecord[]>();
+
+export const getTrackedPrs = (
+  params: { state?: TrackedPrState; repositoryId?: string; originId?: string; limit?: number } = {}
+): Promise<TrackedPrRecord[]> => {
+  const query = new URLSearchParams();
+  if (params.state) query.set('state', params.state);
+  if (params.repositoryId) query.set('repositoryId', params.repositoryId);
+  if (params.originId) query.set('originId', params.originId);
+  if (params.limit !== undefined) query.set('limit', String(params.limit));
+  const suffix = query.toString();
+  return api
+    .get(`tracked-prs${suffix ? `?${suffix}` : ''}`)
+    .json<{ prs: TrackedPrRecord[] }>()
+    .then((res) => res.prs);
+};
 
 export const createRoutine = (
   input: Partial<Omit<RoutineTaskRecord, 'prPolicy'>> & {
