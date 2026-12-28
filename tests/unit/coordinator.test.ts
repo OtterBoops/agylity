@@ -8002,6 +8002,25 @@ describe('Routine trigger mode HTTP contract and seeding', () => {
         const stored = coordinator.queue.getTask(followUp.taskId);
         assert.equal(stored?.continueBranch, parent.branchName);
         assert.equal(stored?.existingPrUrl, 'https://github.com/org/agylity/pull/17');
+
+        coordinator.queue.claimNext({ runnerId: 'r-2' });
+        await coordinator.reportTaskStatus(followUp.taskId, {
+          status: 'failed',
+          runnerId: 'r-2',
+          error: 'transient failure',
+        });
+
+        const failedFollowUp = coordinator.queue.getTask(followUp.taskId);
+        assert.equal(failedFollowUp?.status, 'failed');
+
+        const retried = await coordinator.retryTask(failedFollowUp);
+        assert.equal(retried.success, true);
+        assert.equal(retried.branchName, parent.branchName);
+        assert.ok(retried.taskId);
+
+        const retriedTask = coordinator.queue.getTask(retried.taskId);
+        assert.equal(retriedTask?.continueBranch, parent.branchName);
+        assert.equal(retriedTask?.existingPrUrl, 'https://github.com/org/agylity/pull/17');
       }
     );
   });
