@@ -120,7 +120,7 @@ The table below and `.env.example` are generated from `CONFIG_REGISTRY` in `src/
 
 <!-- config-reference:end -->
 
-Most entries in the **Swarm Runner** group are read directly by `src/runner-cli.ts`, not through `src/config/registry.ts`, and cannot be set from the dashboard—put them in the runner's `.env` or container environment. The exceptions are `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`, which are schema-driven coordinator keys (`gitAuthorName`, `gitAuthorEmail`) editable in the dashboard (and also read by `src/runner/executor.ts` from the runner environment). The other coordinator-side knobs that _are_ schema-driven (`COORDINATOR_ENABLED`, `GITHUB_TOKEN`, `RUNNER_SHARED_SECRET`, `ALLOW_TOKENLESS_RUNNER`, `PR_POLICY`) live in the coordinator group above.
+Most entries in the **Swarm Runner** group are read directly by `src/runner-cli.ts`, not through `src/config/registry.ts`, and cannot be set from the dashboard: put them in the runner's `.env` or container environment. The exceptions are `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`, which are schema-driven coordinator keys (`gitAuthorName`, `gitAuthorEmail`) editable in the dashboard (and also read by `src/runner/executor.ts` from the runner environment). The other coordinator-side knobs that _are_ schema-driven (`COORDINATOR_ENABLED`, `GITHUB_TOKEN`, `RUNNER_SHARED_SECRET`, `ALLOW_TOKENLESS_RUNNER`, `PR_POLICY`) live in the coordinator group above.
 
 A runner's own `GITHUB_TOKEN` is vestigial: a runner that still carries the variable in its environment logs a warning at startup and ignores it, because the credential is leased from the coordinator per task. Nothing about the GitHub token belongs in the runner's `.env`, compose `environment:` or state file.
 
@@ -163,7 +163,7 @@ https://discord.com/oauth2/authorize?client_id=<CLIENT_ID>&permissions=214760140
 
 Inside your Discord server, ensure the bot's role has permission to **View Channel**, **Send Messages**, and **Embed Links** in the channel matching `DISCORD_NOTIFICATION_CHANNEL_ID`.
 
-To enforce the **Single-Tenant Invariant**, set `DISCORD_OWNER_USER_ID` (or **Owner Discord User ID** in the Web UI under **Settings → General**) to your personal Discord User ID (Right-click your profile in Discord with Developer Mode enabled → **Copy User ID**). When set, all other Discord users are blocked from invoking slash commands (`/quota`, `/dispatch`, `/status`, `/backlog`), clicking task action buttons (`task_abort:`, `task_retry:`), selecting repositories (`repo_select`), or submitting interactive modals (`modal_dispatch`, `modal_backlog`). If left blank, Agylity automatically pins the first Discord user who interacts with the bot for the active session (Trust-On-First-Use).
+To enforce the **Single-Tenant Invariant**, set `DISCORD_OWNER_USER_ID` (or **Discord owner user ID** in the Web UI under **Settings → Notifications** (`/settings/notifications`)) to your personal Discord User ID (Right-click your profile in Discord with Developer Mode enabled → **Copy User ID**). When set, all other Discord users are blocked from invoking slash commands (`/quota`, `/dispatch`, `/status`, `/backlog`), clicking task action buttons (`task_abort:`, `task_retry:`), selecting repositories (`repo_select`), or submitting interactive modals (`modal_dispatch`, `modal_backlog`). If left blank, Agylity automatically pins the first Discord user who interacts with the bot for the active session (Trust-On-First-Use).
 
 ---
 
