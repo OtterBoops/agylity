@@ -2,6 +2,7 @@ import { useEffect } from 'preact/hooks';
 import { clearAllDrafts, configStore, dirtyKeys, saveDrafts } from '../../state/configStore';
 import { useStore } from '../../state/store';
 import { pushErrorToast, pushSuccessToast } from '../../state/toastStore';
+import { Button } from '../Button';
 
 export const UnsavedBar = () => {
   const { config, saving, error } = useStore(configStore);
@@ -49,23 +50,18 @@ export const UnsavedBar = () => {
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={clearAllDrafts}
-          disabled={saving}
-          class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-4 py-2 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-text disabled:cursor-not-allowed disabled:opacity-40"
-        >
+        <Button tone="neutral" variant="soft" size="sm" onClick={clearAllDrafts} disabled={saving}>
           Discard
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          tone="iris"
+          variant="solid"
+          size="sm"
           onClick={() => void handleSave()}
-          disabled={saving}
-          aria-busy={saving}
-          class="cursor-pointer rounded-lg bg-pine-iris px-4 py-2 text-xs font-semibold text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
+          loading={saving}
         >
           Save changes
-        </button>
+        </Button>
       </div>
     </div>
   );

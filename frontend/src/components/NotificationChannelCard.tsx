@@ -5,6 +5,7 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import type { ComponentChildren } from 'preact';
 import type { NotificationDestination } from '../types';
+import { Button } from './Button';
 import { Icon } from './Icon';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -77,22 +78,19 @@ export const NotificationChannelCard = ({
           </span>
 
           <div class="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
+            <Button
+              tone="neutral"
+              variant="soft"
+              size="xs"
               onClick={onSendTest}
               disabled={isTesting || !destination.enabled}
               title={destination.enabled ? 'Send a test notification' : `Enable ${name} to test`}
-              class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-subtle transition-colors hover:border-pine-iris hover:text-pine-text disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-pine-highlight disabled:hover:text-pine-subtle"
             >
               {isTesting ? 'Testing...' : 'Test'}
-            </button>
-            <button
-              type="button"
-              onClick={onRemove}
-              class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-subtle transition-colors hover:border-pine-love/60 hover:text-pine-love"
-            >
+            </Button>
+            <Button tone="danger" variant="soft" size="xs" onClick={onRemove}>
               Remove
-            </button>
+            </Button>
             <ToggleSwitch
               checked={destination.enabled}
               onChange={onToggleEnabled}

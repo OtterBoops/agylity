@@ -5,6 +5,7 @@ import { type BacklogPage, deleteBacklogTask, getBacklogPage, getBacklogTask } f
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { toneBadgeClass } from '../../utils/status';
 import { pushErrorToast } from '../../state/toastStore';
+import { Button } from '../Button';
 import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { SlideOverDrawer } from '../SlideOverDrawer';
@@ -203,16 +204,16 @@ export const FinishedBacklogDrawer = ({
                 <span class={`${STATUS_PILL_CLASS} ${finishedStatusClass(item.status)}`}>
                   {item.status}
                 </span>
-                <button
-                  type="button"
+                <Button
+                  tone="danger"
+                  variant="soft"
+                  size="icon-sm"
+                  icon={faTrash}
                   onClick={() => void handleDelete(item.id)}
                   disabled={deletingId === item.id}
                   aria-label={`Delete ${item.title}`}
                   title="Delete"
-                  class="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-pine-love/30 bg-pine-love/10 text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base disabled:opacity-50 sm:size-8"
-                >
-                  <Icon icon={faTrash} class="size-3" />
-                </button>
+                />
               </li>
             ))}
           </ul>
@@ -220,14 +221,15 @@ export const FinishedBacklogDrawer = ({
           {error && <p class="text-xs text-pine-love">Could not refresh: {error}</p>}
 
           {hasMore && (
-            <button
-              type="button"
+            <Button
+              tone="neutral"
+              variant="soft"
+              size="md"
               onClick={() => void loadPage(serverOffset.current, true)}
               disabled={loadingMore}
-              class="min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text enabled:hover:bg-pine-highlight disabled:opacity-50"
             >
               {loadingMore ? 'Loading...' : 'Load more'}
-            </button>
+            </Button>
           )}
         </>
       )}

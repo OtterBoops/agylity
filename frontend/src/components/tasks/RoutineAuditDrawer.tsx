@@ -12,6 +12,7 @@ import { useModelCatalog } from '../../state/modelCatalogStore';
 import { pushErrorToast, pushSuccessToast } from '../../state/toastStore';
 import { toneBadgeClass } from '../../utils/status';
 import { formatDateTime, formatDuration, formatRelativeTime } from '../../utils/time';
+import { Button } from '../Button';
 import { Card } from '../Card';
 import { SlideOverDrawer } from '../SlideOverDrawer';
 import { TableHeadRow, TableShell, TH } from '../TableShell';
@@ -350,14 +351,15 @@ export const RoutineAuditDrawer = ({
               )}
             </select>
           </label>
-          <button
-            type="button"
+          <Button
+            tone="iris"
+            variant="solid"
+            size="md"
             onClick={() => void handleRun()}
             disabled={running || loading || (data?.inFlight ?? false)}
-            class="flex min-h-11 cursor-pointer items-center justify-center rounded-lg bg-pine-iris px-3.5 text-xs font-semibold whitespace-nowrap text-pine-base transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9 sm:text-sm"
           >
             {running || data?.inFlight ? 'Running...' : 'Run Audit'}
-          </button>
+          </Button>
         </div>
         {runError && <p class="text-xs wrap-break-word text-pine-love">{runError}</p>}
       </section>
@@ -443,14 +445,15 @@ export const RoutineAuditDrawer = ({
                       </pre>
                       {finding.action && (
                         <div class="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
+                          <Button
+                            tone="iris"
+                            variant="soft"
+                            size="sm"
                             onClick={() => void handleApply(finding)}
                             disabled={applyingId !== null}
-                            class="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-pine-iris/40 bg-pine-iris/10 px-3 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8"
                           >
                             {applying ? 'Applying...' : 'Apply'}
-                          </button>
+                          </Button>
                           {applyError && (
                             <p class="min-w-0 text-xs wrap-break-word text-pine-love">
                               {applyError}

@@ -8,6 +8,7 @@ import {
   faRotate,
 } from '@fortawesome/free-solid-svg-icons';
 import { getAuthToken, setAuthToken, verifyAuthToken } from '../api';
+import { Button } from './Button';
 import { Icon } from './Icon';
 import { ModalDialog } from './ModalDialog';
 
@@ -158,24 +159,28 @@ export const SessionModal = ({ isOpen, onClose, onLock, onTokenUpdated }: Sessio
           )}
 
           <div class="flex items-center justify-between gap-3 pt-2">
-            <button
-              type="button"
+            <Button
+              tone="danger"
+              variant="soft"
+              size="sm"
+              icon={faRightFromBracket}
               onClick={handleLockSession}
-              class="flex cursor-pointer items-center gap-1.5 rounded-xl border border-pine-love/40 bg-pine-love/10 px-3 py-2 text-xs font-medium text-pine-love transition-colors hover:bg-pine-love/20"
               title="Lock control plane and clear token from local storage"
             >
-              <Icon icon={faRightFromBracket} class="size-3" />
-              <span>Lock Session</span>
-            </button>
+              Lock Session
+            </Button>
 
-            <button
+            <Button
               type="submit"
-              disabled={isUpdating || !token.trim()}
-              class="flex cursor-pointer items-center gap-1.5 rounded-xl bg-pine-iris px-4 py-2 text-xs font-semibold text-pine-base transition-colors hover:brightness-110 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
+              tone="iris"
+              variant="solid"
+              size="sm"
+              icon={isUpdating ? faRotate : undefined}
+              loading={isUpdating}
+              disabled={!token.trim()}
             >
-              {isUpdating && <Icon icon={faRotate} class="size-3 animate-spin" />}
-              <span>Update Token</span>
-            </button>
+              Update Token
+            </Button>
           </div>
         </form>
       </div>

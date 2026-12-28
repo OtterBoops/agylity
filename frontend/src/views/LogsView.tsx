@@ -10,6 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { LogEntry, LogLevel } from '../types';
 import { getLogs } from '../api';
+import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { formatTime, useTimeFormat, type TimeFormat } from '../utils/time';
 
@@ -191,62 +192,59 @@ export const LogsView = () => {
           />
 
           <div class="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight"
+            <Button
+              tone="neutral"
+              variant="soft"
+              size="sm"
+              icon={paused ? faPlay : faPause}
+              iconClass="text-pine-iris"
               onClick={() => setPaused(!paused)}
             >
-              <Icon icon={paused ? faPlay : faPause} class="size-3 text-pine-iris" />
-              <span>{paused ? 'Resume' : 'Pause'}</span>
-            </button>
+              {paused ? 'Resume' : 'Pause'}
+            </Button>
 
-            <button
-              type="button"
+            <Button
+              tone={autoscroll ? 'iris' : 'neutral'}
+              variant="soft"
+              size="sm"
               aria-pressed={autoscroll}
-              class={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                autoscroll
-                  ? 'border-pine-iris/50 bg-pine-iris/10 text-pine-text'
-                  : 'border-pine-highlight bg-pine-overlay text-pine-subtle hover:bg-pine-highlight hover:text-pine-text'
-              }`}
+              icon={faAnglesDown}
+              iconClass={autoscroll ? 'text-pine-iris' : 'text-pine-muted'}
               onClick={() => setAutoscroll((current) => !current)}
               title="Automatically follow new log lines"
             >
-              <Icon
-                icon={faAnglesDown}
-                class={`size-3 ${autoscroll ? 'text-pine-iris' : 'text-pine-muted'}`}
-              />
-              <span>Autoscroll</span>
-            </button>
+              Autoscroll
+            </Button>
 
-            <button
-              type="button"
-              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight disabled:cursor-not-allowed disabled:opacity-50"
+            <Button
+              tone="neutral"
+              variant="soft"
+              size="sm"
+              icon={copied ? faCheck : faCopy}
+              iconClass="text-pine-foam"
               onClick={handleCopyLogs}
               disabled={visible.length === 0}
               title="Copy visible log lines to clipboard"
             >
-              <Icon icon={copied ? faCheck : faCopy} class="size-3 text-pine-foam" />
-              <span>{copied ? 'Copied' : 'Copy'}</span>
-            </button>
+              {copied ? 'Copied' : 'Copy'}
+            </Button>
 
-            <button
-              type="button"
-              class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium text-pine-text transition-colors hover:bg-pine-highlight disabled:cursor-not-allowed disabled:opacity-50"
+            <Button
+              tone="neutral"
+              variant="soft"
+              size="sm"
+              icon={faDownload}
+              iconClass="text-pine-iris"
               onClick={handleDownloadLogs}
               disabled={visible.length === 0}
               title="Download visible logs as .log file"
             >
-              <Icon icon={faDownload} class="size-3 text-pine-iris" />
-              <span>Export</span>
-            </button>
+              Export
+            </Button>
 
-            <button
-              type="button"
-              class="min-h-9 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-medium whitespace-nowrap text-pine-subtle transition-colors hover:bg-pine-highlight hover:text-pine-text"
-              onClick={() => setEntries([])}
-            >
+            <Button tone="neutral" variant="soft" size="sm" onClick={() => setEntries([])}>
               Clear view
-            </button>
+            </Button>
           </div>
 
           <span class="font-mono text-xs whitespace-nowrap text-pine-subtle">
@@ -267,13 +265,14 @@ export const LogsView = () => {
           ) : fetchError && entries.length === 0 ? (
             <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pine-love/40 bg-pine-love/10 px-3 py-2 text-xs text-pine-love">
               <span>Could not load logs: {fetchError}</span>
-              <button
-                type="button"
+              <Button
+                tone="danger"
+                variant="soft"
+                size="xs"
                 onClick={() => setRetryTick((tick) => tick + 1)}
-                class="cursor-pointer rounded-md border border-pine-love/40 bg-pine-love/20 px-2.5 py-0.5 text-[11px] font-semibold text-pine-love hover:bg-pine-love hover:text-pine-base"
               >
                 Retry
-              </button>
+              </Button>
             </div>
           ) : visible.length === 0 ? (
             <p class="text-pine-subtle">

@@ -5,7 +5,7 @@ import { QuotaGrid } from '../components/QuotaGrid';
 import { QuotaBurnChart } from '../components/QuotaBurnChart';
 import { OverviewSummary } from '../components/OverviewSummary';
 import { SetupChecklist } from '../components/SetupChecklist';
-import { Icon } from '../components/Icon';
+import { Button } from '../components/Button';
 import { VerdictBar } from '../components/VerdictBar';
 import { dismissEarlyReset } from '../api';
 import { pushErrorToast } from '../state/toastStore';
@@ -89,15 +89,15 @@ const EarlyResetBanner = ({
             })}
           </ul>
         </div>
-        <button
-          type="button"
+        <Button
+          tone="neutral"
+          variant="ghost"
+          size="icon-sm"
+          icon={faXmark}
           onClick={handleDismiss}
           disabled={dismissing}
           aria-label="Dismiss early reset notice"
-          class="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight text-pine-muted transition-colors hover:bg-pine-highlight/40 hover:text-pine-text disabled:cursor-default disabled:opacity-50"
-        >
-          <Icon icon={faXmark} class="size-3.5" />
-        </button>
+        />
       </div>
     </div>
   );

@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import type { RunnerRegistrationTokenResult } from '../types';
 import { createRegistrationToken } from '../api';
 import { pushErrorToast } from '../state/toastStore';
-import { Icon } from './Icon';
+import { Button } from './Button';
 
 interface RunnerRegistrationPanelProps {
   coordinatorOrigin: string;
@@ -134,13 +134,15 @@ export const RunnerRegistrationPanel = ({ coordinatorOrigin }: RunnerRegistratio
               value={runnerLabelsInput}
               onInput={(e) => setRunnerLabelsInput((e.target as HTMLInputElement).value)}
             />
-            <button
+            <Button
               type="submit"
+              tone="iris"
+              variant="solid"
+              size="md"
               disabled={isGeneratingToken}
-              class="cursor-pointer rounded-lg bg-pine-iris px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
             >
               {isGeneratingToken ? 'Generating...' : 'Generate Token'}
-            </button>
+            </Button>
           </div>
         </div>
       </form>
@@ -152,14 +154,16 @@ export const RunnerRegistrationPanel = ({ coordinatorOrigin }: RunnerRegistratio
               [Notice] One-time registration token generated (expires{' '}
               {new Date(generatedReg.expiresAt).toLocaleTimeString()}):
             </span>
-            <button
-              type="button"
+            <Button
+              tone="neutral"
+              variant="surface"
+              size="xs"
+              icon={faCopy}
+              class="font-mono"
               onClick={() => copyToClipboard('token', generatedReg.registrationToken)}
-              class="flex cursor-pointer items-center gap-1.5 rounded-sm border border-pine-highlight bg-pine-surface px-2.5 py-1 font-mono text-xs text-pine-subtle hover:text-pine-text"
             >
-              <Icon icon={faCopy} class="size-3" />
-              <span>{copiedKey === 'token' ? 'Copied' : 'Copy Token'}</span>
-            </button>
+              {copiedKey === 'token' ? 'Copied' : 'Copy Token'}
+            </Button>
           </div>
 
           <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">

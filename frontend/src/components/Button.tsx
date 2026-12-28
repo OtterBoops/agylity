@@ -94,7 +94,9 @@ export const Button = ({
       type={type}
       disabled={Boolean(disabled) || loading}
       aria-busy={loading || undefined}
-      class={`${BASE} ${RING_BY_TONE[tone]} ${APPEARANCE[tone][variant]} ${SIZE_CLASSES[size]}${extraClass ? `${extraClass}` : ''}`}
+      class={[BASE, RING_BY_TONE[tone], APPEARANCE[tone][variant], SIZE_CLASSES[size], extraClass]
+        .filter(Boolean)
+        .join(' ')}
       {...rest}
     >
       {icon && <Icon icon={icon} class={iconCls} />}

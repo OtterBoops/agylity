@@ -3,6 +3,7 @@ import { PR_POLICY_HINTS } from '../../../../src/shared/policies.ts';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { PR_POLICY_OPTIONS } from '../../config/fields';
 import type { PrPolicy } from '../../types';
+import { Button } from '../Button';
 import { Icon } from '../Icon';
 import { ModelCascadeField } from './ModelCascadeField';
 import { ComposerRepositoryField } from './composer/ComposerRepositoryField';
@@ -305,21 +306,12 @@ export const UnifiedTaskComposer = ({
       )}
 
       <div class="sticky bottom-0 z-10 -mx-4 mt-auto -mb-4 flex items-center justify-end gap-3 border-t border-pine-highlight bg-pine-surface px-4 py-3">
-        <button
-          type="button"
-          class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-4 py-2 text-sm font-medium text-pine-text transition-colors hover:bg-pine-highlight/50 disabled:opacity-50"
-          onClick={onCancel}
-          disabled={submitting}
-        >
+        <Button tone="neutral" variant="soft" size="md" onClick={onCancel} disabled={submitting}>
           Cancel
-        </button>
-        <button
-          type="submit"
-          class="cursor-pointer rounded-lg bg-pine-iris px-4 py-2 text-sm font-semibold text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
-          disabled={submitDisabled}
-        >
+        </Button>
+        <Button type="submit" tone="iris" variant="solid" size="md" disabled={submitDisabled}>
           {submitLabel}
-        </button>
+        </Button>
       </div>
     </form>
   );

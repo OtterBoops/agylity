@@ -3,6 +3,7 @@ import { faArrowRight, faMinus, faNetworkWired, faPlus } from '@fortawesome/free
 import { Link } from 'preact-router/match';
 import type { ConfigData, SwarmRunnerRecord } from '../../types';
 import { getRunners, revokeRunner, setRunnerEnabled } from '../../api';
+import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { Card } from '../../components/Card';
 import { RunnerRegistrationPanel } from '../../components/RunnerRegistrationPanel';
@@ -125,14 +126,15 @@ export const RunnersView = ({ config }: RunnersViewProps) => {
             </div>
           </div>
 
-          <button
-            type="button"
+          <Button
+            tone="iris"
+            variant="soft"
+            size="md"
+            icon={showRegisterPanel ? faMinus : faPlus}
             onClick={() => setShowRegisterPanel(!showRegisterPanel)}
-            class="flex cursor-pointer items-center gap-1.5 rounded-lg border border-pine-iris/40 bg-pine-iris/15 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris hover:text-pine-base sm:text-sm"
           >
-            <Icon icon={showRegisterPanel ? faMinus : faPlus} class="size-3" />
-            <span>{showRegisterPanel ? 'Hide Form' : 'New Runner'}</span>
-          </button>
+            {showRegisterPanel ? 'Hide Form' : 'New Runner'}
+          </Button>
         </div>
 
         {showRegisterPanel && <RunnerRegistrationPanel coordinatorOrigin={coordinatorOrigin} />}

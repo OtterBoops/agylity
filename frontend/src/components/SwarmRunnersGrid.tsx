@@ -3,8 +3,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { checkHealth } from '../api';
 import { pushErrorToast } from '../state/toastStore';
 import type { SwarmRunnerRecord } from '../types';
+import { Button } from './Button';
 import { Card } from './Card';
-import { Icon } from './Icon';
 import { MissingCredentialsBadge } from './tasks/MissingCredentialsBadge';
 import { runnerStatusBadgeClass } from '../utils/status';
 import { formatTime, useTimeFormat } from '../utils/time';
@@ -170,47 +170,52 @@ export const SwarmRunnersGrid = ({
                   </span>
 
                   <div class="flex items-center gap-1.5">
-                    <button
-                      type="button"
+                    <Button
+                      tone="neutral"
+                      variant="surface"
+                      size="xs"
+                      icon={r.enabled ? faPause : faPlay}
+                      class="min-w-20"
                       disabled={isMutating}
                       onClick={() => handleToggle(r)}
                       title={r.enabled ? 'Pause runner' : 'Resume runner'}
-                      class="flex min-w-20 cursor-pointer items-center justify-center gap-1 rounded-sm border border-pine-highlight bg-pine-surface px-2 py-1 text-xs font-medium whitespace-nowrap text-pine-subtle transition-colors hover:text-pine-text disabled:opacity-50"
                     >
-                      <Icon icon={r.enabled ? faPause : faPlay} class="size-2.5" />
-                      <span>{r.enabled ? 'Pause' : 'Resume'}</span>
-                    </button>
+                      {r.enabled ? 'Pause' : 'Resume'}
+                    </Button>
 
                     {isConfirmingRevoke ? (
                       <div class="flex items-center gap-1">
-                        <button
-                          type="button"
+                        <Button
+                          tone="danger"
+                          variant="solid"
+                          size="xs"
                           disabled={isMutating}
                           onClick={() => handleRevoke(r)}
-                          class="cursor-pointer rounded-sm border border-pine-love bg-pine-love px-2 py-1 text-xs font-bold whitespace-nowrap text-pine-base transition-opacity hover:opacity-90 disabled:opacity-50"
                         >
                           Confirm
-                        </button>
-                        <button
-                          type="button"
+                        </Button>
+                        <Button
+                          tone="neutral"
+                          variant="surface"
+                          size="xs"
                           disabled={isMutating}
                           onClick={() => setConfirmRevokeId(null)}
-                          class="cursor-pointer rounded-sm border border-pine-highlight bg-pine-surface px-1.5 py-1 text-xs text-pine-subtle hover:text-pine-text"
                         >
                           Cancel
-                        </button>
+                        </Button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
+                      <Button
+                        tone="danger"
+                        variant="soft"
+                        size="xs"
+                        icon={faTrash}
                         disabled={isMutating}
                         onClick={() => setConfirmRevokeId(r.runnerId)}
                         title="Revoke runner credential and remove"
-                        class="flex cursor-pointer items-center gap-1 rounded-sm border border-pine-highlight bg-pine-surface px-2 py-1 text-xs font-medium whitespace-nowrap text-pine-subtle transition-colors hover:border-pine-love hover:bg-pine-love hover:text-pine-base disabled:opacity-50"
                       >
-                        <Icon icon={faTrash} class="size-2.5" />
-                        <span>Revoke</span>
-                      </button>
+                        Revoke
+                      </Button>
                     )}
                   </div>
                 </div>

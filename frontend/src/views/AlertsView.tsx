@@ -15,6 +15,7 @@ import {
   POOL_GROUP_SHORT_LABELS,
   type PoolGroup,
 } from '../../../src/shared/models.ts';
+import { Button } from '../components/Button';
 import { TableHeadRow, TableRow, TableShell, TH } from '../components/TableShell';
 
 interface AlertsViewProps {
@@ -260,8 +261,11 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
           )}
 
           {events.length > 0 && (
-            <button
-              type="button"
+            <Button
+              tone="danger"
+              variant={confirmingClear ? 'solid' : 'soft'}
+              size="sm"
+              class="ml-auto"
               disabled={clearing}
               onClick={async () => {
                 if (!confirmingClear) {
@@ -285,14 +289,9 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
                 }
               }}
               onBlur={() => setConfirmingClear(false)}
-              class={`ml-auto min-h-9 cursor-pointer rounded-lg border px-3 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                confirmingClear
-                  ? 'border-pine-love bg-pine-love text-pine-base'
-                  : 'border-pine-love/40 bg-pine-love/10 text-pine-love hover:bg-pine-love/20'
-              }`}
             >
               {clearing ? 'Clearing...' : confirmingClear ? 'Confirm clear?' : 'Clear history'}
-            </button>
+            </Button>
           )}
         </div>
 
@@ -302,13 +301,9 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
             class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pine-love/40 bg-pine-love/10 px-3 py-2 text-xs text-pine-love"
           >
             <span>Could not load alert history: {error}</span>
-            <button
-              type="button"
-              onClick={() => void load()}
-              class="cursor-pointer rounded-md border border-pine-love/40 bg-pine-love/20 px-2.5 py-0.5 text-[11px] font-semibold text-pine-love hover:bg-pine-love hover:text-pine-base"
-            >
+            <Button tone="danger" variant="soft" size="xs" onClick={() => void load()}>
               Retry
-            </button>
+            </Button>
           </div>
         )}
 
@@ -388,14 +383,16 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
         )}
 
         {nextBefore && (
-          <button
-            type="button"
+          <Button
+            tone="neutral"
+            variant="soft"
+            size="md"
+            class="mt-4"
             onClick={() => void load(nextBefore)}
             disabled={loading}
-            class="mt-4 min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text enabled:hover:bg-pine-highlight disabled:opacity-50"
           >
             {loading ? 'Loading...' : 'Load older alerts'}
-          </button>
+          </Button>
         )}
       </section>
     </div>

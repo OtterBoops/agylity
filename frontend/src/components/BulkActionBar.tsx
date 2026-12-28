@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { faRotateRight, faStop, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
-import { Icon } from './Icon';
+import { Button } from './Button';
 import { ABORT_CONFIRM_WINDOW_MS } from './tasks/view/constants';
 
 interface BulkActionBarProps {
@@ -66,53 +66,53 @@ export const BulkActionBar = ({
 
       <div class="flex items-center gap-1.5">
         {onStopAndPause && (
-          <button
-            type="button"
+          <Button
+            tone="danger"
+            variant="soft"
+            size="icon-sm"
+            icon={faStop}
             onClick={onStopAndPause}
             disabled={busy}
             title="Stop & Pause selected active runs"
             aria-label="Stop and pause selected runs"
-            class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border border-pine-love/30 bg-pine-love/10 text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Icon icon={faStop} class="size-3" />
-          </button>
+          />
         )}
 
         {onRetryFailed && (
-          <button
-            type="button"
+          <Button
+            tone="neutral"
+            variant="soft"
+            size="icon-sm"
+            icon={faRotateRight}
             onClick={onRetryFailed}
             disabled={busy}
             title="Retry failed runs"
             aria-label="Retry failed runs"
-            class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border border-pine-highlight bg-pine-overlay text-pine-text transition-colors hover:bg-pine-highlight disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Icon icon={faRotateRight} class="size-3" />
-          </button>
+          />
         )}
 
         {onDelete && (
-          <button
-            type="button"
+          <Button
+            tone="danger"
+            variant={confirmingDelete ? 'solid' : 'soft'}
+            size={confirmingDelete ? 'xs' : 'icon-sm'}
+            icon={faTrash}
             onClick={handleDeleteClick}
             disabled={busy}
             title={
               confirmingDelete ? 'Click again to delete selected runs' : 'Delete selected runs'
             }
             aria-label={confirmingDelete ? 'Confirm delete selected runs' : 'Delete selected runs'}
-            class={
-              confirmingDelete
-                ? 'inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-sm border border-pine-love bg-pine-love px-2 text-xs font-semibold whitespace-nowrap text-pine-base transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40'
-                : 'inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border border-pine-love/30 bg-pine-love/10 text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base disabled:cursor-not-allowed disabled:opacity-40'
-            }
           >
-            <Icon icon={faTrash} class="size-3" />
-            {confirmingDelete && <span>Confirm?</span>}
-          </button>
+            {confirmingDelete ? 'Confirm?' : undefined}
+          </Button>
         )}
 
-        <button
-          type="button"
+        <Button
+          tone="neutral"
+          variant="soft"
+          size="icon-sm"
+          icon={faXmark}
           onClick={() => {
             clearConfirm();
             onClear();
@@ -120,10 +120,7 @@ export const BulkActionBar = ({
           disabled={busy}
           title="Deselect all"
           aria-label="Deselect all"
-          class="inline-flex size-7 cursor-pointer items-center justify-center rounded-sm border border-pine-highlight bg-pine-overlay text-pine-subtle transition-colors hover:bg-pine-highlight hover:text-pine-text disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Icon icon={faXmark} class="size-3" />
-        </button>
+        />
       </div>
     </div>
   );

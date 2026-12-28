@@ -1,3 +1,5 @@
+import { Button } from '../Button';
+
 interface DiscardStripProps {
   onConfirm: () => void;
   onCancel: () => void;
@@ -10,20 +12,12 @@ export const DiscardStrip = ({ onConfirm, onCancel }: DiscardStripProps) => (
   >
     <span class="text-xs font-semibold text-pine-gold">Discard unsaved changes?</span>
     <div class="flex items-center gap-2">
-      <button
-        type="button"
-        onClick={onCancel}
-        class="min-h-9 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 text-xs font-semibold text-pine-text transition-colors hover:bg-pine-highlight"
-      >
+      <Button tone="neutral" variant="soft" size="sm" onClick={onCancel}>
         Keep editing
-      </button>
-      <button
-        type="button"
-        onClick={onConfirm}
-        class="min-h-9 cursor-pointer rounded-lg border border-pine-love/40 bg-pine-love/15 px-3 text-xs font-semibold text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base"
-      >
+      </Button>
+      <Button tone="danger" variant="soft" size="sm" onClick={onConfirm}>
         Discard
-      </button>
+      </Button>
     </div>
   </div>
 );

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SwarmTask, TrackedPrRecord } from '../../../types';
 import { BulkActionBar } from '../../BulkActionBar';
+import { Button } from '../../Button';
 import { Card } from '../../Card';
 import { ACTIVE_TASK_STATUSES } from '../badges';
 import { ExecutionTable } from '../ExecutionTable';
@@ -215,13 +216,15 @@ export const ExecutionsPanel = ({
                     : `No executions match ${filter.activeFilterLabel}.`}
                 </p>
                 {!executionsError && (
-                  <button
-                    type="button"
+                  <Button
+                    tone="neutral"
+                    variant="soft"
+                    size="sm"
+                    class="mt-2"
                     onClick={filter.onClear}
-                    class="mt-2 min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 text-xs font-semibold text-pine-text hover:bg-pine-highlight"
                   >
                     Clear filters
-                  </button>
+                  </Button>
                 )}
               </Card>
             )}
@@ -229,14 +232,15 @@ export const ExecutionsPanel = ({
         )}
 
         {hasMoreTasks && (
-          <button
-            type="button"
+          <Button
+            tone="neutral"
+            variant="soft"
+            size="md"
             onClick={() => void onLoadMore()}
             disabled={loadingMore}
-            class="min-h-11 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text enabled:hover:bg-pine-highlight disabled:opacity-50"
           >
             {loadingMore ? 'Loading...' : `Load more (${loadedCount} of ${totalTasks})`}
-          </button>
+          </Button>
         )}
       </div>
     </section>

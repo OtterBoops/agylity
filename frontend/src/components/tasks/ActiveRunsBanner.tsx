@@ -4,6 +4,7 @@ import type { SwarmTask } from '../../types';
 import { modelSupportsEffort } from '../../../../src/shared/models.ts';
 import { formatDateTime, useTimeFormat } from '../../utils/time';
 import { taskStatusBadgeClass } from '../../utils/status';
+import { Button } from '../Button';
 import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { STATUS_PILL_CLASS, taskCardClass } from './badges';
@@ -92,14 +93,15 @@ export const ActiveRunCard = ({
           Started {formatDateTime(run.claimedAt || run.createdAt, { timeFormat })}
         </span>
         <div class="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-          <button
-            type="button"
+          <Button
+            tone="danger"
+            variant={abortArmed ? 'solid' : 'soft'}
+            size="xs"
             onClick={() => onAbort(run.id)}
             disabled={busy}
-            class="cursor-pointer rounded-sm border border-pine-love/30 bg-pine-love/10 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base disabled:opacity-50"
           >
             {abortArmed ? 'Confirm abort' : 'Abort'}
-          </button>
+          </Button>
         </div>
       </div>
     </Card>

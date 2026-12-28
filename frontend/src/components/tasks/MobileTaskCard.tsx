@@ -1,6 +1,7 @@
 import type { SwarmTask, TrackedPrRecord } from '../../types';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { formatDuration, useTimeFormat } from '../../utils/time';
+import { Button } from '../Button';
 import { Card } from '../Card';
 import { Checkbox } from '../Checkbox';
 import { ACTIVE_TASK_STATUSES } from './badges';
@@ -131,9 +132,7 @@ export const MobileTaskCard = ({
                 aria-label={`Open issue ${issue.label}`}
                 class="inline-flex min-h-7 items-center rounded-md border border-pine-iris/30 bg-pine-iris/10 px-2 whitespace-nowrap text-pine-iris tabular-nums transition-colors hover:bg-pine-iris/20 hover:text-pine-foam"
               >
-                {issues.links.length === 1 && issues.overflow === 0
-                  ? `IS ${issue.label}`
-                  : issue.label}
+                {issue.label}
               </a>
             ))}
             {issues.overflow > 0 && (
@@ -149,23 +148,25 @@ export const MobileTaskCard = ({
           <span />
         )}
         {stoppable ? (
-          <button
-            type="button"
+          <Button
+            tone="danger"
+            variant={abortArmed ? 'solid' : 'soft'}
+            size="sm"
             onClick={() => onAbort(task.id)}
             disabled={busy}
-            class="h-8 cursor-pointer rounded-lg border border-pine-love/30 bg-pine-love/10 px-3 text-xs font-semibold text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base disabled:opacity-50"
           >
             {abortArmed ? 'Confirm abort' : 'Abort'}
-          </button>
+          </Button>
         ) : (
-          <button
-            type="button"
+          <Button
+            tone="neutral"
+            variant="soft"
+            size="sm"
             onClick={() => onRetry(task.id)}
             disabled={busy}
-            class="h-8 cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 text-xs font-semibold text-pine-text transition-colors hover:bg-pine-highlight disabled:opacity-50"
           >
             Retry
-          </button>
+          </Button>
         )}
       </div>
     </Card>

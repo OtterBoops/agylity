@@ -3,6 +3,7 @@ import { faArrowUpRightFromSquare, faCodeBranch } from '@fortawesome/free-solid-
 import type { ConfigData } from '../types';
 import { writeConfigEnvelope } from '../api';
 import { pushErrorToast, pushSuccessToast } from '../state/toastStore';
+import { Button } from './Button';
 import { Card } from './Card';
 import { Icon } from './Icon';
 import { ProvenanceBadge } from './settings/ProvenanceBadge';
@@ -230,13 +231,15 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
               value={newRepoInput}
               onInput={(e) => setNewRepoInput((e.target as HTMLInputElement).value)}
             />
-            <button
+            <Button
               type="submit"
+              tone="iris"
+              variant="solid"
+              size="md"
               disabled={isSaving || !newRepoInput.trim()}
-              class="cursor-pointer rounded-lg bg-pine-iris px-4 py-2 text-sm font-semibold text-pine-base transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
             >
               {isSaving ? 'Adding...' : 'Add Repository'}
-            </button>
+            </Button>
           </form>
         )}
       </Card>
@@ -302,21 +305,18 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                     />
                   </div>
                   <div class="flex items-center gap-2">
-                    <button
-                      type="submit"
-                      disabled={isSaving}
-                      class="cursor-pointer rounded-lg bg-pine-iris px-3 py-1.5 text-xs font-semibold text-pine-base transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:cursor-not-allowed disabled:bg-pine-overlay disabled:text-pine-subtle"
-                    >
+                    <Button type="submit" tone="iris" variant="solid" size="sm" disabled={isSaving}>
                       {isSaving ? 'Saving...' : 'Save'}
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      tone="neutral"
+                      variant="soft"
+                      size="sm"
                       onClick={cancelEditRepo}
                       disabled={isSaving}
-                      class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-semibold text-pine-text transition-colors hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
                     >
                       Cancel
-                    </button>
+                    </Button>
                   </div>
                 </form>
               </Card>
@@ -349,23 +349,25 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
                 </div>
                 {!envLocked && (
                   <div class="flex shrink-0 items-center gap-2 self-start lg:self-auto">
-                    <button
-                      type="button"
+                    <Button
+                      tone="neutral"
+                      variant="soft"
+                      size="xs"
                       onClick={() => startEditRepo(r)}
                       disabled={isSaving}
                       aria-label={`Edit repository ${r.name}`}
-                      class="cursor-pointer rounded-sm border border-pine-highlight bg-pine-overlay px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-text hover:bg-pine-highlight focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden disabled:opacity-50"
                     >
                       Edit
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      tone="danger"
+                      variant="soft"
+                      size="xs"
                       onClick={() => handleRemoveRepo(r.id)}
                       disabled={isSaving}
-                      class="cursor-pointer rounded-sm border border-pine-love/30 bg-pine-love/10 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-pine-love hover:bg-pine-love hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden disabled:opacity-50"
                     >
                       Remove
-                    </button>
+                    </Button>
                   </div>
                 )}
               </Card>
