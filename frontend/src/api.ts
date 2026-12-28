@@ -14,6 +14,8 @@ import type {
   BacklogTaskRecord,
   BacklogStatus,
   RoutineTaskRecord,
+  RunnerExtensionKind,
+  RunnerExtensionRecord,
   PrPolicy,
   AlertEventPage,
   DispatchForecast,
@@ -358,6 +360,38 @@ export const revokeRunner = (runnerId: string): Promise<{ success: boolean; revo
   api
     .delete(`runners/${encodeURIComponent(runnerId)}`)
     .json<{ success: boolean; revoked: boolean }>();
+
+export interface RunnerExtensionListResponse {
+  extensions: RunnerExtensionRecord[];
+  hash: string;
+}
+
+export const getExtensions = (): Promise<RunnerExtensionListResponse> =>
+  api.get('extensions').json<RunnerExtensionListResponse>();
+
+export const createExtension = (input: {
+  kind: RunnerExtensionKind;
+  name: string;
+  description?: string;
+  content: string;
+  enabled?: boolean;
+}): Promise<RunnerExtensionRecord> =>
+  api.post('extensions', { json: input }).json<RunnerExtensionRecord>();
+
+export const updateExtension = (
+  id: string,
+  patch: {
+    kind?: RunnerExtensionKind;
+    name?: string;
+    description?: string;
+    content?: string;
+    enabled?: boolean;
+  }
+): Promise<RunnerExtensionRecord> =>
+  api.patch(`extensions/${encodeURIComponent(id)}`, { json: patch }).json<RunnerExtensionRecord>();
+
+export const deleteExtension = (id: string): Promise<{ success: boolean; deleted: boolean }> =>
+  api.delete(`extensions/${encodeURIComponent(id)}`).json<{ success: boolean; deleted: boolean }>();
 
 export const testDestination = async (payload: {
   destinationId?: string;

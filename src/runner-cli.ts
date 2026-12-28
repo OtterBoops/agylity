@@ -13,6 +13,7 @@ interface RunnerCliOptions {
   labels: string[];
   repositories?: string[];
   runnerStatePath: string;
+  extensionsDir?: string;
   agyBinPath: string;
   pollTimeoutMs: number;
   idlePollIntervalMs: number;
@@ -109,6 +110,9 @@ export const parseRunnerCliArgs = (
     'data/runner.json'
   ).trim();
 
+  const extensionsDir =
+    (args['extensions-dir'] || env.RUNNER_EXTENSIONS_DIR || '').trim() || undefined;
+
   const agyBinPath = (args['agy-bin'] || env.AGY_BIN_PATH || 'agy').trim();
 
   return {
@@ -121,6 +125,7 @@ export const parseRunnerCliArgs = (
     labels,
     repositories: repoList.length > 0 ? repoList : undefined,
     runnerStatePath,
+    extensionsDir,
     agyBinPath,
     pollTimeoutMs: readNonNegativeNumber(env.RUNNER_POLL_TIMEOUT_MS, 25000),
     idlePollIntervalMs: readNonNegativeNumber(env.RUNNER_IDLE_INTERVAL_MS, 2000),
@@ -155,6 +160,7 @@ const runRunnerCli = async (): Promise<void> => {
     labels: opts.labels,
     repositories: opts.repositories,
     runnerStatePath: opts.runnerStatePath,
+    extensionsDir: opts.extensionsDir,
     agyBinPath: opts.agyBinPath,
     pollTimeoutMs: opts.pollTimeoutMs,
     idlePollIntervalMs: opts.idlePollIntervalMs,

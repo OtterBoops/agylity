@@ -295,6 +295,35 @@ export const TRACKED_PR_CI_STATE_VALUES = ['passing', 'failing', 'pending', 'unk
 
 export type TrackedPrCiState = (typeof TRACKED_PR_CI_STATE_VALUES)[number];
 
+export const RUNNER_EXTENSION_KIND_VALUES = ['skill', 'rule'] as const;
+
+export type RunnerExtensionKind = (typeof RUNNER_EXTENSION_KIND_VALUES)[number];
+
+export const RUNNER_EXTENSION_NAME_RE = /^[a-z0-9][a-z0-9-_]*$/;
+
+export interface RunnerExtensionRecord {
+  id: string;
+  kind: RunnerExtensionKind;
+  name: string;
+  description: string;
+  content: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RunnerExtensionPayload {
+  kind: RunnerExtensionKind;
+  name: string;
+  description: string;
+  content: string;
+}
+
+export interface RunnerExtensionsBundle {
+  hash: string;
+  extensions: RunnerExtensionPayload[];
+}
+
 export interface TrackedPrRecord {
   repositoryId: string;
   prNumber: number;

@@ -1,6 +1,7 @@
 import type { Logger } from '../logs/logger.js';
 import type { SwarmTask } from '../coordinator/queue.js';
 import type { TaskExecutor, TaskExecutionResult } from './executor.js';
+import type { MaterializedExtensions } from './extensions.js';
 import { gitErrorText } from './git.js';
 import { reportTaskHeartbeat, reportTaskStatus } from './remoteTransport.js';
 
@@ -19,6 +20,7 @@ export interface RemoteTaskRunContext {
   githubToken?: string;
   gitIdentity?: { name?: string; email?: string };
   githubFooterEnabled?: boolean;
+  extensions?: MaterializedExtensions;
 }
 
 export class RemoteTaskRun {
@@ -96,6 +98,7 @@ export class RemoteTaskRun {
         githubToken: context.githubToken,
         gitIdentity: context.gitIdentity,
         githubFooterEnabled: context.githubFooterEnabled,
+        extensions: context.extensions,
       });
     } catch (execErr: unknown) {
       const message = gitErrorText(execErr, [context.githubToken]);

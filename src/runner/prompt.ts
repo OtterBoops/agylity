@@ -2,6 +2,7 @@ import type { CascadeHop } from '../coordinator/models.js';
 import type { SwarmTask } from '../coordinator/queue.js';
 import { type PrPolicy } from '../shared/contracts.js';
 import { tailWindow } from '../shared/text.js';
+import { buildExtensionsPromptSuffix, type MaterializedExtensions } from './extensions.js';
 
 // Every policy states its own directive: an empty suffix would let the model choose a default that
 // no gate then enforces.
@@ -54,15 +55,23 @@ export const buildPrompt = (
   task: SwarmTask,
   prPolicy: PrPolicy,
   effort: CascadeHop['effort'] | undefined,
-  githubFooterEnabled = true
-): { prompt: string; policySuffix: string; attributionSuffix: string } => {
+  githubFooterEnabled = true,
+  extensions?: MaterializedExtensions
+): {
+  prompt: string;
+  policySuffix: string;
+  attributionSuffix: string;
+  extensionsSuffix: string;
+} => {
   const policySuffix = PR_POLICY_DIRECTIVES[prPolicy];
   const attributionSuffix = githubFooterEnabled
     ? `\n\n[Instruction: If you create or edit any GitHub PR, Issue, or comment directly, append this footer on a new line at the end: "${agylityFooter(task.model, effort)}". Never mention runner hostnames, internal server paths, or worker IDs.]`
     : `\n\n[Instruction: Do not append any visible Agylity footer to GitHub PRs, Issues, or comments. If you create a GitHub Issue, append only the hidden marker "${AGYLITY_HIDDEN_MARKER}" on a new line at the end so Agylity can track it. Never mention runner hostnames, internal server paths, or worker IDs.]`;
+  const extensionsSuffix = buildExtensionsPromptSuffix(extensions);
   return {
-    prompt: `${task.prompt}${policySuffix}${attributionSuffix}`,
+    prompt: `${task.prompt}${policySuffix}${attributionSuffix}${extensionsSuffix}`,
     policySuffix,
     attributionSuffix,
+    extensionsSuffix,
   };
 };

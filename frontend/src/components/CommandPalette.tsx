@@ -20,6 +20,7 @@ import {
   faPause,
   faPlay,
   faPlus,
+  faPuzzlePiece,
   faRotate,
   faSearch,
   faServer,
@@ -208,6 +209,13 @@ export const CommandPalette = ({
             category: 'Navigation' as const,
             icon: faServer,
             action: () => navigate('/settings/runners'),
+          },
+          {
+            id: 'nav-extensions',
+            title: 'Manage Runner Skills & Rules',
+            category: 'Navigation' as const,
+            icon: faPuzzlePiece,
+            action: () => navigate('/settings/extensions'),
           },
         ]
       : []),

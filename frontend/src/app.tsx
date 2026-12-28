@@ -60,6 +60,7 @@ const SETTINGS_PATHS = [
   '/settings/coordinator',
   '/settings/runners',
   '/settings/repositories',
+  '/settings/extensions',
 ];
 
 const TITLES: Record<string, string> = {
@@ -74,6 +75,7 @@ const TITLES: Record<string, string> = {
   '/settings/coordinator': 'Coordinator',
   '/settings/runners': 'Runners',
   '/settings/repositories': 'Repositories',
+  '/settings/extensions': 'Extensions',
 };
 
 export const App = () => {

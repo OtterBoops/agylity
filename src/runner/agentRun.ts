@@ -110,6 +110,8 @@ export const runAgentWithCascade = async (
     prompt: string;
     policySuffix: string;
     attributionSuffix: string;
+    extensionsSuffix?: string | undefined;
+    extensionsDir?: string | undefined;
     primaryHop: CascadeHop;
     signal?: AbortSignal | undefined;
     onOutput?: ((tail: string) => void) | undefined;
@@ -178,6 +180,7 @@ export const runAgentWithCascade = async (
           // inside a container and improvises a third-party `@users.noreply.github.com` email.
           env: {
             ...context.gitIdentityEnv,
+            ...(context.extensionsDir ? { AGYLITY_EXTENSIONS_DIR: context.extensionsDir } : {}),
             GITHUB_TOKEN: context.githubToken ?? '',
           },
         },
@@ -223,7 +226,7 @@ export const runAgentWithCascade = async (
         task.id
       );
 
-      // The policy and attribution suffixes are part of the brief, so a handoff prompt keeps them.
+      // The policy, attribution, and extensions suffixes are part of the brief, so a handoff prompt keeps them.
       attemptPrompt = partial.dirty
         ? `${buildCapacityContinuationPrompt({
             failedModel: attemptHop.model,
@@ -231,7 +234,7 @@ export const runAgentWithCascade = async (
             diffStat: partial.diffStat,
             tail: attemptOutput,
             originalPrompt: task.prompt,
-          })}${policySuffix}${attributionSuffix}`
+          })}${policySuffix}${attributionSuffix}${context.extensionsSuffix ?? ''}`
         : prompt;
       attemptHop = nextHop;
     }

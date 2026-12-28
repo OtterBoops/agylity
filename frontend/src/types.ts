@@ -40,6 +40,8 @@ export type {
   RoutineRepoStrategy,
   RoutineTaskRecord,
   RoutineTriggerMode,
+  RunnerExtensionKind,
+  RunnerExtensionRecord,
   RunnerRegistrationTokenResult,
   RunnerSystemInfo,
   RunnersResponse,

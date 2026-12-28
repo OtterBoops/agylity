@@ -24,7 +24,7 @@ test('applies the migration set in order and keeps the pr_policy sentinel on all
     ).map((row) => row.version);
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
       'every migration must be applied, in order'
     );
 
@@ -365,8 +365,8 @@ test('opening AppDatabase alone applies every migration and creates the coordina
     ).map((row) => Number(row.version));
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
-      'AppDatabase must take the database to v17 on open'
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+      'AppDatabase must take the database to v18 on open'
     );
 
     const tables = new Set(
@@ -385,6 +385,7 @@ test('opening AppDatabase alone applies every migration and creates the coordina
       'swarm_runner_registrations',
       'runtime_state',
       'tracked_prs',
+      'runner_extensions',
       'pool_state',
       'pool_milestones',
       'pool_samples',
@@ -540,7 +541,7 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
         version: number;
       }>
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
 
     const columns = new Map(columnsOf(raw, 'routine_tasks').map((column) => [column.name, column]));
     assert.ok(columns.has('repository_ids_json'), 'routine_tasks.repository_ids_json must exist');
@@ -713,6 +714,84 @@ test('migration v17 creates tracked_prs and adds routine_tasks.pr_mode with per_
     // Replaying v17 must be idempotent.
     raw.prepare('DELETE FROM schema_migrations WHERE version = 17').run();
     assert.doesNotThrow(() => applyMigrations(raw));
+  } finally {
+    raw.close();
+    cleanup();
+  }
+});
+
+test('migration v18 creates runner_extensions with unique (kind, name) index and is idempotent', () => {
+  const { dir, cleanup } = makeTempDir('schema_v18_runner_extensions_');
+  const raw = new DatabaseSync(path.join(dir, 'v17.db'));
+  try {
+    raw.exec(`
+      CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      )
+    `);
+    const record = raw.prepare(
+      'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)'
+    );
+    for (let version = 1; version <= 17; version += 1) {
+      record.run(version, `legacy_${version}`, '2026-01-01T00:00:00.000Z');
+    }
+
+    applyMigrations(raw);
+
+    const extCols = new Set(columnsOf(raw, 'runner_extensions').map((col) => col.name));
+    for (const name of [
+      'id',
+      'kind',
+      'name',
+      'description',
+      'content',
+      'enabled',
+      'created_at',
+      'updated_at',
+    ]) {
+      assert.ok(extCols.has(name), `runner_extensions.${name} must exist after v18`);
+    }
+
+    const indexes = raw.prepare('PRAGMA index_list(runner_extensions)').all() as Array<{
+      name?: string;
+      unique?: number;
+    }>;
+    const uniqueIdx = indexes.find((idx) => idx.name === 'idx_runner_extensions_kind_name');
+    assert.ok(uniqueIdx, 'v18 must create idx_runner_extensions_kind_name');
+    assert.equal(Number(uniqueIdx.unique), 1);
+
+    raw
+      .prepare(
+        `INSERT INTO runner_extensions (id, kind, name, description, content, enabled, created_at, updated_at)
+         VALUES ('ext-1', 'rule', 'style', 'desc', 'body', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
+      )
+      .run();
+
+    // Duplicate (kind, name) must fail; same name under a different kind must succeed.
+    assert.throws(() => {
+      raw
+        .prepare(
+          `INSERT INTO runner_extensions (id, kind, name, description, content, enabled, created_at, updated_at)
+           VALUES ('ext-2', 'rule', 'style', 'dup', 'body', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
+        )
+        .run();
+    });
+    assert.doesNotThrow(() => {
+      raw
+        .prepare(
+          `INSERT INTO runner_extensions (id, kind, name, description, content, enabled, created_at, updated_at)
+           VALUES ('ext-3', 'skill', 'style', 'skill copy', 'body', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
+        )
+        .run();
+    });
+
+    // Replaying v18 must preserve existing rows and remain idempotent.
+    raw.prepare('DELETE FROM schema_migrations WHERE version = 18').run();
+    assert.doesNotThrow(() => applyMigrations(raw));
+    const count = raw.prepare('SELECT COUNT(*) AS c FROM runner_extensions').get() as { c: number };
+    assert.equal(count.c, 2);
   } finally {
     raw.close();
     cleanup();

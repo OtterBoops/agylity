@@ -5,6 +5,11 @@ import type { SwarmRunnerRecord, SwarmTask } from '../coordinator/queue.js';
 import type { PrPolicy } from '../shared/contracts.js';
 import { AgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
 import { TaskExecutor } from './executor.js';
+import {
+  materializeRunnerExtensions,
+  resolveRunnerExtensionsDir,
+  type MaterializedExtensions,
+} from './extensions.js';
 import { warnLegacyGithubToken } from './git.js';
 import { AgyUpdateScheduler } from './agyUpdateScheduler.js';
 import { RemoteAuthGate } from './remoteAuthGate.js';
@@ -19,6 +24,7 @@ import { RemoteTaskRun } from './remoteTaskRun.js';
 import {
   buildAuthHeaders as buildRunnerAuthHeaders,
   collectRunnerSystemInfo,
+  fetchRunnerExtensions,
   fitStatusPayload,
   pollTasks,
   registerRunner,
@@ -46,6 +52,7 @@ export interface RemoteSwarmRunnerOptions {
   runnerToken?: string;
   sharedSecret?: string;
   runnerStatePath?: string;
+  extensionsDir?: string;
   agyBinPath?: string;
   execFileFn?: ExecFileAsyncFn;
   pollTimeoutMs?: number;
@@ -77,6 +84,9 @@ export class RemoteSwarmRunner {
   private credentialRejectedUntil = 0;
   private warnedCredentialRejected = false;
   private warnedMissingLeaseCredential = false;
+  private readonly extensionsDir: string;
+  private lastSyncedExtensionsHash: string | null = null;
+  private syncedExtensions: MaterializedExtensions | undefined;
 
   constructor(options: RemoteSwarmRunnerOptions) {
     this.options = options;
@@ -86,6 +96,7 @@ export class RemoteSwarmRunner {
     this.labels = options.labels ?? [];
     this.repositories = options.repositories;
     this.runnerToken = options.runnerToken?.trim() || undefined;
+    this.extensionsDir = resolveRunnerExtensionsDir(options.extensionsDir, options.runnerStatePath);
     this.log = options.logger ?? logger.child(`runner:${this.runnerId}`);
     this.agyUpdater =
       options.agyUpdater ??
@@ -297,6 +308,8 @@ export class RemoteSwarmRunner {
     this.warnedCredentialRejected = false;
     this.noteCoordinatorCredentials(res.credentialsAvailable, res.leaseBlocked);
     if (isStale()) return null;
+    await this.syncExtensionsIfChanged(baseUrl, headers, res.extensionsHash, signal);
+    if (isStale()) return null;
     const task = res.task;
     if (!task) return null;
     this.log.debug(
@@ -319,7 +332,37 @@ export class RemoteSwarmRunner {
       githubToken: res.githubToken,
       gitIdentity: res.gitIdentity,
       githubFooterEnabled: res.githubFooterEnabled,
+      extensions: this.syncedExtensions,
     });
+  }
+
+  private async syncExtensionsIfChanged(
+    baseUrl: string,
+    headers: Record<string, string>,
+    extensionsHash: string | undefined,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (!extensionsHash || extensionsHash === this.lastSyncedExtensionsHash) return;
+    try {
+      const bundle = await this.withCredentialTracking(() =>
+        fetchRunnerExtensions(baseUrl, headers, signal)
+      );
+      this.syncedExtensions = materializeRunnerExtensions(this.extensionsDir, bundle);
+      this.lastSyncedExtensionsHash = bundle.hash;
+      this.log.debug(
+        'Synced %d runner extension(s) into %s (hash=%s)',
+        bundle.extensions.length,
+        this.extensionsDir,
+        bundle.hash.slice(0, 12)
+      );
+    } catch (err: any) {
+      const status = err?.response?.status;
+      if (status === 401 || status === 403) throw err;
+      this.log.warn(
+        'Failed to sync runner extensions (keeping previous bundle): %s',
+        err?.message ?? err
+      );
+    }
   }
 
   public async start(): Promise<void> {

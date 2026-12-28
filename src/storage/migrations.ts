@@ -194,6 +194,24 @@ const TRACKED_PRS_COLUMNS: readonly ColumnSpec[] = [
   { name: 'pk_tracked_prs', ddl: 'PRIMARY KEY (repository_id, pr_number)' },
 ];
 
+const RUNNER_EXTENSIONS_COLUMNS: readonly ColumnSpec[] = [
+  { name: 'id', ddl: 'id TEXT PRIMARY KEY' },
+  { name: 'kind', ddl: "kind TEXT NOT NULL CHECK (kind IN ('skill', 'rule'))" },
+  { name: 'name', ddl: 'name TEXT NOT NULL' },
+  { name: 'description', ddl: "description TEXT NOT NULL DEFAULT ''" },
+  { name: 'content', ddl: 'content TEXT NOT NULL' },
+  { name: 'enabled', ddl: 'enabled INTEGER NOT NULL DEFAULT 1' },
+  {
+    name: 'created_at',
+    ddl: "created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+  },
+  {
+    name: 'updated_at',
+    ddl: "updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+  },
+  { name: 'uq_runner_extensions_kind_name', ddl: 'UNIQUE (kind, name)' },
+];
+
 const SCHEMA_TABLES: ReadonlyArray<{ name: string; columns: readonly ColumnSpec[] }> = [
   { name: 'swarm_tasks', columns: SWARM_TASK_COLUMNS },
   { name: 'backlog_tasks', columns: BACKLOG_TASK_COLUMNS },
@@ -202,6 +220,7 @@ const SCHEMA_TABLES: ReadonlyArray<{ name: string; columns: readonly ColumnSpec[
   { name: 'swarm_runner_registrations', columns: RUNNER_REGISTRATION_COLUMNS },
   { name: 'runtime_state', columns: RUNTIME_STATE_COLUMNS },
   { name: 'tracked_prs', columns: TRACKED_PRS_COLUMNS },
+  { name: 'runner_extensions', columns: RUNNER_EXTENSIONS_COLUMNS },
 ];
 
 const SCHEMA_MIGRATIONS_COLUMNS: readonly ColumnSpec[] = [
@@ -864,6 +883,16 @@ const MIGRATIONS: readonly Migration[] = [
       if (tableExists(db, 'routine_tasks') && !tableHasColumn(db, 'routine_tasks', 'pr_mode')) {
         db.exec("ALTER TABLE routine_tasks ADD COLUMN pr_mode TEXT NOT NULL DEFAULT 'per_run'");
       }
+    },
+  },
+  {
+    version: 18,
+    name: 'v18_runner_extensions',
+    up: (db) => {
+      ensureTableSchema(db, 'runner_extensions', RUNNER_EXTENSIONS_COLUMNS);
+      db.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_runner_extensions_kind_name ON runner_extensions (kind, name)'
+      );
     },
   },
 ];

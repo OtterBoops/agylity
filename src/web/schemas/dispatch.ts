@@ -202,6 +202,7 @@ export const PollResponseSchema = z.object({
   githubToken: z.string().optional(),
   githubFooterEnabled: z.boolean().optional(),
   leaseBlocked: z.enum(['missing_github_token']).optional(),
+  extensionsHash: z.string().optional(),
 });
 
 export const RunnerHeartbeatRequestSchema = z.object({

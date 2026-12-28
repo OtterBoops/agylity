@@ -43,6 +43,11 @@ import {
   handleSyncGithubBacklog,
 } from './controllers/backlog.js';
 import { handleRoutineTasks, handleRoutineTaskById } from './controllers/routines.js';
+import {
+  handleGetRunnerExtensionsBundle,
+  handleRunnerExtensionById,
+  handleRunnerExtensions,
+} from './controllers/extensions.js';
 import { handleGetTrackedPrs, handleRefreshTrackedPrs } from './controllers/trackedPrs.js';
 import { methodNotAllowed, sendJson } from './http.js';
 import { handleHealth } from './controllers/health.js';
@@ -134,6 +139,15 @@ import {
   TrackedPrListResponseSchema,
   TrackedPrRefreshResponseSchema,
 } from './schemas/trackedPrs.js';
+import {
+  RunnerExtensionCreateRequestSchema,
+  RunnerExtensionDeleteResponseSchema,
+  RunnerExtensionListQuerySchema,
+  RunnerExtensionListResponseSchema,
+  RunnerExtensionPatchRequestSchema,
+  RunnerExtensionsBundleSchema,
+  RunnerExtensionSchema,
+} from './schemas/extensions.js';
 
 export type RouteAuth = 'public' | 'bearer' | 'runner';
 
@@ -741,6 +755,63 @@ export const ROUTES: readonly RouteSpec[] = [
     },
     invoke: ({ req, res, options, pathname, method }) =>
       handleRoutineTaskById(req, res, options, pathname, method),
+  },
+  {
+    path: '/api/extensions',
+    methods: ['GET', 'POST'],
+    auth: 'bearer',
+    summary: 'Coordinator-managed runner skills and rules.',
+    operations: {
+      GET: {
+        request: { query: RunnerExtensionListQuerySchema },
+        responses: { 200: RunnerExtensionListResponseSchema, 400: ErrorResponseSchema },
+      },
+      POST: {
+        request: { body: RunnerExtensionCreateRequestSchema },
+        responses: {
+          201: RunnerExtensionSchema,
+          400: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+        },
+      },
+    },
+    invoke: ({ req, res, options, url, method }) =>
+      handleRunnerExtensions(req, res, options, url, method),
+  },
+  {
+    path: '/api/extensions/{id}',
+    methods: ['PATCH', 'DELETE'],
+    auth: 'bearer',
+    summary: 'One runner extension: edit, toggle or delete.',
+    operations: {
+      PATCH: {
+        request: { body: RunnerExtensionPatchRequestSchema },
+        responses: {
+          200: RunnerExtensionSchema,
+          400: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+        },
+      },
+      DELETE: {
+        responses: { 200: RunnerExtensionDeleteResponseSchema, 404: ErrorResponseSchema },
+      },
+    },
+    invoke: ({ req, res, options, pathname, method }) =>
+      handleRunnerExtensionById(req, res, options, pathname, method),
+  },
+  {
+    path: '/api/runners/extensions',
+    methods: ['GET'],
+    auth: 'runner',
+    summary: 'Enabled runner extensions bundle for hash-gated runner sync.',
+    operations: {
+      GET: {
+        responses: { 200: RunnerExtensionsBundleSchema, 401: ErrorResponseSchema },
+      },
+    },
+    invoke: ({ req, res, options, method }) =>
+      handleGetRunnerExtensionsBundle(req, res, options, method),
   },
   {
     path: '/api/runners/registration-token',

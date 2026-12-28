@@ -5,6 +5,8 @@ import type { BacklogStatus, TaskTier } from './models.js';
 import type {
   BacklogTaskRecord,
   RoutineTaskRecord,
+  RunnerExtensionsBundle,
+  RunnerExtensionRecord,
   RunnerRegistrationTokenResult,
   RunnerSystemInfo,
   SwarmRunnerRecord,
@@ -61,6 +63,18 @@ import {
   updateTaskStatus,
 } from './queueSwarm.js';
 import {
+  createRunnerExtension,
+  deleteRunnerExtension,
+  getRunnerExtension,
+  getRunnerExtensionsBundle,
+  getRunnerExtensionsHash,
+  listRunnerExtensions,
+  updateRunnerExtension,
+  type CreateRunnerExtensionInput,
+  type ListRunnerExtensionsOptions,
+  type UpdateRunnerExtensionPatch,
+} from './queueExtensions.js';
+import {
   findOpenTrackedPrForOriginRepo,
   getTrackedPr,
   listOpenTrackedPrs,
@@ -92,6 +106,8 @@ export type { TaskTier, BacklogStatus };
 export type {
   BacklogTaskRecord,
   RoutineTaskRecord,
+  RunnerExtensionsBundle,
+  RunnerExtensionRecord,
   RunnerRegistrationTokenResult,
   RunnerSystemInfo,
   SwarmRunnerRecord,
@@ -353,7 +369,40 @@ export class TaskQueue {
   public pruneOldTrackedPrs(olderThanDays = 7, nowMs = Date.now()): number {
     return pruneOldTrackedPrs(this.ctx, olderThanDays, nowMs);
   }
+
+  public listRunnerExtensions(options: ListRunnerExtensionsOptions = {}): RunnerExtensionRecord[] {
+    return listRunnerExtensions(this.ctx, options);
+  }
+
+  public getRunnerExtension(id: string): RunnerExtensionRecord | undefined {
+    return getRunnerExtension(this.ctx, id);
+  }
+
+  public createRunnerExtension(input: CreateRunnerExtensionInput): RunnerExtensionRecord {
+    return createRunnerExtension(this.ctx, input);
+  }
+
+  public updateRunnerExtension(
+    id: string,
+    patch: UpdateRunnerExtensionPatch
+  ): RunnerExtensionRecord | undefined {
+    return updateRunnerExtension(this.ctx, id, patch);
+  }
+
+  public deleteRunnerExtension(id: string): boolean {
+    return deleteRunnerExtension(this.ctx, id);
+  }
+
+  public getRunnerExtensionsBundle(): RunnerExtensionsBundle {
+    return getRunnerExtensionsBundle(this.ctx);
+  }
+
+  public getRunnerExtensionsHash(): string {
+    return getRunnerExtensionsHash(this.ctx);
+  }
 }
+
+export { RunnerExtensionError } from './queueExtensions.js';
 
 export { RegistrationTokenError } from './runnerRegistry.js';
 export type {

@@ -3,6 +3,7 @@ const SETTINGS_SECTIONS = [
   { id: 'coordinator', label: 'Coordinator' },
   { id: 'runners', label: 'Runners' },
   { id: 'repositories', label: 'Repositories' },
+  { id: 'extensions', label: 'Extensions' },
 ] as const;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
@@ -13,6 +14,7 @@ export const SECTION_BY_PATH: Record<string, SettingsSectionId> = {
   '/settings/coordinator': 'coordinator',
   '/settings/runners': 'runners',
   '/settings/repositories': 'repositories',
+  '/settings/extensions': 'extensions',
 };
 
 export const resolveSettingsSection = (): SettingsSectionId | null =>

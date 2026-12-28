@@ -106,12 +106,14 @@ export const handlePollTasks = async (
     );
 
     if (!res.writableEnded) {
+      const extensionsHash = coordinator.queue.getRunnerExtensionsHash();
       return sendJson(
         res,
         200,
         {
           task,
           credentialsAvailable,
+          extensionsHash,
           // Same channel as the token: the identity configured for this deployment, when it has one.
           ...(task && gitIdentity ? { gitIdentity } : {}),
           // The lease travels in memory on this response only: never a row, never a log.

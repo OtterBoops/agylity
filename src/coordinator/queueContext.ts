@@ -42,7 +42,7 @@ export class QueueContext {
 
 export const deleteRowById = (
   rawDb: DatabaseSync,
-  table: 'backlog_tasks' | 'routine_tasks',
+  table: 'backlog_tasks' | 'routine_tasks' | 'runner_extensions',
   id: string
 ): boolean => {
   const info = rawDb.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id) as unknown as {

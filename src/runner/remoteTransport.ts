@@ -2,7 +2,7 @@ import os from 'node:os';
 import ky from 'ky';
 import type { Logger } from '../logs/logger.js';
 import type { RunnerSystemInfo, SwarmRunnerRecord, SwarmTask } from '../coordinator/queue.js';
-import { MAX_REQUEST_BODY_BYTES } from '../shared/contracts.js';
+import { MAX_REQUEST_BODY_BYTES, type RunnerExtensionsBundle } from '../shared/contracts.js';
 import { headWindow, tailWindow } from '../shared/text.js';
 
 // 8 KB headroom under MAX_REQUEST_BODY_BYTES for the JSON envelope so an output tail never trips 413.
@@ -67,6 +67,7 @@ export interface PollResponse {
   githubToken?: string;
   gitIdentity?: { name?: string; email?: string };
   githubFooterEnabled?: boolean;
+  extensionsHash?: string;
 }
 
 export interface RunnerRegistrationRequest {
@@ -139,6 +140,20 @@ export const pollTasks = (
       signal,
     })
     .json<PollResponse>();
+
+export const fetchRunnerExtensions = (
+  baseUrl: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal
+): Promise<RunnerExtensionsBundle> =>
+  ky
+    .get(`${baseUrl}/api/runners/extensions`, {
+      headers,
+      retry: 0,
+      timeout: 15000,
+      signal,
+    })
+    .json<RunnerExtensionsBundle>();
 
 export const reportTaskStatus = async (
   baseUrl: string,

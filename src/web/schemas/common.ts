@@ -8,6 +8,7 @@ import type {
   RoutinePrMode,
   RoutineRepoStrategy,
   RoutineTriggerMode,
+  RunnerExtensionKind,
   ScheduleMode,
   TaskStatus,
   TaskTier,
@@ -125,6 +126,11 @@ export const TRACKED_PR_CI_STATE_VALUES = [
   'unknown',
 ] as const satisfies readonly TrackedPrCiState[];
 
+export const RUNNER_EXTENSION_KIND_VALUES = [
+  'skill',
+  'rule',
+] as const satisfies readonly RunnerExtensionKind[];
+
 export const TaskStatusSchema = z.enum(TASK_STATUS_VALUES);
 export const BacklogStatusSchema = z.enum(BACKLOG_STATUS_VALUES);
 export const TaskTierSchema = z.enum(TASK_TIER_VALUES);
@@ -141,6 +147,7 @@ export const RoutinePrModeSchema = z.enum(ROUTINE_PR_MODE_VALUES);
 export const TrackedPrStateSchema = z.enum(TRACKED_PR_STATE_VALUES);
 export const TrackedPrMergeableSchema = z.enum(TRACKED_PR_MERGEABLE_VALUES);
 export const TrackedPrCiStateSchema = z.enum(TRACKED_PR_CI_STATE_VALUES);
+export const RunnerExtensionKindSchema = z.enum(RUNNER_EXTENSION_KIND_VALUES);
 
 /** Every non-2xx body the control plane emits: `code` and `message` appear only where present. */
 export const ErrorResponseSchema = z.object({

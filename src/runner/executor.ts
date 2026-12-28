@@ -29,6 +29,7 @@ import {
 } from './exec.js';
 export type { SpawnFn } from './exec.js';
 import { buildPrompt } from './prompt.js';
+import type { MaterializedExtensions } from './extensions.js';
 import { gitErrorText, redactGitSecrets } from './git.js';
 import { buildContinuationBranchName, normalizePrPolicy } from './policy.js';
 import {
@@ -75,6 +76,8 @@ export interface TaskExecuteOptions {
   gitIdentity?: { name?: string; email?: string };
   /** Whether to append the visible Agylity footer on GitHub PRs, issues, and comments (default true). */
   githubFooterEnabled?: boolean;
+  /** Materialized coordinator-managed skills/rules directory and metadata for this run. */
+  extensions?: MaterializedExtensions;
 }
 
 export interface TaskExecutionResult {
@@ -241,11 +244,12 @@ export class TaskExecutor {
       };
       const effectivePrPolicy: PrPolicy = normalizePrPolicy(task.prPolicy) ?? this.prPolicy;
       const githubFooterEnabled = options.githubFooterEnabled ?? true;
-      const { prompt, policySuffix, attributionSuffix } = buildPrompt(
+      const { prompt, policySuffix, attributionSuffix, extensionsSuffix } = buildPrompt(
         task,
         effectivePrPolicy,
         modelSupportsEffort(task.model) ? primaryHop.effort : undefined,
-        githubFooterEnabled
+        githubFooterEnabled,
+        options.extensions
       );
 
       const { env: gitIdentityEnv, owned: ownedIdentity } = await resolveGitIdentityEnv({
@@ -269,6 +273,8 @@ export class TaskExecutor {
           prompt,
           policySuffix,
           attributionSuffix,
+          extensionsSuffix,
+          extensionsDir: options.extensions?.dir,
           primaryHop,
           signal: options.signal,
           onOutput: options.onOutput,
