@@ -4,6 +4,7 @@ import type { EarlyResetNotice, QuotaSnapshot, SentryAlertState } from '../types
 import { QuotaGrid } from '../components/QuotaGrid';
 import { QuotaBurnChart } from '../components/QuotaBurnChart';
 import { OverviewSummary } from '../components/OverviewSummary';
+import { SetupChecklist } from '../components/SetupChecklist';
 import { Icon } from '../components/Icon';
 import { VerdictBar } from '../components/VerdictBar';
 import { dismissEarlyReset } from '../api';
@@ -126,6 +127,7 @@ export const OverviewView = ({
       {alerts?.earlyResetNotice && alerts.earlyResetNotice.pools.length > 0 && (
         <EarlyResetBanner notice={alerts.earlyResetNotice} onDismissed={onAlertsChanged} />
       )}
+      <SetupChecklist alerts={alerts} coordinatorEnabled={coordinatorEnabled} />
       {(hasCachedQuota || !error) && (
         <QuotaGrid
           quota={quota}

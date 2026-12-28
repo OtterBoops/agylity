@@ -1,6 +1,5 @@
 import type { ConfigStore } from '../config/store.js';
 import type { Coordinator } from '../coordinator/index.js';
-import { isTerminalTaskStatus } from '../coordinator/models.js';
 import type { NotifierOptions } from '../notify/types.js';
 import type { QuotaClient as IQuotaClient, QuotaSnapshot } from '../sentry/models.js';
 import { resolveTaskTitle } from '../shared/titles.js';
@@ -10,8 +9,6 @@ export const buildNotifierHooks = (
   quotaClient: IQuotaClient,
   coordinator: Coordinator
 ): NotifierOptions => {
-  const retryInFlight = new Set<string>();
-
   return {
     onQuotaRequested: async (): Promise<QuotaSnapshot[]> => {
       return await quotaClient.fetchQuota();
@@ -63,29 +60,7 @@ export const buildNotifierHooks = (
     onTaskRetryRequested: async (taskId) => {
       const existing = coordinator.queue.getTask(taskId);
       if (!existing) return { success: false, taskId, error: 'Task not found' };
-      if (!isTerminalTaskStatus(existing.status)) {
-        return {
-          success: false,
-          taskId,
-          status: existing.status,
-          error: `Task is still ${existing.status}; only a finished task can be retried`,
-        };
-      }
-      if (retryInFlight.has(taskId)) {
-        return {
-          success: false,
-          taskId,
-          status: existing.status,
-          error: 'Task retry is already in progress',
-        };
-      }
-      retryInFlight.add(taskId);
-      let res;
-      try {
-        res = await coordinator.retryTask(existing);
-      } finally {
-        retryInFlight.delete(taskId);
-      }
+      const res = await coordinator.retryTask(existing);
       return {
         success: res.success,
         taskId: res.taskId ?? taskId,

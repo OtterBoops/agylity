@@ -20,15 +20,12 @@ import {
   annotateModelsWithQuota,
   resolveDefaultDispatchModel,
   CANONICAL_AGY_MODELS,
-  isTerminalTaskStatus,
   ScheduleModeSchema,
   TaskStatusSchema,
   type ScheduleMode,
   type TaskStatus,
 } from '../../coordinator/models.js';
 import { cascadeFromBody, resolveCoordinator, NO_STORE } from './dispatchShared.js';
-
-const retryInFlight = new Set<string>();
 
 const isPrPolicy = (value: unknown): value is PrPolicy =>
   typeof value === 'string' && (PR_POLICY_VALUES as readonly string[]).includes(value);
@@ -323,26 +320,7 @@ export const handleTaskRetry = async (
   const coordinator = resolveCoordinator(options);
   const task = coordinator.queue.getTask(taskId);
   if (!task) return sendJson(res, 404, { error: `Task ${taskId} not found` });
-  if (!isTerminalTaskStatus(task.status)) {
-    return sendJson(res, 409, {
-      error: `Task ${taskId} is still ${task.status}; only a finished task can be retried`,
-      status: task.status,
-    });
-  }
-  if (retryInFlight.has(taskId)) {
-    return sendJson(res, 409, {
-      error: `Task ${taskId} retry is already in progress`,
-      status: task.status,
-    });
-  }
-
-  retryInFlight.add(taskId);
-  let retryRes;
-  try {
-    retryRes = await coordinator.retryTask(task);
-  } finally {
-    retryInFlight.delete(taskId);
-  }
+  const retryRes = await coordinator.retryTask(task);
 
   return sendJson(res, retryRes.success ? 200 : dispatchRefusalStatus(retryRes.code), retryRes);
 };

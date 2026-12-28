@@ -30,6 +30,7 @@ const BODYLESS_PATHS = new Set([
   '/api/routines/{id}/dispatch',
   '/api/tasks/{id}/cancel',
   '/api/tasks/{id}/retry',
+  '/api/tracked-prs/refresh',
 ]);
 
 describe('Control plane: OpenAPI contract', () => {

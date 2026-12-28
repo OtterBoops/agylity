@@ -31,6 +31,8 @@ curl -sLO https://raw.githubusercontent.com/OtterBoops/agylity/main/.env.example
 cp .env.example .env
 # Configure notifications, safety floor, WEB_UI_AUTH_TOKEN, and GITHUB_TOKEN (on the coordinator)
 docker compose up -d
+# Sign in to Antigravity once (shares the agylity-gemini volume with runners)
+docker exec -it agylity agy
 ```
 
 Dashboard: `http://localhost:8484`.

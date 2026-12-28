@@ -37,6 +37,7 @@ export interface CoordinatorState {
   autonomyQuenchUntil: number;
   routineNoDeadlineLogged: Set<string>;
   wedgedQueuedClaims: Set<string>;
+  retryInFlight: Set<string>;
 }
 
 export const createCoordinatorState = (): CoordinatorState => ({
@@ -46,6 +47,7 @@ export const createCoordinatorState = (): CoordinatorState => ({
   autonomyQuenchUntil: 0,
   routineNoDeadlineLogged: new Set<string>(),
   wedgedQueuedClaims: new Set<string>(),
+  retryInFlight: new Set<string>(),
 });
 
 export interface CoordinatorCore {
@@ -56,6 +58,7 @@ export interface CoordinatorCore {
   bus: EventEmitter;
   burnKick: ReturnType<typeof createBurnKickTracker>;
   state: CoordinatorState;
+  retryInFlight: Set<string>;
   issueLabelRemover: typeof removeIssueLabel;
   getActivePools(): QuotaSnapshot[];
   resolveDispatchModel(model: string | undefined, configuredDefault: string): string;

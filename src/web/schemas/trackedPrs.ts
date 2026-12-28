@@ -39,3 +39,13 @@ export const TrackedPrListQuerySchema = z.object({
 export const TrackedPrListResponseSchema = z.object({
   prs: z.array(TrackedPrSchema),
 });
+
+export const TrackedPrRefreshResponseSchema = z.object({
+  skipped: z.boolean(),
+  reason: z.enum(['coordinator_disabled', 'no_github_token', 'no_open_prs']).optional(),
+  pruned: z.number(),
+  polled: z.number(),
+  healed: z.number(),
+  failedRepos: z.array(z.string()),
+  prs: z.array(TrackedPrSchema),
+});

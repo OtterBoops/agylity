@@ -3,6 +3,7 @@ import { methodNotAllowed, sendJson } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { resolveCoordinator } from './dispatchShared.js';
 import { TrackedPrStateSchema } from '../schemas/common.js';
+import { pollTrackedPrs } from '../../coordinator/prPoller.js';
 
 export const handleGetTrackedPrs = (
   _req: http.IncomingMessage,
@@ -43,4 +44,41 @@ export const handleGetTrackedPrs = (
   });
 
   sendJson(res, 200, { prs }, { 'Cache-Control': 'no-store' });
+};
+
+export const handleRefreshTrackedPrs = async (
+  _req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: WebServerOptions,
+  method: string
+): Promise<void> => {
+  if (method !== 'POST') {
+    methodNotAllowed(res);
+    return;
+  }
+
+  const coordinator = resolveCoordinator(options);
+  const result = options.refreshTrackedPrs
+    ? await options.refreshTrackedPrs()
+    : await pollTrackedPrs({
+        configStore: options.configStore,
+        coordinator,
+        logger: options.logger?.child('pr-poller'),
+      });
+  const prs = coordinator.queue.listTrackedPrs({ state: 'open' });
+
+  sendJson(
+    res,
+    200,
+    {
+      skipped: result.skipped,
+      ...(result.reason ? { reason: result.reason } : {}),
+      pruned: result.pruned,
+      polled: result.polled,
+      healed: result.healed,
+      failedRepos: result.failedRepos,
+      prs,
+    },
+    { 'Cache-Control': 'no-store' }
+  );
 };

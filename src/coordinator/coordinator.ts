@@ -122,6 +122,7 @@ export class Coordinator {
       bus: this.bus,
       burnKick: this.burnKick,
       state: this.state,
+      retryInFlight: this.state.retryInFlight,
       issueLabelRemover: this.issueLabelRemover,
       getActivePools: () => this.getActivePools(),
       resolveDispatchModel: (model, configuredDefault) =>

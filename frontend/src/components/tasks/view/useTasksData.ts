@@ -6,7 +6,14 @@ import type {
   SwarmTask,
   TrackedPrRecord,
 } from '../../../types';
-import { getBacklogPage, getRoutines, getRunners, getTasks, getTrackedPrs } from '../../../api';
+import {
+  getBacklogPage,
+  getRoutines,
+  getRunners,
+  getTasks,
+  getTrackedPrs,
+  refreshTrackedPrs,
+} from '../../../api';
 import type { ToastTone } from '../../../state/toastStore';
 import type { StatusBucketId } from '../statusLabels';
 import {
@@ -53,6 +60,8 @@ export const useTasksData = (showNotification: ShowNotification) => {
   const [routinesError, setRoutinesError] = useState<string | null>(null);
   const [runners, setRunners] = useState<SwarmRunnerRecord[]>([]);
   const [trackedPrs, setTrackedPrs] = useState<TrackedPrRecord[]>([]);
+  const [openTrackedPrs, setOpenTrackedPrs] = useState<TrackedPrRecord[]>([]);
+  const [refreshingTrackedPrs, setRefreshingTrackedPrs] = useState(false);
 
   const loadedTasksLimit = useRef(TASK_PAGE_SIZE);
   const executionsRequest = useRef(0);
@@ -201,11 +210,47 @@ export const useTasksData = (showNotification: ShowNotification) => {
 
   const loadTrackedPrs = useCallback(async () => {
     try {
-      setTrackedPrs(await getTrackedPrs({ limit: 200 }));
+      const [all, open] = await Promise.all([
+        getTrackedPrs({ limit: 200 }),
+        getTrackedPrs({ state: 'open', limit: 200 }),
+      ]);
+      setTrackedPrs(all);
+      setOpenTrackedPrs(open);
     } catch {
       // Keep last known PR states when a background poll fails.
     }
   }, []);
+
+  const handleRefreshTrackedPrs = useCallback(async () => {
+    if (refreshingTrackedPrs) return;
+    setRefreshingTrackedPrs(true);
+    try {
+      const result = await refreshTrackedPrs();
+      setOpenTrackedPrs(result.prs);
+      await loadTrackedPrs();
+      if (result.failedRepos.length > 0) {
+        showNotification(
+          'error',
+          'PR refresh partially failed',
+          `Failed for: ${result.failedRepos.join(', ')}`
+        );
+      } else {
+        showNotification(
+          'success',
+          'Tracked PRs refreshed',
+          `Polled ${result.polled} open PR${result.polled === 1 ? '' : 's'}${result.healed > 0 ? `, healed ${result.healed}` : ''}.`
+        );
+      }
+    } catch (err: any) {
+      showNotification(
+        'error',
+        'Failed to refresh tracked PRs',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setRefreshingTrackedPrs(false);
+    }
+  }, [loadTrackedPrs, refreshingTrackedPrs, showNotification]);
 
   useEffect(() => {
     const refreshAll = () => {
@@ -262,6 +307,9 @@ export const useTasksData = (showNotification: ShowNotification) => {
     routinesError,
     runners,
     trackedPrs,
+    openTrackedPrs,
+    refreshingTrackedPrs,
+    handleRefreshTrackedPrs,
     pendingRoutineToggles,
     loadExecutions,
     loadBacklog,

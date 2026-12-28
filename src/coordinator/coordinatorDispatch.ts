@@ -15,6 +15,7 @@ import {
 import {
   evaluateModelDispatchEligibility,
   findPoolForGroup,
+  isTerminalTaskStatus,
   modelSupportsEffort,
   normalizeCascade,
   poolDispatchEnabled,
@@ -76,7 +77,9 @@ export interface DispatchTaskResponse {
     | 'QUOTA_BURN_QUEUED'
     | 'TELEMETRY_UNAVAILABLE'
     | 'ORIGIN_NOT_DISPATCHABLE'
-    | 'EXECUTION_FAILED';
+    | 'EXECUTION_FAILED'
+    | 'task_not_terminal'
+    | 'retry_in_progress';
   minDispatchHeadroomPercent?: number;
   currentHeadroomPercent?: number;
   durationMs?: number;
@@ -475,31 +478,56 @@ export const retryTask = async (
   task: SwarmTask,
   dispatch: (req: DispatchTaskRequest) => Promise<DispatchTaskResponse>
 ): Promise<DispatchTaskResponse> => {
-  const expiresAt =
-    task.expiresAt && Date.parse(task.expiresAt) > Date.now() ? task.expiresAt : undefined;
-  const result = await dispatch({
-    repositoryId: task.repositoryId,
-    repositoryName: task.repositoryName,
-    repositoryPath: task.repositoryPath,
-    cloneUrl: task.cloneUrl,
-    prompt: task.prompt,
-    title: task.title,
-    tier: task.tier,
-    originId: task.originId,
-    originNumber: task.originNumber,
-    originTitle: task.originTitle,
-    requestedBy: 'web-ui (retry)',
-    prPolicy: task.prPolicy,
-    scheduleMode: task.scheduleMode,
-    cascade: task.cascade,
-    requiredLabels: task.requiredLabels,
-    expiresAt,
-    allowOverage: task.allowOverage,
-    pushBranch: task.pushBranch,
-    autoCreatePr: task.autoCreatePr,
-    continueBranch: task.continueBranch,
-    existingPrUrl: task.existingPrUrl,
-  });
+  if (!isTerminalTaskStatus(task.status)) {
+    return {
+      success: false,
+      repo: task.repositoryName,
+      status: task.status,
+      code: 'task_not_terminal',
+      error: `Task ${task.id} is still ${task.status}; only a finished task can be retried`,
+    };
+  }
+  if (core.retryInFlight.has(task.id)) {
+    return {
+      success: false,
+      repo: task.repositoryName,
+      status: task.status,
+      code: 'retry_in_progress',
+      error: `Task ${task.id} retry is already in progress`,
+    };
+  }
+
+  core.retryInFlight.add(task.id);
+  let result: DispatchTaskResponse;
+  try {
+    const expiresAt =
+      task.expiresAt && Date.parse(task.expiresAt) > Date.now() ? task.expiresAt : undefined;
+    result = await dispatch({
+      repositoryId: task.repositoryId,
+      repositoryName: task.repositoryName,
+      repositoryPath: task.repositoryPath,
+      cloneUrl: task.cloneUrl,
+      prompt: task.prompt,
+      title: task.title,
+      tier: task.tier,
+      originId: task.originId,
+      originNumber: task.originNumber,
+      originTitle: task.originTitle,
+      requestedBy: 'web-ui (retry)',
+      prPolicy: task.prPolicy,
+      scheduleMode: task.scheduleMode,
+      cascade: task.cascade,
+      requiredLabels: task.requiredLabels,
+      expiresAt,
+      allowOverage: task.allowOverage,
+      pushBranch: task.pushBranch,
+      autoCreatePr: task.autoCreatePr,
+      continueBranch: task.continueBranch,
+      existingPrUrl: task.existingPrUrl,
+    });
+  } finally {
+    core.retryInFlight.delete(task.id);
+  }
 
   if (result.success && result.taskId && task.tier === 'routine' && task.originId) {
     core.queue.updateRoutineTask(task.originId, { lastTaskId: result.taskId });

@@ -402,6 +402,19 @@ export const getTrackedPrs = (
     .then((res) => res.prs);
 };
 
+export interface TrackedPrRefreshResult {
+  skipped: boolean;
+  reason?: 'coordinator_disabled' | 'no_github_token' | 'no_open_prs';
+  pruned: number;
+  polled: number;
+  healed: number;
+  failedRepos: string[];
+  prs: TrackedPrRecord[];
+}
+
+export const refreshTrackedPrs = (): Promise<TrackedPrRefreshResult> =>
+  api.post('tracked-prs/refresh').json<TrackedPrRefreshResult>();
+
 export const createRoutine = (
   input: Partial<Omit<RoutineTaskRecord, 'prPolicy'>> & {
     title: string;

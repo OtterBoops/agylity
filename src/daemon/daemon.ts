@@ -10,7 +10,7 @@ import { LogBuffer } from '../logs/buffer.js';
 import { logger, DefaultLogger, type Logger, type LogLevel } from '../logs/logger.js';
 import { Coordinator } from '../coordinator/index.js';
 import { DynamicModelCatalog } from '../coordinator/catalog.js';
-import { PR_POLL_INTERVAL_MS, pollTrackedPrs } from '../coordinator/prPoller.js';
+import { PR_POLL_INTERVAL_MS, pollTrackedPrs, type PrPollResult } from '../coordinator/prPoller.js';
 import { sharedAgyUpdater, type AgyUpdaterLike } from '../agy/updater.js';
 import {
   enqueueConfigSync,
@@ -70,7 +70,7 @@ export class AgylityDaemon {
   private probeInFlightPromise: Promise<QuotaAlert[]> | null = null;
   private agyUpdateInFlightPromise: Promise<boolean> | null = null;
   private githubBacklogSyncInFlightPromise: Promise<void> | null = null;
-  private prPollInFlightPromise: Promise<void> | null = null;
+  private prPollInFlightPromise: Promise<PrPollResult> | null = null;
   private configSyncChain: Promise<void> = Promise.resolve();
   private webServerStartPromise: Promise<http.Server | undefined> | null = null;
   private shutdownPromise?: Promise<void>;
@@ -218,6 +218,7 @@ export class AgylityDaemon {
         coordinator: this.coordinator,
         modelCatalog: this.modelCatalog,
         agyUpdater: this.agyUpdater,
+        refreshTrackedPrs: () => this.refreshTrackedPrs(),
         logger: this.logger.child('web'),
         port: resolved.webUiPort,
         host: resolved.webUiHost,
@@ -409,20 +410,43 @@ export class AgylityDaemon {
 
   public async runScheduledPrPoll(): Promise<void> {
     if (this.shutdownRequested || this.prPollInFlightPromise) return;
-    const poll = (async () => {
+    await this.refreshTrackedPrs();
+  }
+
+  public async refreshTrackedPrs(): Promise<PrPollResult> {
+    if (this.shutdownRequested) {
+      return {
+        skipped: true,
+        pruned: 0,
+        polled: 0,
+        healed: 0,
+        failedRepos: [],
+      };
+    }
+    if (this.prPollInFlightPromise) {
+      return await this.prPollInFlightPromise;
+    }
+    const poll = (async (): Promise<PrPollResult> => {
       try {
-        await pollTrackedPrs({
+        return await pollTrackedPrs({
           configStore: this.configStore,
           coordinator: this.coordinator,
           logger: this.logger.child('pr-poller'),
         });
       } catch (err: any) {
         this.logger.warn('Scheduled PR poll failed: %s', err?.message ?? err);
+        return {
+          skipped: true,
+          pruned: 0,
+          polled: 0,
+          healed: 0,
+          failedRepos: [],
+        };
       }
     })();
     this.prPollInFlightPromise = poll;
     try {
-      await poll;
+      return await poll;
     } finally {
       if (this.prPollInFlightPromise === poll) {
         this.prPollInFlightPromise = null;

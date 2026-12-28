@@ -10,6 +10,7 @@ import { ActiveRunsPanel } from './tasks/view/ActiveRunsPanel';
 import { BacklogPanel } from './tasks/view/BacklogPanel';
 import { linkedRunFor } from './tasks/view/derived';
 import { ExecutionsPanel } from './tasks/view/ExecutionsPanel';
+import { OpenPrsPanel } from './tasks/view/OpenPrsPanel';
 import { RoutinesPanel } from './tasks/view/RoutinesPanel';
 import { TaskFinishedDrawer } from './tasks/view/TaskFinishedDrawer';
 import { TaskInspectorDrawer } from './tasks/view/TaskInspectorDrawer';
@@ -107,6 +108,9 @@ export const TasksView = ({
     routinesError,
     runners,
     trackedPrs,
+    openTrackedPrs,
+    refreshingTrackedPrs,
+    handleRefreshTrackedPrs,
     pendingRoutineToggles,
     loadExecutions,
     loadBacklog,
@@ -248,6 +252,13 @@ export const TasksView = ({
           runners={runners}
           onOpen={setSelectedTask}
           requestAbort={requestAbort}
+        />
+
+        <OpenPrsPanel
+          prs={openTrackedPrs}
+          refreshing={refreshingTrackedPrs}
+          repositoryLabel={repoLabel}
+          onRefresh={() => void handleRefreshTrackedPrs()}
         />
 
         <BacklogPanel

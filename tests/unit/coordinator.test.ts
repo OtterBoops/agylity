@@ -8024,4 +8024,72 @@ describe('Routine trigger mode HTTP contract and seeding', () => {
       }
     );
   });
+
+  it('enforces terminal status and instance-scoped retryInFlight in Coordinator.retryTask', async () => {
+    await withTempDir('coord_retry_dedup_', async (dir) => {
+      const storeA = new ConfigStore(path.join(dir, 'a.db'), { coordinatorEnabled: true });
+      const storeB = new ConfigStore(path.join(dir, 'b.db'), { coordinatorEnabled: true });
+      const coordA = new Coordinator({ configStore: storeA });
+      const coordB = new Coordinator({ configStore: storeB });
+
+      try {
+        const queued = coordA.queue.enqueue({
+          repositoryId: 'agylity',
+          repositoryName: 'agylity',
+          repositoryPath: '/repos/agylity',
+          prompt: 'Not terminal yet',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        });
+        const nonTerminal = await coordA.retryTask(queued);
+        assert.equal(nonTerminal.success, false);
+        assert.equal(nonTerminal.code, 'task_not_terminal');
+        assert.equal(nonTerminal.status, 'queued');
+
+        const finishedA = coordA.queue.enqueue({
+          repositoryId: 'agylity',
+          repositoryName: 'agylity',
+          repositoryPath: '/repos/agylity',
+          prompt: 'Retry me',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+        });
+        coordA.queue.updateTaskStatus(finishedA.id, { status: 'failed', error: 'err' });
+        const taskA = coordA.queue.getTask(finishedA.id)!;
+
+        let releaseA!: () => void;
+        let callsA = 0;
+        coordA.dispatch = async () => {
+          callsA += 1;
+          await new Promise<void>((resolve) => {
+            releaseA = resolve;
+          });
+          return { success: true, repo: 'agylity', taskId: 'retried-a', status: 'queued' };
+        };
+
+        let callsB = 0;
+        coordB.dispatch = async () => {
+          callsB += 1;
+          return { success: true, repo: 'agylity', taskId: 'retried-b', status: 'queued' };
+        };
+
+        const firstA = coordA.retryTask(taskA);
+        const dupA = await coordA.retryTask(taskA);
+        assert.equal(dupA.success, false);
+        assert.equal(dupA.code, 'retry_in_progress');
+        assert.equal(dupA.status, 'failed');
+        assert.equal(callsA, 1);
+
+        // Separate Coordinator instance must have an isolated retryInFlight set
+        const onB = await coordB.retryTask(taskA);
+        assert.equal(onB.success, true);
+        assert.equal(callsB, 1);
+
+        releaseA();
+        const doneA = await firstA;
+        assert.equal(doneA.success, true);
+      } finally {
+        storeA.close();
+        storeB.close();
+      }
+    });
+  });
 });

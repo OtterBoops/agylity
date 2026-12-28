@@ -7169,26 +7169,29 @@ describe('Web hardening', () => {
 
   it('rejects a concurrent duplicate retry for the same task id', async () => {
     return withTempDir('hardening_retry_race_', async (dir) => {
-      const store = new ConfigStore(path.join(dir, 'test.db'), {});
-      const task = { id: 'task-dup', status: 'completed' };
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      const coordinator = new Coordinator({ configStore: store });
+      const task = coordinator.queue.enqueue({
+        repositoryId: 'agylity',
+        repositoryName: 'agylity',
+        repositoryPath: '/repos/agylity',
+        prompt: 'Duplicate retry test',
+        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+      });
+      coordinator.queue.updateTaskStatus(task.id, { status: 'completed' });
       let releaseRetry: () => void = () => {};
       const retryGate = new Promise<void>((resolve) => {
         releaseRetry = resolve;
       });
       let retryCalls = 0;
-      const fakeCoordinator = {
-        queue: {
-          getTask: (id: string) => (id === task.id ? task : undefined),
-        },
-        retryTask: async () => {
-          retryCalls += 1;
-          await retryGate;
-          return { success: true, taskId: 'task-retried' };
-        },
-      } as unknown as Coordinator;
+      coordinator.dispatch = async () => {
+        retryCalls += 1;
+        await retryGate;
+        return { success: true, repo: 'agylity', taskId: 'task-retried', status: 'queued' };
+      };
       const started = await startWebServer({
         configStore: store,
-        coordinator: fakeCoordinator,
+        coordinator,
         host: '127.0.0.1',
         port: 0,
       });
@@ -7207,6 +7210,9 @@ describe('Web hardening', () => {
           throwHttpErrors: false,
         });
         assert.equal(second.status, 409);
+        const secondBody = await second.json<{ code?: string; status?: string }>();
+        assert.equal(secondBody.code, 'retry_in_progress');
+        assert.equal(secondBody.status, 'completed');
         assert.equal(retryCalls, 1);
 
         releaseRetry();
@@ -7224,6 +7230,67 @@ describe('Web hardening', () => {
 
         await closeWebServer(started.server);
 
+        store.close();
+      }
+    });
+  });
+
+  it('triggers an immediate PR poll on POST /api/tracked-prs/refresh', async () => {
+    return withTempDir('tracked_prs_refresh_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), { coordinatorEnabled: true });
+      const coordinator = new Coordinator({ configStore: store });
+      const prTask = coordinator.queue.enqueue({
+        repositoryId: 'agylity',
+        repositoryName: 'agylity',
+        repositoryPath: '/repos/agylity',
+        prompt: 'Fix PR refresh',
+        cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+      });
+      const completed = coordinator.queue.updateTaskStatus(prTask.id, {
+        status: 'completed',
+        branchName: 'agy/abcd1234-fix',
+        prUrl: 'https://github.com/org/agylity/pull/42',
+      })!;
+      coordinator.queue.upsertTrackedPrFromTask(completed.task);
+      let refreshCalls = 0;
+      const started = await startWebServer({
+        configStore: store,
+        coordinator,
+        refreshTrackedPrs: async () => {
+          refreshCalls += 1;
+          return {
+            skipped: false,
+            pruned: 1,
+            polled: 1,
+            healed: 0,
+            failedRepos: [],
+          };
+        },
+        host: '127.0.0.1',
+        port: 0,
+      });
+
+      try {
+        const res = await ky
+          .post(`http://127.0.0.1:${started.port}/api/tracked-prs/refresh`, { retry: 0 })
+          .json<{
+            skipped: boolean;
+            pruned: number;
+            polled: number;
+            healed: number;
+            failedRepos: string[];
+            prs: Array<{ prNumber: number; state: string }>;
+          }>();
+        assert.equal(refreshCalls, 1);
+        assert.equal(res.skipped, false);
+        assert.equal(res.pruned, 1);
+        assert.equal(res.polled, 1);
+        assert.equal(res.healed, 0);
+        assert.deepEqual(res.failedRepos, []);
+        assert.equal(res.prs.length, 1);
+        assert.equal(res.prs[0]?.prNumber, 42);
+      } finally {
+        await closeWebServer(started.server);
         store.close();
       }
     });

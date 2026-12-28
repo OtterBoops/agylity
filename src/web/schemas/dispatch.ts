@@ -153,6 +153,8 @@ export const DispatchResponseSchema = z.object({
       'TELEMETRY_UNAVAILABLE',
       'ORIGIN_NOT_DISPATCHABLE',
       'EXECUTION_FAILED',
+      'task_not_terminal',
+      'retry_in_progress',
     ])
     .optional(),
   minDispatchHeadroomPercent: z.number().optional(),

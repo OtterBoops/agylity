@@ -256,7 +256,9 @@ export const toTrimmedStringOrUndefined = (value: unknown): string | undefined =
 export const isOriginConflictCode = (code?: string): boolean => code === 'ORIGIN_NOT_DISPATCHABLE';
 
 export const dispatchRefusalStatus = (code?: string): number =>
-  isOriginConflictCode(code) ? 409 : 400;
+  isOriginConflictCode(code) || code === 'task_not_terminal' || code === 'retry_in_progress'
+    ? 409
+    : 400;
 
 export const toStringArray = (value: unknown): string[] | undefined =>
   Array.isArray(value) ? value.map((item) => String(item).trim()).filter(Boolean) : undefined;

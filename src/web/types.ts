@@ -7,6 +7,7 @@ import type { Notifier } from '../notify/types.js';
 import type { Coordinator } from '../coordinator/coordinator.js';
 import type { ModelCatalogProvider } from '../coordinator/catalog.js';
 import type { AgyUpdaterLike } from '../agy/updater.js';
+import type { PrPollResult } from '../coordinator/prPoller.js';
 
 export interface WebServerOptions {
   host?: string;
@@ -19,6 +20,7 @@ export interface WebServerOptions {
   coordinator?: Coordinator;
   modelCatalog?: ModelCatalogProvider;
   agyUpdater?: AgyUpdaterLike;
+  refreshTrackedPrs?: () => Promise<PrPollResult>;
   logger?: Logger;
 }
 
