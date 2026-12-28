@@ -850,6 +850,59 @@ describe('Notification destination seeding from explicit channel lists', () => {
       legacy.close();
     }
   });
+
+  it('returns decrypted destination secrets from get() and change event previousValue', () => {
+    const store = new ConfigStore(':memory:', {});
+    try {
+      const initial = [
+        {
+          id: 'wh-1',
+          type: 'webhook' as const,
+          label: 'Webhook',
+          enabled: true,
+          pingOwner: true,
+          config: {
+            url: 'https://hooks.example/initial',
+            secret: 's3cr3t-initial',
+            customHeaders: { Authorization: 'Bearer tok-1' },
+          },
+        },
+      ];
+      const updated = [
+        {
+          id: 'wh-1',
+          type: 'webhook' as const,
+          label: 'Webhook',
+          enabled: true,
+          pingOwner: true,
+          config: {
+            url: 'https://hooks.example/updated',
+            secret: 's3cr3t-updated',
+            customHeaders: { Authorization: 'Bearer tok-2' },
+          },
+        },
+      ];
+
+      store.setOverride('destinations', initial);
+      assert.deepEqual(store.get('destinations'), store.resolveConfig().destinations);
+      assert.deepEqual(store.get('destinations'), initial);
+
+      const events: Array<{ key: string; previousValue: unknown; newValue: unknown }> = [];
+      store.on('change', (event) => {
+        events.push(event);
+      });
+
+      store.setOverride('destinations', updated);
+      assert.equal(events.length, 1);
+      assert.equal(events[0]?.key, 'destinations');
+      assert.deepEqual(events[0]?.previousValue, initial);
+      assert.deepEqual(events[0]?.newValue, updated);
+      assert.deepEqual(store.get('destinations'), store.resolveConfig().destinations);
+      assert.deepEqual(store.get('destinations'), updated);
+    } finally {
+      store.close();
+    }
+  });
 });
 
 describe('TRUSTED_PROXY_RANGES validation', () => {
