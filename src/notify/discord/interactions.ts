@@ -158,6 +158,46 @@ const handleAutocomplete = async (
   }
 };
 
+const resolveRepositoryInput = (
+  deps: DiscordInteractionDeps,
+  rawInput: string
+):
+  | { ok: true; repositoryId: string; repositoryName: string; repositoryPath?: string }
+  | { ok: false; error: string } => {
+  const wantedRepo = rawInput.trim();
+  const repositories = deps.config.repositories ?? [];
+  const matchedRepo = repositories.find((r) => r.id === wantedRepo || r.name === wantedRepo);
+  if (repositories.length > 0 && !matchedRepo) {
+    return {
+      ok: false,
+      error: `[Error] Unknown repository: \`${wantedRepo}\`.`.slice(0, 2000),
+    };
+  }
+  return {
+    ok: true,
+    repositoryId: matchedRepo?.id ?? wantedRepo,
+    repositoryName: matchedRepo?.name ?? wantedRepo,
+    repositoryPath: matchedRepo?.path,
+  };
+};
+
+const validateTaskPrompt = (
+  rawPrompt: string
+): { ok: true; prompt: string } | { ok: false; error: string } => {
+  const parseResult = TaskPromptSchema.safeParse(rawPrompt);
+  if (!parseResult.success) {
+    return {
+      ok: false,
+      error:
+        `[Error] Invalid prompt: ${parseResult.error.issues[0]?.message ?? 'Prompt is required'}`.slice(
+          0,
+          2000
+        ),
+    };
+  }
+  return { ok: true, prompt: parseResult.data };
+};
+
 const handleDispatchCommand = async (
   deps: DiscordInteractionDeps,
   interaction: any
@@ -173,8 +213,8 @@ const handleDispatchCommand = async (
     return;
   }
 
-  const repositoryId = String(interaction.options?.getString?.('repository') ?? '');
-  const prompt = String(interaction.options?.getString?.('prompt') ?? '');
+  const rawRepository = String(interaction.options?.getString?.('repository') ?? '');
+  const rawPrompt = String(interaction.options?.getString?.('prompt') ?? '');
   const model = interaction.options?.getString?.('model') || undefined;
   const effort = interaction.options?.getString?.('effort') || undefined;
 
@@ -185,14 +225,14 @@ const handleDispatchCommand = async (
   };
 
   // showModal has to land before any deferReply; an interaction can only be acknowledged once.
-  if (!prompt.trim()) {
+  if (!rawPrompt.trim()) {
     const repositories = deps.config.repositories ?? [];
     if (repositories.length === 0) {
       await ephemeralReply(NO_REPOSITORIES_NOTICE);
       return;
     }
 
-    const wantedRepo = repositoryId.trim();
+    const wantedRepo = rawRepository.trim();
     const preselected = repositories.find((r) => r.id === wantedRepo || r.name === wantedRepo);
     await interaction.showModal(
       createDispatchModal(null, null, {
@@ -206,10 +246,24 @@ const handleDispatchCommand = async (
     return;
   }
 
-  if (!repositoryId.trim()) {
+  if (!rawRepository.trim()) {
     await ephemeralReply('[Error] Repository is required when the prompt is given inline.');
     return;
   }
+
+  const repoResolution = resolveRepositoryInput(deps, rawRepository);
+  if (!repoResolution.ok) {
+    await ephemeralReply(repoResolution.error);
+    return;
+  }
+  const { repositoryId, repositoryName, repositoryPath } = repoResolution;
+
+  const promptValidation = validateTaskPrompt(rawPrompt);
+  if (!promptValidation.ok) {
+    await ephemeralReply(promptValidation.error);
+    return;
+  }
+  const prompt = promptValidation.prompt;
 
   const canDefer = typeof interaction.deferReply === 'function';
   if (canDefer) {
@@ -236,8 +290,9 @@ const handleDispatchCommand = async (
   try {
     const result = await onDispatch({
       repositoryId,
-      repositoryName: repositoryId,
-      prompt: prompt.trim(),
+      repositoryName,
+      repositoryPath,
+      prompt,
       requestedBy,
       requestedByUserId,
       cascade: model
@@ -254,7 +309,7 @@ const handleDispatchCommand = async (
     if (!result.success) {
       content = `[Error] Dispatch failed: ${result.error ?? 'Unknown error'}`;
     } else if (isQueued) {
-      content = `[Notice] Continuation task \`#${(result.taskId || '').slice(0, 8)}\` queued for \`${repositoryId}\` — waiting for swarm runner...`;
+      content = `[Notice] Continuation task \`#${(result.taskId || '').slice(0, 8)}\` queued for \`${repositoryName || repositoryId}\` — waiting for swarm runner...`;
     } else {
       const branch = result.branchName ? ` on branch \`${result.branchName}\`` : '';
       content = `[Success] Antigravity continuation complete${branch}.`;
@@ -450,19 +505,14 @@ const handleModalSubmit = async (deps: DiscordInteractionDeps, interaction: any)
     const rawPrompt = interaction.fields?.getTextInputValue?.('task_prompt') ?? '';
     const selectedModel = readStringSelect(interaction, 'task_model');
     const selectedEffort = readStringSelect(interaction, 'task_effort');
-    const parseResult = TaskPromptSchema.safeParse(rawPrompt);
-    if (!parseResult.success) {
-      const errorMsg =
-        `[Error] Invalid prompt: ${parseResult.error.issues[0]?.message ?? 'Prompt is required'}`.slice(
-          0,
-          2000
-        );
+    const promptValidation = validateTaskPrompt(rawPrompt);
+    if (!promptValidation.ok) {
       await interaction.editReply({
-        content: errorMsg,
+        content: promptValidation.error,
       });
       return;
     }
-    const prompt = parseResult.data;
+    const prompt = promptValidation.prompt;
 
     if (repoId) deps.activeInteractions.set(repoId, interaction);
     if (repoName) deps.activeInteractions.set(repoName, interaction);
@@ -764,22 +814,16 @@ const submitBacklogItem = async (
     return;
   }
 
-  const repositories = deps.config.repositories ?? [];
-  const matchedRepo = repositories.find((r) => r.id === rawRepo || r.name === rawRepo);
-  if (repositories.length > 0 && !matchedRepo) {
-    await params.sendReply(`[Error] Unknown repository: \`${rawRepo}\`.`.slice(0, 2000));
+  const repoResolution = resolveRepositoryInput(deps, rawRepo);
+  if (!repoResolution.ok) {
+    await params.sendReply(repoResolution.error);
     return;
   }
-  const repoId = matchedRepo?.id ?? rawRepo;
+  const repoId = repoResolution.repositoryId;
 
-  const parseResult = TaskPromptSchema.safeParse(params.rawPrompt);
-  if (!parseResult.success) {
-    await params.sendReply(
-      `[Error] Invalid prompt: ${parseResult.error.issues[0]?.message ?? 'Prompt is required'}`.slice(
-        0,
-        2000
-      )
-    );
+  const promptValidation = validateTaskPrompt(params.rawPrompt);
+  if (!promptValidation.ok) {
+    await params.sendReply(promptValidation.error);
     return;
   }
 
@@ -792,7 +836,7 @@ const submitBacklogItem = async (
     const result = await deps.options.onBacklogAddRequested({
       repositoryId: repoId,
       title: params.title,
-      prompt: parseResult.data,
+      prompt: promptValidation.prompt,
     });
     if (!result.success || !result.item) {
       await params.sendReply(
