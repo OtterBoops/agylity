@@ -851,6 +851,62 @@ describe('Milestone 3 Unit Tests: Pluggable Notification & Discord Architecture'
       });
     });
 
+    it('slash command /dispatch enforces discordNotificationChannelId in guild channels', async () => {
+      let dispatched = false;
+      const notifier = new DiscordNotifier(
+        {
+          discordOwnerUserId: 'owner-1',
+          discordNotificationChannelId: 'chan-allowed',
+          repositories: [
+            { id: 'repo-1', name: 'Agylity Sentry', path: '/opt/agylity', defaultBranch: 'main' },
+          ],
+        },
+        {
+          onDispatchRequested: async () => {
+            dispatched = true;
+            return { success: true, branchName: 'main', durationMs: 5 };
+          },
+        }
+      );
+
+      const wrongChannelModal = createMockInteraction({
+        userId: 'owner-1',
+        channelId: 'chan-other',
+        commandName: 'dispatch',
+        commandOptions: {},
+      });
+      await notifier.handleInteraction(wrongChannelModal);
+      assert.equal(wrongChannelModal.state.modalShown, null);
+      assert.deepEqual(wrongChannelModal.state.replyData, {
+        content: 'You do not have permission to run /dispatch in this channel.',
+        ephemeral: true,
+      });
+
+      const wrongChannelInline = createMockInteraction({
+        userId: 'owner-1',
+        channelId: 'chan-other',
+        commandName: 'dispatch',
+        commandOptions: { repository: 'repo-1', prompt: 'Run inline task' },
+      });
+      await notifier.handleInteraction(wrongChannelInline);
+      assert.equal(dispatched, false);
+      assert.equal(wrongChannelInline.state.deferred, false);
+      assert.deepEqual(wrongChannelInline.state.replyData, {
+        content: 'You do not have permission to run /dispatch in this channel.',
+        ephemeral: true,
+      });
+
+      const allowedChannelInline = createMockInteraction({
+        userId: 'owner-1',
+        channelId: 'chan-allowed',
+        commandName: 'dispatch',
+        commandOptions: { repository: 'repo-1', prompt: 'Run inline task' },
+      });
+      await notifier.handleInteraction(allowedChannelInline);
+      assert.equal(dispatched, true);
+      assert.equal(allowedChannelInline.state.deferred, true);
+    });
+
     it('modal_dispatch submission reads the repository from the task_repository select', async () => {
       let received: DispatchRequest | null = null;
       const interaction = createMockInteraction({

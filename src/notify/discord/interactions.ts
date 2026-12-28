@@ -162,16 +162,7 @@ const handleDispatchCommand = async (
   deps: DiscordInteractionDeps,
   interaction: any
 ): Promise<void> => {
-  const ownerCheck = deps.verifyOwnerBinding(interaction);
-  if (!ownerCheck.allowed) {
-    if (typeof interaction.reply === 'function') {
-      await interaction.reply({
-        content: ownerCheck.reason,
-        ephemeral: true,
-      });
-    }
-    return;
-  }
+  if (!(await checkCommandAccess(deps, interaction, 'dispatch'))) return;
 
   const repositoryId = String(interaction.options?.getString?.('repository') ?? '');
   const prompt = String(interaction.options?.getString?.('prompt') ?? '');
