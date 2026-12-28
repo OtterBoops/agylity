@@ -149,8 +149,8 @@ export const SCHEDULING_FIELDS: FieldDef[] = [
     key: 'quotaBurnMaxHours',
     label: 'Routine pre-reset window (hours)',
     type: 'number',
-    placeholder: '4',
-    hint: 'Fallback pre-reset window for routines that set none (default: 4h).',
+    placeholder: '12',
+    hint: 'Fallback pre-reset window for routines that set none (default: 12h).',
   },
   {
     key: 'quotaBurnMinHeadroomPercent',
