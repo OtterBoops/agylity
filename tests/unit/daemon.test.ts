@@ -18,6 +18,7 @@ import type { QuotaClient, QuotaSnapshot } from '../../src/sentry/models.js';
 import { createLogger, logger, type Logger } from '../../src/logs/logger.js';
 import { createDaemon, startDaemon, stopDaemon } from '../../src/index.js';
 import { quotaRefreshWindowMs, type AgylityDaemonOptions } from '../../src/daemon/daemon.js';
+import { buildNotifierHooks } from '../../src/daemon/notifierHooks.js';
 
 /** Console is logging now, so tests carry their own no-op notifier base. */
 class NotifierStub implements Notifier {
@@ -2549,5 +2550,79 @@ describe('Daemon: early-reset delivery outcomes', () => {
         await daemon.shutdown();
       }
     });
+  });
+});
+
+describe('buildNotifierHooks', () => {
+  it('rejects non-terminal tasks and deduplicates concurrent retries', async () => {
+    const tasks = new Map<string, { id: string; status: string }>([
+      ['task-queued', { id: 'task-queued', status: 'queued' }],
+      ['task-claimed', { id: 'task-claimed', status: 'claimed' }],
+      ['task-executing', { id: 'task-executing', status: 'executing' }],
+      ['task-failed', { id: 'task-failed', status: 'failed' }],
+    ]);
+
+    let retryCalls = 0;
+    let releaseRetry!: () => void;
+    let shouldRejectNext = false;
+
+    const fakeCoordinator = {
+      queue: {
+        getTask: (id: string) => tasks.get(id),
+      },
+      retryTask: async () => {
+        retryCalls += 1;
+        await new Promise<void>((resolve, reject) => {
+          releaseRetry = () => {
+            if (shouldRejectNext) reject(new Error('boom'));
+            else resolve();
+          };
+        });
+        return { success: true, taskId: `retry-${retryCalls}`, status: 'queued' };
+      },
+    } as any;
+
+    const hooks = buildNotifierHooks({} as any, {} as any, fakeCoordinator);
+    const onRetry = hooks.onTaskRetryRequested!;
+
+    const missing = await onRetry('task-missing');
+    assert.equal(missing.success, false);
+    assert.equal(missing.error, 'Task not found');
+    assert.equal(retryCalls, 0);
+
+    for (const activeId of ['task-queued', 'task-claimed', 'task-executing']) {
+      const res = await onRetry(activeId);
+      assert.equal(res.success, false);
+      assert.equal(res.taskId, activeId);
+      assert.match(res.error ?? '', /only a finished task can be retried/);
+    }
+    assert.equal(retryCalls, 0);
+
+    const first = onRetry('task-failed');
+    const duplicate = await onRetry('task-failed');
+    assert.equal(duplicate.success, false);
+    assert.equal(duplicate.taskId, 'task-failed');
+    assert.equal(duplicate.status, 'failed');
+    assert.match(duplicate.error ?? '', /already in progress/);
+    assert.equal(retryCalls, 1);
+
+    releaseRetry();
+    const firstResult = await first;
+    assert.equal(firstResult.success, true);
+    assert.equal(firstResult.taskId, 'retry-1');
+
+    // Verify in-flight guard is cleared even when retryTask throws
+    shouldRejectNext = true;
+    const failing = onRetry('task-failed');
+    releaseRetry();
+    await assert.rejects(failing, /boom/);
+
+    shouldRejectNext = false;
+    const afterFailure = onRetry('task-failed');
+    releaseRetry();
+    const afterFailureResult = await afterFailure;
+    assert.equal(afterFailureResult.success, true);
+    assert.equal(afterFailureResult.taskId, 'retry-3');
+    assert.equal(retryCalls, 3);
   });
 });
