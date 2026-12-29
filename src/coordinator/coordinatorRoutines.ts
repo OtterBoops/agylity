@@ -1,4 +1,3 @@
-import type { ResolvedConfig } from '../config/types.js';
 import type { QuotaSnapshot } from '../sentry/models.js';
 import {
   findConfiguredRepository,
@@ -20,12 +19,12 @@ import {
 } from './models.js';
 import type { RoutineTaskRecord, SwarmTask, TaskQueue } from './queue.js';
 import {
-  computeRoutineEligibility as computeRoutineEligibilityFromPolicy,
-  orderRoutineCandidates as orderRoutineCandidatesFromPolicy,
+  computeRoutineEligibility,
+  orderRoutineCandidates,
   ROUTINE_UNOPENED_CYCLE,
   routineCycleStamp,
-  routineLimits as routineLimitsFromPolicy,
-  routineMayTriggerAgain as routineMayTriggerAgainFromPolicy,
+  routineLimits,
+  routineMayTriggerAgain,
   routineRepoMayTriggerInCycle,
   routineSpawnTargets,
   type RoutinePolicyDeps,
@@ -71,30 +70,11 @@ const routineDeps = (core: CoordinatorCore): RoutinePolicyDeps => ({
     core.resolveDispatchModel(model, configuredDefault),
 });
 
-/** The routine's own window wins; the global burn window is only a fallback. */
-const routineLimits = (
-  rt: RoutineTaskRecord,
-  resolved: ResolvedConfig
-): { triggerHours: number; minHeadroom: number } => routineLimitsFromPolicy(rt, resolved);
-
-const routineMayTriggerAgain = (
-  core: CoordinatorCore,
-  rt: RoutineTaskRecord,
-  poolKey: string,
-  resetTime: string
-): boolean => routineMayTriggerAgainFromPolicy(rt, poolKey, resetTime, routineDeps(core));
-
-const orderRoutineCandidates = (
-  core: CoordinatorCore,
-  routines: RoutineTaskRecord[]
-): RoutineTaskRecord[] => orderRoutineCandidatesFromPolicy(routines, routineDeps(core));
-
 export const routineEligibility = (
   core: CoordinatorCore,
   rt: RoutineTaskRecord,
   snapshots?: QuotaSnapshot[]
-): RoutineEligibilityStatus =>
-  computeRoutineEligibilityFromPolicy(rt, snapshots, routineDeps(core));
+): RoutineEligibilityStatus => computeRoutineEligibility(rt, snapshots, routineDeps(core));
 
 export const promoteUnopenedRoutineCycles = (
   core: CoordinatorCore,
@@ -136,9 +116,10 @@ export const triggerEligibleRoutines = (
   }
 
   promoteUnopenedRoutineCycles(core, snapshots);
+  const deps = routineDeps(core);
   const routines = orderRoutineCandidates(
-    core,
-    core.queue.listRoutineTasks().filter((t) => t.enabled)
+    core.queue.listRoutineTasks().filter((t) => t.enabled),
+    deps
   );
   if (routines.length === 0 || snapshots.length === 0) {
     core.log.debug(
@@ -172,7 +153,7 @@ export const triggerEligibleRoutines = (
       if (rt.triggerMode === 'on_reset') {
         const cycleStamp = routineCycleStamp(pool, 'on_reset')!;
         const poolKey = pool.poolId || pool.poolGroup;
-        if (!routineMayTriggerAgain(core, rt, poolKey, cycleStamp)) continue;
+        if (!routineMayTriggerAgain(rt, poolKey, cycleStamp, deps)) continue;
 
         const headroom = calculateEffectiveHeadroomPercent(pool);
         if (headroom === null || headroom <= 0 || headroom < minHeadroom) {
@@ -225,7 +206,7 @@ export const triggerEligibleRoutines = (
 
       const cycleStamp = routineCycleStamp(pool)!;
       // Looping inside a cycle is allowed, but only after the cycle's previous run succeeded.
-      if (!routineMayTriggerAgain(core, rt, pool.poolId || pool.poolGroup, cycleStamp)) {
+      if (!routineMayTriggerAgain(rt, pool.poolId || pool.poolGroup, cycleStamp, deps)) {
         continue;
       }
 
@@ -303,12 +284,11 @@ export const triggerEligibleRoutines = (
     const selection = routineSpawnTargets(rt);
     const burnedPoolKey = targetPool.poolId || targetPool.poolGroup;
     const cycleStamp = routineCycleStamp(targetPool, rt.triggerMode)!;
-    const policyDeps = routineDeps(core);
     const repositories = selection.repositoryIds.filter(
       (repositoryId) =>
         !core.queue.hasActiveTaskForOriginRepo(rt.id, repositoryId) &&
         (rt.repoStrategy !== 'parallel' ||
-          routineRepoMayTriggerInCycle(rt, repositoryId, burnedPoolKey, cycleStamp, policyDeps))
+          routineRepoMayTriggerInCycle(rt, repositoryId, burnedPoolKey, cycleStamp, deps))
     );
     if (repositories.length === 0) {
       core.log.debug(

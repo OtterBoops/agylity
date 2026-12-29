@@ -253,6 +253,12 @@ export const buildAutoHealPrompt = (pr: TrackedPrRecord, defaultBranch: string):
 
 const tokenLoginCache = new Map<string, string>();
 
+const githubHeaders = (token: string): Record<string, string> => ({
+  authorization: `Bearer ${token}`,
+  accept: 'application/vnd.github+json',
+  'user-agent': 'agylity',
+});
+
 const defaultResolveTokenLogin = async (
   token: string,
   fetchFn?: typeof fetch
@@ -265,11 +271,7 @@ const defaultResolveTokenLogin = async (
   try {
     const user = await request
       .get('https://api.github.com/user', {
-        headers: {
-          authorization: `Bearer ${token}`,
-          accept: 'application/vnd.github+json',
-          'user-agent': 'agylity',
-        },
+        headers: githubHeaders(token),
         timeout: 10000,
         retry: 0,
       })
@@ -296,41 +298,22 @@ export const pollTrackedPrs = async (deps: PollTrackedPrsDeps): Promise<PrPollRe
   const log = deps.logger ?? logger.child('coordinator:pr-poller');
   const resolved = deps.configStore.resolveConfig();
   const pruned = deps.coordinator.queue.pruneOldTrackedPrs(7, deps.nowMs);
+  const skipped = (reason: NonNullable<PrPollResult['reason']>): PrPollResult => ({
+    skipped: true,
+    reason,
+    pruned,
+    polled: 0,
+    healed: 0,
+    failedRepos: [],
+  });
 
-  if (!resolved.coordinatorEnabled) {
-    return {
-      skipped: true,
-      reason: 'coordinator_disabled',
-      pruned,
-      polled: 0,
-      healed: 0,
-      failedRepos: [],
-    };
-  }
+  if (!resolved.coordinatorEnabled) return skipped('coordinator_disabled');
 
   const token = resolved.githubToken?.trim();
-  if (!token) {
-    return {
-      skipped: true,
-      reason: 'no_github_token',
-      pruned,
-      polled: 0,
-      healed: 0,
-      failedRepos: [],
-    };
-  }
+  if (!token) return skipped('no_github_token');
 
   const openPrs = deps.coordinator.queue.listOpenTrackedPrs();
-  if (openPrs.length === 0) {
-    return {
-      skipped: true,
-      reason: 'no_open_prs',
-      pruned,
-      polled: 0,
-      healed: 0,
-      failedRepos: [],
-    };
-  }
+  if (openPrs.length === 0) return skipped('no_open_prs');
 
   const groups = new Map<string, { owner: string; repo: string; items: TrackedPrRecord[] }>();
   for (const pr of openPrs) {
@@ -365,11 +348,7 @@ export const pollTrackedPrs = async (deps: PollTrackedPrsDeps): Promise<PrPollRe
     let payload: unknown;
     try {
       const response = await request.post('https://api.github.com/graphql', {
-        headers: {
-          authorization: `Bearer ${token}`,
-          accept: 'application/vnd.github+json',
-          'user-agent': 'agylity',
-        },
+        headers: githubHeaders(token),
         json: {
           query,
           variables: { owner: group.owner, name: group.repo },

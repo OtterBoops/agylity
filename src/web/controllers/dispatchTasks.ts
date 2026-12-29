@@ -8,14 +8,13 @@ import {
   toTrimmedStringOrUndefined,
   toStringArray,
   toFiniteNumberOrUndefined,
-  safeDecodeSegment,
+  extractPathParam,
   dispatchRefusalStatus,
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { PR_POLICY_VALUES, type PrPolicy } from '../../shared/contracts.js';
 import { BUILTIN_DEFAULTS } from '../../config/registry.js';
-import { isUsableBranchRef } from '../../runner/workspace.js';
-import { CLONE_URL_VALIDATION_ERROR, isAllowedCloneUrl, isHttpUrl } from '../../shared/urls.js';
+import { validateDispatchTargets } from '../../coordinator/coordinatorDispatch.js';
 import {
   annotateModelsWithQuota,
   resolveDefaultDispatchModel,
@@ -124,26 +123,11 @@ export const handlePostDispatch = async (
   }
 
   const cloneUrl = toTrimmedStringOrUndefined(payload.cloneUrl);
-  if (cloneUrl !== undefined && !isAllowedCloneUrl(cloneUrl)) {
-    return dispatchRefusal(repoLabel, CLONE_URL_VALIDATION_ERROR);
-  }
-
   const continueBranch = toTrimmedStringOrUndefined(payload.continueBranch);
-  if (continueBranch !== undefined) {
-    if (continueBranch === 'main' || continueBranch === 'master') {
-      return dispatchRefusal(repoLabel, 'continueBranch cannot target main or master');
-    }
-    if (!isUsableBranchRef(continueBranch)) {
-      return dispatchRefusal(
-        repoLabel,
-        `continueBranch '${continueBranch}' is not a usable git branch name`
-      );
-    }
-  }
-
   const existingPrUrl = toTrimmedStringOrUndefined(payload.existingPrUrl);
-  if (existingPrUrl !== undefined && !isHttpUrl(existingPrUrl)) {
-    return dispatchRefusal(repoLabel, 'existingPrUrl must be an http(s) URL');
+  const targetError = validateDispatchTargets({ cloneUrl, continueBranch, existingPrUrl });
+  if (targetError) {
+    return dispatchRefusal(repoLabel, targetError);
   }
 
   const coordinator = resolveCoordinator(options);
@@ -251,9 +235,8 @@ export const handleGetTaskById = (
   method: string
 ): void => {
   if (method !== 'GET' && method !== 'DELETE') return methodNotAllowed(res);
-  const match = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
-  const taskId = match?.[1] ? safeDecodeSegment(match[1]) : '';
-  if (!taskId) return sendJson(res, 400, { error: 'taskId is required' });
+  const taskId = extractPathParam(pathname, /^\/api\/tasks\/([^/]+)$/, res, 'taskId');
+  if (!taskId) return;
 
   const coordinator = resolveCoordinator(options);
 
@@ -287,9 +270,8 @@ export const handleTaskCancel = async (
   method: string
 ): Promise<void> => {
   if (method !== 'POST') return methodNotAllowed(res);
-  const match = /^\/api\/tasks\/([^/]+)\/cancel$/.exec(pathname);
-  const taskId = match?.[1] ? safeDecodeSegment(match[1]) : '';
-  if (!taskId) return sendJson(res, 400, { error: 'taskId is required' });
+  const taskId = extractPathParam(pathname, /^\/api\/tasks\/([^/]+)\/cancel$/, res, 'taskId');
+  if (!taskId) return;
 
   const coordinator = resolveCoordinator(options);
   const result = await coordinator.cancelTask(taskId);
@@ -312,9 +294,8 @@ export const handleTaskRetry = async (
   method: string
 ): Promise<void> => {
   if (method !== 'POST') return methodNotAllowed(res);
-  const match = /^\/api\/tasks\/([^/]+)\/retry$/.exec(pathname);
-  const taskId = match?.[1] ? safeDecodeSegment(match[1]) : '';
-  if (!taskId) return sendJson(res, 400, { error: 'taskId is required' });
+  const taskId = extractPathParam(pathname, /^\/api\/tasks\/([^/]+)\/retry$/, res, 'taskId');
+  if (!taskId) return;
 
   const coordinator = resolveCoordinator(options);
   const task = coordinator.queue.getTask(taskId);

@@ -3,8 +3,9 @@ import {
   sendJson,
   methodNotAllowed,
   readJsonBody,
+  readJsonObject,
   toFiniteNumberOrUndefined,
-  safeDecodeSegment,
+  extractPathParam,
   dispatchRefusalStatus,
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
@@ -22,11 +23,7 @@ import {
   ROUTINE_REPO_STRATEGY_VALUES,
   ROUTINE_TRIGGER_MODE_VALUES,
 } from '../../shared/contracts.js';
-import {
-  isPlainJsonObject,
-  rejectUnknownPatchKeys,
-  validateTextFieldPatch,
-} from './patchFields.js';
+import { validateTextFieldPatch } from './patchFields.js';
 
 const ROUTINE_PATCH_FIELDS = [
   'title',
@@ -271,14 +268,13 @@ export const handleRoutineTaskById = async (
   pathname: string,
   method: string
 ): Promise<void> => {
-  const match = /^\/api\/routines\/([^/]+)(?:\/(dispatch))?$/.exec(pathname);
-  const id = match?.[1] ? safeDecodeSegment(match[1]) : '';
-  const action = match?.[2];
-  if (!id) return sendJson(res, 400, { error: 'id is required' });
+  const id = extractPathParam(pathname, /^\/api\/routines\/([^/]+)(?:\/dispatch)?$/, res, 'id');
+  if (!id) return;
+  const isDispatch = pathname.endsWith('/dispatch');
 
   const coordinator = resolveCoordinator(options);
 
-  if (action === 'dispatch') {
+  if (isDispatch) {
     if (method !== 'POST') return sendJson(res, 405, { error: 'Method Not Allowed' });
     const rt = coordinator.queue.getRoutineTask(id);
     if (!rt) return sendJson(res, 404, { error: `Routine task ${id} not found` });
@@ -304,15 +300,11 @@ export const handleRoutineTaskById = async (
   }
 
   if (method === 'PATCH') {
-    const parsed = await readJsonBody(req, res, { emptyBody: 'malformed' });
-    if (!parsed.ok) return;
-    const patch: any = parsed.body;
-    if (!isPlainJsonObject(patch)) {
-      return sendJson(res, 400, { error: 'Request body must be a JSON object' });
-    }
-
-    const unknownError = rejectUnknownPatchKeys(patch, ROUTINE_PATCH_FIELDS);
-    if (unknownError) return sendJson(res, 400, { error: unknownError });
+    const patch: any = await readJsonObject(req, res, {
+      emptyBody: 'malformed',
+      allowedKeys: ROUTINE_PATCH_FIELDS,
+    });
+    if (!patch) return;
 
     const textError = validateTextFieldPatch(patch);
     if (textError) return sendJson(res, 400, { error: textError });

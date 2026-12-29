@@ -21,16 +21,18 @@ const ISSUE_DELIVERABLE_LIMIT = 50;
 const ISSUE_DELIVERABLE_MAX_URLS = 10;
 
 export const failureResult = (
-  branchName: string,
+  branchName: string | null,
   startMs: number,
   error: string,
-  output = ''
+  extras?: { output?: string; telemetry?: TaskExecutionTelemetry; resolvedTitle?: string }
 ): TaskExecutionResult => ({
   success: false,
   branchName,
-  output,
+  output: extras?.output ?? '',
   error,
   durationMs: Date.now() - startMs,
+  ...(extras?.resolvedTitle !== undefined ? { resolvedTitle: extras.resolvedTitle } : {}),
+  ...(extras?.telemetry ? telemetryFields(extras.telemetry) : {}),
 });
 
 export const telemetryFields = (
@@ -222,14 +224,10 @@ export const settleUnpublishedRun = async (
     );
     const cleanup = await discardWorkingTree(cwd, deps);
     if (!cleanup.ok) {
-      return {
-        success: false,
-        branchName: context.branchName,
+      return failureResult(context.branchName, context.startMs, cleanup.error, {
         output: context.output,
-        error: cleanup.error,
-        durationMs: Date.now() - context.startMs,
-        ...telemetryFields(context.telemetry),
-      };
+        telemetry: context.telemetry,
+      });
     }
   }
   deps.log.info(
@@ -240,14 +238,10 @@ export const settleUnpublishedRun = async (
   );
   const discard = await discardBranch(cwd, context.baseBranch, context.branchName, deps);
   if (!discard.ok) {
-    return {
-      success: false,
-      branchName: context.branchName,
+    return failureResult(context.branchName, context.startMs, discard.error, {
       output: context.output,
-      error: discard.error,
-      durationMs: Date.now() - context.startMs,
-      ...telemetryFields(context.telemetry),
-    };
+      telemetry: context.telemetry,
+    });
   }
 
   if (context.prPolicy === 'issues_only') {

@@ -3,7 +3,11 @@ import { sendJson, methodNotAllowed, readJsonBody } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { logger } from '../../logs/logger.js';
 import { NotificationDestinationSchema } from '../../config/env.js';
-import { resolvedDestinations } from '../../notify/factory.js';
+import {
+  createNotifier,
+  createNotifierForDestination,
+  resolvedDestinations,
+} from '../../notify/factory.js';
 import { destinationChannelName, mergeDestinationSecrets } from '../../config/destinations.js';
 import type { NotificationDestination } from '../../shared/contracts.js';
 
@@ -160,9 +164,10 @@ const dispatchPreview = async (
 const deliverTest = async (
   notifier: TestNotifier,
   channel: string,
-  preview?: PreviewKind
+  preview?: PreviewKind,
+  managed = true
 ): Promise<TestResult> => {
-  await notifier.initialize();
+  if (managed) await notifier.initialize();
   try {
     if (preview) {
       return await dispatchPreview(notifier, preview, channel);
@@ -174,7 +179,7 @@ const deliverTest = async (
     await notifier.notifyQuotaAlert?.(sampleAlert());
     return { success: true, message: `Test notification sent via ${channel}`, channel };
   } finally {
-    await notifier.shutdown().catch(() => {});
+    if (managed) await notifier.shutdown().catch(() => {});
   }
 };
 
@@ -196,8 +201,6 @@ export const handleTestNotify = async (
     if (parsed.body && typeof parsed.body === 'object') {
       payload = parsed.body as Record<string, any>;
     }
-
-    const { createNotifierForDestination } = await import('../../notify/factory.js');
 
     // A draft instance and a stored one take the same path: build a throwaway adapter, touch no config.
     let draft: NotificationDestination | undefined;
@@ -247,45 +250,18 @@ export const handleTestNotify = async (
         ? baseResolved.notificationChannels.join(', ')
         : baseResolved.notificationChannel;
 
-    let activeNotifier: any =
+    const existingNotifier =
       options.notifier && options.notifier.channelName !== 'none' ? options.notifier : undefined;
-
-    let shouldShutdown = false;
-    if (!activeNotifier) {
-      const { createNotifier } = await import('../../notify/factory.js');
-      activeNotifier = await createNotifier(baseResolved, {});
-      shouldShutdown = true;
-    }
-
-    let isSuccess = true;
-    let resultMessage = `Test notification sent via ${channel}!`;
-    try {
-      if (shouldShutdown) await activeNotifier.initialize();
-      if (preview) {
-        const previewRes = await dispatchPreview(activeNotifier, preview, channel);
-        isSuccess = previewRes.success;
-        resultMessage = previewRes.message;
-      } else if (activeNotifier.testNotification) {
-        const testRes = await activeNotifier.testNotification();
-        isSuccess = testRes.success;
-        resultMessage = testRes.message;
-      } else {
-        await activeNotifier.notifyQuotaAlert(sampleAlert());
-      }
-    } finally {
-      if (shouldShutdown) await activeNotifier.shutdown().catch(() => {});
-    }
+    const activeNotifier: TestNotifier =
+      existingNotifier ?? (await createNotifier(baseResolved, {}));
+    const result = await deliverTest(activeNotifier, channel, preview, !existingNotifier);
 
     log.info(
       'Test notification executed via Web API (channel: %s, success: %s)',
       channel,
-      isSuccess
+      result.success
     );
-    return sendJson(res, isSuccess ? 200 : 400, {
-      success: isSuccess,
-      channel,
-      message: resultMessage,
-    });
+    return sendJson(res, result.success ? 200 : 400, result);
   } catch (err: any) {
     log.error('Test notification failed: %s', err?.stack ?? err);
     return sendJson(res, 500, {

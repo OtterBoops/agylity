@@ -18,6 +18,8 @@ import {
   type NotificationKind,
 } from '../../shared/notificationKinds.js';
 
+const log = logger.child('notify:composite');
+
 export const normalizeChannelNames = (raw: Iterable<string>): string[] =>
   Array.from(
     new Set([...raw].map((c) => c.trim().toLowerCase()).filter((c) => Boolean(c) && c !== 'none'))
@@ -79,13 +81,11 @@ export class CompositeNotifier implements Notifier {
     const results = await Promise.allSettled(this.notifiers.map((n) => n.initialize()));
     results.forEach((res, i) => {
       if (res.status === 'rejected') {
-        logger
-          .child('notify:composite')
-          .error(
-            'Notification adapter %s failed to initialize: %s',
-            this.notifiers[i]?.channelName ?? 'unknown',
-            (res.reason as Error | undefined)?.message ?? String(res.reason)
-          );
+        log.error(
+          'Notification adapter %s failed to initialize: %s',
+          this.notifiers[i]?.channelName ?? 'unknown',
+          (res.reason as Error | undefined)?.message ?? String(res.reason)
+        );
       }
     });
   }
@@ -125,7 +125,7 @@ export class CompositeNotifier implements Notifier {
           success: false,
           error: (res.reason as Error | undefined)?.message ?? String(res.reason),
         };
-        logger.child('notify:composite').error('%s delivery error:', label, res.reason);
+        log.error('%s delivery error:', label, res.reason);
       }
     });
     const okChannels = Object.entries(channelResults)
@@ -134,15 +134,13 @@ export class CompositeNotifier implements Notifier {
     const failedChannels = Object.entries(channelResults)
       .filter(([, result]) => !result.success)
       .map(([name, result]) => `${name}:${result.error ?? 'failed'}`);
-    logger
-      .child('notify:composite')
-      .debug(
-        '%s delivery: delivered=%s, ok=[%s], failed=[%s]',
-        label,
-        delivered,
-        okChannels.join(', ') || (notifiers.length === 0 ? 'no destinations' : 'none'),
-        failedChannels.join('; ') || 'none'
-      );
+    log.debug(
+      '%s delivery: delivered=%s, ok=[%s], failed=[%s]',
+      label,
+      delivered,
+      okChannels.join(', ') || (notifiers.length === 0 ? 'no destinations' : 'none'),
+      failedChannels.join('; ') || 'none'
+    );
     return { delivered, results: channelResults };
   }
 
@@ -202,7 +200,7 @@ export class CompositeNotifier implements Notifier {
       );
       for (const res of relays) {
         if (res.status === 'rejected') {
-          logger.child('notify:composite').error('Dispatch interaction relay error:', res.reason);
+          log.error('Dispatch interaction relay error:', res.reason);
         }
       }
       return;
@@ -212,7 +210,7 @@ export class CompositeNotifier implements Notifier {
     );
     for (const res of results) {
       if (res.status === 'rejected') {
-        logger.child('notify:composite').error('Dispatch status delivery error:', res.reason);
+        log.error('Dispatch status delivery error:', res.reason);
       }
     }
   }
@@ -228,12 +226,7 @@ export class CompositeNotifier implements Notifier {
     return this.factory;
   }
 
-  private async syncDestinations(next: NotificationDestination[]): Promise<void> {
-    const enabled = next.filter((destination) => destination.enabled);
-    const wanted = new Set(enabled.map((destination) => destinationChannelName(destination)));
-    const factory = this.requireFactory();
-    const { createNotifierForDestination, applyDestinationConfig } = factory;
-
+  private async shutdownRemoved(wanted: ReadonlySet<string>): Promise<Notifier[]> {
     const toKeep: Notifier[] = [];
     for (const notifier of this.notifiers) {
       if (wanted.has(notifier.channelName)) {
@@ -243,12 +236,40 @@ export class CompositeNotifier implements Notifier {
       try {
         await notifier.shutdown();
       } catch (err: any) {
-        logger
-          .child('notify:composite')
-          .error('Shutdown error on %s: %s', notifier.channelName, err?.message ?? err);
+        log.error('Shutdown error on %s: %s', notifier.channelName, err?.message ?? err);
       }
     }
+    return toKeep;
+  }
 
+  private async updateDestinationConfigs(destinations: NotificationDestination[]): Promise<void> {
+    const { applyDestinationConfig } = this.requireFactory();
+    const byName = new Map(
+      destinations
+        .filter((destination) => destination.enabled)
+        .map((destination) => [destinationChannelName(destination), destination])
+    );
+    await Promise.all(
+      this.notifiers.map(async (notifier) => {
+        const destination = byName.get(notifier.channelName);
+        if (!destination || !notifier.updateConfig) return;
+        try {
+          await notifier.updateConfig(
+            applyDestinationConfig(this.lastConfig as ResolvedConfig, destination)
+          );
+        } catch (err: any) {
+          log.error('Failed to update config on %s: %s', notifier.channelName, err?.message ?? err);
+        }
+      })
+    );
+  }
+
+  private async syncDestinations(next: NotificationDestination[]): Promise<void> {
+    const enabled = next.filter((destination) => destination.enabled);
+    const wanted = new Set(enabled.map((destination) => destinationChannelName(destination)));
+    const { createNotifierForDestination } = this.requireFactory();
+
+    const toKeep = await this.shutdownRemoved(wanted);
     const current = new Set(toKeep.map((notifier) => notifier.channelName));
     for (const destination of enabled) {
       const name = destinationChannelName(destination);
@@ -262,9 +283,7 @@ export class CompositeNotifier implements Notifier {
           await created.initialize();
           toKeep.push(created);
         } catch (err: any) {
-          logger
-            .child('notify:composite')
-            .error('Failed to activate %s: %s', name, err?.message ?? err);
+          log.error('Failed to activate %s: %s', name, err?.message ?? err);
         }
       }
     }
@@ -272,25 +291,7 @@ export class CompositeNotifier implements Notifier {
     this.notifiers.length = 0;
     this.notifiers.push(...toKeep);
     this.setDestinations(next);
-
-    const byName = new Map(
-      enabled.map((destination) => [destinationChannelName(destination), destination])
-    );
-    await Promise.all(
-      toKeep.map(async (notifier) => {
-        const destination = byName.get(notifier.channelName);
-        if (!destination || !notifier.updateConfig) return;
-        try {
-          await notifier.updateConfig(
-            applyDestinationConfig(this.lastConfig as ResolvedConfig, destination)
-          );
-        } catch (err: any) {
-          logger
-            .child('notify:composite')
-            .error('Failed to update config on %s: %s', notifier.channelName, err?.message ?? err);
-        }
-      })
-    );
+    await this.updateDestinationConfigs(enabled);
   }
 
   async updateConfig(newConfig: Partial<ResolvedConfig>): Promise<void> {
@@ -320,26 +321,13 @@ export class CompositeNotifier implements Notifier {
         (Array.isArray(rawChannels) ? rawChannels : [rawChannels]).map(String)
       );
 
-      const toKeep: Notifier[] = [];
-      for (const n of this.notifiers) {
-        if (!targetChannelNames.includes(n.channelName)) {
-          try {
-            await n.shutdown();
-          } catch (err: any) {
-            logger
-              .child('notify:composite')
-              .error('Shutdown error on %s: %s', n.channelName, err.message);
-          }
-        } else {
-          toKeep.push(n);
-        }
-      }
+      const toKeep = await this.shutdownRemoved(new Set(targetChannelNames));
       this.notifiers.length = 0;
       this.notifiers.push(...toKeep);
 
-      const currentNames = this.notifiers.map((n) => n.channelName);
+      const currentNames = new Set(this.notifiers.map((n) => n.channelName));
       for (const ch of targetChannelNames) {
-        if (!currentNames.includes(ch)) {
+        if (!currentNames.has(ch)) {
           try {
             const { createNotifier } = this.requireFactory();
             const newNotifier = await createNotifier(
@@ -350,37 +338,14 @@ export class CompositeNotifier implements Notifier {
             await newNotifier.initialize();
             this.notifiers.push(newNotifier);
           } catch (err: any) {
-            logger
-              .child('notify:composite')
-              .error('Failed to dynamically activate %s: %s', ch, err.message);
+            log.error('Failed to dynamically activate %s: %s', ch, err?.message ?? err);
           }
         }
       }
     }
 
     if (this.destinations.length > 0) {
-      const { applyDestinationConfig } = this.requireFactory();
-      const byName = new Map(
-        this.destinations
-          .filter((destination) => destination.enabled)
-          .map((destination) => [destinationChannelName(destination), destination])
-      );
-      await Promise.all(
-        this.notifiers.map(async (n) => {
-          if (!n.updateConfig) return;
-          const destination = byName.get(n.channelName);
-          if (!destination) return;
-          try {
-            await n.updateConfig(
-              applyDestinationConfig(this.lastConfig as ResolvedConfig, destination)
-            );
-          } catch (err: any) {
-            logger
-              .child('notify:composite')
-              .error('Failed to update config on %s: %s', n.channelName, err.message);
-          }
-        })
-      );
+      await this.updateDestinationConfigs(this.destinations);
       return;
     }
 
@@ -390,9 +355,7 @@ export class CompositeNotifier implements Notifier {
           try {
             await n.updateConfig(newConfig);
           } catch (err: any) {
-            logger
-              .child('notify:composite')
-              .error('Failed to update config on %s: %s', n.channelName, err.message);
+            log.error('Failed to update config on %s: %s', n.channelName, err?.message ?? err);
           }
         }
       })

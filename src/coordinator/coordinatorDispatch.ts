@@ -83,6 +83,28 @@ export interface DispatchTaskResponse {
   durationMs?: number;
 }
 
+export const validateDispatchTargets = (targets: {
+  cloneUrl?: string;
+  continueBranch?: string;
+  existingPrUrl?: string;
+}): string | undefined => {
+  if (targets.cloneUrl !== undefined && !isAllowedCloneUrl(targets.cloneUrl)) {
+    return CLONE_URL_VALIDATION_ERROR;
+  }
+  if (targets.continueBranch !== undefined) {
+    if (targets.continueBranch === 'main' || targets.continueBranch === 'master') {
+      return 'continueBranch cannot target main or master';
+    }
+    if (!isUsableBranchRef(targets.continueBranch)) {
+      return `continueBranch '${targets.continueBranch}' is not a usable git branch name`;
+    }
+  }
+  if (targets.existingPrUrl !== undefined && !isHttpUrl(targets.existingPrUrl)) {
+    return 'existingPrUrl must be an http(s) URL';
+  }
+  return undefined;
+};
+
 export const evaluateEligibility = (
   core: CoordinatorCore,
   params: {
@@ -304,38 +326,14 @@ export const dispatchTask = async (
       ? req.repositoryPath.trim()
       : matchedRepo?.path || `/repos/${repoId}`;
   const cloneUrl = req.cloneUrl?.trim() || matchedRepo?.cloneUrl?.trim() || undefined;
-  if (cloneUrl !== undefined && !isAllowedCloneUrl(cloneUrl)) {
-    return {
-      success: false,
-      repo: repoDisplayName,
-      error: CLONE_URL_VALIDATION_ERROR,
-      code: 'EXECUTION_FAILED',
-    };
-  }
   const continueBranch = req.continueBranch?.trim() || undefined;
-  if (continueBranch !== undefined) {
-    if (
-      continueBranch === 'main' ||
-      continueBranch === 'master' ||
-      !isUsableBranchRef(continueBranch)
-    ) {
-      return {
-        success: false,
-        repo: repoDisplayName,
-        error:
-          continueBranch === 'main' || continueBranch === 'master'
-            ? 'continueBranch cannot target main or master'
-            : `continueBranch '${continueBranch}' is not a usable git branch name`,
-        code: 'EXECUTION_FAILED',
-      };
-    }
-  }
   const existingPrUrl = req.existingPrUrl?.trim() || undefined;
-  if (existingPrUrl !== undefined && !isHttpUrl(existingPrUrl)) {
+  const targetError = validateDispatchTargets({ cloneUrl, continueBranch, existingPrUrl });
+  if (targetError) {
     return {
       success: false,
       repo: repoDisplayName,
-      error: 'existingPrUrl must be an http(s) URL',
+      error: targetError,
       code: 'EXECUTION_FAILED',
     };
   }

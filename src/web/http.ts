@@ -244,6 +244,43 @@ export const readJsonBody = async (
   }
 };
 
+export const readJsonObject = async (
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: ReadJsonBodyOptions & { allowedKeys?: readonly string[]; objectError?: string } = {}
+): Promise<Record<string, unknown> | null> => {
+  const parsed = await readJsonBody(req, res, options);
+  if (!parsed.ok) return null;
+  if (!parsed.body || typeof parsed.body !== 'object' || Array.isArray(parsed.body)) {
+    sendJson(res, 400, { error: options.objectError ?? 'Request body must be a JSON object' });
+    return null;
+  }
+  const record = parsed.body as Record<string, unknown>;
+  if (options.allowedKeys) {
+    const unknown = Object.keys(record).filter((key) => !options.allowedKeys!.includes(key));
+    if (unknown.length > 0) {
+      sendJson(res, 400, { error: `Unknown field(s): ${unknown.join(', ')}` });
+      return null;
+    }
+  }
+  return record;
+};
+
+export const extractPathParam = (
+  pathname: string,
+  pattern: RegExp,
+  res: http.ServerResponse,
+  paramName: string
+): string | null => {
+  const raw = pattern.exec(pathname)?.[1];
+  const value = raw ? (safeDecodeSegment(raw) ?? '').trim() : '';
+  if (!value) {
+    sendJson(res, 400, { error: `${paramName} is required` });
+    return null;
+  }
+  return value;
+};
+
 export const toStringOrUndefined = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
 

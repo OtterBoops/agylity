@@ -1,9 +1,8 @@
 import type http from 'node:http';
 import { logger } from '../../logs/logger.js';
-import { methodNotAllowed, readJsonBody, sendJson } from '../http.js';
+import { methodNotAllowed, readJsonObject, sendJson } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { NO_STORE, resolveCoordinator } from './dispatchShared.js';
-import { isPlainJsonObject } from './patchFields.js';
 import {
   ALL_EFFORTS,
   CANONICAL_AGY_MODELS,
@@ -24,11 +23,11 @@ import {
   computeRoutinesAuditHash,
   createRoutineAuditRunner,
   parseRoutineAuditOutput,
+  RoutineAuditActionSchema,
   RoutineAuditApplyError,
   writeRoutineAuditReport,
   type RoutineAuditRunner,
 } from '../../coordinator/routineAudit.js';
-import { RoutineAuditActionSchema } from '../schemas/routines.js';
 
 const auditsInFlight = new WeakSet<Coordinator>();
 const EFFORT_SET: ReadonlySet<string> = new Set(ALL_EFFORTS);
@@ -56,12 +55,8 @@ export const handleRoutineAudit = async (
   }
   if (method !== 'POST') return methodNotAllowed(res);
 
-  const parsed = await readJsonBody(req, res, { emptyBody: 'allow', emptyBodyValue: {} });
-  if (!parsed.ok) return;
-  if (!isPlainJsonObject(parsed.body)) {
-    return sendJson(res, 400, { error: 'Request body must be a JSON object' });
-  }
-  const payload = parsed.body as Record<string, unknown>;
+  const payload = await readJsonObject(req, res, { emptyBody: 'allow', emptyBodyValue: {} });
+  if (!payload) return;
 
   if (
     payload.model !== undefined &&
@@ -149,15 +144,10 @@ export const handleRoutineAuditApply = async (
 ): Promise<void> => {
   if (method !== 'POST') return methodNotAllowed(res);
 
-  const parsed = await readJsonBody(req, res, { emptyBody: 'malformed' });
-  if (!parsed.ok) return;
-  if (!isPlainJsonObject(parsed.body)) {
-    return sendJson(res, 400, { error: 'Request body must be a JSON object' });
-  }
+  const payload = await readJsonObject(req, res, { emptyBody: 'malformed' });
+  if (!payload) return;
 
-  const actionParsed = RoutineAuditActionSchema.safeParse(
-    (parsed.body as Record<string, unknown>).action
-  );
+  const actionParsed = RoutineAuditActionSchema.safeParse(payload.action);
   if (!actionParsed.success) {
     const issue = actionParsed.error.issues[0];
     return sendJson(res, 400, {

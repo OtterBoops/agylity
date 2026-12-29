@@ -3,6 +3,7 @@ import {
   ROUTINE_AUDIT_CATEGORY_VALUES,
   ROUTINE_AUDIT_SEVERITY_VALUES,
 } from '../../shared/contracts.js';
+import { RoutineAuditActionSchema } from '../../coordinator/routineAudit.js';
 import {
   CascadeHopSchema,
   PrPolicySchema,
@@ -114,38 +115,6 @@ export const RoutineAuditStatsSchema = z.object({
   routines: z.array(RoutineAuditRoutineStatsSchema),
   repoOverlap: z.array(RoutineAuditRepoOverlapSchema),
 });
-
-export const RoutineAuditRoutinePatchSchema = z.object({
-  title: z.string().optional(),
-  prompt: z.string().optional(),
-  repositoryIds: z.array(z.string()).optional(),
-  repoStrategy: RoutineRepoStrategySchema.optional(),
-  cascade: z.array(CascadeHopSchema).optional(),
-  prMode: RoutinePrModeSchema.optional(),
-  prPolicy: PrPolicySchema.nullable().optional(),
-  enabled: z.boolean().optional(),
-  triggerMode: RoutineTriggerModeSchema.optional(),
-  triggerBeforeResetHours: z.number().nullable().optional(),
-  minHeadroomPercent: z.number().nullable().optional(),
-});
-
-export const RoutineAuditActionSchema = z.union([
-  z.object({
-    type: z.literal('update_routine'),
-    routineId: z.string(),
-    patch: RoutineAuditRoutinePatchSchema,
-  }),
-  z.object({
-    type: z.literal('disable_routine'),
-    routineId: z.string(),
-  }),
-  z.object({
-    type: z.literal('merge_routines'),
-    targetRoutineId: z.string(),
-    absorbedRoutineIds: z.array(z.string()),
-    patch: RoutineAuditRoutinePatchSchema.optional(),
-  }),
-]);
 
 export const RoutineAuditFindingSchema = z.object({
   id: z.string(),

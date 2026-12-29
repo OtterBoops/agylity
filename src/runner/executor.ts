@@ -334,29 +334,23 @@ export class TaskExecutor {
         this.gitDeps()
       );
       if (commit.commitError) {
-        return {
-          success: false,
+        return failureResult(
           branchName,
-          output: capturedOutput,
-          error: redactGitSecrets(
+          startMs,
+          redactGitSecrets(
             `Failed to commit the working tree on ${branchName}: ${commit.commitError}`,
             [githubToken]
           ),
-          durationMs: Date.now() - startMs,
-          ...telemetryFields(telemetry),
-        };
+          { output: capturedOutput, telemetry }
+        );
       }
       if (!commit.commitsProduced) {
         const discard = await discardBranch(cwd, baseBranch, branchName, this.gitDeps());
         if (!discard.ok) {
-          return {
-            success: false,
-            branchName,
+          return failureResult(branchName, startMs, discard.error, {
             output: capturedOutput,
-            error: discard.error,
-            durationMs: Date.now() - startMs,
-            ...telemetryFields(telemetry),
-          };
+            telemetry,
+          });
         }
         const deliverable = await settleIssueDeliverable(
           task,
@@ -395,14 +389,10 @@ export class TaskExecutor {
         return noChangesResult(`${capturedOutput}\n\n${gate.detail}`, startMs, telemetry);
       }
       if (gate.kind === 'reject') {
-        return {
-          success: false,
-          branchName: gate.discarded ? null : branchName,
+        return failureResult(gate.discarded ? null : branchName, startMs, gate.error, {
           output: capturedOutput,
-          error: gate.error,
-          durationMs: Date.now() - startMs,
-          ...telemetryFields(telemetry),
-        };
+          telemetry,
+        });
       }
 
       // The work that actually shipped names the task; only a human-typed title outranks it.
@@ -436,15 +426,11 @@ export class TaskExecutor {
           this.gitDeps()
         );
         if (pushError) {
-          return {
-            success: false,
-            branchName: finalBranchName,
-            resolvedTitle,
+          return failureResult(finalBranchName, startMs, pushError, {
             output: capturedOutput,
-            error: pushError,
-            durationMs: Date.now() - startMs,
-            ...telemetryFields(telemetry),
-          };
+            telemetry,
+            resolvedTitle,
+          });
         }
 
         if (task.existingPrUrl) {
@@ -478,15 +464,12 @@ export class TaskExecutor {
             this.gitDeps()
           );
           if (pr.error) {
-            return {
-              success: false,
-              branchName: finalBranchName,
-              resolvedTitle,
-              output: capturedOutput,
-              error: `Pushed ${finalBranchName} but could not open a pull request: ${pr.error}`,
-              durationMs: Date.now() - startMs,
-              ...telemetryFields(telemetry),
-            };
+            return failureResult(
+              finalBranchName,
+              startMs,
+              `Pushed ${finalBranchName} but could not open a pull request: ${pr.error}`,
+              { output: capturedOutput, telemetry, resolvedTitle }
+            );
           }
           prUrl = pr.url;
         }
@@ -502,7 +485,6 @@ export class TaskExecutor {
         ...telemetryFields(telemetry),
       };
     } catch (err: any) {
-      const durationMs = Date.now() - startMs;
       // Git stderr can carry a remote URL with an embedded credential, so it is redacted before any sink.
       const errMessage = gitErrorText(err, [githubToken]);
       this.log.error('Task %s execution failed: %s', task.id, errMessage);
@@ -521,14 +503,10 @@ export class TaskExecutor {
       const failureOutput = redactGitSecrets(capturedOutput || String(err?.stdout ?? '').trim(), [
         githubToken,
       ]);
-      return {
-        success: false,
-        branchName,
+      return failureResult(branchName, startMs, errMessage, {
         output: failureOutput,
-        error: errMessage,
-        durationMs,
-        ...telemetryFields(failureTelemetry),
-      };
+        telemetry: failureTelemetry,
+      });
     }
   }
 }

@@ -324,7 +324,7 @@ const ReasoningEffortZod = z.enum(
   ALL_EFFORTS as unknown as [ReasoningEffort, ...ReasoningEffort[]]
 );
 
-const RoutineAuditPatchZod = z.object({
+const RoutineAuditPatchSchema = z.object({
   title: z.string().trim().min(1).optional(),
   prompt: z.string().trim().min(1).optional(),
   repositoryIds: z.array(z.string().trim().min(1)).min(1).optional(),
@@ -341,11 +341,11 @@ const RoutineAuditPatchZod = z.object({
   minHeadroomPercent: z.number().finite().min(0).max(100).nullable().optional(),
 });
 
-const RoutineAuditActionZod = z.union([
+export const RoutineAuditActionSchema = z.union([
   z.object({
     type: z.literal('update_routine'),
     routineId: z.string().trim().min(1),
-    patch: RoutineAuditPatchZod.optional().default({}),
+    patch: RoutineAuditPatchSchema.optional().default({}),
   }),
   z.object({
     type: z.literal('disable_routine'),
@@ -355,11 +355,11 @@ const RoutineAuditActionZod = z.union([
     type: z.literal('merge_routines'),
     targetRoutineId: z.string().trim().min(1),
     absorbedRoutineIds: z.array(z.string().trim().min(1)).min(1),
-    patch: RoutineAuditPatchZod.optional(),
+    patch: RoutineAuditPatchSchema.optional(),
   }),
 ]);
 
-export type ParsedRoutineAuditAction = z.infer<typeof RoutineAuditActionZod>;
+export type ParsedRoutineAuditAction = z.infer<typeof RoutineAuditActionSchema>;
 
 const RoutineAuditFindingZod = z.object({
   severity: z.enum(ROUTINE_AUDIT_SEVERITY_VALUES),
@@ -368,7 +368,7 @@ const RoutineAuditFindingZod = z.object({
   detail: z.string().trim().min(1),
   routineIds: z.array(z.string()).optional().default([]),
   evidence: z.string().optional().default(''),
-  action: RoutineAuditActionZod.optional(),
+  action: RoutineAuditActionSchema.optional(),
 });
 
 const RoutineAuditPayloadZod = z.object({

@@ -161,19 +161,26 @@ export const DEFAULT_POOL_GROUP_POLICIES: PoolGroupPolicies = {
   claude: { alertsEnabled: false, dispatchEnabled: false },
 };
 
-export const RepositoriesJsonSchema = z.preprocess((val) => {
-  if (Array.isArray(val)) return val;
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (trimmed === '') return [];
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      throw new Error('REPOSITORIES_JSON contains invalid JSON syntax');
+const parseJsonArrayEnv =
+  (envVar: string) =>
+  (val: unknown): unknown => {
+    if (Array.isArray(val)) return val;
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed === '') return [];
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        throw new Error(`${envVar} contains invalid JSON syntax`);
+      }
     }
-  }
-  return val;
-}, z.array(RepositorySchema).default([]));
+    return val;
+  };
+
+export const RepositoriesJsonSchema = z.preprocess(
+  parseJsonArrayEnv('REPOSITORIES_JSON'),
+  z.array(RepositorySchema).default([])
+);
 
 // The values and the union live in the shared wire contracts; this schema only validates env input.
 export const PrPolicyEnum = z.enum(PR_POLICY_VALUES);
@@ -193,19 +200,7 @@ export const NotificationDestinationSchema = z.object({
 export const DestinationsSchema = z.array(NotificationDestinationSchema).default([]);
 
 export const DestinationsJsonSchema = z.preprocess(
-  (val) => {
-    if (Array.isArray(val)) return val;
-    if (typeof val === 'string') {
-      const trimmed = val.trim();
-      if (trimmed === '') return [];
-      try {
-        return JSON.parse(trimmed);
-      } catch {
-        throw new Error('NOTIFICATION_DESTINATIONS_JSON contains invalid JSON syntax');
-      }
-    }
-    return val;
-  },
+  parseJsonArrayEnv('NOTIFICATION_DESTINATIONS_JSON'),
   DestinationsSchema.superRefine((destinations, ctx) => {
     const duplicate = duplicateDiscordBotError(destinations);
     if (duplicate) ctx.addIssue({ code: 'custom', message: duplicate });
@@ -213,20 +208,10 @@ export const DestinationsJsonSchema = z.preprocess(
 );
 
 export const NotificationChannelsSchema = z.preprocess((val) => {
-  if (Array.isArray(val)) {
-    return val
-      .map((v) => String(v).trim().toLowerCase())
-      .filter((v) => ['discord', 'webhook'].includes(v));
-  }
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (!trimmed || trimmed.toLowerCase() === 'none') return [];
-    return trimmed
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter((s) => ['discord', 'webhook'].includes(s));
-  }
-  return [];
+  const raw = Array.isArray(val) ? val : typeof val === 'string' ? val.split(',') : [];
+  return raw
+    .map((entry) => String(entry).trim().toLowerCase())
+    .filter((entry) => entry === 'discord' || entry === 'webhook');
 }, z.array(NotificationChannelEnum).default([]));
 
 export const NotificationPingEventsSchema = z.preprocess(

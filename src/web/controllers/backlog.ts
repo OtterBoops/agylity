@@ -3,8 +3,9 @@ import {
   sendJson,
   methodNotAllowed,
   readJsonBody,
+  readJsonObject,
   toFiniteNumberOrUndefined,
-  safeDecodeSegment,
+  extractPathParam,
   dispatchRefusalStatus,
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
@@ -34,11 +35,7 @@ import { resolveGithubRepoSlug } from '../../shared/github.js';
 import type { ConfigStore } from '../../config/store.js';
 import type { Coordinator } from '../../coordinator/index.js';
 import type { Logger } from '../../logs/logger.js';
-import {
-  isPlainJsonObject,
-  rejectUnknownPatchKeys,
-  validateTextFieldPatch,
-} from './patchFields.js';
+import { isPlainJsonObject, validateTextFieldPatch } from './patchFields.js';
 
 export const handleBacklogTasks = async (
   req: http.IncomingMessage,
@@ -154,14 +151,13 @@ export const handleBacklogTaskById = async (
   pathname: string,
   method: string
 ): Promise<void> => {
-  const match = /^\/api\/backlog\/([^/]+)(?:\/(dispatch))?$/.exec(pathname);
-  const id = match?.[1] ? safeDecodeSegment(match[1]) : '';
-  const action = match?.[2];
-  if (!id) return sendJson(res, 400, { error: 'id is required' });
+  const id = extractPathParam(pathname, /^\/api\/backlog\/([^/]+)(?:\/dispatch)?$/, res, 'id');
+  if (!id) return;
+  const isDispatch = pathname.endsWith('/dispatch');
 
   const coordinator = resolveCoordinator(options);
 
-  if (action === 'dispatch') {
+  if (isDispatch) {
     if (method !== 'POST') return sendJson(res, 405, { error: 'Method Not Allowed' });
     const task = coordinator.queue.getBacklogTask(id);
     if (!task) return sendJson(res, 404, { error: `Backlog task ${id} not found` });
@@ -202,16 +198,12 @@ export const handleBacklogTaskById = async (
   }
 
   if (method === 'PATCH') {
-    const parsed = await readJsonBody(req, res, { emptyBody: 'malformed' });
-    if (!parsed.ok) return;
-    const patch: any = parsed.body;
-    if (!isPlainJsonObject(patch)) {
-      return sendJson(res, 400, { error: 'Request body must be a JSON object' });
-    }
-
     // A row's lifecycle columns belong to the coordinator, never to a browser patch.
-    const unknownError = rejectUnknownPatchKeys(patch, BACKLOG_PATCH_FIELDS);
-    if (unknownError) return sendJson(res, 400, { error: unknownError });
+    const patch: any = await readJsonObject(req, res, {
+      emptyBody: 'malformed',
+      allowedKeys: BACKLOG_PATCH_FIELDS,
+    });
+    if (!patch) return;
 
     const textError = validateTextFieldPatch(patch);
     if (textError) return sendJson(res, 400, { error: textError });
@@ -352,12 +344,8 @@ export const handleBulkBacklogTasks = async (
 ): Promise<void> => {
   if (!isBulkBacklogMethod(method)) return methodNotAllowed(res);
 
-  const parsed = await readJsonBody(req, res, { emptyBody: 'malformed' });
-  if (!parsed.ok) return;
-  const payload: any = parsed.body;
-  if (!isPlainJsonObject(payload)) {
-    return sendJson(res, 400, { error: 'Request body must be a JSON object' });
-  }
+  const payload = await readJsonObject(req, res, { emptyBody: 'malformed' });
+  if (!payload) return;
 
   const action = payload.action;
   if (!isBulkBacklogAction(action)) {
@@ -748,12 +736,8 @@ export const handleImportGithubIssue = async (
 ): Promise<void> => {
   if (method !== 'POST') return methodNotAllowed(res);
 
-  const parsed = await readJsonBody(req, res, { emptyBody: 'malformed' });
-  if (!parsed.ok) return;
-  const payload: any = parsed.body;
-  if (!isPlainJsonObject(payload)) {
-    return sendJson(res, 400, { error: 'Request body must be a JSON object' });
-  }
+  const payload = await readJsonObject(req, res, { emptyBody: 'malformed' });
+  if (!payload) return;
 
   const repositoryId = typeof payload.repositoryId === 'string' ? payload.repositoryId.trim() : '';
   const issueNumber = payload.issueNumber;
@@ -844,12 +828,12 @@ export const handleBacklogRun = async (
   method: string
 ): Promise<void> => {
   if (method !== 'POST') return methodNotAllowed(res);
-  const parsed = await readJsonBody(req, res, { emptyBody: 'malformed' });
-  if (!parsed.ok) return;
-  if (!isPlainJsonObject(parsed.body)) {
-    return sendJson(res, 400, { error: 'active must be a boolean' });
-  }
-  const active = (parsed.body as Record<string, unknown>).active;
+  const payload = await readJsonObject(req, res, {
+    emptyBody: 'malformed',
+    objectError: 'active must be a boolean',
+  });
+  if (!payload) return;
+  const active = payload.active;
   if (typeof active !== 'boolean') {
     return sendJson(res, 400, { error: 'active must be a boolean' });
   }

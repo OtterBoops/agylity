@@ -12813,21 +12813,27 @@
                                             "const": "update_routine"
                                           },
                                           "routineId": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "minLength": 1
                                           },
                                           "patch": {
+                                            "default": {},
                                             "type": "object",
                                             "properties": {
                                               "title": {
-                                                "type": "string"
+                                                "type": "string",
+                                                "minLength": 1
                                               },
                                               "prompt": {
-                                                "type": "string"
+                                                "type": "string",
+                                                "minLength": 1
                                               },
                                               "repositoryIds": {
+                                                "minItems": 1,
                                                 "type": "array",
                                                 "items": {
-                                                  "type": "string"
+                                                  "type": "string",
+                                                  "minLength": 1
                                                 }
                                               },
                                               "repoStrategy": {
@@ -12839,12 +12845,14 @@
                                                 ]
                                               },
                                               "cascade": {
+                                                "minItems": 1,
                                                 "type": "array",
                                                 "items": {
                                                   "type": "object",
                                                   "properties": {
                                                     "model": {
-                                                      "type": "string"
+                                                      "type": "string",
+                                                      "minLength": 1
                                                     },
                                                     "effort": {
                                                       "type": "string",
@@ -12897,15 +12905,26 @@
                                                 ]
                                               },
                                               "triggerBeforeResetHours": {
-                                                "type": [
-                                                  "number",
-                                                  "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "number",
+                                                    "exclusiveMinimum": 0
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
                                                 ]
                                               },
                                               "minHeadroomPercent": {
-                                                "type": [
-                                                  "number",
-                                                  "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 100
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
                                                 ]
                                               }
                                             },
@@ -12927,7 +12946,8 @@
                                             "const": "disable_routine"
                                           },
                                           "routineId": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "minLength": 1
                                           }
                                         },
                                         "required": [
@@ -12944,27 +12964,34 @@
                                             "const": "merge_routines"
                                           },
                                           "targetRoutineId": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "minLength": 1
                                           },
                                           "absorbedRoutineIds": {
+                                            "minItems": 1,
                                             "type": "array",
                                             "items": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             }
                                           },
                                           "patch": {
                                             "type": "object",
                                             "properties": {
                                               "title": {
-                                                "type": "string"
+                                                "type": "string",
+                                                "minLength": 1
                                               },
                                               "prompt": {
-                                                "type": "string"
+                                                "type": "string",
+                                                "minLength": 1
                                               },
                                               "repositoryIds": {
+                                                "minItems": 1,
                                                 "type": "array",
                                                 "items": {
-                                                  "type": "string"
+                                                  "type": "string",
+                                                  "minLength": 1
                                                 }
                                               },
                                               "repoStrategy": {
@@ -12976,12 +13003,14 @@
                                                 ]
                                               },
                                               "cascade": {
+                                                "minItems": 1,
                                                 "type": "array",
                                                 "items": {
                                                   "type": "object",
                                                   "properties": {
                                                     "model": {
-                                                      "type": "string"
+                                                      "type": "string",
+                                                      "minLength": 1
                                                     },
                                                     "effort": {
                                                       "type": "string",
@@ -13034,15 +13063,26 @@
                                                 ]
                                               },
                                               "triggerBeforeResetHours": {
-                                                "type": [
-                                                  "number",
-                                                  "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "number",
+                                                    "exclusiveMinimum": 0
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
                                                 ]
                                               },
                                               "minHeadroomPercent": {
-                                                "type": [
-                                                  "number",
-                                                  "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 100
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
                                                 ]
                                               }
                                             },
@@ -13379,21 +13419,27 @@
                                             "const": "update_routine"
                                           },
                                           "routineId": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "minLength": 1
                                           },
                                           "patch": {
+                                            "default": {},
                                             "type": "object",
                                             "properties": {
                                               "title": {
-                                                "type": "string"
+                                                "type": "string",
+                                                "minLength": 1
                                               },
                                               "prompt": {
-                                                "type": "string"
+                                                "type": "string",
+                                                "minLength": 1
                                               },
                                               "repositoryIds": {
+                                                "minItems": 1,
                                                 "type": "array",
                                                 "items": {
-                                                  "type": "string"
+                                                  "type": "string",
+                                                  "minLength": 1
                                                 }
                                               },
                                               "repoStrategy": {
@@ -13405,12 +13451,14 @@
                                                 ]
                                               },
                                               "cascade": {
+                                                "minItems": 1,
                                                 "type": "array",
                                                 "items": {
                                                   "type": "object",
                                                   "properties": {
                                                     "model": {
-                                                      "type": "string"
+                                                      "type": "string",
+                                                      "minLength": 1
                                                     },
                                                     "effort": {
                                                       "type": "string",
@@ -13463,15 +13511,26 @@
                                                 ]
                                               },
                                               "triggerBeforeResetHours": {
-                                                "type": [
-                                                  "number",
-                                                  "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "number",
+                                                    "exclusiveMinimum": 0
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
                                                 ]
                                               },
                                               "minHeadroomPercent": {
-                                                "type": [
-                                                  "number",
-                                                  "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 100
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
                                                 ]
                                               }
                                             },
@@ -13493,7 +13552,8 @@
                                             "const": "disable_routine"
                                           },
                                           "routineId": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "minLength": 1
                                           }
                                         },
                                         "required": [
@@ -13510,27 +13570,34 @@
                                             "const": "merge_routines"
                                           },
                                           "targetRoutineId": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "minLength": 1
                                           },
                                           "absorbedRoutineIds": {
+                                            "minItems": 1,
                                             "type": "array",
                                             "items": {
-                                              "type": "string"
+                                              "type": "string",
+                                              "minLength": 1
                                             }
                                           },
                                           "patch": {
                                             "type": "object",
                                             "properties": {
                                               "title": {
-                                                "type": "string"
+                                                "type": "string",
+                                                "minLength": 1
                                               },
                                               "prompt": {
-                                                "type": "string"
+                                                "type": "string",
+                                                "minLength": 1
                                               },
                                               "repositoryIds": {
+                                                "minItems": 1,
                                                 "type": "array",
                                                 "items": {
-                                                  "type": "string"
+                                                  "type": "string",
+                                                  "minLength": 1
                                                 }
                                               },
                                               "repoStrategy": {
@@ -13542,12 +13609,14 @@
                                                 ]
                                               },
                                               "cascade": {
+                                                "minItems": 1,
                                                 "type": "array",
                                                 "items": {
                                                   "type": "object",
                                                   "properties": {
                                                     "model": {
-                                                      "type": "string"
+                                                      "type": "string",
+                                                      "minLength": 1
                                                     },
                                                     "effort": {
                                                       "type": "string",
@@ -13600,15 +13669,26 @@
                                                 ]
                                               },
                                               "triggerBeforeResetHours": {
-                                                "type": [
-                                                  "number",
-                                                  "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "number",
+                                                    "exclusiveMinimum": 0
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
                                                 ]
                                               },
                                               "minHeadroomPercent": {
-                                                "type": [
-                                                  "number",
-                                                  "null"
+                                                "anyOf": [
+                                                  {
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 100
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
                                                 ]
                                               }
                                             },
@@ -13861,21 +13941,27 @@
                             "const": "update_routine"
                           },
                           "routineId": {
-                            "type": "string"
+                            "type": "string",
+                            "minLength": 1
                           },
                           "patch": {
+                            "default": {},
                             "type": "object",
                             "properties": {
                               "title": {
-                                "type": "string"
+                                "type": "string",
+                                "minLength": 1
                               },
                               "prompt": {
-                                "type": "string"
+                                "type": "string",
+                                "minLength": 1
                               },
                               "repositoryIds": {
+                                "minItems": 1,
                                 "type": "array",
                                 "items": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "minLength": 1
                                 }
                               },
                               "repoStrategy": {
@@ -13887,12 +13973,14 @@
                                 ]
                               },
                               "cascade": {
+                                "minItems": 1,
                                 "type": "array",
                                 "items": {
                                   "type": "object",
                                   "properties": {
                                     "model": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "minLength": 1
                                     },
                                     "effort": {
                                       "type": "string",
@@ -13944,15 +14032,26 @@
                                 ]
                               },
                               "triggerBeforeResetHours": {
-                                "type": [
-                                  "number",
-                                  "null"
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               },
                               "minHeadroomPercent": {
-                                "type": [
-                                  "number",
-                                  "null"
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               }
                             }
@@ -13960,8 +14059,7 @@
                         },
                         "required": [
                           "type",
-                          "routineId",
-                          "patch"
+                          "routineId"
                         ]
                       },
                       {
@@ -13972,7 +14070,8 @@
                             "const": "disable_routine"
                           },
                           "routineId": {
-                            "type": "string"
+                            "type": "string",
+                            "minLength": 1
                           }
                         },
                         "required": [
@@ -13988,27 +14087,34 @@
                             "const": "merge_routines"
                           },
                           "targetRoutineId": {
-                            "type": "string"
+                            "type": "string",
+                            "minLength": 1
                           },
                           "absorbedRoutineIds": {
+                            "minItems": 1,
                             "type": "array",
                             "items": {
-                              "type": "string"
+                              "type": "string",
+                              "minLength": 1
                             }
                           },
                           "patch": {
                             "type": "object",
                             "properties": {
                               "title": {
-                                "type": "string"
+                                "type": "string",
+                                "minLength": 1
                               },
                               "prompt": {
-                                "type": "string"
+                                "type": "string",
+                                "minLength": 1
                               },
                               "repositoryIds": {
+                                "minItems": 1,
                                 "type": "array",
                                 "items": {
-                                  "type": "string"
+                                  "type": "string",
+                                  "minLength": 1
                                 }
                               },
                               "repoStrategy": {
@@ -14020,12 +14126,14 @@
                                 ]
                               },
                               "cascade": {
+                                "minItems": 1,
                                 "type": "array",
                                 "items": {
                                   "type": "object",
                                   "properties": {
                                     "model": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "minLength": 1
                                     },
                                     "effort": {
                                       "type": "string",
@@ -14077,15 +14185,26 @@
                                 ]
                               },
                               "triggerBeforeResetHours": {
-                                "type": [
-                                  "number",
-                                  "null"
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               },
                               "minHeadroomPercent": {
-                                "type": [
-                                  "number",
-                                  "null"
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               }
                             }

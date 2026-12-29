@@ -7,7 +7,7 @@ import {
   toTrimmedStringOrUndefined,
   toStringArray,
   toFiniteNumberOrUndefined,
-  safeDecodeSegment,
+  extractPathParam,
 } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { MAX_REGISTRATION_TOKEN_TTL_MS, type RunnersResponse } from '../../shared/contracts.js';
@@ -177,11 +177,8 @@ export const handleTaskStatus = async (
   const auth = requireRunnerAuth(req, res, options, coordinator);
   if (!auth) return;
 
-  const match = /^\/api\/tasks\/([^/]+)\/status$/.exec(pathname);
-  const taskId = match?.[1] ? safeDecodeSegment(match[1]) : '';
-  if (!taskId) {
-    return sendJson(res, 400, { error: 'taskId is required' });
-  }
+  const taskId = extractPathParam(pathname, /^\/api\/tasks\/([^/]+)\/status$/, res, 'taskId');
+  if (!taskId) return;
 
   const parsed = await readJsonBody(req, res);
   if (!parsed.ok) return;
@@ -351,11 +348,8 @@ export const handleManageRunnerById = async (
   pathname: string,
   method: string
 ): Promise<void> => {
-  const match = /^\/api\/runners\/([^/]+)$/.exec(pathname);
-  const runnerId = match?.[1] ? (safeDecodeSegment(match[1]) ?? '').trim() : '';
-  if (!runnerId) {
-    return sendJson(res, 400, { error: 'runnerId is required' });
-  }
+  const runnerId = extractPathParam(pathname, /^\/api\/runners\/([^/]+)$/, res, 'runnerId');
+  if (!runnerId) return;
 
   const coordinator = resolveCoordinator(options);
 

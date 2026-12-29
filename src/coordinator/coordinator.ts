@@ -87,6 +87,7 @@ export class Coordinator {
   private readonly burnKick: ReturnType<typeof createBurnKickTracker>;
   private readonly state: CoordinatorState;
   private readonly issueLabelRemover: typeof removeIssueLabel;
+  private readonly core: CoordinatorCore;
 
   constructor(options: CoordinatorOptions) {
     this.issueLabelRemover = options.issueLabelRemover ?? removeIssueLabel;
@@ -113,10 +114,7 @@ export class Coordinator {
     this.state.autonomyQuenchUntil =
       Number(this.queue.getRuntimeValue('autonomyQuenchUntil') ?? 0) || 0;
     this.state.backlogRunArmed = this.queue.getRuntimeValue('backlogRunArmed') === '1';
-  }
-
-  private get core(): CoordinatorCore {
-    return {
+    this.core = {
       configStore: this.configStore,
       queue: this.queue,
       sentryState: this.sentryState,
