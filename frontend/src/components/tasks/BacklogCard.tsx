@@ -3,6 +3,7 @@ import type { BacklogStatus, BacklogTaskRecord } from '../../types';
 import { toneBadgeClass } from '../../utils/status';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { STATUS_PILL_CLASS, taskCardClass } from './badges';
+import { Button } from '../Button';
 import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { CardActionButtons } from './CardActionButtons';
@@ -10,7 +11,7 @@ import { useModelCatalog } from '../../state/modelCatalogStore';
 import { configStore, useStore } from '../../state';
 import { DEFAULT_DISPATCH_MODEL } from '../../../../src/shared/models.ts';
 import { modelChainLabel, retiredCascadeModels } from './ModelCascadeField';
-import { stripGhTitlePrefix } from './executionRow';
+import { githubIssueLabel, stripGhTitlePrefix } from './executionRow';
 
 const backlogStatusBadgeClass = (status: BacklogStatus): string =>
   status === 'completed'
@@ -147,7 +148,7 @@ export const BacklogCard = ({
             onClick={(event) => event.stopPropagation()}
             class="inline-flex min-w-0 items-center gap-1 font-mono text-xs text-pine-iris hover:underline"
           >
-            <span class="truncate">#{item.githubIssueNumber}</span>
+            <span class="truncate">{githubIssueLabel(item.githubIssueUrl)}</span>
             <Icon icon={faExternalLinkAlt} class="size-2.5 shrink-0" />
           </a>
         ) : (
@@ -155,14 +156,15 @@ export const BacklogCard = ({
         )}
         <div class="flex shrink-0 items-center gap-1.5">
           {dispatchable && (
-            <button
-              type="button"
+            <Button
+              tone="iris"
+              variant="soft"
+              size="xs"
               onClick={(event) => {
                 event.stopPropagation();
                 onDispatch();
               }}
               disabled={busy}
-              class="cursor-pointer rounded-sm border border-pine-iris/30 bg-pine-iris/10 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-pine-iris transition-colors hover:bg-pine-iris hover:text-pine-base disabled:opacity-50"
               title={
                 live
                   ? 'Queue another run behind the live one'
@@ -170,7 +172,7 @@ export const BacklogCard = ({
               }
             >
               {live ? 'Queue' : 'Dispatch'}
-            </button>
+            </Button>
           )}
           <CardActionButtons
             entityLabel={item.title}

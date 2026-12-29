@@ -10,7 +10,7 @@ import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { SlideOverDrawer } from '../SlideOverDrawer';
 import { STATUS_PILL_CLASS } from './badges';
-import { githubIssueLabel } from './executionRow';
+import { githubIssueLabel, stripGhTitlePrefix } from './executionRow';
 
 const PAGE = 100;
 const SEARCH_DEBOUNCE_MS = 250;
@@ -179,7 +179,9 @@ export const FinishedBacklogDrawer = ({
                 }`}
               >
                 <div class="flex min-w-0 flex-1 flex-col gap-1">
-                  <p class="text-sm font-semibold wrap-break-word text-pine-text">{item.title}</p>
+                  <p class="text-sm font-semibold wrap-break-word text-pine-text">
+                    {stripGhTitlePrefix(item.title)}
+                  </p>
                   <div class="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-pine-subtle">
                     <span class="whitespace-nowrap">#{item.taskNumber}</span>
                     <span class="min-w-0 truncate">{repoLabel(item.repositoryId)}</span>
@@ -211,7 +213,7 @@ export const FinishedBacklogDrawer = ({
                   icon={faTrash}
                   onClick={() => void handleDelete(item.id)}
                   disabled={deletingId === item.id}
-                  aria-label={`Delete ${item.title}`}
+                  aria-label={`Delete ${stripGhTitlePrefix(item.title)}`}
                   title="Delete"
                 />
               </li>
