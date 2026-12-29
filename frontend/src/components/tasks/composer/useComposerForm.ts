@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { resolveTaskTitle } from '../../../../../src/shared/titles.ts';
 import { resolveModelEffort } from '../../../config/fields';
+import type { RoutineTemplate } from '../../../config/routineTemplates';
 import { configStore, useStore } from '../../../state';
 import { useModelCatalog } from '../../../state/modelCatalogStore';
 import type {
@@ -64,6 +65,7 @@ export interface ComposerInitial {
   mode: ComposerMode;
   backlog?: BacklogTaskRecord;
   routine?: RoutineTaskRecord;
+  routineTemplate?: RoutineTemplate;
   followUp?: SwarmTask;
 }
 
@@ -96,7 +98,7 @@ export const useComposerForm = ({
       effort: resolveModelEffort(catalog.models, defaultModel, configuredEffort).defaultEffort,
     },
   ];
-  const { backlog, routine, followUp } = initial ?? {};
+  const { backlog, routine, routineTemplate, followUp } = initial ?? {};
   const lockedMode: ComposerMode | null = backlog
     ? 'backlog'
     : routine
@@ -113,7 +115,8 @@ export const useComposerForm = ({
       : followUp?.cascade?.length
         ? followUp.cascade
         : defaultChain();
-  const startMode: ComposerMode = lockedMode ?? initial?.mode ?? 'run';
+  const startMode: ComposerMode =
+    lockedMode ?? (routineTemplate ? 'routine' : (initial?.mode ?? 'run'));
   // A backlog row has no PR policy column: its stored autoCreatePr is the whole intent, and a new
   // routine starts on inherit so it follows the Settings policy at dispatch time.
   const seedPrPolicy: PrPolicy | null = routine
@@ -124,9 +127,11 @@ export const useComposerForm = ({
         : 'docs_only'
       : followUp
         ? (followUp.prPolicy ?? 'docs_only')
-        : startMode === 'routine'
-          ? null
-          : 'docs_only';
+        : routineTemplate
+          ? routineTemplate.prPolicy
+          : startMode === 'routine'
+            ? null
+            : 'docs_only';
   const seedPriority = backlog?.priorityOrder ?? 0;
   const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? followUp?.repositoryId ?? '';
   // Checkbox order is the target order, so the array is seeded whole rather than filtered later.
@@ -138,15 +143,27 @@ export const useComposerForm = ({
         ? [singleRepoId]
         : [];
   const seedRepoStrategy: RoutineRepoStrategy = routine?.repoStrategy ?? 'first_only';
-  const seedTriggerMode: RoutineTriggerMode = routine?.triggerMode ?? 'pre_reset';
-  const seedPrMode: RoutinePrMode = routine?.prMode ?? 'per_run';
+  const seedTriggerMode: RoutineTriggerMode =
+    routine?.triggerMode ?? routineTemplate?.triggerMode ?? 'pre_reset';
+  const seedPrMode: RoutinePrMode = routine?.prMode ?? routineTemplate?.prMode ?? 'per_run';
   const seedTitle =
-    backlog?.title ?? routine?.title ?? (followUp?.title ? `Follow up: ${followUp.title}` : '');
-  const seedPrompt = backlog?.prompt ?? routine?.prompt ?? '';
+    backlog?.title ??
+    routine?.title ??
+    routineTemplate?.title ??
+    (followUp?.title ? `Follow up: ${followUp.title}` : '');
+  const seedPrompt = backlog?.prompt ?? routine?.prompt ?? routineTemplate?.prompt ?? '';
   const seedTriggerHours =
-    routine?.triggerBeforeResetHours != null ? String(routine.triggerBeforeResetHours) : '';
+    routine?.triggerBeforeResetHours != null
+      ? String(routine.triggerBeforeResetHours)
+      : routineTemplate?.triggerBeforeResetHours != null
+        ? String(routineTemplate.triggerBeforeResetHours)
+        : '';
   const seedMinHeadroom =
-    routine?.minHeadroomPercent != null ? String(routine.minHeadroomPercent) : '';
+    routine?.minHeadroomPercent != null
+      ? String(routine.minHeadroomPercent)
+      : routineTemplate?.minHeadroomPercent != null
+        ? String(routineTemplate.minHeadroomPercent)
+        : '';
 
   const [mode, setMode] = useState<ComposerMode>(startMode);
   const [repositoryId, setRepositoryId] = useState(seedRepo || singleRepoId);
@@ -241,6 +258,18 @@ export const useComposerForm = ({
     if (option !== 'routine') {
       setPrPolicy((current) => current ?? 'docs_only');
     }
+  };
+
+  const applyRoutineTemplate = (template: RoutineTemplate) => {
+    setTitle(template.title);
+    setPrompt(template.prompt);
+    setPrPolicy(template.prPolicy);
+    setPrMode(template.prMode);
+    setTriggerMode(template.triggerMode);
+    setTriggerHours(
+      template.triggerBeforeResetHours != null ? String(template.triggerBeforeResetHours) : ''
+    );
+    setMinHeadroom(String(template.minHeadroomPercent));
   };
 
   const removeRepository = (id: string) =>
@@ -344,6 +373,8 @@ export const useComposerForm = ({
     mode,
     selectMode,
     isLocked,
+    isEditing,
+    applyRoutineTemplate,
     repositoryId,
     setRepositoryId,
     repoOptions,

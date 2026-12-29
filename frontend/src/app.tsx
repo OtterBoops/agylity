@@ -28,6 +28,7 @@ import { pushToast } from './state/toastStore';
 import { SECTION_BY_PATH, settingsSectionLabel } from './utils/settingsHash';
 import { NotFoundView } from './views/NotFoundView';
 import { DEFAULT_DISPATCH_MODEL } from '../../src/shared/models.ts';
+import type { RoutineTemplate } from './config/routineTemplates';
 import type { SwarmTask } from './types';
 import { checkHealth, getAuthToken } from './api';
 import {
@@ -128,6 +129,7 @@ export const App = () => {
   const [composer, setComposer] = useState<{
     backlog?: any;
     routine?: any;
+    routineTemplate?: RoutineTemplate;
     followUp?: SwarmTask;
   } | null>(null);
   const [composerBusy, setComposerBusy] = useState(false);
@@ -169,7 +171,14 @@ export const App = () => {
   }, [isCheckingAuth, isLocked]);
 
   const openComposer = useCallback(
-    (initial: { backlog?: any; routine?: any; followUp?: SwarmTask } = {}) => {
+    (
+      initial: {
+        backlog?: any;
+        routine?: any;
+        routineTemplate?: RoutineTemplate;
+        followUp?: SwarmTask;
+      } = {}
+    ) => {
       setComposerError(null);
       setComposerDirty(false);
       setComposer(initial);
@@ -533,7 +542,7 @@ export const App = () => {
 
       {composer && (
         <SlideOverDrawer
-          token={`composer-${composer.backlog?.id ?? composer.routine?.id ?? (composer.followUp ? `follow-up-${composer.followUp.id}` : 'new')}`}
+          token={`composer-${composer.backlog?.id ?? composer.routine?.id ?? (composer.routineTemplate ? `template-${composer.routineTemplate.id}` : composer.followUp ? `follow-up-${composer.followUp.id}` : 'new')}`}
           label="Task"
           ariaLabel="Task composer"
           width="composer"
@@ -551,9 +560,11 @@ export const App = () => {
                 ? { mode: 'backlog', backlog: composer.backlog }
                 : composer.routine
                   ? { mode: 'routine', routine: composer.routine }
-                  : composer.followUp
-                    ? { mode: 'run', followUp: composer.followUp }
-                    : { mode: 'run' }
+                  : composer.routineTemplate
+                    ? { mode: 'routine', routineTemplate: composer.routineTemplate }
+                    : composer.followUp
+                      ? { mode: 'run', followUp: composer.followUp }
+                      : { mode: 'run' }
             }
             repositories={(config.resolved?.repositories ?? []).map((repo: any) => ({
               id: repo.id,

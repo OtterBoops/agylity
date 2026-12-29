@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'preact/hooks';
 import { setBacklogRunArmed as updateBacklogRunArmed } from '../api';
+import type { RoutineTemplate } from '../config/routineTemplates';
 import type { BacklogTaskRecord, RepositoryConfig, RoutineTaskRecord, SwarmTask } from '../types';
 import { configStore, useStore } from '../state';
 import { pushToast, type ToastTone } from '../state/toastStore';
@@ -33,6 +34,7 @@ interface TasksViewProps {
   onOpenComposer?: (initial?: {
     backlog?: BacklogTaskRecord;
     routine?: RoutineTaskRecord;
+    routineTemplate?: RoutineTemplate;
     followUp?: SwarmTask;
   }) => void;
 }
@@ -305,6 +307,7 @@ export const TasksView = ({
             onToggle={handleToggleRoutineItem}
             onTrigger={handleTriggerRoutineNow}
             onEdit={(routine) => onOpenComposer?.({ routine })}
+            onUseTemplate={(routineTemplate) => onOpenComposer?.({ routineTemplate })}
             onAskDelete={setPendingDelete}
             onConfirmDelete={(id) => {
               setPendingDelete(null);

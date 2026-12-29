@@ -2,6 +2,7 @@ import { faChevronDown, faExternalLinkAlt } from '@fortawesome/free-solid-svg-ic
 import { PR_POLICY_HINTS } from '../../../../src/shared/policies.ts';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { PR_POLICY_OPTIONS } from '../../config/fields';
+import { ROUTINE_TEMPLATES } from '../../config/routineTemplates';
 import type { PrPolicy } from '../../types';
 import { Button } from '../Button';
 import { Icon } from '../Icon';
@@ -49,6 +50,8 @@ export const UnifiedTaskComposer = ({
     mode,
     selectMode,
     isLocked,
+    isEditing,
+    applyRoutineTemplate,
     repositoryId,
     setRepositoryId,
     repoOptions,
@@ -123,9 +126,29 @@ export const UnifiedTaskComposer = ({
           ))}
         </div>
         {isLocked && !initial?.followUp && (
-          <span class={hintClass}>Tier: {MODE_LABELS[mode]} — fixed for an existing record.</span>
+          <span class={hintClass}>Tier: {MODE_LABELS[mode]} - fixed for an existing record.</span>
         )}
       </div>
+
+      {mode === 'routine' && !isEditing && (
+        <div class="flex flex-col gap-1.5">
+          <span class={labelClass}>Start from template</span>
+          <div class="flex flex-wrap gap-1.5">
+            {ROUTINE_TEMPLATES.map((template) => (
+              <Button
+                key={template.id}
+                tone="neutral"
+                variant="soft"
+                size="xs"
+                title={template.summary}
+                onClick={() => applyRoutineTemplate(template)}
+              >
+                {template.title}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {initial?.followUp?.branchName && (
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-pine-iris/40 bg-pine-iris/10 px-3 py-2 text-xs text-pine-text">

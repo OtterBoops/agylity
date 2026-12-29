@@ -694,3 +694,77 @@ describe('Frontend: single GitHub issue import', () => {
     }
   });
 });
+
+describe('Frontend: routine templates', () => {
+  it('defines valid, unique, bounded starter routine templates', async () => {
+    const contracts = await import('../../src/shared/contracts.js');
+    const mod = await importClient('../../frontend/src/config/routineTemplates.ts');
+    const templates = mod.ROUTINE_TEMPLATES as Array<{
+      id: string;
+      title: string;
+      summary: string;
+      prompt: string;
+      prPolicy: string;
+      prMode: string;
+      triggerMode: string;
+      triggerBeforeResetHours?: number;
+      minHeadroomPercent: number;
+    }>;
+
+    assert.equal(templates.length, 5);
+    const ids = new Set<string>();
+    const validPolicies = new Set<string>(contracts.PR_POLICY_VALUES);
+    const validPrModes = new Set<string>(contracts.ROUTINE_PR_MODE_VALUES);
+    const validTriggerModes = new Set<string>(contracts.ROUTINE_TRIGGER_MODE_VALUES);
+
+    for (const template of templates) {
+      assert.ok(template.id.trim().length > 0, 'template id must be non-empty');
+      assert.equal(ids.has(template.id), false, `duplicate template id: ${template.id}`);
+      ids.add(template.id);
+
+      assert.ok(template.title.trim().length > 0, `${template.id}: title required`);
+      assert.ok(template.summary.trim().length > 0, `${template.id}: summary required`);
+      assert.ok(template.prompt.trim().length > 0, `${template.id}: prompt required`);
+
+      for (const text of [template.id, template.title, template.summary, template.prompt]) {
+        assert.equal(text.includes('\u2014'), false, `${template.id}: em dash not allowed`);
+      }
+
+      assert.ok(
+        validPolicies.has(template.prPolicy),
+        `${template.id}: invalid prPolicy ${template.prPolicy}`
+      );
+      assert.ok(
+        validPrModes.has(template.prMode),
+        `${template.id}: invalid prMode ${template.prMode}`
+      );
+      assert.ok(
+        validTriggerModes.has(template.triggerMode),
+        `${template.id}: invalid triggerMode ${template.triggerMode}`
+      );
+
+      assert.ok(
+        Number.isInteger(template.minHeadroomPercent) &&
+          template.minHeadroomPercent >= 1 &&
+          template.minHeadroomPercent <= 90,
+        `${template.id}: minHeadroomPercent out of bounds`
+      );
+
+      if (template.triggerMode === 'pre_reset') {
+        assert.ok(
+          typeof template.triggerBeforeResetHours === 'number' &&
+            Number.isInteger(template.triggerBeforeResetHours) &&
+            template.triggerBeforeResetHours >= 1 &&
+            template.triggerBeforeResetHours <= 24,
+          `${template.id}: triggerBeforeResetHours must be 1..24 for pre_reset`
+        );
+      } else {
+        assert.equal(
+          template.triggerBeforeResetHours,
+          undefined,
+          `${template.id}: triggerBeforeResetHours should be omitted for on_reset`
+        );
+      }
+    }
+  });
+});
