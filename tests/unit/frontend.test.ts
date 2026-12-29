@@ -65,6 +65,7 @@ const taskDisplayDotTextClass = statusLabels.taskDisplayDotTextClass as (
 ) => string;
 const githubIssueLabel = executionRow.githubIssueLabel as (url: string) => string;
 const githubPrLabel = executionRow.githubPrLabel as (url: string) => string;
+const stripGhTitlePrefix = executionRow.stripGhTitlePrefix as (text: string) => string;
 const resetWindowState = quota.resetWindowState as (
   rawResetTime: string | null | undefined,
   nowMs: number
@@ -176,6 +177,13 @@ describe('Frontend: GitHub link labels', () => {
     assert.equal(githubPrLabel('https://github.com/OtterBoops/agylity/pull/99'), 'PR #99');
     assert.equal(githubPrLabel('https://github.com/OtterBoops/agylity/pull/99/files'), 'PR #99');
     assert.equal(githubPrLabel(''), '');
+  });
+
+  it('strips [GH #N] prefixes cleanly so callers can fall back when empty', () => {
+    assert.equal(stripGhTitlePrefix('[GH #42] Fix header'), 'Fix header');
+    assert.equal(stripGhTitlePrefix('[gh #7]   Lowercase prefix'), 'Lowercase prefix');
+    assert.equal(stripGhTitlePrefix('[GH #12]   ').trim(), '');
+    assert.equal(stripGhTitlePrefix('Regular task title'), 'Regular task title');
   });
 });
 
