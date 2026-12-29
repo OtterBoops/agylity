@@ -8,6 +8,7 @@ import { Button } from '../Button';
 import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { STATUS_PILL_CLASS, taskCardClass } from './badges';
+import { stripGhTitlePrefix } from './executionRow';
 
 interface ActiveRunCardProps {
   run: SwarmTask;
@@ -30,6 +31,7 @@ export const ActiveRunCard = ({
 }: ActiveRunCardProps) => {
   const [timeFormat] = useTimeFormat();
   const cleanTitle = (run.title ?? '').trim();
+  const displayTitle = stripGhTitlePrefix(cleanTitle).trim() || `Task #${run.taskNumber || run.id}`;
   const hasDistinctPrompt = cleanTitle !== '' && cleanTitle !== run.prompt.trim();
 
   return (
@@ -71,10 +73,10 @@ export const ActiveRunCard = ({
             event.stopPropagation();
             onOpen(run);
           }}
-          aria-label={`Inspect ${run.title || `Task #${run.taskNumber || run.id}`}`}
+          aria-label={`Inspect ${displayTitle}`}
           class="w-full cursor-pointer rounded-sm text-left wrap-break-word focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
         >
-          {run.title || `Task #${run.taskNumber || run.id}`}
+          {displayTitle}
         </button>
       </h3>
       {hasDistinctPrompt && (

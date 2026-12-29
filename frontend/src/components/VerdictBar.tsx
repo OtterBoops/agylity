@@ -28,6 +28,7 @@ import { toPercentFloor } from '../../../src/shared/percent.ts';
 import { formatTime, useTimeFormat, type TimeFormat } from '../utils/time';
 import { Card } from './Card';
 import { Icon } from './Icon';
+import { stripGhTitlePrefix } from './tasks/executionRow';
 
 const FORECAST_POLL_MS = 15_000;
 
@@ -421,7 +422,10 @@ export const VerdictBar = ({
       const where = live.activeRun.runnerName || poolShortLabel(live.activeRun.poolGroup);
       const meta = [elapsed, where].filter(Boolean).join(' · ');
       const extra = live.activeCount > 1 ? ` +${live.activeCount - 1}` : '';
-      return `Running "${live.activeRun.title}"${meta ? ` (${meta})` : ''}${extra}`;
+      const runTitle =
+        stripGhTitlePrefix(live.activeRun.title.trim()).trim() ||
+        (live.activeRun.id ? `Task #${live.activeRun.id}` : 'Active task');
+      return `Running "${runTitle}"${meta ? ` (${meta})` : ''}${extra}`;
     }
     if (forecast.state === 'burning' && live?.window?.kind === 'burn_active') {
       const endsMs = Date.parse(live.window.endsAt);
