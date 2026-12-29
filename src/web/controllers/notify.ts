@@ -3,14 +3,9 @@ import { sendJson, methodNotAllowed, readJsonBody } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { logger } from '../../logs/logger.js';
 import { NotificationDestinationSchema } from '../../config/env.js';
-import { type ResolvedConfig } from '../../config/types.js';
 import { resolvedDestinations } from '../../notify/factory.js';
 import { destinationChannelName, mergeDestinationSecrets } from '../../config/destinations.js';
 import type { NotificationDestination } from '../../shared/contracts.js';
-
-/** The four stored secrets/URLs a legacy test payload may override without saving. */
-type OverridableStringKey =
-  'notificationWebhookUrl' | 'webhookSecret' | 'discordToken' | 'discordNotificationChannelId';
 
 type PreviewKind =
   'alert' | 'queued' | 'completed' | 'failed' | 'early_reset' | 'runner_health' | 'notice';
@@ -247,79 +242,18 @@ export const handleTestNotify = async (
       return sendJson(res, result.success ? 200 : 400, result);
     }
 
-    // Legacy shape: per-field overrides for one channel, still never persisted.
-    let targetChannel: string | undefined;
-    if (payload.channel && typeof payload.channel === 'string') {
-      targetChannel = payload.channel.trim().toLowerCase();
-    }
-    const resolved: ResolvedConfig = { ...baseResolved };
-    let hasOverrides = false;
-
-    const rawWebhook = payload.notificationWebhookUrl ?? payload.webhookUrl;
-    const rawDiscordChan = payload.discordNotificationChannelId ?? payload.discordChannelId;
-
-    const applyStringOverride = (key: OverridableStringKey, raw: unknown): void => {
-      if (typeof raw !== 'string' || raw.trim() === '') return;
-      const clean = raw.trim();
-      if (clean === baseResolved[key]) return;
-      resolved[key] = clean;
-      hasOverrides = true;
-    };
-
-    applyStringOverride('notificationWebhookUrl', rawWebhook);
-    applyStringOverride('webhookSecret', payload.webhookSecret);
-    applyStringOverride('discordToken', payload.discordToken);
-    applyStringOverride('discordNotificationChannelId', rawDiscordChan);
-
-    if (typeof payload.discordOwnerUserId === 'string') {
-      const clean = payload.discordOwnerUserId.trim() || undefined;
-      if (clean !== baseResolved.discordOwnerUserId) {
-        resolved.discordOwnerUserId = clean;
-        hasOverrides = true;
-      }
-    }
-
-    if (typeof payload.discordPingOwner === 'boolean') {
-      if (payload.discordPingOwner !== baseResolved.discordPingOwner) {
-        resolved.discordPingOwner = payload.discordPingOwner;
-        hasOverrides = true;
-      }
-    }
-
-    if (!targetChannel && hasOverrides) {
-      if (payload.discordToken || rawDiscordChan) {
-        targetChannel = 'discord';
-      } else if (rawWebhook || payload.webhookSecret) {
-        targetChannel = 'webhook';
-      }
-    }
-
     const channel =
-      targetChannel ??
-      (resolved.notificationChannels.length > 0
-        ? resolved.notificationChannels.join(', ')
-        : resolved.notificationChannel);
+      baseResolved.notificationChannels.length > 0
+        ? baseResolved.notificationChannels.join(', ')
+        : baseResolved.notificationChannel;
 
-    let activeNotifier: any;
-    if (!hasOverrides && options.notifier) {
-      if (targetChannel) {
-        if (options.notifier.channelName === targetChannel) {
-          activeNotifier = options.notifier;
-        } else if (
-          'getNotifier' in options.notifier &&
-          typeof (options.notifier as any).getNotifier === 'function'
-        ) {
-          activeNotifier = (options.notifier as any).getNotifier(targetChannel);
-        }
-      } else if (options.notifier.channelName !== 'none') {
-        activeNotifier = options.notifier;
-      }
-    }
+    let activeNotifier: any =
+      options.notifier && options.notifier.channelName !== 'none' ? options.notifier : undefined;
 
     let shouldShutdown = false;
     if (!activeNotifier) {
       const { createNotifier } = await import('../../notify/factory.js');
-      activeNotifier = await createNotifier(targetChannel ?? resolved, resolved, {});
+      activeNotifier = await createNotifier(baseResolved, {});
       shouldShutdown = true;
     }
 
@@ -332,7 +266,7 @@ export const handleTestNotify = async (
         isSuccess = previewRes.success;
         resultMessage = previewRes.message;
       } else if (activeNotifier.testNotification) {
-        const testRes = await activeNotifier.testNotification(targetChannel);
+        const testRes = await activeNotifier.testNotification();
         isSuccess = testRes.success;
         resultMessage = testRes.message;
       } else {

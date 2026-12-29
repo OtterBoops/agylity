@@ -24,8 +24,6 @@ export interface AppConfig {
   discordNotificationChannelId?: string;
   discordOwnerUserId?: string;
   discordPingOwner: boolean;
-  /** Discord-webhook URLs only: allows owner mentions for enabled ping events and test pings. */
-  webhookPingOwner: boolean;
 
   antigravityEndpointUrl?: string;
   antigravityCsrfToken?: string;

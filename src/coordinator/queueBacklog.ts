@@ -22,7 +22,6 @@ import {
   coerceCascade,
   coerceIssueNumber,
   coerceNullableString,
-  coerceNumber,
   coerceTrimmedString,
   floorOr,
   patchFlag,
@@ -31,7 +30,7 @@ import {
 
 const ELIGIBLE_BACKLOG_SQL = `SELECT * FROM backlog_tasks
    WHERE status = 'pending' AND attempt_count < max_attempts
-   ORDER BY priority_order ASC, task_number ASC, created_at ASC`;
+   ORDER BY task_number ASC, created_at ASC`;
 
 const FINISHED_BACKLOG_PLACEHOLDERS = FINISHED_BACKLOG_STATUS_VALUES.map(() => '?').join(', ');
 
@@ -79,7 +78,7 @@ export const listBacklogTasks = (
   const orderBy =
     options.scope === 'finished'
       ? 'ORDER BY task_number DESC, id DESC'
-      : 'ORDER BY priority_order ASC, task_number ASC, created_at ASC';
+      : 'ORDER BY task_number ASC, created_at ASC';
   const pagedParams = [...params];
   let pageClause = '';
   if (options.limit !== undefined || options.offset !== undefined) {
@@ -150,7 +149,6 @@ export const createBacklogTask = (
   const cascade =
     Array.isArray(input.cascade) && input.cascade.length === 0 ? [] : coerceCascade(input.cascade);
   const autoCreatePr = bitFlag(input.autoCreatePr !== false);
-  const priorityOrder = coerceNumber(input.priorityOrder, 0);
   const maxAttempts = coerceAttempts(input.maxAttempts, 2, 1);
   const githubIssueNumber = coerceIssueNumber(input.githubIssueNumber ?? null, null);
   const blockedBy = coerceBlockedBy(input.blockedBy, []);
@@ -162,10 +160,10 @@ export const createBacklogTask = (
       .prepare(
         `INSERT INTO backlog_tasks (
           id, task_number, title, prompt, repository_id, models_json,
-          auto_create_pr, priority_order, status,
+          auto_create_pr, status,
           attempt_count, max_attempts, github_issue_number, github_issue_url,
           blocked_by_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -175,7 +173,6 @@ export const createBacklogTask = (
         input.repositoryId.trim(),
         JSON.stringify(cascade),
         autoCreatePr,
-        priorityOrder,
         maxAttempts,
         githubIssueNumber,
         input.githubIssueUrl ?? null,
@@ -207,7 +204,6 @@ export const updateBacklogTask = (
         ? []
         : coerceCascade(patch.cascade, existing.cascade[0]?.model);
   const autoCreatePr = patchFlag(patch.autoCreatePr, existing.autoCreatePr);
-  const priorityOrder = coerceNumber(patch.priorityOrder, existing.priorityOrder);
   const requestedStatus = coerceBacklogStatus(patch.status ?? existing.status, existing.status);
   const attemptCount = coerceAttempts(patch.attemptCount, existing.attemptCount, 0);
   const maxAttempts = coerceAttempts(patch.maxAttempts, existing.maxAttempts, 1);
@@ -236,7 +232,6 @@ export const updateBacklogTask = (
            repository_id = ?,
            models_json = ?,
            auto_create_pr = ?,
-           priority_order = ?,
            status = ?,
            attempt_count = ?,
            max_attempts = ?,
@@ -254,7 +249,6 @@ export const updateBacklogTask = (
       repositoryId,
       JSON.stringify(cascade),
       autoCreatePr,
-      priorityOrder,
       status,
       attemptCount,
       maxAttempts,

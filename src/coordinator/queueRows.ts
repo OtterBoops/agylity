@@ -112,7 +112,6 @@ export const mapRowToBacklogTask = (r: Record<string, any>): BacklogTaskRecord =
   return {
     ...mapSharedTaskColumns(r),
     cascade,
-    priorityOrder: Number(r.priority_order ?? 0),
     status: (r.status as BacklogStatus) || 'pending',
     attemptCount: Number(r.attempt_count ?? 0),
     maxAttempts: Number(r.max_attempts ?? 2),
@@ -140,7 +139,6 @@ export const mapRowToRoutineTask = (r: Record<string, any>): RoutineTaskRecord =
     prPolicy: coerceStoredPrPolicy(r.pr_policy),
     prMode: coercePrMode(r.pr_mode, 'per_run'),
     enabled: r.enabled !== 0,
-    sortOrder: Number(r.sort_order ?? 0),
     triggerBeforeResetHours:
       r.trigger_before_reset_hours == null ? null : Number(r.trigger_before_reset_hours),
     minHeadroomPercent: r.min_headroom_percent == null ? null : Number(r.min_headroom_percent),

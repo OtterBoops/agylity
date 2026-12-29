@@ -1,7 +1,5 @@
 import { ensureSentryStateSchema } from '../storage/sentrySchema.js';
-import { readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
-import { z } from 'zod';
 import type { DatabaseSync } from 'node:sqlite';
 import { AppDatabase } from '../storage/db.js';
 import { upgradePoolGroupId } from '../shared/models.js';
@@ -36,34 +34,6 @@ export type { AlertEventPage, ListAlertEventsOptions };
 
 const SAMPLE_MIN_INTERVAL_MS = 10 * 60_000;
 const SAMPLE_MIN_DELTA = 0.01;
-
-const PoolSampleSchema = z.object({
-  at: z.string(),
-  remainingFraction: z.number().min(0).max(1),
-  resetTime: z.string(),
-}) satisfies z.ZodType<BurnSample>;
-
-const PoolStateSchema = z.object({
-  resetTime: z.string(),
-  remainingFraction: z.number().min(0).max(1),
-  firedMilestones: z.array(z.string()),
-  lastAlertSentAt: z.string().nullable().optional(),
-  samples: z.array(PoolSampleSchema).optional(),
-}) satisfies z.ZodType<PoolState>;
-
-const EarlyResetPoolSchema = z.object({
-  poolId: z.string(),
-  displayName: z.string().optional(),
-  previousRemainingFraction: z.number().min(0).max(1),
-  remainingFraction: z.number().min(0).max(1),
-  previousResetTime: z.string(),
-  resetTime: z.string(),
-}) satisfies z.ZodType<EarlyResetPool>;
-
-const EarlyResetNoticeSchema = z.object({
-  detectedAt: z.string(),
-  pools: z.array(EarlyResetPoolSchema),
-}) satisfies z.ZodType<EarlyResetNotice>;
 
 interface PoolQuotaUpdate {
   cycleRolled: boolean;
@@ -125,17 +95,6 @@ const appendSample = (
   return [...history, sample].slice(-SAMPLE_HISTORY_LIMIT);
 };
 
-// `PROBE_SOURCES` is the contract tuple, so a source the wire type does not allow cannot be stored.
-const SentryStateSchema = z.object({
-  version: z.literal(1),
-  lastProbeAt: z.string(),
-  lastProbeSource: z.enum(PROBE_SOURCES),
-  authRequired: z.boolean().optional(),
-  authErrorMessage: z.string().optional(),
-  pools: z.record(z.string(), PoolStateSchema),
-  earlyResetNotice: EarlyResetNoticeSchema.nullable().optional(),
-}) satisfies z.ZodType<SentryAlertState>;
-
 export const createInitialState = (): SentryAlertState => ({
   version: 1,
   lastProbeAt: new Date().toISOString(),
@@ -161,39 +120,8 @@ const upgradeLegacyPoolMap = <T extends ResetKeyed>(
   return upgraded;
 };
 
-const upgradeLegacyState = (raw: unknown): unknown => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
-  const state = raw as Record<string, unknown>;
-
-  const pools = state.pools;
-  if (pools && typeof pools === 'object' && !Array.isArray(pools)) {
-    state.pools = upgradeLegacyPoolMap(pools as Record<string, ResetKeyed>);
-  }
-
-  const notice = state.earlyResetNotice as { pools?: unknown } | null | undefined;
-  if (notice && typeof notice === 'object' && Array.isArray(notice.pools)) {
-    notice.pools = notice.pools.map((entry) => {
-      if (!entry || typeof entry !== 'object') return entry;
-      const pool = entry as Record<string, unknown>;
-      return typeof pool.poolId === 'string'
-        ? { ...pool, poolId: upgradePoolGroupId(pool.poolId) }
-        : entry;
-    });
-  }
-
-  if (
-    typeof state.lastProbeSource === 'string' &&
-    !(PROBE_SOURCES as readonly string[]).includes(state.lastProbeSource)
-  ) {
-    state.lastProbeSource = 'unreachable';
-  }
-
-  return state;
-};
-
 interface SentryStateManagerOptions {
   db: AppDatabase | DatabaseSync;
-  legacyStatePath?: string;
 }
 
 type SentryStateManagerSource = SentryStateManagerOptions | string;
@@ -211,7 +139,6 @@ const EARLY_RESET_CONFIRMATIONS = 3;
 export class SentryStateManager {
   private readonly store: SentryStore;
   private readonly ownsDatabase?: AppDatabase;
-  private readonly legacyStatePath?: string;
   private state: SentryAlertState;
   private readonly missingProbeCounts = new Map<string, number>();
   private readonly earlyResetCandidates = new Map<
@@ -219,12 +146,11 @@ export class SentryStateManager {
     { previousResetTime: string; count: number }
   >();
 
-  constructor(source: SentryStateManagerSource = 'data/state.json') {
+  constructor(source: SentryStateManagerSource = 'data/state.db') {
     if (typeof source === 'string') {
       const databasePath = deriveDatabasePath(path.resolve(source));
       this.ownsDatabase = new AppDatabase(databasePath);
       this.store = new SentryStore(this.ownsDatabase.getRawDb());
-      this.legacyStatePath = path.resolve(source);
     } else {
       let raw: DatabaseSync;
       if (isAppDatabase(source.db)) {
@@ -235,9 +161,6 @@ export class SentryStateManager {
         raw = source.db;
       }
       this.store = new SentryStore(raw);
-      this.legacyStatePath = source.legacyStatePath
-        ? path.resolve(source.legacyStatePath)
-        : undefined;
     }
     this.state = this.hydrate();
   }
@@ -271,14 +194,6 @@ export class SentryStateManager {
   }
 
   private hydrate(): SentryAlertState {
-    if (this.store.isEmpty() && this.legacyStatePath) {
-      const imported = this.importLegacyState();
-      if (imported) {
-        this.replaceStore(imported);
-        return imported;
-      }
-    }
-
     const initial = createInitialState();
     const probe = this.store.readProbe();
     const state: SentryAlertState = {
@@ -296,29 +211,6 @@ export class SentryStateManager {
     const notice = this.store.readEarlyResetNotice();
     if (notice) state.earlyResetNotice = notice;
     return state;
-  }
-
-  private importLegacyState(): SentryAlertState | null {
-    const legacyPath = this.legacyStatePath;
-    if (!legacyPath) return null;
-
-    let raw: string;
-    try {
-      raw = readFileSync(legacyPath, 'utf-8');
-    } catch {
-      return null;
-    }
-
-    try {
-      return SentryStateSchema.parse(upgradeLegacyState(JSON.parse(raw)));
-    } catch (err: unknown) {
-      const contentInvalid = err instanceof SyntaxError || err instanceof z.ZodError;
-      if (!contentInvalid) return null;
-      try {
-        renameSync(legacyPath, `${legacyPath}.corrupt.${Date.now()}`);
-      } catch {}
-      return null;
-    }
   }
 
   load(): Promise<SentryAlertState> {

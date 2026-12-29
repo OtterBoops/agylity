@@ -81,7 +81,6 @@ export const applyDestinationConfig = (
     notificationWebhookUrl: text(values.url) || undefined,
     webhookSecret: text(values.secret) || undefined,
     webhookCustomHeaders: parsedHeaders(values.customHeaders),
-    webhookPingOwner: destination.pingOwner,
   };
 };
 
@@ -94,6 +93,7 @@ const instantiateDestination = async (
   const instanceOptions: NotifierOptions = {
     ...options,
     channelName: destinationChannelName(destination),
+    pingOwner: destination.pingOwner,
   };
   if (destination.type === 'discord') {
     const { DiscordNotifier } = await import('./adapters/discord.js');

@@ -3348,7 +3348,16 @@ describe('Owner ping gating', () => {
         {
           notificationPingsEnabled: true,
           notificationPingEvents: ['quota_alert'],
-          webhookPingOwner: false,
+          destinations: [
+            {
+              id: 'hook-1',
+              type: 'webhook',
+              label: 'Hook',
+              enabled: true,
+              pingOwner: false,
+              config: {},
+            },
+          ],
         },
         (n) => n.notifyQuotaAlert(sampleAlert)
       );
@@ -3930,7 +3939,6 @@ describe('Discord operational controls (/status, /backlog, Abort/Retry)', () => 
     repositoryId: 'repo-1',
     cascade: [],
     autoCreatePr: true,
-    priorityOrder: 0,
     status: 'pending',
     attemptCount: 0,
     maxAttempts: 3,

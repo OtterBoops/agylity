@@ -128,7 +128,6 @@ export const BacklogCard = ({
             Model retired
           </span>
         )}
-        {' · '}P{item.priorityOrder}
         {' · '}
         <span
           title="Autonomous retry budget. A manual dispatch is always allowed."

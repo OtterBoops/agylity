@@ -1240,7 +1240,6 @@ const backlogOrigin = (overrides: Partial<BacklogTaskRecord> = {}): BacklogTaskR
   repositoryId: 'OtterBoops/agylity',
   cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
   autoCreatePr: true,
-  priorityOrder: 0,
   status: 'dispatched',
   attemptCount: 1,
   maxAttempts: 2,

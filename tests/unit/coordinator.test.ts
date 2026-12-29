@@ -3740,7 +3740,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             { model: 'gemini-4-hydrogen', effort: 'medium' },
             { model: 'gemini-4-argon', effort: 'high' },
           ],
-          priorityOrder: 1,
         });
 
         assert.ok(created.id.startsWith('backlog-'));
@@ -3881,7 +3880,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             prompt: 'Wait for #42',
             repositoryId: 'repo-1',
             cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
-            priorityOrder: 0,
             blockedBy: [42],
           });
           const unblocked = coordinator.queue.createBacklogTask({
@@ -3889,7 +3887,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             prompt: 'Run now',
             repositoryId: 'repo-1',
             cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
-            priorityOrder: 1,
           });
           const snapshots: QuotaSnapshot[] = [
             {
@@ -4764,7 +4761,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           repositoryId: 'agylity',
           cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
           triggerBeforeResetHours: 12,
-          sortOrder: 0,
         });
         const secondInOrder = coordinator.queue.createRoutineTask({
           title: 'Second In Order',
@@ -4772,7 +4768,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           repositoryId: 'agylity',
           cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
           triggerBeforeResetHours: 12,
-          sortOrder: 1,
         });
         const snapshots = [poolSnapshot('claude', 10, 0.5)];
 
@@ -5821,13 +5816,12 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       ],
     });
 
-    const createOrigin = (coordinator: Coordinator, title: string, priorityOrder: number) =>
+    const createOrigin = (coordinator: Coordinator, title: string) =>
       coordinator.queue.createBacklogTask({
         title,
         prompt: `Prompt for ${title}`,
         repositoryId: 'agylity',
         cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-        priorityOrder,
       });
 
     it('runs one backlog task at a time and only picks the next item once the first is terminal', async () => {
@@ -5837,8 +5831,8 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         async ({ coordinator }) => {
           const pools = hydrogenPools(0.8);
 
-          const first = createOrigin(coordinator, 'First backlog item', 1);
-          const second = createOrigin(coordinator, 'Second backlog item', 2);
+          const first = createOrigin(coordinator, 'First backlog item');
+          const second = createOrigin(coordinator, 'Second backlog item');
           assert.equal(coordinator.queue.getBacklogTask(first.id)?.status, 'pending');
           assert.equal(coordinator.queue.getBacklogTask(second.id)?.status, 'pending');
 
@@ -5906,7 +5900,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             configStore.setOverride(key, value);
           }
           const coordinator = new Coordinator({ configStore });
-          const origin = createOrigin(coordinator, 'Headroom item', 1);
+          const origin = createOrigin(coordinator, 'Headroom item');
 
           const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.5));
           assert.equal(spawned.length, testCase.expected, testCase.label);
@@ -5931,7 +5925,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         'coord_backlog_claim_',
         (dir) => backlogConfig(dir),
         async ({ coordinator }) => {
-          createOrigin(coordinator, 'Claimable backlog item', 1);
+          createOrigin(coordinator, 'Claimable backlog item');
 
           const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
           assert.equal(spawned.length, 1);
@@ -5958,7 +5952,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         (dir) => backlogConfig(dir),
         async ({ db, coordinator }) => {
           const pools = hydrogenPools(0.8);
-          const origin = createOrigin(coordinator, 'Expiring backlog item', 1);
+          const origin = createOrigin(coordinator, 'Expiring backlog item');
           const pastIso = new Date(Date.now() - 60_000).toISOString();
 
           const spawned = await coordinator.triggerEligibleAutonomousTasks(pools);
@@ -6025,7 +6019,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             return row;
           };
 
-          const spent = createOrigin(coordinator, 'Spent backlog item', 1);
+          const spent = createOrigin(coordinator, 'Spent backlog item');
           coordinator.queue.updateBacklogTask(spent.id, { status: 'failed', attemptCount: 2 });
           assert.equal(coordinator.queue.getBacklogTask(spent.id)?.maxAttempts, 2);
 
@@ -6045,7 +6039,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           assert.equal(stillSpent.attemptCount, 2);
           assert.equal(coordinator.queue.getNextEligibleBacklogTask(), undefined);
 
-          const stackedOrigin = createOrigin(coordinator, 'Stacked backlog item', 2);
+          const stackedOrigin = createOrigin(coordinator, 'Stacked backlog item');
           coordinator.queue.updateBacklogTask(stackedOrigin.id, {
             status: 'dispatched',
             attemptCount: 2,
@@ -6077,7 +6071,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           assert.equal(settled.swarmTaskId, undefined);
           assert.match(settled.lastError ?? '', /queue window/);
 
-          const cancelledOrigin = createOrigin(coordinator, 'Cancelled stacked item', 3);
+          const cancelledOrigin = createOrigin(coordinator, 'Cancelled stacked item');
           const firstRun = await coordinator.dispatch({
             repositoryId: 'agylity',
             prompt: 'First attempt of the cancelled item',
@@ -6304,18 +6298,17 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             });
           }
 
-          const addItem = (repositoryId: string, title: string, priorityOrder: number) =>
+          const addItem = (repositoryId: string, title: string) =>
             coordinator.queue.createBacklogTask({
               title,
               prompt: `Prompt for ${title}`,
               repositoryId,
               cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-              priorityOrder,
             });
 
-          const a1 = addItem('agylity', 'Repo A #1', 1);
-          const a2 = addItem('agylity', 'Repo A #2', 2);
-          const b1 = addItem('repo-b', 'Repo B #1', 3);
+          const a1 = addItem('agylity', 'Repo A #1');
+          const a2 = addItem('agylity', 'Repo A #2');
+          const b1 = addItem('repo-b', 'Repo B #1');
 
           const perRepoSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
           assert.equal(perRepoSpawned.length, 2);
@@ -6333,8 +6326,8 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           for (const task of [...perRepoSpawned, ...perRunnerSpawned]) {
             await coordinator.reportTaskStatus(task.id, { status: 'completed', durationMs: 100 });
           }
-          const s1 = addItem('agylity', 'Single A', 4);
-          const s2 = addItem('repo-b', 'Single B', 5);
+          const s1 = addItem('agylity', 'Single A');
+          const s2 = addItem('repo-b', 'Single B');
 
           configStore.setOverride('backlogConcurrency', 'single');
           const singleSpawned = await coordinator.triggerEligibleAutonomousTasks(pools);
@@ -6361,8 +6354,8 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             configStore,
             logger: createLogger({ minLevel: 'debug', sinks: [memory.sink] }),
           });
-          createOrigin(coordinator, 'Slot A', 1);
-          createOrigin(coordinator, 'Slot B', 2);
+          createOrigin(coordinator, 'Slot A');
+          createOrigin(coordinator, 'Slot B');
 
           const spawned = await coordinator.triggerEligibleAutonomousTasks(hydrogenPools(0.8));
 
@@ -6458,14 +6451,12 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
             prompt: 'Should not spawn',
             repositoryId: '...',
             cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-            priorityOrder: 1,
           });
           const goodBacklog = coordinator.queue.createBacklogTask({
             title: 'Valid repo',
             prompt: 'Should still spawn',
             repositoryId: 'agylity',
             cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
-            priorityOrder: 2,
           });
 
           const spawned = await coordinator.triggerEligibleAutonomousTasks(pools);
@@ -6838,7 +6829,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           repositoryId: '...',
           cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
           triggerBeforeResetHours: 12,
-          sortOrder: 0,
         });
         const runnable = coordinator.queue.createRoutineTask({
           title: 'Can Enqueue',
@@ -6846,7 +6836,6 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
           repositoryId: 'repo-a',
           cascade: [{ model: 'claude-sonnet-5-5', effort: 'high' }],
           triggerBeforeResetHours: 12,
-          sortOrder: 1,
         });
 
         const spawned = await coordinator.triggerEligibleRoutines([liveSnapshot(liveResetTime())]);

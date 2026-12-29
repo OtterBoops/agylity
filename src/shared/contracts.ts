@@ -240,7 +240,6 @@ export interface BacklogTaskRecord {
   repositoryId: string;
   cascade: CascadeHop[];
   autoCreatePr: boolean;
-  priorityOrder: number;
   status: BacklogStatus;
   attemptCount: number;
   maxAttempts: number;
@@ -362,7 +361,6 @@ export interface RoutineTaskRecord {
   prPolicy?: PrPolicy;
   prMode: RoutinePrMode;
   enabled: boolean;
-  sortOrder: number;
   triggerBeforeResetHours: number | null;
   triggerMode: RoutineTriggerMode;
   minHeadroomPercent: number | null;
@@ -546,7 +544,7 @@ export interface DispatchForecast {
   };
   overageAllowed: boolean;
   warnings: string[];
-  live?: ForecastLiveDetails;
+  live: ForecastLiveDetails;
 }
 
 export interface AlertEvent {

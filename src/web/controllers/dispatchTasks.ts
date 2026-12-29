@@ -169,7 +169,6 @@ export const handlePostDispatch = async (
     continueBranch,
     existingPrUrl,
     expiresAt: toStringOrUndefined(payload.expiresAt),
-    standingTaskId: toStringOrUndefined(payload.standingTaskId),
   });
 
   if (!result.success) {

@@ -2707,33 +2707,6 @@
                       "runner_health",
                       "notice"
                     ]
-                  },
-                  "channel": {
-                    "type": "string"
-                  },
-                  "notificationWebhookUrl": {
-                    "type": "string"
-                  },
-                  "webhookUrl": {
-                    "type": "string"
-                  },
-                  "webhookSecret": {
-                    "type": "string"
-                  },
-                  "discordToken": {
-                    "type": "string"
-                  },
-                  "discordNotificationChannelId": {
-                    "type": "string"
-                  },
-                  "discordChannelId": {
-                    "type": "string"
-                  },
-                  "discordOwnerUserId": {
-                    "type": "string"
-                  },
-                  "discordPingOwner": {
-                    "type": "boolean"
                   }
                 }
               }
@@ -3023,9 +2996,6 @@
                   },
                   "expiresAt": {
                     "type": "string"
-                  },
-                  "standingTaskId": {
-                    "type": "string"
                   }
                 },
                 "required": [
@@ -3060,9 +3030,6 @@
                       ]
                     },
                     "taskId": {
-                      "type": "string"
-                    },
-                    "dispatchId": {
                       "type": "string"
                     },
                     "repo": {
@@ -3151,9 +3118,6 @@
                       ]
                     },
                     "taskId": {
-                      "type": "string"
-                    },
-                    "dispatchId": {
                       "type": "string"
                     },
                     "repo": {
@@ -3283,9 +3247,6 @@
                       ]
                     },
                     "taskId": {
-                      "type": "string"
-                    },
-                    "dispatchId": {
                       "type": "string"
                     },
                     "repo": {
@@ -4294,7 +4255,8 @@
                     "pool",
                     "gates",
                     "overageAllowed",
-                    "warnings"
+                    "warnings",
+                    "live"
                   ],
                   "additionalProperties": false
                 }
@@ -7742,9 +7704,6 @@
                     "taskId": {
                       "type": "string"
                     },
-                    "dispatchId": {
-                      "type": "string"
-                    },
                     "repo": {
                       "type": "string"
                     },
@@ -9044,9 +9003,6 @@
                         "autoCreatePr": {
                           "type": "boolean"
                         },
-                        "priorityOrder": {
-                          "type": "number"
-                        },
                         "status": {
                           "type": "string",
                           "enum": [
@@ -9097,7 +9053,6 @@
                         "repositoryId",
                         "cascade",
                         "autoCreatePr",
-                        "priorityOrder",
                         "status",
                         "attemptCount",
                         "maxAttempts",
@@ -9275,9 +9230,6 @@
                             "autoCreatePr": {
                               "type": "boolean"
                             },
-                            "priorityOrder": {
-                              "type": "number"
-                            },
                             "status": {
                               "type": "string",
                               "enum": [
@@ -9328,7 +9280,6 @@
                             "repositoryId",
                             "cascade",
                             "autoCreatePr",
-                            "priorityOrder",
                             "status",
                             "attemptCount",
                             "maxAttempts",
@@ -9708,9 +9659,6 @@
                               "autoCreatePr": {
                                 "type": "boolean"
                               },
-                              "priorityOrder": {
-                                "type": "number"
-                              },
                               "status": {
                                 "type": "string",
                                 "enum": [
@@ -9761,7 +9709,6 @@
                               "repositoryId",
                               "cascade",
                               "autoCreatePr",
-                              "priorityOrder",
                               "status",
                               "attemptCount",
                               "maxAttempts",
@@ -10029,9 +9976,6 @@
                               "autoCreatePr": {
                                 "type": "boolean"
                               },
-                              "priorityOrder": {
-                                "type": "number"
-                              },
                               "status": {
                                 "type": "string",
                                 "enum": [
@@ -10082,7 +10026,6 @@
                               "repositoryId",
                               "cascade",
                               "autoCreatePr",
-                              "priorityOrder",
                               "status",
                               "attemptCount",
                               "maxAttempts",
@@ -10471,9 +10414,6 @@
                       "autoCreatePr": {
                         "type": "boolean"
                       },
-                      "priorityOrder": {
-                        "type": "number"
-                      },
                       "status": {
                         "type": "string",
                         "enum": [
@@ -10524,7 +10464,6 @@
                       "repositoryId",
                       "cascade",
                       "autoCreatePr",
-                      "priorityOrder",
                       "status",
                       "attemptCount",
                       "maxAttempts",
@@ -10678,9 +10617,6 @@
                   "autoCreatePr": {
                     "type": "boolean"
                   },
-                  "priorityOrder": {
-                    "type": "number"
-                  },
                   "maxAttempts": {
                     "type": "number"
                   }
@@ -10745,9 +10681,6 @@
                     "autoCreatePr": {
                       "type": "boolean"
                     },
-                    "priorityOrder": {
-                      "type": "number"
-                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -10798,7 +10731,6 @@
                     "repositoryId",
                     "cascade",
                     "autoCreatePr",
-                    "priorityOrder",
                     "status",
                     "attemptCount",
                     "maxAttempts",
@@ -10970,9 +10902,6 @@
                     "taskId": {
                       "type": "string"
                     },
-                    "dispatchId": {
-                      "type": "string"
-                    },
                     "repo": {
                       "type": "string"
                     },
@@ -11057,9 +10986,6 @@
                       ]
                     },
                     "taskId": {
-                      "type": "string"
-                    },
-                    "dispatchId": {
                       "type": "string"
                     },
                     "repo": {
@@ -11212,9 +11138,6 @@
                       ]
                     },
                     "taskId": {
-                      "type": "string"
-                    },
-                    "dispatchId": {
                       "type": "string"
                     },
                     "repo": {
@@ -11396,9 +11319,6 @@
                     "autoCreatePr": {
                       "type": "boolean"
                     },
-                    "priorityOrder": {
-                      "type": "number"
-                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -11449,7 +11369,6 @@
                     "repositoryId",
                     "cascade",
                     "autoCreatePr",
-                    "priorityOrder",
                     "status",
                     "attemptCount",
                     "maxAttempts",
@@ -11612,9 +11531,6 @@
                   "autoCreatePr": {
                     "type": "boolean"
                   },
-                  "priorityOrder": {
-                    "type": "number"
-                  },
                   "maxAttempts": {
                     "type": "number"
                   }
@@ -11674,9 +11590,6 @@
                     "autoCreatePr": {
                       "type": "boolean"
                     },
-                    "priorityOrder": {
-                      "type": "number"
-                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -11727,7 +11640,6 @@
                     "repositoryId",
                     "cascade",
                     "autoCreatePr",
-                    "priorityOrder",
                     "status",
                     "attemptCount",
                     "maxAttempts",
@@ -12134,9 +12046,6 @@
                       "enabled": {
                         "type": "boolean"
                       },
-                      "sortOrder": {
-                        "type": "number"
-                      },
                       "triggerBeforeResetHours": {
                         "type": [
                           "number",
@@ -12222,7 +12131,6 @@
                       "autoCreatePr",
                       "prMode",
                       "enabled",
-                      "sortOrder",
                       "triggerBeforeResetHours",
                       "triggerMode",
                       "minHeadroomPercent",
@@ -12391,9 +12299,6 @@
                   "enabled": {
                     "type": "boolean"
                   },
-                  "sortOrder": {
-                    "type": "number"
-                  },
                   "triggerBeforeResetHours": {
                     "type": [
                       "number",
@@ -12509,9 +12414,6 @@
                     "enabled": {
                       "type": "boolean"
                     },
-                    "sortOrder": {
-                      "type": "number"
-                    },
                     "triggerBeforeResetHours": {
                       "type": [
                         "number",
@@ -12597,7 +12499,6 @@
                     "autoCreatePr",
                     "prMode",
                     "enabled",
-                    "sortOrder",
                     "triggerBeforeResetHours",
                     "triggerMode",
                     "minHeadroomPercent",
@@ -14299,9 +14200,6 @@
                           "enabled": {
                             "type": "boolean"
                           },
-                          "sortOrder": {
-                            "type": "number"
-                          },
                           "triggerBeforeResetHours": {
                             "type": [
                               "number",
@@ -14387,7 +14285,6 @@
                           "autoCreatePr",
                           "prMode",
                           "enabled",
-                          "sortOrder",
                           "triggerBeforeResetHours",
                           "triggerMode",
                           "minHeadroomPercent",
@@ -14592,9 +14489,6 @@
                     "taskId": {
                       "type": "string"
                     },
-                    "dispatchId": {
-                      "type": "string"
-                    },
                     "repo": {
                       "type": "string"
                     },
@@ -14679,9 +14573,6 @@
                       ]
                     },
                     "taskId": {
-                      "type": "string"
-                    },
-                    "dispatchId": {
                       "type": "string"
                     },
                     "repo": {
@@ -14834,9 +14725,6 @@
                       ]
                     },
                     "taskId": {
-                      "type": "string"
-                    },
-                    "dispatchId": {
                       "type": "string"
                     },
                     "repo": {
@@ -15634,9 +15522,6 @@
                     "enabled": {
                       "type": "boolean"
                     },
-                    "sortOrder": {
-                      "type": "number"
-                    },
                     "triggerBeforeResetHours": {
                       "type": [
                         "number",
@@ -15722,7 +15607,6 @@
                     "autoCreatePr",
                     "prMode",
                     "enabled",
-                    "sortOrder",
                     "triggerBeforeResetHours",
                     "triggerMode",
                     "minHeadroomPercent",
@@ -15925,9 +15809,6 @@
                   "enabled": {
                     "type": "boolean"
                   },
-                  "sortOrder": {
-                    "type": "number"
-                  },
                   "triggerBeforeResetHours": {
                     "type": [
                       "number",
@@ -16039,9 +15920,6 @@
                     "enabled": {
                       "type": "boolean"
                     },
-                    "sortOrder": {
-                      "type": "number"
-                    },
                     "triggerBeforeResetHours": {
                       "type": [
                         "number",
@@ -16127,7 +16005,6 @@
                     "autoCreatePr",
                     "prMode",
                     "enabled",
-                    "sortOrder",
                     "triggerBeforeResetHours",
                     "triggerMode",
                     "minHeadroomPercent",

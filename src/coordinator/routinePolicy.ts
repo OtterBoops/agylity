@@ -192,10 +192,7 @@ export const orderRoutineCandidates = (
     return Number.isFinite(parsed) ? parsed : 0;
   };
 
-  return [...routines].sort(
-    (a, b) =>
-      lastRunMs(a) - lastRunMs(b) || a.sortOrder - b.sortOrder || a.taskNumber - b.taskNumber
-  );
+  return [...routines].sort((a, b) => lastRunMs(a) - lastRunMs(b) || a.taskNumber - b.taskNumber);
 };
 
 export const computeRoutineEligibility = (

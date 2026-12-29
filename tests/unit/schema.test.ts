@@ -10,7 +10,7 @@ import { logger } from '../../src/logs/logger.js';
 import { TaskQueue } from '../../src/coordinator/queue.js';
 import { createMemorySink, makeTempDir } from '../e2e/harness/index.js';
 
-test('applies the migration set in order and keeps the pr_policy sentinel on all three tiers', () => {
+test('applies the migration set in order, keeps pr_policy on swarm/routines, and drops legacy columns in v19', () => {
   const { dir, cleanup } = makeTempDir('schema_v1_contract_');
   const db = new AppDatabase(path.join(dir, 'test.db'));
   try {
@@ -24,12 +24,12 @@ test('applies the migration set in order and keeps the pr_policy sentinel on all
     ).map((row) => row.version);
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
       'every migration must be applied, in order'
     );
 
-    // pr_policy is a NOT NULL sentinel column on all three tiers.
-    for (const table of ['swarm_tasks', 'backlog_tasks', 'routine_tasks']) {
+    // pr_policy stays NOT NULL on swarm_tasks and routine_tasks; backlog_tasks drops it in v19.
+    for (const table of ['swarm_tasks', 'routine_tasks']) {
       const column = (
         raw.prepare(`PRAGMA table_info(${table})`).all() as Array<{
           name: string;
@@ -41,6 +41,25 @@ test('applies the migration set in order and keeps the pr_policy sentinel on all
       assert.equal(column?.notnull, 1, `${table}.pr_policy should be NOT NULL`);
       assert.match(String(column?.dflt_value ?? ''), /inherit/);
     }
+
+    const backlogCols = new Set(
+      (raw.prepare('PRAGMA table_info(backlog_tasks)').all() as Array<{ name: string }>).map(
+        (row) => row.name
+      )
+    );
+    assert.equal(
+      backlogCols.has('priority_order'),
+      false,
+      'backlog_tasks.priority_order dropped in v19'
+    );
+    assert.equal(backlogCols.has('pr_policy'), false, 'backlog_tasks.pr_policy dropped in v19');
+
+    const routineCols = new Set(
+      (raw.prepare('PRAGMA table_info(routine_tasks)').all() as Array<{ name: string }>).map(
+        (row) => row.name
+      )
+    );
+    assert.equal(routineCols.has('sort_order'), false, 'routine_tasks.sort_order dropped in v19');
   } finally {
     db.close();
     cleanup();
@@ -365,8 +384,8 @@ test('opening AppDatabase alone applies every migration and creates the coordina
     ).map((row) => Number(row.version));
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
-      'AppDatabase must take the database to v18 on open'
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      'AppDatabase must take the database to v19 on open'
     );
 
     const tables = new Set(
@@ -541,7 +560,7 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
         version: number;
       }>
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
 
     const columns = new Map(columnsOf(raw, 'routine_tasks').map((column) => [column.name, column]));
     assert.ok(columns.has('repository_ids_json'), 'routine_tasks.repository_ids_json must exist');

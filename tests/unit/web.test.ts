@@ -1857,7 +1857,7 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       });
     });
 
-    it('POST /api/notify/test executes ephemeral test with unsaved webhook URL override', async () => {
+    it('POST /api/notify/test executes ephemeral test with unsaved draft webhook destination', async () => {
       return withTempDir('web_ephemeral_webhook_', async (dir) => {
         const store = new ConfigStore(path.join(dir, 'test.db'), {
           notificationChannel: 'none',
@@ -1887,15 +1887,21 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           const res = await ky
             .post(`http://127.0.0.1:${port}/api/notify/test`, {
               json: {
-                channel: 'webhook',
-                notificationWebhookUrl: `http://127.0.0.1:${hookPort}/ephemeral-hook`,
+                destination: {
+                  id: 'ephemeral-hook',
+                  type: 'webhook',
+                  label: 'Ephemeral Hook',
+                  enabled: true,
+                  pingOwner: false,
+                  config: { url: `http://127.0.0.1:${hookPort}/ephemeral-hook` },
+                },
               },
               retry: 0,
             })
             .json<any>();
 
           assert.equal(res.success, true);
-          assert.equal(res.channel, 'webhook');
+          assert.equal(res.channel, 'webhook:ephemeral-hook');
           assert.ok(res.message.includes('Webhook ping delivered successfully'));
           assert.equal(receivedBody?.event, 'test_ping');
           assert.ok(receivedBody?.content);
@@ -3053,19 +3059,19 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       });
     });
 
-    it('refuses a backlog row whose priority cannot be read instead of queueing it at 0', async () => {
+    it('refuses a backlog row whose maxAttempts cannot be read', async () => {
       return withWebServer('web_test_backlog_priority_', { config: {} }, async ({ started }) => {
         const base = `http://127.0.0.1:${started.port}`;
 
         const rejected = await ky.post(`${base}/api/backlog`, {
-          json: { title: 'T', prompt: 'P', repositoryId: 'agylity', priorityOrder: 'urgent' },
+          json: { title: 'T', prompt: 'P', repositoryId: 'agylity', maxAttempts: 'urgent' },
           retry: 0,
           throwHttpErrors: false,
         });
         assert.equal(rejected.status, 400);
 
         const listed = await ky.get(`${base}/api/backlog`, { retry: 0 }).json<unknown[]>();
-        assert.deepEqual(listed, [], 'a refused create must not leave a row at priority 0');
+        assert.deepEqual(listed, [], 'a refused create must not leave a row');
       });
     });
 
@@ -6680,7 +6686,7 @@ describe('Control plane: audited regressions', () => {
     });
   });
 
-  it('validates priorityOrder and maxAttempts on PATCH /api/backlog/{id}', async () => {
+  it('validates maxAttempts on PATCH /api/backlog/{id}', async () => {
     return withTempDir('web_backlog_patch_nums_', async (dir) => {
       const store = new ConfigStore(path.join(dir, 'test.db'), {});
       const coordinator = new Coordinator({ configStore: store });
@@ -6700,12 +6706,7 @@ describe('Control plane: audited regressions', () => {
           cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
         });
 
-        for (const badPatch of [
-          { priorityOrder: 'not-a-number' },
-          { priorityOrder: null },
-          { maxAttempts: '3' },
-          { maxAttempts: null },
-        ]) {
+        for (const badPatch of [{ maxAttempts: '3' }, { maxAttempts: null }]) {
           const res = await ky.patch(`${base}/api/backlog/${item.id}`, {
             json: badPatch,
             retry: 0,
@@ -6716,11 +6717,10 @@ describe('Control plane: audited regressions', () => {
 
         const ok = await ky
           .patch(`${base}/api/backlog/${item.id}`, {
-            json: { priorityOrder: 5, maxAttempts: 4 },
+            json: { maxAttempts: 4 },
             retry: 0,
           })
           .json<any>();
-        assert.equal(ok.priorityOrder, 5);
         assert.equal(ok.maxAttempts, 4);
       } finally {
         await closeWebServer(started.server);

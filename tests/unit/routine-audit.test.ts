@@ -40,7 +40,6 @@ const makeRoutine = (
   autoCreatePr: true,
   prMode: 'per_run',
   enabled: true,
-  sortOrder: 0,
   triggerBeforeResetHours: null,
   triggerMode: 'pre_reset',
   minHeadroomPercent: null,

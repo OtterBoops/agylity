@@ -24,7 +24,7 @@ import {
 
 export const listRoutineTasks = (ctx: QueueContext): RoutineTaskRecord[] => {
   const rows = ctx.rawDb
-    .prepare('SELECT * FROM routine_tasks ORDER BY sort_order ASC, task_number ASC, created_at ASC')
+    .prepare('SELECT * FROM routine_tasks ORDER BY task_number ASC, created_at ASC')
     .all() as Array<Record<string, any>>;
   return rows.map((r) => mapRowToRoutineTask(r));
 };
@@ -46,7 +46,6 @@ export const createRoutineTask = (
   const prPolicy = coercePrPolicy(input.prPolicy) ?? 'inherit';
   const prMode = coercePrMode(input.prMode, 'per_run');
   const enabled = bitFlag(input.enabled !== false);
-  const sortOrder = coerceNumber(input.sortOrder, 0);
   const triggerMode = coerceTriggerMode(input.triggerMode, 'pre_reset');
   const triggerHours =
     input.triggerBeforeResetHours === undefined || input.triggerBeforeResetHours === null
@@ -75,9 +74,9 @@ export const createRoutineTask = (
         `INSERT INTO routine_tasks (
           id, task_number, title, prompt, repository_id, repository_ids_json,
           repo_strategy, repo_cursor, models_json,
-          auto_create_pr, pr_policy, pr_mode, enabled, sort_order,
+          auto_create_pr, pr_policy, pr_mode, enabled,
           trigger_before_reset_hours, trigger_mode, min_headroom_percent, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -93,7 +92,6 @@ export const createRoutineTask = (
         prPolicy,
         prMode,
         enabled,
-        sortOrder,
         triggerHours,
         triggerMode,
         minHeadroom,
@@ -135,7 +133,6 @@ export const updateRoutineTask = (
       : (coercePrPolicy(patch.prPolicy) ?? existing.prPolicy ?? 'inherit');
   const prMode = coercePrMode(patch.prMode, existing.prMode);
   const enabled = patchFlag(patch.enabled, existing.enabled);
-  const sortOrder = coerceNumber(patch.sortOrder, existing.sortOrder);
   const triggerMode = coerceTriggerMode(patch.triggerMode, existing.triggerMode);
   const triggerHours =
     patch.triggerBeforeResetHours === null
@@ -172,7 +169,6 @@ export const updateRoutineTask = (
            pr_policy = ?,
            pr_mode = ?,
            enabled = ?,
-           sort_order = ?,
            trigger_before_reset_hours = ?,
            trigger_mode = ?,
            min_headroom_percent = ?,
@@ -194,7 +190,6 @@ export const updateRoutineTask = (
       prPolicy,
       prMode,
       enabled,
-      sortOrder,
       triggerHours,
       triggerMode,
       minHeadroom,

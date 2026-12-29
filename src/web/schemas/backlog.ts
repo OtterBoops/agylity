@@ -21,7 +21,6 @@ export const BacklogTaskSchema = z.object({
   repositoryId: z.string(),
   cascade: z.array(CascadeHopSchema),
   autoCreatePr: z.boolean(),
-  priorityOrder: z.number(),
   status: BacklogStatusSchema,
   attemptCount: z.number(),
   maxAttempts: z.number(),
@@ -51,7 +50,6 @@ export const BacklogCreateRequestSchema = z.object({
   repositoryId: z.string(),
   cascade: z.array(CascadeHopRequestSchema).optional(),
   autoCreatePr: z.boolean().optional(),
-  priorityOrder: z.number().optional(),
   maxAttempts: z.number().optional(),
 });
 
@@ -62,7 +60,6 @@ export const BacklogPatchRequestSchema = z.object({
   repositoryId: z.string().optional(),
   cascade: z.array(CascadeHopRequestSchema).optional(),
   autoCreatePr: z.boolean().optional(),
-  priorityOrder: z.number().optional(),
   maxAttempts: z.number().optional(),
 });
 
@@ -81,7 +78,6 @@ export const DispatchResultSchema = z.object({
   success: z.boolean(),
   status: TaskStatusSchema.optional(),
   taskId: z.string().optional(),
-  dispatchId: z.string().optional(),
   repo: z.string(),
   branchName: z.string().optional(),
   model: z.string().optional(),

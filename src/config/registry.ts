@@ -200,18 +200,7 @@ export const CONFIG_REGISTRY = [
     envSchema: booleanEnv,
     invalidReason: 'invalid boolean value',
     description:
-      'Whether to mention/ping the owner (`<@ID>`) on the Discord Bot destination. Applies to the bot only; the webhook destination has its own `webhookPingOwner`.',
-  },
-  {
-    group: 'notifications',
-    type: 'boolean',
-    defaultLabel: 'true',
-    example: 'comment',
-    key: 'webhookPingOwner',
-    value: true,
-    overrideSchema: z.boolean(),
-    description:
-      'Whether the webhook destination mentions the owner. Only Discord webhook URLs can render `<@ID>`; every other endpoint receives the payload untouched. UI-only (no environment variable).',
+      'Whether to mention/ping the owner (`<@ID>`) on the Discord Bot destination. Applies to the bot only; each destination in `destinations` carries its own `pingOwner` toggle.',
   },
   {
     group: 'notifications',

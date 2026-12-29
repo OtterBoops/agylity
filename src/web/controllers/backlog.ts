@@ -106,12 +106,11 @@ export const handleBacklogTasks = async (
       return sendJson(res, 400, { error: cascadeParse.error });
     }
 
-    // A number that cannot be read is refused rather than rounded to 0, which sorts ahead of everything.
     const unreadableNumber = (value: unknown): boolean =>
       value !== undefined && value !== null && toFiniteNumberOrUndefined(value) === undefined;
-    if (unreadableNumber(payload.priorityOrder) || unreadableNumber(payload.maxAttempts)) {
+    if (unreadableNumber(payload.maxAttempts)) {
       return sendJson(res, 400, {
-        error: 'priorityOrder and maxAttempts must be finite numbers when provided',
+        error: 'maxAttempts must be a finite number when provided',
       });
     }
 
@@ -121,7 +120,6 @@ export const handleBacklogTasks = async (
       repositoryId,
       cascade: cascadeParse.cascade,
       autoCreatePr: payload.autoCreatePr !== false,
-      priorityOrder: toFiniteNumberOrUndefined(payload.priorityOrder) ?? 0,
       maxAttempts: toFiniteNumberOrUndefined(payload.maxAttempts) ?? 2,
     });
 
@@ -224,12 +222,9 @@ export const handleBacklogTaskById = async (
       patch.cascade = cascadeParse.cascade;
     }
 
-    if (
-      ('priorityOrder' in patch && toFiniteNumberOrUndefined(patch.priorityOrder) === undefined) ||
-      ('maxAttempts' in patch && toFiniteNumberOrUndefined(patch.maxAttempts) === undefined)
-    ) {
+    if ('maxAttempts' in patch && toFiniteNumberOrUndefined(patch.maxAttempts) === undefined) {
       return sendJson(res, 400, {
-        error: 'priorityOrder and maxAttempts must be finite numbers when provided',
+        error: 'maxAttempts must be a finite number when provided',
       });
     }
 
@@ -332,7 +327,6 @@ const BACKLOG_PATCH_FIELDS = [
   'repositoryId',
   'cascade',
   'autoCreatePr',
-  'priorityOrder',
   'maxAttempts',
 ] as const;
 

@@ -35,7 +35,6 @@ export interface AgylityDaemonOptions {
   notifier?: Notifier;
   coordinator?: Coordinator;
   dbPath?: string;
-  statePath?: string;
   autoCheckOnStart?: boolean;
   logBuffer?: LogBuffer;
   logger?: Logger;
@@ -149,8 +148,7 @@ export class AgylityDaemon {
 
   public static async create(options: AgylityDaemonOptions = {}): Promise<AgylityDaemon> {
     const dbPath = options.dbPath ?? process.env.DATABASE_PATH ?? 'data/agylity.db';
-    const legacyStatePath = options.statePath ?? 'data/state.json';
-    const runtime = await buildDaemonRuntime(options, { dbPath, legacyStatePath });
+    const runtime = await buildDaemonRuntime(options, { dbPath });
 
     const daemon = new AgylityDaemon(
       runtime.configStore,

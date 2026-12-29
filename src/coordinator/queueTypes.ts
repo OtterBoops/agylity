@@ -102,7 +102,6 @@ export interface CreateBacklogTaskInput {
   repositoryId: string;
   cascade?: readonly CascadeHop[];
   autoCreatePr?: boolean;
-  priorityOrder?: number;
   maxAttempts?: number;
   githubIssueNumber?: number;
   githubIssueUrl?: string;
@@ -115,7 +114,6 @@ interface BacklogTaskPatch {
   repositoryId: string;
   cascade: CascadeHop[];
   autoCreatePr: boolean;
-  priorityOrder: number;
   status: BacklogStatus;
   attemptCount: number;
   maxAttempts: number;
@@ -143,7 +141,6 @@ export interface CreateRoutineTaskInput {
   prPolicy?: PrPolicy | null;
   prMode?: RoutinePrMode;
   enabled?: boolean;
-  sortOrder?: number;
   triggerBeforeResetHours?: number | null;
   triggerMode?: RoutineTriggerMode;
   minHeadroomPercent?: number | null;
@@ -161,7 +158,6 @@ interface RoutineTaskPatch {
   prPolicy: PrPolicy | null;
   prMode: RoutinePrMode;
   enabled: boolean;
-  sortOrder: number;
   triggerBeforeResetHours: number | null;
   triggerMode: RoutineTriggerMode;
   minHeadroomPercent: number | null;

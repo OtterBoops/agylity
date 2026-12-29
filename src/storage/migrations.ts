@@ -895,6 +895,21 @@ const MIGRATIONS: readonly Migration[] = [
       );
     },
   },
+  {
+    version: 19,
+    name: 'v19_drop_legacy_columns',
+    up: (db) => {
+      const drops: Array<{ table: string; column: string }> = [
+        { table: 'backlog_tasks', column: 'priority_order' },
+        { table: 'backlog_tasks', column: 'pr_policy' },
+        { table: 'routine_tasks', column: 'sort_order' },
+      ];
+      for (const { table, column } of drops) {
+        if (!tableExists(db, table) || !tableHasColumn(db, table, column)) continue;
+        db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+      }
+    },
+  },
 ];
 
 /** Applies every recorded-but-unapplied version in order; re-running replays only the gaps. */

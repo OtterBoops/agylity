@@ -13,7 +13,6 @@ import type { AgylityDaemonOptions } from './daemon.js';
 
 export interface DaemonRuntimePaths {
   dbPath: string;
-  legacyStatePath: string;
 }
 
 export interface DaemonRuntime {
@@ -35,12 +34,11 @@ export const buildDaemonRuntime = async (
   const resolved = configStore.resolveConfig();
 
   // Sentry state shares the coordinator's SQLite transaction, so a delivered alert and its
-  // milestone dedupe row commit together; a pre-SQLite state.json imports once, ledger empty.
+  // milestone dedupe row commit together.
   const sentryState =
     options.sentryState ??
     new SentryStateManager({
       db: configStore.getDatabase(),
-      legacyStatePath: paths.legacyStatePath,
     });
 
   const sentryEvaluator =

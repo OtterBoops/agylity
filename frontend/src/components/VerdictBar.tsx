@@ -8,14 +8,7 @@ import type {
   PoolGroup,
   QuotaSnapshot,
 } from '../types';
-import {
-  clearAutonomyQuench,
-  getBacklogPage,
-  getDispatchForecast,
-  getRoutines,
-  getRunners,
-  getTasks,
-} from '../api';
+import { clearAutonomyQuench, getDispatchForecast } from '../api';
 import { pushToast } from '../state/toastStore';
 import {
   FORECAST_CACHE_KEY,
@@ -24,7 +17,6 @@ import {
   writeUiCache,
 } from '../state/quotaStore';
 import { POOL_GROUP_SHORT_LABELS } from '../../../src/shared/models.ts';
-import { toPercentFloor } from '../../../src/shared/percent.ts';
 import { formatTime, useTimeFormat, type TimeFormat } from '../utils/time';
 import { Card } from './Card';
 import { Icon } from './Icon';
@@ -82,30 +74,6 @@ const probeAge = (iso: string, nowMs: number): string => {
   return minutes < 1 ? 'just now' : `${minutes}m ago`;
 };
 
-const parseRoutineOpensInMs = (detail: string): number | null => {
-  const resetMatch = /Reset in ([\d.]+)h/i.exec(detail);
-  if (!resetMatch) return null;
-  const resetHours = Number(resetMatch[1]);
-  if (!Number.isFinite(resetHours)) return null;
-  const openAtMatch = /opens at <=([\d.]+)h/i.exec(detail);
-  const openAtHours = openAtMatch ? Number(openAtMatch[1]) : 0;
-  const waitHours = Math.max(0, resetHours - (Number.isFinite(openAtHours) ? openAtHours : 0));
-  return waitHours * 3_600_000;
-};
-
-const parseRoutineWindowThreshold = (detail: string): string | null => {
-  const match = /opens at <=([\d.]+h)/i.exec(detail);
-  return match ? `${match[1]} before reset` : null;
-};
-
-const parseBurnWaitMsFromHeadline = (headline: string): number | null => {
-  const match = /burn in (?:(\d+)h\s*)?(?:(\d+)m)?/i.exec(headline);
-  if (!match || (!match[1] && !match[2])) return null;
-  const hours = match[1] ? Number(match[1]) : 0;
-  const minutes = match[2] ? Number(match[2]) : 0;
-  return (hours * 60 + minutes) * 60_000;
-};
-
 const formatWallClockTarget = (
   iso: string,
   nowMs: number,
@@ -128,8 +96,7 @@ const formatWallClockTarget = (
 const deriveFallbackSummary = (
   tier: keyof DispatchForecast['gates'],
   gate: ForecastTierGate,
-  live: ForecastLiveDetails | null,
-  waitingRoutineCount: number | null
+  live: ForecastLiveDetails | null
 ): string => {
   if (gate.summary) return gate.summary;
   if (gate.status === 'off') {
@@ -157,139 +124,9 @@ const deriveFallbackSummary = (
     const ready = live?.readyRoutineCount ?? 0;
     if (gate.status === 'ready') return ready > 0 ? `${ready} ready` : 'Ready';
     if (/cycle/i.test(gate.reason)) return 'Cycle done';
-    if (waitingRoutineCount && waitingRoutineCount > 0) return `${waitingRoutineCount} armed`;
     return gate.status === 'blocked' ? 'Blocked' : 'Waiting';
   }
   return gate.status;
-};
-
-const hydrateLegacyLive = async (
-  forecast: DispatchForecast,
-  quota: QuotaSnapshot[]
-): Promise<{ live: ForecastLiveDetails; waitingRoutineCount: number }> => {
-  const [executingRes, claimedRes, backlogRes, routinesRes, runnersRes] = await Promise.allSettled([
-    getTasks({ status: 'executing', limit: 5 }),
-    getTasks({ status: 'claimed', limit: 5 }),
-    getBacklogPage({ scope: 'active', limit: 10 }),
-    getRoutines(),
-    getRunners(),
-  ]);
-
-  const executing = executingRes.status === 'fulfilled' ? executingRes.value.tasks : [];
-  const claimed = claimedRes.status === 'fulfilled' ? claimedRes.value.tasks : [];
-  const activeTasks = [...executing, ...claimed];
-
-  const runners = runnersRes.status === 'fulfilled' ? runnersRes.value.runners : [];
-  const runnerNames = new Map(runners.map((runner) => [runner.runnerId, runner.name]));
-  const runnersOnline = runners.filter(
-    (runner) => runner.enabled && runner.status !== 'offline'
-  ).length;
-
-  const backlogTasks = backlogRes.status === 'fulfilled' ? backlogRes.value.tasks : [];
-  const pendingBacklog = backlogTasks.filter((item) => item.status === 'pending');
-
-  const routines = routinesRes.status === 'fulfilled' ? routinesRes.value : [];
-  const enabledRoutines = routines.filter((routine) => routine.enabled);
-  const readyRoutines = enabledRoutines.filter((routine) => routine.eligibility?.state === 'ready');
-  const waitingRoutines = enabledRoutines
-    .filter((routine) => routine.eligibility?.state === 'waiting_window')
-    .sort(
-      (a, b) =>
-        (parseRoutineOpensInMs(a.eligibility?.detail ?? '') ?? Number.POSITIVE_INFINITY) -
-        (parseRoutineOpensInMs(b.eligibility?.detail ?? '') ?? Number.POSITIVE_INFINITY)
-    );
-
-  const firstRun = activeTasks[0];
-  const activeRun = firstRun
-    ? {
-        id: firstRun.id,
-        title: firstRun.title,
-        poolGroup: firstRun.poolGroup,
-        startedAt: firstRun.claimedAt ?? firstRun.createdAt,
-        runnerName: firstRun.runnerId ? (runnerNames.get(firstRun.runnerId) ?? null) : null,
-      }
-    : null;
-
-  let nextUp: ForecastLiveDetails['nextUp'] = null;
-  if (readyRoutines[0]) {
-    nextUp = {
-      kind: 'routine',
-      title: readyRoutines[0].title,
-      poolGroup: forecast.pool,
-      detail:
-        runnersOnline === 0
-          ? '0 runners online'
-          : activeTasks.length > 0
-            ? 'waits for runner slot'
-            : 'dispatching next tick',
-    };
-  } else if (pendingBacklog[0]) {
-    nextUp = {
-      kind: 'backlog',
-      title: pendingBacklog[0].title,
-      poolGroup: forecast.pool,
-      detail:
-        runnersOnline === 0
-          ? '0 runners online'
-          : activeTasks.length > 0
-            ? 'waits for runner slot'
-            : 'queued',
-    };
-  } else if (waitingRoutines[0]) {
-    const threshold = parseRoutineWindowThreshold(waitingRoutines[0].eligibility?.detail ?? '');
-    nextUp = {
-      kind: 'routine',
-      title: waitingRoutines[0].title,
-      poolGroup: forecast.pool,
-      detail: threshold ?? 'at burn window',
-    };
-  }
-
-  let window: ForecastLiveDetails['window'] = null;
-  if (forecast.state === 'burning' && forecast.pool) {
-    const matchPool = quota.find((entry) => entry.poolGroup === forecast.pool);
-    if (matchPool?.resetTime && Number.isFinite(Date.parse(matchPool.resetTime))) {
-      const endsAtMs = Date.parse(matchPool.resetTime);
-      const startedAtMs = Math.min(Date.now(), endsAtMs - 6 * 3_600_000);
-      window = {
-        kind: 'burn_active',
-        poolGroup: forecast.pool,
-        startedAt: new Date(startedAtMs).toISOString(),
-        endsAt: matchPool.resetTime,
-        headroomPercent: toPercentFloor(Math.max(0, Math.min(1, matchPool.remainingFraction))),
-      };
-    }
-  } else if (forecast.state === 'armed') {
-    const routineWaitMs =
-      pendingBacklog.length === 0 && waitingRoutines[0]
-        ? parseRoutineOpensInMs(waitingRoutines[0].eligibility?.detail ?? '')
-        : null;
-    const waitMs = routineWaitMs ?? parseBurnWaitMsFromHeadline(forecast.headline);
-    if (waitMs !== null) {
-      const baseMs = Date.parse(forecast.evaluatedAt);
-      const anchorMs = Number.isFinite(baseMs) ? baseMs : Date.now();
-      window = {
-        kind: 'burn_upcoming',
-        poolGroup: forecast.pool,
-        startedAt: new Date(anchorMs).toISOString(),
-        endsAt: new Date(anchorMs + waitMs).toISOString(),
-        headroomPercent: null,
-      };
-    }
-  }
-
-  return {
-    live: {
-      runnersOnline,
-      activeCount: activeTasks.length,
-      pendingBacklogCount: pendingBacklog.length,
-      readyRoutineCount: readyRoutines.length,
-      activeRun,
-      nextUp,
-      window,
-    },
-    waitingRoutineCount: waitingRoutines.length,
-  };
 };
 
 interface VerdictBarProps {
@@ -311,8 +148,6 @@ export const VerdictBar = ({
 }: VerdictBarProps) => {
   const [timeFormat] = useTimeFormat();
   const [forecast, setForecast] = useState<DispatchForecast | null>(() => readForecastCache());
-  const [legacyLive, setLegacyLive] = useState<ForecastLiveDetails | null>(null);
-  const [legacyWaitingRoutines, setLegacyWaitingRoutines] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [openDetail, setOpenDetail] = useState<DetailKey | null>(null);
   const [resuming, setResuming] = useState(false);
@@ -333,17 +168,6 @@ export const VerdictBar = ({
           setForecast(safe);
           writeUiCache(FORECAST_CACHE_KEY, safe);
           setFailed(false);
-          if (safe.live) {
-            setLegacyLive(null);
-            setLegacyWaitingRoutines(null);
-          } else if (coordinatorEnabled) {
-            void hydrateLegacyLive(safe, quota).then((hydrated) => {
-              if (!cancelled) {
-                setLegacyLive(hydrated.live);
-                setLegacyWaitingRoutines(hydrated.waitingRoutineCount);
-              }
-            });
-          }
         })
         .catch(() => {
           if (!cancelled) setFailed(true);
@@ -377,7 +201,7 @@ export const VerdictBar = ({
     }
   };
 
-  const live = forecast?.live ?? legacyLive;
+  const live = forecast?.live ?? null;
   const needsSecondTick = Boolean(
     live?.activeRun || live?.window?.kind === 'burn_active' || live?.window?.kind === 'quench'
   );
@@ -677,7 +501,7 @@ export const VerdictBar = ({
           <div class="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5">
             {TIERS.map(({ key, label }) => {
               const gate = forecast.gates[key];
-              const summary = deriveFallbackSummary(key, gate, live, legacyWaitingRoutines);
+              const summary = deriveFallbackSummary(key, gate, live);
               const open = openDetail === key;
               return (
                 <button

@@ -6,6 +6,7 @@ import { ROUTINE_TEMPLATES } from '../../config/routineTemplates';
 import type { PrPolicy } from '../../types';
 import { Button } from '../Button';
 import { Icon } from '../Icon';
+import { ToggleSwitch } from '../ToggleSwitch';
 import { ModelCascadeField } from './ModelCascadeField';
 import { ComposerRepositoryField } from './composer/ComposerRepositoryField';
 import { ComposerRoutineSchedule } from './composer/ComposerRoutineSchedule';
@@ -17,7 +18,6 @@ import {
   labelClass,
   MODE_LABELS,
   MODES,
-  parseBounded,
 } from './composer/composerFields';
 import { useComposerForm } from './composer/useComposerForm';
 import type { ComposerInitial, ComposerPayload } from './composer/useComposerForm';
@@ -84,10 +84,8 @@ export const UnifiedTaskComposer = ({
     setCascade,
     prPolicy,
     setPrPolicy,
-    priority,
-    setPriority,
-    advancedOpen,
-    setAdvancedOpen,
+    autoCreatePr,
+    setAutoCreatePr,
     submitLabel,
     submitDisabled,
     handleSubmit,
@@ -222,35 +220,53 @@ export const UnifiedTaskComposer = ({
           />
         </div>
 
-        <div class="flex flex-col gap-1.5">
-          <label for="composer-pr-policy" class={labelClass}>
-            PR Policy
-          </label>
-          <div class="relative">
-            <select
-              id="composer-pr-policy"
-              name="prPolicy"
-              class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
-              value={prPolicy ?? ''}
-              onChange={(event) => {
-                const next = (event.target as HTMLSelectElement).value;
-                setPrPolicy(next === '' ? null : (next as PrPolicy));
-              }}
-            >
-              {mode === 'routine' && <option value="">Inherit from Settings</option>}
-              {PR_POLICY_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <Icon
-              icon={faChevronDown}
-              class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
+        {mode === 'backlog' ? (
+          <div class="flex items-start justify-between gap-3 rounded-lg border border-pine-highlight bg-pine-base/40 px-3 py-2.5 md:col-span-2">
+            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class={labelClass}>Auto-create PR</span>
+              <p class={hintClass}>
+                Open a pull request automatically when the run commits changes (respects the global
+                PR Policy in Settings).
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={autoCreatePr}
+              onChange={setAutoCreatePr}
+              label="Auto-create PR"
+              size="sm"
             />
           </div>
-          <p class={hintClass}>{prPolicy ? PR_POLICY_HINTS[prPolicy] : INHERIT_PR_POLICY_HINT}</p>
-        </div>
+        ) : (
+          <div class="flex flex-col gap-1.5">
+            <label for="composer-pr-policy" class={labelClass}>
+              PR Policy
+            </label>
+            <div class="relative">
+              <select
+                id="composer-pr-policy"
+                name="prPolicy"
+                class={`cursor-pointer appearance-none pr-9 ${fieldClass}`}
+                value={prPolicy ?? ''}
+                onChange={(event) => {
+                  const next = (event.target as HTMLSelectElement).value;
+                  setPrPolicy(next === '' ? null : (next as PrPolicy));
+                }}
+              >
+                {mode === 'routine' && <option value="">Inherit from Settings</option>}
+                {PR_POLICY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <Icon
+                icon={faChevronDown}
+                class="pointer-events-none absolute top-1/2 right-3 size-3 -translate-y-1/2 text-pine-subtle"
+              />
+            </div>
+            <p class={hintClass}>{prPolicy ? PR_POLICY_HINTS[prPolicy] : INHERIT_PR_POLICY_HINT}</p>
+          </div>
+        )}
 
         {mode === 'routine' && (
           <ComposerRoutineSchedule
@@ -286,37 +302,6 @@ export const UnifiedTaskComposer = ({
           The runner has no other context: state the objective and the check that proves it done.
         </p>
       </div>
-
-      {mode === 'backlog' && (
-        <details
-          class="rounded-lg border border-pine-highlight bg-pine-base/40"
-          open={advancedOpen}
-          onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-        >
-          <summary class="cursor-pointer px-3 py-2 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden">
-            Advanced Overrides
-          </summary>
-          <div class="grid grid-cols-1 gap-4 border-t border-pine-highlight p-3">
-            <div class="flex flex-col gap-1.5">
-              <label for="composer-priority" class={labelClass}>
-                Priority (lower runs first)
-              </label>
-              <input
-                id="composer-priority"
-                name="priorityOrder"
-                type="number"
-                min={0}
-                max={9999}
-                step={1}
-                class={`font-mono ${fieldClass}`}
-                value={priority}
-                aria-invalid={parseBounded(priority, 0, 9999) === null}
-                onInput={(event) => setPriority((event.target as HTMLInputElement).value)}
-              />
-            </div>
-          </div>
-        </details>
-      )}
 
       {error && (
         <p

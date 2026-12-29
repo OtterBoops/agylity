@@ -39,7 +39,6 @@ export interface DestinationInputs {
   notificationWebhookUrl?: string | undefined;
   webhookSecret?: string | undefined;
   webhookCustomHeaders?: Record<string, string> | undefined;
-  webhookPingOwner?: boolean | undefined;
 }
 
 const isSet = (value: unknown): boolean =>
@@ -102,7 +101,7 @@ const seedWebhook = (config: DestinationInputs): NotificationDestination | null 
     type: 'webhook',
     label: DESTINATION_LABELS.webhook,
     enabled: true,
-    pingOwner: config.webhookPingOwner !== false,
+    pingOwner: true,
     config: values,
   };
 };
@@ -125,10 +124,7 @@ export const seedNotificationDestinations = (
         type,
         label: DESTINATION_LABELS[type],
         enabled: true,
-        pingOwner:
-          type === 'discord'
-            ? config.discordPingOwner !== false
-            : config.webhookPingOwner !== false,
+        pingOwner: type === 'discord' ? config.discordPingOwner !== false : true,
         config: {},
       }
     );

@@ -586,7 +586,6 @@ interface BacklogTaskPatch {
   repositoryId?: string;
   cascade?: CascadeHop[];
   autoCreatePr?: boolean;
-  priorityOrder?: number;
   status?: BacklogStatus;
 }
 

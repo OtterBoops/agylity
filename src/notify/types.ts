@@ -96,6 +96,8 @@ export interface TaskActionResult {
 export interface NotifierOptions {
   /** Overrides the adapter's default name; destination instances use `<type>:<id>`. */
   channelName?: string;
+  /** Per-destination owner ping toggle passed directly from NotificationDestination. */
+  pingOwner?: boolean;
   onDispatchRequested?: (req: DispatchRequest) => Promise<DispatchResult>;
   onContinueRequested?: (
     req: DispatchRequest & { taskId?: string; branchName?: string }

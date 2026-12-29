@@ -10,15 +10,6 @@ export const NotifyTestRequestSchema = z.object({
   preview: z
     .enum(['alert', 'queued', 'completed', 'failed', 'early_reset', 'runner_health', 'notice'])
     .optional(),
-  channel: z.string().optional(),
-  notificationWebhookUrl: z.string().optional(),
-  webhookUrl: z.string().optional(),
-  webhookSecret: z.string().optional(),
-  discordToken: z.string().optional(),
-  discordNotificationChannelId: z.string().optional(),
-  discordChannelId: z.string().optional(),
-  discordOwnerUserId: z.string().optional(),
-  discordPingOwner: z.boolean().optional(),
 });
 
 /** Also the 400 body: a delivery that reports failure keeps this shape with `success: false`. */
@@ -130,7 +121,7 @@ export const DispatchForecastSchema = z.object({
   }),
   overageAllowed: z.boolean(),
   warnings: z.array(z.string()),
-  live: ForecastLiveDetailsSchema.optional(),
+  live: ForecastLiveDetailsSchema,
 });
 
 export const DispatchEligibilitySchema = z.object({

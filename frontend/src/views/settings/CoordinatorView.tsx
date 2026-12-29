@@ -69,52 +69,54 @@ export const CoordinatorView = ({ config, onChanged }: CoordinatorViewProps) => 
   }
 
   return (
-    <SettingsLayout>
-      <SettingsForm
-        title="Model &amp; Quota Safety"
-        fields={DISPATCH_SAFETY_FIELDS}
-        config={config}
-        onSaved={onChanged}
-        modelOptions={toModelOptions(catalog.models)}
-      />
+    <SettingsLayout wide>
+      <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+        <SettingsForm
+          title="Model &amp; Quota Safety"
+          fields={DISPATCH_SAFETY_FIELDS}
+          config={config}
+          onSaved={onChanged}
+          modelOptions={toModelOptions(catalog.models)}
+        />
 
-      <SettingsForm
-        title="Git &amp; GitHub"
-        fields={GIT_GITHUB_FIELDS}
-        config={config}
-        onSaved={onChanged}
-      />
+        <SettingsForm
+          title="Git &amp; GitHub"
+          fields={GIT_GITHUB_FIELDS}
+          config={config}
+          onSaved={onChanged}
+        />
 
-      <SettingsForm
-        title="Autonomous Scheduling"
-        fields={SCHEDULING_FIELDS}
-        config={config}
-        onSaved={onChanged}
-        modelOptions={toModelOptions(catalog.models)}
-      />
+        <SettingsForm
+          title="Autonomous Scheduling"
+          fields={SCHEDULING_FIELDS}
+          config={config}
+          onSaved={onChanged}
+          modelOptions={toModelOptions(catalog.models)}
+        />
 
-      <Card class="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
-        <div class="flex min-w-0 flex-1 flex-col gap-1">
-          <div class="flex items-center gap-2">
-            <Icon icon={faClipboardCheck} class="size-4 text-pine-iris" />
-            <h3 class="text-sm font-semibold text-pine-text">Routine Audit</h3>
+        <Card class="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+          <div class="flex min-w-0 flex-1 flex-col gap-1">
+            <div class="flex items-center gap-2">
+              <Icon icon={faClipboardCheck} class="size-4 text-pine-iris" />
+              <h3 class="text-sm font-semibold text-pine-text">Routine Audit</h3>
+            </div>
+            <p class="text-xs text-pine-subtle">
+              Inspect per-routine run stats, no-op rates, and PR outcomes, or run an optional
+              on-demand LLM audit to catch overlapping prompts and stale schedules.
+            </p>
           </div>
-          <p class="text-xs text-pine-subtle">
-            Inspect per-routine run stats, no-op rates, and PR outcomes, or run an optional
-            on-demand LLM audit to catch overlapping prompts and stale schedules.
-          </p>
-        </div>
-        <Button
-          tone="neutral"
-          variant="soft"
-          size="sm"
-          icon={faClipboardCheck}
-          iconClass="text-pine-iris"
-          onClick={handleOpenAudit}
-        >
-          <span>Audit Routines</span>
-        </Button>
-      </Card>
+          <Button
+            tone="neutral"
+            variant="soft"
+            size="sm"
+            icon={faClipboardCheck}
+            iconClass="text-pine-iris"
+            onClick={handleOpenAudit}
+          >
+            <span>Audit Routines</span>
+          </Button>
+        </Card>
+      </div>
 
       {auditOpen && (
         <RoutineAuditDrawer

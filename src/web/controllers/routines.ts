@@ -39,7 +39,6 @@ const ROUTINE_PATCH_FIELDS = [
   'prPolicy',
   'prMode',
   'enabled',
-  'sortOrder',
   'triggerBeforeResetHours',
   'triggerMode',
   'minHeadroomPercent',
@@ -242,7 +241,6 @@ export const handleRoutineTasks = async (
       prPolicy: policyParsed.value,
       prMode: (payload.prMode as RoutinePrMode | undefined) ?? 'per_run',
       enabled: payload.enabled !== false,
-      sortOrder: toFiniteNumberOrUndefined(payload.sortOrder) ?? 0,
       triggerBeforeResetHours:
         payload.triggerBeforeResetHours === null
           ? null

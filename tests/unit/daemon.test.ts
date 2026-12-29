@@ -61,7 +61,7 @@ const withDaemon = async (
     const statePath = path.join(dir, 'state.json');
     const ctx = { dir, dbPath, statePath };
     const options = typeof buildOptions === 'function' ? await buildOptions(ctx) : buildOptions;
-    const daemon = await createDaemon({ dbPath, statePath, autoCheckOnStart: false, ...options });
+    const daemon = await createDaemon({ dbPath, autoCheckOnStart: false, ...options });
     try {
       await fn(daemon, ctx);
     } finally {
@@ -74,11 +74,9 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('applies explicit createDaemon() options to the config the subsystems read', async () => {
       return withTempDir('daemon_init_', async (dir) => {
         const dbPath = path.join(dir, 'test.db');
-        const statePath = path.join(dir, 'state.json');
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           autoCheckOnStart: false,
           config: {
             webUiEnabled: false,
@@ -101,7 +99,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('initializes notifier, loads state, and triggers initial quota check on start()', async () => {
       return withTempDir('daemon_start_', async (dir) => {
         const dbPath = path.join(dir, 'test.db');
-        const statePath = path.join(dir, 'state.json');
 
         const notifiedAlerts: QuotaAlert[] = [];
         class MockNotifier extends NotifierStub {
@@ -132,7 +129,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           quotaClient: mockClient,
           notifier: mockNotifier,
           autoCheckOnStart: true,
@@ -162,7 +158,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('handles quota client errors gracefully without crashing or throwing', async () => {
       return withTempDir('daemon_err_', async (dir) => {
         const dbPath = path.join(dir, 'test.db');
-        const statePath = path.join(dir, 'state.json');
 
         const failingClient = new ConnectRpcQuotaClient({
           fetchFn: async () => {
@@ -174,7 +169,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           quotaClient: failingClient,
           autoCheckOnStart: true,
         });
@@ -204,7 +198,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath: path.join(dir, 'test.db'),
-          statePath: path.join(dir, 'state.json'),
           quotaClient,
           notifier: new NotifierStub(),
           autoCheckOnStart: true,
@@ -231,11 +224,9 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
   it('applies the configured logLevel to the root logger so unrelated namespaces inherit it', async () => {
     return withTempDir('daemon_loglevel_', async (dir) => {
       const dbPath = path.join(dir, 'test.db');
-      const statePath = path.join(dir, 'state.json');
 
       const daemon = await createDaemon({
         dbPath,
-        statePath,
         autoCheckOnStart: false,
         config: {
           webUiEnabled: false,
@@ -256,11 +247,9 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('spawns web server when webUiEnabled is true and binds ephemeral port', async () => {
       return withTempDir('daemon_web_on_', async (dir) => {
         const dbPath = path.join(dir, 'test.db');
-        const statePath = path.join(dir, 'state.json');
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           autoCheckOnStart: false,
           config: {
             webUiEnabled: true,
@@ -294,7 +283,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath: path.join(dir, 'test.db'),
-          statePath: path.join(dir, 'state.json'),
           autoCheckOnStart: false,
           notifier,
           config: {
@@ -319,11 +307,9 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('leaves webServer undefined when webUiEnabled is false (Zero-Overhead)', async () => {
       return withTempDir('daemon_web_off_', async (dir) => {
         const dbPath = path.join(dir, 'test.db');
-        const statePath = path.join(dir, 'state.json');
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           autoCheckOnStart: false,
           config: {
             webUiEnabled: false,
@@ -343,7 +329,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('shuts down all subsystems in strict graceful sequence', async () => {
       return withTempDir('daemon_shutdown_', async (dir) => {
         const dbPath = path.join(dir, 'test.db');
-        const statePath = path.join(dir, 'state.json');
 
         let notifierShutdownCalled = false;
         class TrackedNotifier extends NotifierStub {
@@ -357,7 +342,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await startDaemon({
           dbPath,
-          statePath,
           notifier: trackedNotifier,
           autoCheckOnStart: false,
           config: {
@@ -385,11 +369,9 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('handles idempotent shutdown() without errors or double-close exceptions', async () => {
       return withTempDir('daemon_idempotent_', async (dir) => {
         const dbPath = path.join(dir, 'test.db');
-        const statePath = path.join(dir, 'state.json');
 
         const daemon = await startDaemon({
           dbPath,
-          statePath,
           autoCheckOnStart: false,
           config: {
             webUiEnabled: false,
@@ -412,11 +394,9 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('dynamically reschedules sentry timer when quotaCheckIntervalSeconds override changes', async () => {
       return withTempDir('daemon_resched_', async (dir) => {
         const dbPath = path.join(dir, 'test.db');
-        const statePath = path.join(dir, 'state.json');
 
         const daemon = await startDaemon({
           dbPath,
-          statePath,
           autoCheckOnStart: false,
           config: {
             webUiEnabled: false,
@@ -451,9 +431,8 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
     it('derives ConnectRpcQuotaClient minRefreshIntervalMs from quotaCheckIntervalSeconds', async () => {
       return withDaemon(
         'daemon_quota_refresh_window_',
-        ({ dbPath, statePath }) => ({
+        ({ dbPath }) => ({
           dbPath,
-          statePath,
           autoCheckOnStart: false,
           logger: quietAgyLogger(),
           config: {
@@ -530,7 +509,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           quotaClient: mockClient,
           notifier: new RecordingNotifier(),
           sentryState,
@@ -607,7 +585,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         let remainingFraction = 1;
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           quotaClient: {
             async fetchQuota(): Promise<QuotaSnapshot[]> {
               return [
@@ -706,7 +683,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           quotaClient: {
             async fetchQuota(): Promise<QuotaSnapshot[]> {
               return [
@@ -787,7 +763,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
         const spikedResetTime = new Date(now + 168 * 3600 * 1000).toISOString();
         const daemon = await createDaemon({
           dbPath: path.join(dir, 'test.db'),
-          statePath,
           sentryState,
           quotaClient: {
             async fetchQuota(): Promise<QuotaSnapshot[]> {
@@ -907,7 +882,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           sentryState,
           quotaClient: {
             async fetchQuota(): Promise<QuotaSnapshot[]> {
@@ -986,7 +960,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath,
-          statePath: path.join(dir, 'state.json'),
           notifier: new RecordingNotifier(),
           autoCheckOnStart: false,
           config: { webUiEnabled: false },
@@ -1087,7 +1060,6 @@ describe('Unit Tests: Daemon Lifecycle & Packaging (Milestone 6)', () => {
 
         const daemon = await createDaemon({
           dbPath,
-          statePath,
           quotaClient: mockClient,
           notifier: new RecordingNotifier(),
           sentryState,
@@ -1388,7 +1360,6 @@ describe('Daemon: idle-only agy update', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient,
         agyUpdater: {
           getVersion: async () => null,
@@ -1438,7 +1409,6 @@ describe('Daemon: idle-only agy update', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient,
         agyUpdater: {
           getVersion: async () => '0.1.0',
@@ -1491,7 +1461,6 @@ describe('Daemon: live settings overrides', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             return [];
@@ -1557,7 +1526,6 @@ describe('Daemon: live settings overrides', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             return [];
@@ -1609,7 +1577,6 @@ describe('Daemon: robustness under hostile timers and overlapping work', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             return [];
@@ -1646,7 +1613,6 @@ describe('Daemon: robustness under hostile timers and overlapping work', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             return [];
@@ -1695,7 +1661,6 @@ describe('Daemon: robustness under hostile timers and overlapping work', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             probeStarted.resolve();
@@ -1744,7 +1709,6 @@ describe('Daemon: robustness under hostile timers and overlapping work', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             return [];
@@ -1781,7 +1745,6 @@ describe('Daemon: robustness under hostile timers and overlapping work', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             return [];
@@ -1824,7 +1787,6 @@ describe('Daemon: robustness under hostile timers and overlapping work', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             checks++;
@@ -1863,7 +1825,6 @@ describe('Epoch-zero early-reset notices', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         notifier: new RecordingNotifier(),
         autoCheckOnStart: false,
         config: { webUiEnabled: false },
@@ -1923,7 +1884,6 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
       const resetTime = new Date(now + 10 * 3600_000).toISOString();
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         notifier: new SuppressedNotifier(),
         logger: testLogger,
         autoCheckOnStart: false,
@@ -1986,7 +1946,6 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
       const notifier = new CountingNotifier();
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         notifier,
         autoCheckOnStart: false,
         logger: quietAgyLogger(),
@@ -2015,7 +1974,6 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
       const now = Date.now();
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         notifier: new RecordingNotifier(),
         autoCheckOnStart: false,
         logger: quietAgyLogger(),
@@ -2075,7 +2033,6 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         notifier: new CountingInitNotifier(),
         autoCheckOnStart: false,
         logger: quietAgyLogger(),
@@ -2120,7 +2077,6 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         notifier: new SignalingNotifier(),
         autoCheckOnStart: false,
         logger: quietAgyLogger(),
@@ -2165,7 +2121,6 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: failingClient,
         notifier,
         autoCheckOnStart: false,
@@ -2203,7 +2158,6 @@ describe('Daemon: suppressed alerts and startup/shutdown races', () => {
       };
       const daemon = await createDaemon({
         dbPath,
-        statePath,
         quotaClient: failingClient,
         sentryState,
         notifier: new NotifierStub(),
@@ -2259,7 +2213,6 @@ describe('CLI auth expiry notices', () => {
 
     return createDaemon({
       dbPath: path.join(dir, 'test.db'),
-      statePath: path.join(dir, 'state.json'),
       quotaClient: {
         async fetchQuota(): Promise<QuotaSnapshot[]> {
           if (state.fail) throw state.error ?? authError();
@@ -2362,7 +2315,6 @@ describe('Daemon: pools with no reset window', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             return snapshots;
@@ -2436,7 +2388,6 @@ describe('Daemon: early-reset delivery outcomes', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         notifier: new FlakyNotifier(),
         autoCheckOnStart: false,
         logger: testLogger,
@@ -2490,7 +2441,6 @@ describe('Daemon: early-reset delivery outcomes', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         notifier: new SuppressedNotifier(),
         autoCheckOnStart: false,
         config: { webUiEnabled: false },
@@ -2524,7 +2474,6 @@ describe('Daemon: early-reset delivery outcomes', () => {
 
       const daemon = await createDaemon({
         dbPath: path.join(dir, 'test.db'),
-        statePath: path.join(dir, 'state.json'),
         quotaClient: {
           async fetchQuota(): Promise<QuotaSnapshot[]> {
             return [];

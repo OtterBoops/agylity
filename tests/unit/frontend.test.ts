@@ -653,7 +653,6 @@ describe('Frontend: single GitHub issue import', () => {
       repositoryId: 'repo-one',
       cascade: [],
       autoCreatePr: true,
-      priorityOrder: 0,
       status: 'pending',
       attemptCount: 0,
       maxAttempts: 2,

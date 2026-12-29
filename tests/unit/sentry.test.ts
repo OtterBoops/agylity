@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { existsSync, readdirSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
@@ -653,73 +653,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.deepEqual(manager.getPoolState('claude')?.firedMilestones, []);
     });
 
-    it('quarantines a corrupt pre-SQLite state file and initializes fresh state', async () => {
-      writeFileSync(stateFile, '{"version": 1, "pools": INVALID_JSON_SYNTAX', 'utf-8');
-
-      const manager = openState(stateFile);
-      const state = await manager.load();
-
-      assert.equal(state.version, 1);
-      assert.deepEqual(state.pools, {});
-
-      const quarantined = readdirSync(testDir).filter((f) => f.includes('.corrupt.'));
-      assert.equal(quarantined.length, 1);
-    });
-
-    it('imports a legacy state file keyed by the pre-merge pool groups', async () => {
-      writeFileSync(
-        stateFile,
-        JSON.stringify({
-          version: 1,
-          lastProbeAt: '2026-11-01T00:00:00Z',
-          lastProbeSource: 'connect_rpc',
-          pools: {
-            'gemini-flash': {
-              resetTime: '2026-11-20T00:00:00Z',
-              remainingFraction: 0.4,
-              firedMilestones: ['24h'],
-            },
-            'gemini-flash:gemini-pro': {
-              resetTime: '2026-11-20T00:00:00Z',
-              remainingFraction: 0.2,
-              firedMilestones: [],
-            },
-            'gemini-hydrogen': {
-              resetTime: '2026-11-25T00:00:00Z',
-              remainingFraction: 0.9,
-              firedMilestones: [],
-            },
-          },
-          earlyResetNotice: {
-            detectedAt: '2026-11-01T00:00:00Z',
-            pools: [
-              {
-                poolId: 'gemini-flash',
-                previousRemainingFraction: 0.1,
-                remainingFraction: 0.9,
-                previousResetTime: '2026-10-30T00:00:00Z',
-                resetTime: '2026-11-20T00:00:00Z',
-              },
-            ],
-          },
-        }),
-        'utf-8'
-      );
-
-      const manager = openState(stateFile);
-      const state = await manager.load();
-
-      assert.deepEqual(Object.keys(state.pools).sort(), ['gemini', 'gemini:gemini-pro']);
-      // Both legacy Gemini keys collapse onto one id, so the newer quota cycle decides which state survives; the suffixed pool keeps its own id with only the prefix rewritten.
-      assert.equal(state.pools['gemini']?.remainingFraction, 0.9);
-      assert.equal(state.pools['gemini:gemini-pro']?.remainingFraction, 0.2);
-      assert.equal(state.earlyResetNotice?.pools[0]?.poolId, 'gemini');
-      assert.deepEqual(
-        readdirSync(testDir).filter((f) => f.includes('.corrupt.')),
-        []
-      );
-    });
-
     it('clears the early-reset notice when every pool it names is retired', async () => {
       const manager = openState(stateFile);
       await manager.load();
@@ -755,21 +688,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const reopened = openState(stateFile);
       await reopened.load();
       assert.equal(reopened.getEarlyResetNotice(), null);
-    });
-
-    it('leaves a valid state file alone when the read fails for a reason other than its content', async () => {
-      // A directory at the state path makes the read throw EISDIR, not a parse or validation error.
-      const dirAsStatePath = join(testDir, 'state-as-dir');
-      mkdirSync(dirAsStatePath, { recursive: true });
-
-      const manager = openState(dirAsStatePath);
-      const state = await manager.load();
-
-      assert.equal(state.version, 1);
-      assert.deepEqual(state.pools, {});
-      // Quarantining here would rename a file nothing is wrong with; nothing may be created.
-      const quarantined = readdirSync(testDir).filter((f) => f.includes('.corrupt.'));
-      assert.equal(quarantined.length, 0);
     });
 
     it('lists a corrupt alert ledger without throwing or losing the page', () => {
@@ -2866,7 +2784,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.equal(samples[23]?.remainingFraction, 1 - 29 * 0.02);
     });
 
-    it('round-trips samples and still loads a state file written before them', async () => {
+    it('round-trips samples through SQLite state storage', async () => {
       const manager = openState();
       manager.updatePoolQuota('claude', 0.8, cycleReset, NOW_MS);
       manager.updatePoolQuota('claude', 0.7, cycleReset, NOW_MS + 30 * MINUTE_MS);
@@ -2875,24 +2793,6 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const reloaded = openState();
       await reloaded.load();
       assert.equal(reloaded.getPoolState('claude')?.samples?.length, 2);
-
-      const legacyFile = join(testDir, 'legacy.json');
-      writeFileSync(
-        legacyFile,
-        JSON.stringify({
-          version: 1,
-          lastProbeAt: new Date(NOW_MS).toISOString(),
-          lastProbeSource: 'connect_rpc',
-          pools: { claude: { resetTime: cycleReset, remainingFraction: 0.5, firedMilestones: [] } },
-        }),
-        'utf-8'
-      );
-
-      const legacy = openState(legacyFile);
-      const loaded = await legacy.load();
-      assert.deepEqual(loaded.pools, {
-        claude: { resetTime: cycleReset, remainingFraction: 0.5, firedMilestones: [] },
-      });
     });
 
     it('projects nothing from fewer than two samples in the current cycle', () => {

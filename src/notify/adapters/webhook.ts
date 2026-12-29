@@ -208,7 +208,8 @@ export class WebhookNotifier implements Notifier {
   }
 
   private pingsOwner(kind?: NotificationKind): boolean {
-    return shouldPingOwner(this.config, this.config.webhookPingOwner, kind);
+    const destPing = this.config.destinations?.[0]?.pingOwner ?? this.options.pingOwner ?? true;
+    return shouldPingOwner(this.config, destPing, kind);
   }
 
   async notifyQuotaAlert(alert: QuotaAlert): Promise<DeliveryOutcome> {

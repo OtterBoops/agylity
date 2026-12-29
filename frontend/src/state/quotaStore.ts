@@ -95,8 +95,18 @@ const normalizeForecastGate = (value: unknown): ForecastTierGate => {
   };
 };
 
-const normalizeForecastLive = (value: unknown): ForecastLiveDetails | undefined => {
-  if (!isPlainRecord(value)) return undefined;
+const EMPTY_FORECAST_LIVE: ForecastLiveDetails = {
+  runnersOnline: 0,
+  activeCount: 0,
+  pendingBacklogCount: 0,
+  readyRoutineCount: 0,
+  activeRun: null,
+  nextUp: null,
+  window: null,
+};
+
+const normalizeForecastLive = (value: unknown): ForecastLiveDetails => {
+  if (!isPlainRecord(value)) return { ...EMPTY_FORECAST_LIVE };
   const activeRunRaw = isPlainRecord(value.activeRun) ? value.activeRun : null;
   const activeRun: ForecastActiveRun | null =
     activeRunRaw &&
@@ -188,7 +198,7 @@ export const normalizeDispatchForecast = (raw: unknown): DispatchForecast | null
     },
     overageAllowed: raw.overageAllowed === true,
     warnings,
-    ...(live ? { live } : {}),
+    live,
   };
 };
 

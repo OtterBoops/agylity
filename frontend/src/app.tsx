@@ -349,7 +349,6 @@ export const App = () => {
           repositoryId: payload.repositoryId,
           cascade: payload.cascade,
           autoCreatePr: payload.autoCreatePr,
-          priorityOrder: payload.priorityOrder,
         };
         if (payload.id) await updateBacklogTask(payload.id, body);
         else await createBacklogTask(body);

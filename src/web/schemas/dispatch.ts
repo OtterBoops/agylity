@@ -128,7 +128,6 @@ export const DispatchRequestSchema = z.object({
   continueBranch: z.string().optional(),
   existingPrUrl: z.string().optional(),
   expiresAt: z.string().optional(),
-  standingTaskId: z.string().optional(),
 });
 
 /** A refusal is this same body with `success: false` and a 4xx status instead of 200. */
@@ -136,7 +135,6 @@ export const DispatchResponseSchema = z.object({
   success: z.boolean(),
   status: TaskStatusSchema.optional(),
   taskId: z.string().optional(),
-  dispatchId: z.string().optional(),
   repo: z.string(),
   branchName: z.string().optional(),
   model: z.string().optional(),

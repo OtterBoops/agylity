@@ -42,7 +42,6 @@ export type ComposerPayload =
       prompt: string;
       cascade: CascadeHop[];
       autoCreatePr: boolean;
-      priorityOrder: number;
     }
   | {
       mode: 'routine';
@@ -117,22 +116,17 @@ export const useComposerForm = ({
         : defaultChain();
   const startMode: ComposerMode =
     lockedMode ?? (routineTemplate ? 'routine' : (initial?.mode ?? 'run'));
-  // A backlog row has no PR policy column: its stored autoCreatePr is the whole intent, and a new
-  // routine starts on inherit so it follows the Settings policy at dispatch time.
+  // A new routine starts on inherit so it follows the Settings policy at dispatch time.
   const seedPrPolicy: PrPolicy | null = routine
     ? (routine.prPolicy ?? null)
-    : backlog
-      ? backlog.autoCreatePr === false
-        ? 'none'
-        : 'docs_only'
-      : followUp
-        ? (followUp.prPolicy ?? 'docs_only')
-        : routineTemplate
-          ? routineTemplate.prPolicy
-          : startMode === 'routine'
-            ? null
-            : 'docs_only';
-  const seedPriority = backlog?.priorityOrder ?? 0;
+    : followUp
+      ? (followUp.prPolicy ?? 'docs_only')
+      : routineTemplate
+        ? routineTemplate.prPolicy
+        : startMode === 'routine'
+          ? null
+          : 'docs_only';
+  const seedAutoCreatePr = backlog?.autoCreatePr ?? true;
   const seedRepo = backlog?.repositoryId ?? routine?.repositoryId ?? followUp?.repositoryId ?? '';
   // Checkbox order is the target order, so the array is seeded whole rather than filtered later.
   const seedRepositoryIds: string[] = routine?.repositoryIds?.length
@@ -175,10 +169,9 @@ export const useComposerForm = ({
   const [prompt, setPrompt] = useState(seedPrompt);
   const [cascade, setCascade] = useState<CascadeHop[]>(seedCascade);
   const [prPolicy, setPrPolicy] = useState<PrPolicy | null>(seedPrPolicy);
-  const [priority, setPriority] = useState(String(seedPriority));
+  const [autoCreatePr, setAutoCreatePr] = useState<boolean>(seedAutoCreatePr);
   const [triggerHours, setTriggerHours] = useState(seedTriggerHours);
   const [minHeadroom, setMinHeadroom] = useState(seedMinHeadroom);
-  const [advancedOpen, setAdvancedOpen] = useState(Boolean(initial && seedPriority !== 0));
 
   const isLocked = lockedMode !== null;
   const isEditing = Boolean(backlog || routine);
@@ -194,7 +187,7 @@ export const useComposerForm = ({
     prompt,
     cascade,
     prPolicy,
-    priority,
+    autoCreatePr,
     triggerHours,
     minHeadroom,
   ]);
@@ -210,7 +203,7 @@ export const useComposerForm = ({
       seedPrompt,
       seedCascade,
       seedPrPolicy,
-      String(seedPriority),
+      seedAutoCreatePr,
       seedTriggerHours,
       seedMinHeadroom,
     ])
@@ -246,12 +239,7 @@ export const useComposerForm = ({
   const unaddedRepositories = routineRepoOptions.filter((repo) => !repositoryIds.includes(repo.id));
   const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
   const ready = repositorySelected && prompt.trim() !== '';
-  const priorityValid = parseBounded(priority, 0, 9999) !== null;
-  const submitDisabled =
-    submitting ||
-    !ready ||
-    (mode === 'routine' && !routineBoundsValid) ||
-    (mode === 'backlog' && !priorityValid);
+  const submitDisabled = submitting || !ready || (mode === 'routine' && !routineBoundsValid);
 
   const selectMode = (option: ComposerMode) => {
     setMode(option);
@@ -344,8 +332,7 @@ export const useComposerForm = ({
         title: cleanTitle,
         prompt: cleanPrompt,
         cascade: chain,
-        autoCreatePr: prPolicy !== 'none',
-        priorityOrder: parseBounded(priority, 0, 9999) ?? 0,
+        autoCreatePr,
       });
       return;
     }
@@ -407,10 +394,8 @@ export const useComposerForm = ({
     setCascade,
     prPolicy,
     setPrPolicy,
-    priority,
-    setPriority,
-    advancedOpen,
-    setAdvancedOpen,
+    autoCreatePr,
+    setAutoCreatePr,
     submitLabel,
     submitDisabled,
     handleSubmit,

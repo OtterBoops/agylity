@@ -338,7 +338,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       const raw = db.getRawDb();
       assert.deepEqual(
         appliedVersions(raw),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
       );
 
       const column = issueColumn(raw);
@@ -374,7 +374,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       assert.doesNotThrow(() => applyMigrations(raw));
 
       assert.deepEqual(appliedVersions(raw), before);
-      assert.equal(Math.max(...appliedVersions(raw)), 18);
+      assert.equal(Math.max(...appliedVersions(raw)), 19);
       assert.ok(issueColumn(raw), 'the re-run must leave the column in place');
     } finally {
       db.close();
@@ -395,11 +395,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
 
       // Rewind to the v5 shape rather than inventing a fixture: drop the v6 column and its record, and rewind v7 with it so the next apply runs the whole v6..v7 tail.
       raw.exec('ALTER TABLE swarm_tasks DROP COLUMN issue_urls_json');
-      raw
-        .prepare(
-          'DELETE FROM schema_migrations WHERE version IN (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18)'
-        )
-        .run();
+      raw.prepare('DELETE FROM schema_migrations WHERE version >= 6').run();
       assert.equal(issueColumn(raw), undefined);
       assert.deepEqual(appliedVersions(raw), [1, 2, 3, 4, 5]);
 
@@ -410,7 +406,7 @@ describe('Schema migration v6: swarm_tasks issue deliverables', () => {
       assert.equal(column.dflt_value, "'[]'");
       assert.deepEqual(
         appliedVersions(raw),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
       );
 
       const row = raw

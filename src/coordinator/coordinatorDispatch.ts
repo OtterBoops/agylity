@@ -54,14 +54,12 @@ export interface DispatchTaskRequest {
   continueBranch?: string;
   existingPrUrl?: string;
   expiresAt?: string;
-  standingTaskId?: string;
 }
 
 export interface DispatchTaskResponse {
   success: boolean;
   status?: SwarmTask['status'];
   taskId?: string;
-  dispatchId?: string;
   repo: string;
   branchName?: string;
   model?: string;
@@ -132,7 +130,7 @@ export const dispatchTask = async (
   const scheduleMode: ScheduleMode = req.scheduleMode ?? 'immediate';
   const allowOverage = Boolean(req.allowOverage);
   const tier: TaskTier = req.tier ?? 'immediate';
-  const originId = req.originId ?? req.standingTaskId;
+  const originId = req.originId;
   const originNumber = req.originNumber;
   const originTitle = req.originTitle;
 
@@ -269,7 +267,6 @@ export const dispatchTask = async (
       error:
         'Coordinator is disabled while running in alerting-only mode. Enable coordinator in settings or set COORDINATOR_ENABLED=true.',
       code: 'COORDINATOR_DISABLED',
-      dispatchId: `disp-${Date.now()}`,
       repo: repositoryName,
     };
   }
@@ -460,7 +457,6 @@ export const dispatchTask = async (
     success: true,
     status: 'queued',
     taskId: task.id,
-    dispatchId: task.id,
     repo: repoDisplayName,
     branchName: plannedBranch,
     model: concreteModel,
