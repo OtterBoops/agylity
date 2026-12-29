@@ -20,6 +20,31 @@ import type { StatusBucketId } from '../statusLabels';
 import { ABORT_CONFIRM_WINDOW_MS, BULK_PAUSE_CHUNK, clearSearchId } from './constants';
 import { pruneSelection } from './selection';
 
+const useArmedId = (windowMs: number) => {
+  const [armedId, setArmedId] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    []
+  );
+
+  const confirmOrArm = (id: string, onConfirm: () => void) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    if (armedId === id) {
+      setArmedId(null);
+      onConfirm();
+      return;
+    }
+    setArmedId(id);
+    timerRef.current = setTimeout(() => setArmedId(null), windowMs);
+  };
+
+  return { armedId, confirmOrArm };
+};
+
 interface TaskActionsOptions {
   tasks: SwarmTask[];
   visibleTasks: SwarmTask[];
@@ -51,8 +76,10 @@ export const useTaskActions = ({
   onRefresh,
   showNotification,
 }: TaskActionsOptions) => {
-  const [pendingDeleteTaskId, setPendingDeleteTaskId] = useState<string | null>(null);
-  const [pendingAbortId, setPendingAbortId] = useState<string | null>(null);
+  const { armedId: pendingDeleteTaskId, confirmOrArm: confirmOrArmDelete } =
+    useArmedId(ABORT_CONFIRM_WINDOW_MS);
+  const { armedId: pendingAbortId, confirmOrArm: confirmOrArmAbort } =
+    useArmedId(ABORT_CONFIRM_WINDOW_MS);
   const [actionLoading, setActionLoading] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -62,8 +89,6 @@ export const useTaskActions = ({
   const [backlogActionId, setBacklogActionId] = useState<string | null>(null);
   const [routineActionId, setRoutineActionId] = useState<string | null>(null);
 
-  const abortConfirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const deleteConfirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPruneSearch = useRef(searchTerm);
 
   const markLoading = useCallback((taskId: string) => {
@@ -77,14 +102,6 @@ export const useTaskActions = ({
       return next;
     });
   }, []);
-
-  useEffect(
-    () => () => {
-      if (abortConfirmTimer.current) clearTimeout(abortConfirmTimer.current);
-      if (deleteConfirmTimer.current) clearTimeout(deleteConfirmTimer.current);
-    },
-    []
-  );
 
   useEffect(() => {
     const searchChanged = lastPruneSearch.current !== searchTerm;
@@ -118,20 +135,8 @@ export const useTaskActions = ({
     }
   };
 
-  const requestDeleteTask = (taskId: string) => {
-    if (pendingDeleteTaskId === taskId) {
-      if (deleteConfirmTimer.current) clearTimeout(deleteConfirmTimer.current);
-      setPendingDeleteTaskId(null);
-      void handleDeleteTask(taskId);
-      return;
-    }
-    setPendingDeleteTaskId(taskId);
-    if (deleteConfirmTimer.current) clearTimeout(deleteConfirmTimer.current);
-    deleteConfirmTimer.current = setTimeout(
-      () => setPendingDeleteTaskId(null),
-      ABORT_CONFIRM_WINDOW_MS
-    );
-  };
+  const requestDeleteTask = (taskId: string) =>
+    confirmOrArmDelete(taskId, () => void handleDeleteTask(taskId));
 
   const handleDeleteSelected = async () => {
     const targets = visibleTasks.filter((task) => selectedIds.has(task.id));
@@ -184,14 +189,7 @@ export const useTaskActions = ({
       tasks.find((candidate) => candidate.id === taskId) ??
       (selectedTask?.id === taskId ? selectedTask : undefined);
     if (!task || !ACTIVE_TASK_STATUSES.has(task.status)) return;
-    if (abortConfirmTimer.current) clearTimeout(abortConfirmTimer.current);
-    if (pendingAbortId === taskId) {
-      setPendingAbortId(null);
-      void handleCancelTask(taskId);
-      return;
-    }
-    setPendingAbortId(taskId);
-    abortConfirmTimer.current = setTimeout(() => setPendingAbortId(null), ABORT_CONFIRM_WINDOW_MS);
+    confirmOrArmAbort(taskId, () => void handleCancelTask(taskId));
   };
 
   const toggleSelected = (id: string) => {

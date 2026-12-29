@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { QuotaBurnProjection, QuotaSnapshot } from '../types';
 import { useModelCatalog } from '../state/modelCatalogStore';
+import { Button } from './Button';
 import { Card } from './Card';
 import {
   CANONICAL_AGY_MODELS,
@@ -10,6 +11,7 @@ import {
   type PoolGroup,
 } from '../../../src/shared/models.ts';
 import { QUOTA_GRID_COLUMNS, quotaGridPlaceholders } from '../../../src/shared/layout.ts';
+import { toPercentFloor } from '../../../src/shared/percent.ts';
 import {
   quotaStatus,
   resetDateLabel,
@@ -30,10 +32,6 @@ interface QuotaGridProps {
 // `burnRatePerHour` is a fraction of the pool per hour, so every render scales it to percent.
 const burnPercentPerHour = (projection: QuotaBurnProjection): number =>
   projection.burnRatePerHour * 100;
-
-// Mirrors the server's toPercentFloor: rounding up would show a pool clearing a floor the gate blocks.
-const percentFloor = (fraction: number): number =>
-  Math.floor(Number((fraction * 100).toPrecision(12)));
 
 const WEEKLY_CYCLE_HOURS = 7 * 24;
 
@@ -113,13 +111,9 @@ export const QuotaGrid = ({
             <div class="flex items-center justify-between">
               <span class="text-sm font-semibold">[Error] Sentry Telemetry Offline</span>
               {onRetry && (
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  class="cursor-pointer rounded-lg border border-pine-love/40 bg-pine-love/20 px-3 py-1 text-xs font-semibold hover:bg-pine-love hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden"
-                >
+                <Button tone="danger" variant="soft" size="sm" onClick={onRetry}>
                   Retry Connection
-                </button>
+                </Button>
               )}
             </div>
             <p class="text-xs text-pine-subtle">{error}</p>
@@ -149,13 +143,9 @@ export const QuotaGrid = ({
           <div class="flex items-center justify-between gap-3">
             <span class="text-sm font-semibold">[Stale] Quota Refresh Failed</span>
             {onRetry && (
-              <button
-                type="button"
-                onClick={onRetry}
-                class="cursor-pointer rounded-lg border border-pine-love/40 bg-pine-love/20 px-3 py-1 text-xs font-semibold hover:bg-pine-love hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden"
-              >
+              <Button tone="danger" variant="soft" size="sm" onClick={onRetry}>
                 Retry Connection
-              </button>
+              </Button>
             )}
           </div>
           <p class="text-xs text-pine-subtle">
@@ -177,9 +167,9 @@ export const QuotaGrid = ({
         const weeklyFraction = pool.weekly?.remainingFraction ?? pool.remainingFraction;
         const weeklyHours = pool.weekly?.hoursUntilReset ?? pool.hoursUntilReset;
         const weeklyResetTime = pool.weekly?.resetTime ?? pool.resetTime;
-        const weeklyPct = percentFloor(weeklyFraction);
+        const weeklyPct = toPercentFloor(weeklyFraction);
         const shortTerm = pool.shortTerm;
-        const shortTermPct = shortTerm ? percentFloor(shortTerm.remainingFraction) : null;
+        const shortTermPct = shortTerm ? toPercentFloor(shortTerm.remainingFraction) : null;
         const hasShortTermBar =
           shortTerm !== undefined && shortTerm.disabled !== true && shortTermPct !== null;
 

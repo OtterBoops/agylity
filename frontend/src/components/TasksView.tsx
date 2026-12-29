@@ -11,9 +11,9 @@ import { ActiveRunsPanel } from './tasks/view/ActiveRunsPanel';
 import { BacklogPanel } from './tasks/view/BacklogPanel';
 import { linkedRunFor } from './tasks/view/derived';
 import { ExecutionsPanel } from './tasks/view/ExecutionsPanel';
+import { FinishedBacklogDrawer } from './tasks/FinishedBacklogDrawer';
 import { OpenPrsPanel } from './tasks/view/OpenPrsPanel';
 import { RoutinesPanel } from './tasks/view/RoutinesPanel';
-import { TaskFinishedDrawer } from './tasks/view/TaskFinishedDrawer';
 import { TaskInspectorDrawer } from './tasks/view/TaskInspectorDrawer';
 import { PullIssuesModal } from './tasks/view/PullIssuesModal';
 import { TasksToolbar } from './tasks/view/TasksToolbar';
@@ -378,16 +378,17 @@ export const TasksView = ({
         />
       )}
 
-      <TaskFinishedDrawer
-        open={finishedDrawerOpen}
-        initialFocusId={finishedFocusId}
-        repositoryLabel={repoLabel}
-        onClose={() => {
-          setFinishedDrawerOpen(false);
-          void loadBacklog();
-        }}
-        onCountChange={(next) => setFinishedCount(next ?? 0)}
-      />
+      {finishedDrawerOpen && (
+        <FinishedBacklogDrawer
+          initialFocusId={finishedFocusId}
+          repositoryLabel={repoLabel}
+          onClose={() => {
+            setFinishedDrawerOpen(false);
+            void loadBacklog();
+          }}
+          onCountChange={(next) => setFinishedCount(next ?? 0)}
+        />
+      )}
     </div>
   );
 };

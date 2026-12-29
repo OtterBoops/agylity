@@ -15,7 +15,6 @@ import type {
   RoutineTriggerMode,
   SwarmTask,
 } from '../../../types';
-import { moveOrderedItem } from '../OrderedItemList';
 import { parseBounded, type ComposerMode } from './composerFields';
 
 export type { ComposerMode } from './composerFields';
@@ -236,7 +235,6 @@ export const useComposerForm = ({
   const minHeadroomValid = minHeadroomTrimmed === '' || minHeadroomValue !== null;
   const routineBoundsValid = triggerHoursValid && minHeadroomValid;
   const primaryRepoId = repositoryIds[0] ?? '';
-  const unaddedRepositories = routineRepoOptions.filter((repo) => !repositoryIds.includes(repo.id));
   const repositorySelected = mode === 'routine' ? primaryRepoId !== '' : repositoryId !== '';
   const ready = repositorySelected && prompt.trim() !== '';
   const submitDisabled = submitting || !ready || (mode === 'routine' && !routineBoundsValid);
@@ -258,28 +256,6 @@ export const useComposerForm = ({
       template.triggerBeforeResetHours != null ? String(template.triggerBeforeResetHours) : ''
     );
     setMinHeadroom(String(template.minHeadroomPercent));
-  };
-
-  const removeRepository = (id: string) =>
-    setRepositoryIds((current) => current.filter((entry) => entry !== id));
-
-  const removeAllRepositories = () => setRepositoryIds([]);
-
-  const addRepository = (id: string) =>
-    setRepositoryIds((current) => (current.includes(id) ? current : [...current, id]));
-
-  const addAllRepositories = () => {
-    setRepositoryIds((current) => {
-      const next = [...current];
-      for (const repo of routineRepoOptions) {
-        if (!next.includes(repo.id)) next.push(repo.id);
-      }
-      return next;
-    });
-  };
-
-  const moveRepository = (index: number, delta: number) => {
-    setRepositoryIds((current) => moveOrderedItem(current, index, delta));
   };
 
   const submitLabel = submitting
@@ -368,13 +344,8 @@ export const useComposerForm = ({
     repoStrategy,
     setRepoStrategy,
     repositoryIds,
+    setRepositoryIds,
     routineRepoOptions,
-    unaddedRepositories,
-    addRepository,
-    addAllRepositories,
-    removeRepository,
-    removeAllRepositories,
-    moveRepository,
     triggerMode,
     setTriggerMode,
     prMode,

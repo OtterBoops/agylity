@@ -58,13 +58,8 @@ export const UnifiedTaskComposer = ({
     repoStrategy,
     setRepoStrategy,
     repositoryIds,
+    setRepositoryIds,
     routineRepoOptions,
-    unaddedRepositories,
-    addRepository,
-    addAllRepositories,
-    removeRepository,
-    removeAllRepositories,
-    moveRepository,
     triggerMode,
     setTriggerMode,
     prMode,
@@ -201,13 +196,8 @@ export const UnifiedTaskComposer = ({
         {mode === 'routine' && (
           <ComposerRoutineTargets
             repositoryIds={repositoryIds}
-            routineRepoOptions={routineRepoOptions}
-            unaddedRepositories={unaddedRepositories}
-            onAddRepository={addRepository}
-            onAddAllRepositories={addAllRepositories}
-            onRemoveRepository={removeRepository}
-            onRemoveAllRepositories={removeAllRepositories}
-            onMoveRepository={moveRepository}
+            options={routineRepoOptions}
+            onChange={setRepositoryIds}
           />
         )}
 

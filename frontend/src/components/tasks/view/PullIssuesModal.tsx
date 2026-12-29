@@ -6,7 +6,6 @@ import { Button } from '../../Button';
 import { Icon } from '../../Icon';
 import { ModalDialog } from '../../ModalDialog';
 import { ModelCascadeField } from '../ModelCascadeField';
-import { moveOrderedItem } from '../OrderedItemList';
 import { ComposerRoutineTargets } from '../composer/ComposerRoutineTargets';
 
 export const parseIssueNumberInput = (raw: string): number | null => {
@@ -49,28 +48,6 @@ export const PullIssuesModal = ({
     setSingleRepoId(repositories[0]?.id ?? '');
     setRawIssueNumber('');
   }, [isOpen, repositories]);
-
-  const unaddedRepositories = repositories.filter((repo) => !repositoryIds.includes(repo.id));
-
-  const addRepository = (id: string) =>
-    setRepositoryIds((current) => (current.includes(id) ? current : [...current, id]));
-
-  const addAllRepositories = () =>
-    setRepositoryIds((current) => {
-      const next = [...current];
-      for (const repo of repositories) {
-        if (!next.includes(repo.id)) next.push(repo.id);
-      }
-      return next;
-    });
-
-  const removeRepository = (id: string) =>
-    setRepositoryIds((current) => current.filter((entry) => entry !== id));
-
-  const removeAllRepositories = () => setRepositoryIds([]);
-
-  const moveRepository = (index: number, delta: number) =>
-    setRepositoryIds((current) => moveOrderedItem(current, index, delta));
 
   const singleIssueNumber = parseIssueNumberInput(rawIssueNumber);
   const canImportSingle = !importingIssue && Boolean(singleRepoId) && singleIssueNumber !== null;
@@ -164,13 +141,8 @@ export const PullIssuesModal = ({
               legend="Repositories"
               emptyHint="No repositories selected. Add at least one repository to pull issues."
               repositoryIds={repositoryIds}
-              routineRepoOptions={repositories}
-              unaddedRepositories={unaddedRepositories}
-              onAddRepository={addRepository}
-              onAddAllRepositories={addAllRepositories}
-              onRemoveRepository={removeRepository}
-              onRemoveAllRepositories={removeAllRepositories}
-              onMoveRepository={moveRepository}
+              options={repositories}
+              onChange={setRepositoryIds}
             />
 
             <ModelCascadeField

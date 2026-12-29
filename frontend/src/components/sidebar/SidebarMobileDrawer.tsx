@@ -1,21 +1,13 @@
-import {
-  faArrowUpRightFromSquare,
-  faBars,
-  faCoins,
-  faKey,
-  faRotate,
-  faSearch,
-  faXmark,
-} from '@fortawesome/free-solid-svg-icons';
+import { faBars, faKey, faRotate, faSearch, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { Link } from 'preact-router/match';
-import { Card } from '../Card';
 import { Icon } from '../Icon';
 import { dialogBackdropClickHandler } from '../../utils/dialog';
-import { formatTime, type TimeFormat } from '../../utils/time';
-import { NavCollapse } from './NavCollapse';
-import { NavSection } from './NavSection';
+import type { TimeFormat } from '../../utils/time';
+import { BrandMark } from './BrandMark';
 import { ProbeDot } from './ProbeDot';
-import { RELEASES_LATEST_URL, type NavItem } from './navItems';
+import { SidebarNav } from './SidebarNav';
+import { SidebarTelemetryCard } from './SidebarTelemetryCard';
+import type { NavItem } from './navItems';
 import { useMobileDrawer } from './useMobileDrawer';
 import type { SidebarVersionInfo } from './useBuildHealth';
 
@@ -68,7 +60,6 @@ export const SidebarMobileDrawer = ({
     closeMobileNav,
     onDialogClose,
   } = useMobileDrawer();
-  const { footerVersionLabel, versionHref, updateInfo } = version;
 
   return (
     <>
@@ -90,14 +81,7 @@ export const SidebarMobileDrawer = ({
             aria-label="Agylity home"
             class="flex size-10 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay"
           >
-            <svg viewBox="0 0 24 24" fill="none" class="size-5 text-pine-iris" aria-hidden="true">
-              <path
-                fill-rule="evenodd"
-                clip-rule="evenodd"
-                d="M10.882 1.441A1.25 1.25 0 0 1 13.118 1.441L22.118 19.441A1.25 1.25 0 0 1 21 21.25H17A1.25 1.25 0 0 1 15.882 20.559L13.727 16.25H10.273L8.118 20.559A1.25 1.25 0 0 1 7 21.25H3A1.25 1.25 0 0 1 1.882 19.441ZM11.598 9.899A0.45 0.45 0 0 1 12.402 9.899L13.652 12.399A0.45 0.45 0 0 1 13.25 13.05H10.75A0.45 0.45 0 0 1 10.348 12.399Z"
-                fill="currentColor"
-              />
-            </svg>
+            <BrandMark />
           </Link>
           <h1 class="truncate text-base leading-none font-bold tracking-tight text-pine-text">
             {pageTitle ?? 'Agylity'}
@@ -143,29 +127,14 @@ export const SidebarMobileDrawer = ({
               <Icon icon={faXmark} class="size-4" />
             </button>
           </div>
-          <nav class="flex flex-col">
-            <NavSection
-              title="Monitor"
-              items={monitorItems}
-              animate={animateCoordinatorNav}
-              onLinkClick={closeMobileNav}
-            />
-            <NavSection
-              title="Settings"
-              items={settingsItems}
-              animate={animateCoordinatorNav}
-              onLinkClick={closeMobileNav}
-            />
-            <NavCollapse revealed={coordinatorEnabled} animate={animateCoordinatorNav}>
-              <NavSection
-                title="Coordinator"
-                items={coordinatorItems}
-                animate={animateCoordinatorNav}
-                onLinkClick={closeMobileNav}
-                rootClass="flex flex-col pt-3"
-              />
-            </NavCollapse>
-          </nav>
+          <SidebarNav
+            monitorItems={monitorItems}
+            settingsItems={settingsItems}
+            coordinatorItems={coordinatorItems}
+            coordinatorEnabled={coordinatorEnabled}
+            animateCoordinatorNav={animateCoordinatorNav}
+            onLinkClick={closeMobileNav}
+          />
 
           {(onOpenCommandPalette || onOpenAuthModal) && (
             <div class="flex items-center gap-2 border-t border-pine-highlight pt-3">
@@ -198,62 +167,20 @@ export const SidebarMobileDrawer = ({
             </div>
           )}
 
-          <Card class="mt-auto flex shrink-0 flex-col gap-2 p-3 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                closeMobileNav();
-                onOpenInspector();
-              }}
-              aria-label="Connection telemetry"
-              class="flex cursor-pointer items-center justify-between gap-2 text-left transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-            >
-              <span class="flex items-center gap-2">
-                <ProbeDot color={probeColor} />
-                <span class="font-medium text-pine-text">{probeStatus}</span>
-              </span>
-              {lastProbeAt && (
-                <span class="shrink-0 font-mono text-xs text-pine-subtle" title={lastProbeAt}>
-                  {formatTime(lastProbeAt, { includeSeconds: false, timeFormat })}
-                </span>
-              )}
-            </button>
-
-            {typeof remainingCredits === 'number' && (
-              <div class="flex items-center justify-between border-t border-pine-highlight/60 pt-2 text-xs">
-                <span class="flex items-center gap-1.5 text-pine-subtle">
-                  <Icon icon={faCoins} class="size-3 text-pine-iris" />
-                  <span>AI Credits</span>
-                </span>
-                <span class="font-mono font-semibold text-pine-iris">{remainingCredits}</span>
-              </div>
-            )}
-
-            <div class="flex items-center justify-between border-t border-pine-highlight/60 pt-2 font-mono text-xs text-pine-muted">
-              <a
-                href={versionHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                class="hover:text-pine-text"
-              >
-                {footerVersionLabel}
-              </a>
-              {updateInfo.hasUpdate ? (
-                <a
-                  href={updateInfo.url || RELEASES_LATEST_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={updateInfo.title ?? undefined}
-                  class="flex items-center gap-1 rounded-sm bg-pine-iris/20 px-1.5 py-0.5 text-xs font-semibold text-pine-iris hover:bg-pine-iris/30"
-                >
-                  <span>Update {updateInfo.label}</span>
-                  <Icon icon={faArrowUpRightFromSquare} class="size-2.5" />
-                </a>
-              ) : (
-                <span class="text-xs text-pine-muted/70">Up to date</span>
-              )}
-            </div>
-          </Card>
+          <SidebarTelemetryCard
+            railActive={false}
+            containerClass="mt-auto shrink-0"
+            probeStatus={probeStatus}
+            probeColor={probeColor}
+            lastProbeAt={lastProbeAt}
+            timeFormat={timeFormat}
+            remainingCredits={remainingCredits}
+            onOpenInspector={() => {
+              closeMobileNav();
+              onOpenInspector();
+            }}
+            version={version}
+          />
         </div>
       </dialog>
     </>

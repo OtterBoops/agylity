@@ -6,6 +6,13 @@ import { STATUS_BUCKETS, type StatusBucketId } from '../statusLabels';
 import { clearSearchId, HIGHLIGHT_MS, taskCardElement } from './constants';
 import { activeRunsFrom, linkedRunFor } from './derived';
 
+const mergeSelectedTask = (prev: SwarmTask | null, fresh: SwarmTask): SwarmTask | null => {
+  if (!prev || prev.id !== fresh.id) return prev;
+  const nextOutput = fresh.output ?? prev.output;
+  if (prev.updatedAt === fresh.updatedAt && prev.output === nextOutput) return prev;
+  return { ...prev, ...fresh, output: nextOutput };
+};
+
 interface TaskInspectionOptions {
   routeUrl?: string;
   pendingInspection?: { task?: SwarmTask; targetId?: string } | null;
@@ -305,24 +312,14 @@ export const useTaskInspection = ({
     if (!current || !executionsInitialLoaded) return;
     const fresh = tasks.find((task) => task.id === current.id);
     if (fresh) {
-      setSelectedTask((prev) => {
-        if (!prev || prev.id !== fresh.id) return prev;
-        const nextOutput = fresh.output ?? prev.output;
-        if (prev.updatedAt === fresh.updatedAt && prev.output === nextOutput) return prev;
-        return { ...prev, ...fresh, output: nextOutput };
-      });
+      setSelectedTask((prev) => mergeSelectedTask(prev, fresh));
       return;
     }
     let cancelled = false;
     void getTask(current.id)
       .then(({ task: next }) => {
         if (cancelled) return;
-        setSelectedTask((prev) => {
-          if (!prev || prev.id !== next.id) return prev;
-          const nextOutput = next.output ?? prev.output;
-          if (prev.updatedAt === next.updatedAt && prev.output === nextOutput) return prev;
-          return { ...prev, ...next, output: nextOutput };
-        });
+        setSelectedTask((prev) => mergeSelectedTask(prev, next));
       })
       .catch((err: any) => {
         if (cancelled) return;

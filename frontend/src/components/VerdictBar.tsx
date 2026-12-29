@@ -18,6 +18,7 @@ import {
 } from '../state/quotaStore';
 import { POOL_GROUP_SHORT_LABELS } from '../../../src/shared/models.ts';
 import { formatTime, useTimeFormat, type TimeFormat } from '../utils/time';
+import { Button } from './Button';
 import { Card } from './Card';
 import { Icon } from './Icon';
 import { stripGhTitlePrefix } from './tasks/executionRow';
@@ -452,13 +453,9 @@ export const VerdictBar = ({
           )}
           {offline ? (
             onRetry && (
-              <button
-                type="button"
-                onClick={onRetry}
-                class="cursor-pointer rounded-md border border-pine-love/40 bg-pine-love/20 px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden"
-              >
+              <Button tone="danger" variant="soft" size="xs" onClick={onRetry}>
                 Retry
-              </button>
+              </Button>
             )
           ) : (
             <>

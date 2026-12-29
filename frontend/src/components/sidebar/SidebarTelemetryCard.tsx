@@ -8,7 +8,8 @@ import type { SidebarVersionInfo } from './useBuildHealth';
 
 interface SidebarTelemetryCardProps {
   railActive: boolean;
-  railTitle: string;
+  railTitle?: string;
+  containerClass?: string;
   probeStatus: string;
   probeColor: string;
   lastProbeAt?: string;
@@ -21,7 +22,8 @@ interface SidebarTelemetryCardProps {
 
 export const SidebarTelemetryCard = ({
   railActive,
-  railTitle,
+  railTitle = '',
+  containerClass,
   probeStatus,
   probeColor,
   lastProbeAt,
@@ -34,7 +36,12 @@ export const SidebarTelemetryCard = ({
   const { buildChannel, buildCommit, footerVersionLabel, versionHref, updateInfo } = version;
 
   return (
-    <div class={`flex flex-col p-2 xl:p-3 ${railActive ? 'items-center' : 'xl:w-60 2xl:w-64'}`}>
+    <div
+      class={
+        containerClass ??
+        `flex flex-col p-2 xl:p-3 ${railActive ? 'items-center' : 'xl:w-60 2xl:w-64'}`
+      }
+    >
       <Card
         class={`flex flex-col overflow-hidden transition-[width,padding,border-color] duration-200 ease-out hover:border-pine-iris/60 ${
           railActive ? 'w-10 p-1' : 'w-full p-3'

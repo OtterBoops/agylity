@@ -1,4 +1,5 @@
 import type { ConfigData } from '../../types';
+import { Button } from '../../components/Button';
 import { configStore, useStore } from '../../state';
 import { resolveSettingsSection, type SettingsSectionId } from '../../utils/settingsHash';
 import { CoordinatorView } from './CoordinatorView';
@@ -31,13 +32,9 @@ export const UnifiedSettingsView = ({ config, onChanged, section }: UnifiedSetti
             <span class="text-sm font-semibold">[Error] Settings Unavailable</span>
             <p class="text-xs text-pine-subtle">Could not load configuration: {configError}.</p>
           </div>
-          <button
-            type="button"
-            onClick={onChanged}
-            class="cursor-pointer rounded-lg border border-pine-love/40 bg-pine-love/20 px-3 py-1 text-xs font-semibold hover:bg-pine-love hover:text-pine-base focus-visible:ring-2 focus-visible:ring-pine-love focus-visible:outline-hidden"
-          >
+          <Button tone="danger" variant="soft" size="sm" onClick={onChanged}>
             Retry
-          </button>
+          </Button>
         </div>
       </div>
     );
@@ -48,7 +45,7 @@ export const UnifiedSettingsView = ({ config, onChanged, section }: UnifiedSetti
       <section id={current} class="flex flex-col gap-4">
         {current === 'general' && <GeneralView config={config} onChanged={onChanged} />}
         {current === 'coordinator' && <CoordinatorView config={config} onChanged={onChanged} />}
-        {current === 'runners' && <RunnersView config={config} onChanged={onChanged} />}
+        {current === 'runners' && <RunnersView config={config} />}
         {current === 'repositories' && <RepositoriesView config={config} onChanged={onChanged} />}
         {current === 'extensions' && <ExtensionsView config={config} />}
       </section>

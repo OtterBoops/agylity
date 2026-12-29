@@ -472,28 +472,20 @@ export const App = () => {
           <div class="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col 2xl:max-w-none">
             <main key={currentUrl} class="flex min-h-0 flex-1 flex-col pb-6">
               <Router onChange={handleRouteChange}>
-                <OverviewView
-                  path="/"
-                  quota={quota}
-                  quotaUpdatedAt={quotaUpdatedAt}
-                  alerts={alerts}
-                  minHeadroomPercent={minHeadroomPercent}
-                  error={quotaError}
-                  onRetry={() => fetchAll(true)}
-                  onAlertsChanged={refreshAlerts}
-                  coordinatorEnabled={isCoordinatorEnabled}
-                />
-                <OverviewView
-                  path="/overview"
-                  quota={quota}
-                  quotaUpdatedAt={quotaUpdatedAt}
-                  alerts={alerts}
-                  minHeadroomPercent={minHeadroomPercent}
-                  error={quotaError}
-                  onRetry={() => fetchAll(true)}
-                  onAlertsChanged={refreshAlerts}
-                  coordinatorEnabled={isCoordinatorEnabled}
-                />
+                {['/', '/overview'].map((path) => (
+                  <OverviewView
+                    key={path}
+                    path={path}
+                    quota={quota}
+                    quotaUpdatedAt={quotaUpdatedAt}
+                    alerts={alerts}
+                    minHeadroomPercent={minHeadroomPercent}
+                    error={quotaError}
+                    onRetry={() => fetchAll(true)}
+                    onAlertsChanged={refreshAlerts}
+                    coordinatorEnabled={isCoordinatorEnabled}
+                  />
+                ))}
                 <TasksView
                   path="/tasks"
                   routeUrl={fullUrl}

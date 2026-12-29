@@ -113,6 +113,30 @@ export const CommandPalette = ({
     onClose();
   };
 
+  const navItem = (id: string, title: string, icon: IconDefinition, path: string): CommandItem => ({
+    id,
+    title,
+    category: 'Navigation',
+    icon,
+    action: () => navigate(path),
+  });
+
+  const runQuench = (op: () => Promise<unknown>, okTitle: string, errTitle: string) => {
+    onClose();
+    void op()
+      .then(() => {
+        pushToast({ tone: 'success', title: okTitle });
+        onRefresh();
+      })
+      .catch((err) =>
+        pushToast({
+          tone: 'error',
+          title: errTitle,
+          message: err instanceof Error ? err.message : undefined,
+        })
+      );
+  };
+
   const settingsFieldCommands: CommandItem[] = (
     [
       ['general', [...INSTANCE_FIELDS, ...SENTRY_GENERAL_FIELDS]],
@@ -137,87 +161,27 @@ export const CommandPalette = ({
     }))
   );
 
+  const baseNavSpecs: Array<[string, string, IconDefinition, string]> = [
+    ['nav-overview', 'Go to Overview & Quotas', faChartPie, '/overview'],
+    ['nav-logs', 'Go to Live Logs', faTerminal, '/logs'],
+    ['nav-settings-general', 'Go to General Settings', faSliders, '/settings/general'],
+    ['nav-schedules', 'Go to Schedules & Queue', faCheckToSlot, '/tasks?tab=schedules'],
+    ['nav-executions', 'Go to Execution History', faTerminal, '/tasks?tab=executions'],
+    ['nav-notifications', 'Configure Notifications & Discord', faBell, '/settings/notifications'],
+    ['nav-coordinator', 'Configure Task Coordinator', faNetworkWired, '/settings/coordinator'],
+  ];
+
+  const coordinatorNavSpecs: Array<[string, string, IconDefinition, string]> = [
+    ['nav-tasks', 'Go to Tasks Queue & Runner Jobs', faCheckToSlot, '/tasks'],
+    ['nav-repositories', 'Configure Target Repositories', faCodeBranch, '/settings/repositories'],
+    ['nav-runners', 'Configure Runners & Auth', faServer, '/settings/runners'],
+    ['nav-extensions', 'Manage Runner Skills & Rules', faPuzzlePiece, '/settings/extensions'],
+  ];
+
   const commands: CommandItem[] = [
-    {
-      id: 'nav-overview',
-      title: 'Go to Overview & Quotas',
-      category: 'Navigation',
-      icon: faChartPie,
-      action: () => navigate('/overview'),
-    },
-    {
-      id: 'nav-logs',
-      title: 'Go to Live Logs',
-      category: 'Navigation',
-      icon: faTerminal,
-      action: () => navigate('/logs'),
-    },
-    {
-      id: 'nav-settings-general',
-      title: 'Go to General Settings',
-      category: 'Navigation',
-      icon: faSliders,
-      action: () => navigate('/settings/general'),
-    },
-    {
-      id: 'nav-schedules',
-      title: 'Go to Schedules & Queue',
-      category: 'Navigation',
-      icon: faCheckToSlot,
-      action: () => navigate('/tasks?tab=schedules'),
-    },
-    {
-      id: 'nav-executions',
-      title: 'Go to Execution History',
-      category: 'Navigation',
-      icon: faTerminal,
-      action: () => navigate('/tasks?tab=executions'),
-    },
-    {
-      id: 'nav-notifications',
-      title: 'Configure Notifications & Discord',
-      category: 'Navigation',
-      icon: faBell,
-      action: () => navigate('/settings/notifications'),
-    },
-    {
-      id: 'nav-coordinator',
-      title: 'Configure Task Coordinator',
-      category: 'Navigation',
-      icon: faNetworkWired,
-      action: () => navigate('/settings/coordinator'),
-    },
+    ...baseNavSpecs.map(([id, title, icon, path]) => navItem(id, title, icon, path)),
     ...(coordinatorEnabled
-      ? [
-          {
-            id: 'nav-tasks',
-            title: 'Go to Tasks Queue & Runner Jobs',
-            category: 'Navigation' as const,
-            icon: faCheckToSlot,
-            action: () => navigate('/tasks'),
-          },
-          {
-            id: 'nav-repositories',
-            title: 'Configure Target Repositories',
-            category: 'Navigation' as const,
-            icon: faCodeBranch,
-            action: () => navigate('/settings/repositories'),
-          },
-          {
-            id: 'nav-runners',
-            title: 'Configure Runners & Auth',
-            category: 'Navigation' as const,
-            icon: faServer,
-            action: () => navigate('/settings/runners'),
-          },
-          {
-            id: 'nav-extensions',
-            title: 'Manage Runner Skills & Rules',
-            category: 'Navigation' as const,
-            icon: faPuzzlePiece,
-            action: () => navigate('/settings/extensions'),
-          },
-        ]
+      ? coordinatorNavSpecs.map(([id, title, icon, path]) => navItem(id, title, icon, path))
       : []),
     ...settingsFieldCommands,
     ...(onOpenAuthModal
@@ -247,93 +211,31 @@ export const CommandPalette = ({
     },
     ...(coordinatorEnabled
       ? [
-          {
-            id: 'act-pause-autonomy-1h',
-            title: 'Pause autonomy (1 hour)',
-            category: 'Action' as const,
+          ...[1, 2, 4].map((hours): CommandItem => ({
+            id: `act-pause-autonomy-${hours}h`,
+            title: `Pause autonomy (${hours} ${hours === 1 ? 'hour' : 'hours'})`,
+            category: 'Action',
             icon: faPause,
-            keywords: 'quench freeze autonomous pause 60m',
-            action: () => {
-              onClose();
-              void setAutonomyQuench(60)
-                .then(() => {
-                  pushToast({ tone: 'success', title: 'Autonomy paused for 1h' });
-                  onRefresh();
-                })
-                .catch((err) =>
-                  pushToast({
-                    tone: 'error',
-                    title: 'Failed to pause autonomy',
-                    message: err instanceof Error ? err.message : undefined,
-                  })
-                );
-            },
-          },
-          {
-            id: 'act-pause-autonomy-2h',
-            title: 'Pause autonomy (2 hours)',
-            category: 'Action' as const,
-            icon: faPause,
-            keywords: 'quench freeze autonomous pause 120m',
-            action: () => {
-              onClose();
-              void setAutonomyQuench(120)
-                .then(() => {
-                  pushToast({ tone: 'success', title: 'Autonomy paused for 2h' });
-                  onRefresh();
-                })
-                .catch((err) =>
-                  pushToast({
-                    tone: 'error',
-                    title: 'Failed to pause autonomy',
-                    message: err instanceof Error ? err.message : undefined,
-                  })
-                );
-            },
-          },
-          {
-            id: 'act-pause-autonomy-4h',
-            title: 'Pause autonomy (4 hours)',
-            category: 'Action' as const,
-            icon: faPause,
-            keywords: 'quench freeze autonomous pause 240m',
-            action: () => {
-              onClose();
-              void setAutonomyQuench(240)
-                .then(() => {
-                  pushToast({ tone: 'success', title: 'Autonomy paused for 4h' });
-                  onRefresh();
-                })
-                .catch((err) =>
-                  pushToast({
-                    tone: 'error',
-                    title: 'Failed to pause autonomy',
-                    message: err instanceof Error ? err.message : undefined,
-                  })
-                );
-            },
-          },
+            keywords: `quench freeze autonomous pause ${hours * 60}m`,
+            action: () =>
+              runQuench(
+                () => setAutonomyQuench(hours * 60),
+                `Autonomy paused for ${hours}h`,
+                'Failed to pause autonomy'
+              ),
+          })),
           {
             id: 'act-resume-autonomy',
             title: 'Resume autonomy now',
             category: 'Action' as const,
             icon: faPlay,
             keywords: 'unquench clear pause resume autonomous',
-            action: () => {
-              onClose();
-              void clearAutonomyQuench()
-                .then(() => {
-                  pushToast({ tone: 'success', title: 'Autonomy resumed' });
-                  onRefresh();
-                })
-                .catch((err) =>
-                  pushToast({
-                    tone: 'error',
-                    title: 'Failed to resume autonomy',
-                    message: err instanceof Error ? err.message : undefined,
-                  })
-                );
-            },
+            action: () =>
+              runQuench(
+                () => clearAutonomyQuench(),
+                'Autonomy resumed',
+                'Failed to resume autonomy'
+              ),
           },
         ]
       : []),

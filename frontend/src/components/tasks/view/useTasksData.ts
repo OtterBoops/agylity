@@ -15,6 +15,7 @@ import {
   refreshTrackedPrs,
 } from '../../../api';
 import type { ToastTone } from '../../../state/toastStore';
+import { useVisibilityPoll } from '../../../utils/useVisibilityPoll';
 import type { StatusBucketId } from '../statusLabels';
 import {
   bucketStatusParam,
@@ -254,25 +255,13 @@ export const useTasksData = (showNotification: ShowNotification) => {
     }
   }, [loadTrackedPrs, refreshingTrackedPrs, showNotification]);
 
-  useEffect(() => {
-    const refreshAll = () => {
-      // A background tab has nobody reading it: skip the tick rather than refetch four endpoints.
-      if (document.hidden) return;
-      loadExecutions();
-      void loadBacklog();
-      void loadRoutines();
-      void loadRunners();
-      void loadTrackedPrs();
-    };
-    refreshAll();
-    const timer = setInterval(refreshAll, 4000);
-    document.addEventListener('visibilitychange', refreshAll);
-
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', refreshAll);
-    };
-  }, [loadExecutions, loadBacklog, loadRoutines, loadRunners, loadTrackedPrs]);
+  useVisibilityPoll(() => {
+    loadExecutions();
+    void loadBacklog();
+    void loadRoutines();
+    void loadRunners();
+    void loadTrackedPrs();
+  }, 4000);
 
   const appliedSearchTerm = useRef(searchTerm);
   const appliedBucket = useRef(bucket);

@@ -202,26 +202,26 @@ const errorBody = (error: unknown): Record<string, unknown> | null => {
     : null;
 };
 
+const withQuery = (path: string, params: Record<string, string | number | undefined>): string => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') query.set(key, String(value));
+  }
+  const suffix = query.toString();
+  return suffix ? `${path}?${suffix}` : path;
+};
+
 interface ConfigWriteEnvelope {
   set?: Record<string, unknown>;
   clear?: string[];
 }
 
-export const writeConfigEnvelope = async (
+export const writeConfigEnvelope = (
   payload: ConfigWriteEnvelope
-): Promise<ConfigData & { success: boolean; cleared?: string[]; warnings?: string[] }> => {
-  try {
-    return await api
-      .post('config', { json: payload })
-      .json<ConfigData & { success: boolean; cleared?: string[]; warnings?: string[] }>();
-  } catch (err) {
-    const body = errorBody(err);
-    if (body && typeof body.error === 'string' && body.error) {
-      throw new Error(body.error);
-    }
-    throw err;
-  }
-};
+): Promise<ConfigData & { success: boolean; cleared?: string[]; warnings?: string[] }> =>
+  api
+    .post('config', { json: payload })
+    .json<ConfigData & { success: boolean; cleared?: string[]; warnings?: string[] }>();
 
 export const deleteConfigOverride = (
   key: string
@@ -254,14 +254,14 @@ export const getTasks = (
   signal?: AbortSignal
 ): Promise<TaskPage> => {
   const params: TaskQuery = typeof query === 'number' ? { limit: query } : query;
-  const search = new URLSearchParams();
-  if (params.q) search.set('q', params.q);
-  if (params.taskNumber !== undefined) search.set('taskNumber', String(params.taskNumber));
-  if (params.status) search.set('status', params.status);
-  if (params.limit !== undefined) search.set('limit', String(params.limit));
-  if (params.offset !== undefined) search.set('offset', String(params.offset));
-  const suffix = search.toString();
-  return api.get(`tasks${suffix ? `?${suffix}` : ''}`, signal ? { signal } : {}).json<TaskPage>();
+  const path = withQuery('tasks', {
+    q: params.q,
+    taskNumber: params.taskNumber,
+    status: params.status,
+    limit: params.limit,
+    offset: params.offset,
+  });
+  return api.get(path, signal ? { signal } : {}).json<TaskPage>();
 };
 
 export const deleteTask = (id: string): Promise<{ deleted: boolean; id: string }> =>
@@ -397,24 +397,15 @@ export const updateExtension = (
 export const deleteExtension = (id: string): Promise<{ success: boolean; deleted: boolean }> =>
   api.delete(`extensions/${encodeURIComponent(id)}`).json<{ success: boolean; deleted: boolean }>();
 
-export const testDestination = async (payload: {
+export const testDestination = (payload: {
   destinationId?: string;
   destination?: NotificationDestination;
   preview?:
     'alert' | 'queued' | 'completed' | 'failed' | 'early_reset' | 'runner_health' | 'notice';
-}): Promise<{ success: boolean; channel: string; message: string }> => {
-  try {
-    return await api
-      .post('notify/test', { json: payload })
-      .json<{ success: boolean; channel: string; message: string }>();
-  } catch (err) {
-    const body = errorBody(err);
-    if (body && typeof body.message === 'string' && body.message) {
-      throw new Error(body.message);
-    }
-    throw err;
-  }
-};
+}): Promise<{ success: boolean; channel: string; message: string }> =>
+  api
+    .post('notify/test', { json: payload })
+    .json<{ success: boolean; channel: string; message: string }>();
 
 export const getLogs = (
   since = 0,
@@ -429,18 +420,18 @@ export const getRoutines = (): Promise<RoutineTaskRecord[]> =>
 
 export const getTrackedPrs = (
   params: { state?: TrackedPrState; repositoryId?: string; originId?: string; limit?: number } = {}
-): Promise<TrackedPrRecord[]> => {
-  const query = new URLSearchParams();
-  if (params.state) query.set('state', params.state);
-  if (params.repositoryId) query.set('repositoryId', params.repositoryId);
-  if (params.originId) query.set('originId', params.originId);
-  if (params.limit !== undefined) query.set('limit', String(params.limit));
-  const suffix = query.toString();
-  return api
-    .get(`tracked-prs${suffix ? `?${suffix}` : ''}`)
+): Promise<TrackedPrRecord[]> =>
+  api
+    .get(
+      withQuery('tracked-prs', {
+        state: params.state,
+        repositoryId: params.repositoryId,
+        originId: params.originId,
+        limit: params.limit,
+      })
+    )
     .json<{ prs: TrackedPrRecord[] }>()
     .then((res) => res.prs);
-};
 
 export interface TrackedPrRefreshResult {
   skipped: boolean;
@@ -479,41 +470,23 @@ export const deleteRoutine = (id: string): Promise<boolean> =>
     .json<{ success: boolean; deleted: boolean }>()
     .then((r) => r.success);
 
-export const triggerRoutine = async (
+export const triggerRoutine = (
   id: string
-): Promise<{ success: boolean; taskId?: string; error?: string; code?: string }> => {
-  try {
-    return await api
-      .post(`routines/${encodeURIComponent(id)}/dispatch`)
-      .json<{ success: boolean; taskId?: string; error?: string; code?: string }>();
-  } catch (err) {
-    const body = errorBody(err);
-    if (body && typeof body.error === 'string' && body.error) {
-      throw new Error(body.error);
-    }
-    throw err;
-  }
-};
+): Promise<{ success: boolean; taskId?: string; error?: string; code?: string }> =>
+  api
+    .post(`routines/${encodeURIComponent(id)}/dispatch`)
+    .json<{ success: boolean; taskId?: string; error?: string; code?: string }>();
 
 export const getRoutineAudit = (): Promise<RoutineAuditResponse> =>
   api.get('routines/audit').json<RoutineAuditResponse>();
 
-export const runRoutineAudit = async (payload?: {
+export const runRoutineAudit = (payload?: {
   model?: string;
   effort?: ReasoningEffort;
-}): Promise<RoutineAuditResponse> => {
-  try {
-    return await api
-      .post('routines/audit', payload ? { json: payload, timeout: false } : { timeout: false })
-      .json<RoutineAuditResponse>();
-  } catch (err) {
-    const body = errorBody(err);
-    if (body && typeof body.error === 'string' && body.error) {
-      throw new Error(body.error);
-    }
-    throw err;
-  }
-};
+}): Promise<RoutineAuditResponse> =>
+  api
+    .post('routines/audit', payload ? { json: payload, timeout: false } : { timeout: false })
+    .json<RoutineAuditResponse>();
 
 export const applyRoutineAuditAction = (
   action: RoutineAuditAction
@@ -541,15 +514,15 @@ export const getBacklogPage = async (
     q?: string;
   } = {}
 ): Promise<BacklogPage> => {
-  const query = new URLSearchParams();
-  if (params.scope) query.set('scope', params.scope);
-  if (params.status) query.set('status', params.status);
-  if (params.limit !== undefined) query.set('limit', String(params.limit));
-  if (params.offset !== undefined) query.set('offset', String(params.offset));
-  const term = params.q?.trim();
-  if (term) query.set('q', term);
-  const suffix = query.toString();
-  const response = await api.get(`backlog${suffix ? `?${suffix}` : ''}`);
+  const response = await api.get(
+    withQuery('backlog', {
+      scope: params.scope,
+      status: params.status,
+      limit: params.limit,
+      offset: params.offset,
+      q: params.q?.trim(),
+    })
+  );
   return {
     tasks: await response.json<BacklogTaskRecord[]>(),
     finishedCount: parseFinishedCount(response.headers.get('X-Finished-Count')),
@@ -697,14 +670,17 @@ export const clearAutonomyQuench = (): Promise<AutonomyQuenchStatus> =>
 
 export const getAlertEvents = (
   params: { limit?: number; before?: string; pool?: string; kind?: string } = {}
-) => {
-  const query = new URLSearchParams();
-  query.set('limit', String(params.limit ?? 50));
-  if (params.before) query.set('before', params.before);
-  if (params.pool) query.set('pool', params.pool);
-  if (params.kind) query.set('kind', params.kind);
-  return api.get(`alerts/events?${query.toString()}`).json<AlertEventPage>();
-};
+) =>
+  api
+    .get(
+      withQuery('alerts/events', {
+        limit: params.limit ?? 50,
+        before: params.before,
+        pool: params.pool,
+        kind: params.kind,
+      })
+    )
+    .json<AlertEventPage>();
 
 export const clearAlertEvents = (): Promise<{ cleared: number }> =>
   api.delete('alerts/events').json<{ cleared: number }>();

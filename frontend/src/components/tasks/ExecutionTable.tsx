@@ -1,6 +1,7 @@
 import type { SwarmTask, TrackedPrRecord } from '../../types';
 import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { formatDuration, useTimeFormat } from '../../utils/time';
+import { Button } from '../Button';
 import { Checkbox } from '../Checkbox';
 import { TableHeadRow, TableRow, TableShell, TH } from '../TableShell';
 import { ACTIVE_TASK_STATUSES } from './badges';
@@ -128,13 +129,9 @@ export const ExecutionTable = ({
                     <span>
                       No executions match <span class="text-pine-text">{activeFilterLabel}</span>.
                     </span>
-                    <button
-                      type="button"
-                      onClick={onClearFilters}
-                      class="cursor-pointer rounded-[4px] border border-pine-highlight bg-pine-overlay px-[8px] py-[3px] text-xs font-semibold text-pine-text hover:bg-pine-highlight"
-                    >
+                    <Button tone="neutral" variant="soft" size="xs" onClick={onClearFilters}>
                       Clear filters
-                    </button>
+                    </Button>
                   </span>
                 )}
               </td>

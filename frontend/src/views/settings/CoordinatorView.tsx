@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'preact/hooks';
-import { faArrowRight, faClipboardCheck, faNetworkWired } from '@fortawesome/free-solid-svg-icons';
-import { Link } from 'preact-router/match';
+import { faClipboardCheck, faNetworkWired } from '@fortawesome/free-solid-svg-icons';
 import { getRoutines } from '../../api';
 import type { ConfigData, RoutineTaskRecord } from '../../types';
 import { Button } from '../../components/Button';
@@ -8,6 +7,7 @@ import { Card } from '../../components/Card';
 import { Icon } from '../../components/Icon';
 import { SettingsForm } from '../../components/SettingsForm';
 import { SettingsLayout } from '../../components/SettingsLayout';
+import { CoordinatorDisabledCard } from '../../components/settings/CoordinatorDisabledCard';
 import { RoutineAuditDrawer } from '../../components/tasks/RoutineAuditDrawer';
 import { DISPATCH_SAFETY_FIELDS, GIT_GITHUB_FIELDS, SCHEDULING_FIELDS } from '../../config/fields';
 import { toModelOptions, useModelCatalog } from '../../state/modelCatalogStore';
@@ -39,31 +39,13 @@ export const CoordinatorView = ({ config, onChanged }: CoordinatorViewProps) => 
   if (!config.resolved?.coordinatorEnabled) {
     return (
       <SettingsLayout>
-        <Card class="p-6">
-          <div class="mb-1 flex flex-wrap items-center gap-2">
-            <Icon icon={faNetworkWired} class="size-5 text-pine-subtle" />
-            <h2 class="text-lg font-semibold text-pine-text">Task Coordinator</h2>
-            <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
-              Disabled
-            </span>
-          </div>
-          <p class="mt-1 text-sm text-pine-subtle">
-            The Task Coordinator is currently disabled. Agylity is operating in pure Quota Sentry
-            mode: it monitors both quota windows and fires milestone alerts, but does not dispatch
-            autonomous tasks or accept swarm pull runners.
-          </p>
-          <p class="mt-2 text-sm text-pine-subtle">
-            Enable it from{' '}
-            <Link
-              href="/settings/general"
-              class="inline-flex items-center gap-1 font-semibold text-pine-iris transition-colors hover:text-pine-foam"
-            >
-              <span>General Settings</span>
-              <Icon icon={faArrowRight} class="size-3" />
-            </Link>{' '}
-            to queue tasks and register runners.
-          </p>
-        </Card>
+        <CoordinatorDisabledCard
+          icon={faNetworkWired}
+          title="Task Coordinator"
+          statusLabel="Disabled"
+          description="The Task Coordinator is currently disabled. Agylity is operating in pure Quota Sentry mode: it monitors both quota windows and fires milestone alerts, but does not dispatch autonomous tasks or accept swarm pull runners."
+          ctaSuffix="to queue tasks and register runners."
+        />
       </SettingsLayout>
     );
   }

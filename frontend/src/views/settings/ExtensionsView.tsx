@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import {
-  faArrowRight,
   faBook,
   faChevronDown,
   faChevronUp,
@@ -8,7 +7,6 @@ import {
   faPlus,
   faTrash,
 } from '@fortawesome/free-solid-svg-icons';
-import { Link } from 'preact-router/match';
 import { RUNNER_EXTENSION_NAME_RE } from '../../../../src/shared/contracts.ts';
 import { createExtension, deleteExtension, getExtensions, updateExtension } from '../../api';
 import type { ConfigData, RunnerExtensionKind, RunnerExtensionRecord } from '../../types';
@@ -18,6 +16,7 @@ import { Checkbox } from '../../components/Checkbox';
 import { Icon } from '../../components/Icon';
 import { ModalDialog } from '../../components/ModalDialog';
 import { SettingsLayout } from '../../components/SettingsLayout';
+import { CoordinatorDisabledCard } from '../../components/settings/CoordinatorDisabledCard';
 import { pushErrorToast, pushSuccessToast } from '../../state/toastStore';
 
 interface ExtensionsViewProps {
@@ -159,21 +158,12 @@ const ExtensionForm = ({
       </label>
 
       <div class="flex items-center gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onCancel}
-          class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-semibold text-pine-subtle transition-colors hover:text-pine-text disabled:opacity-50"
-        >
+        <Button tone="neutral" variant="soft" size="sm" disabled={busy} onClick={onCancel}>
           Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={busy}
-          class="cursor-pointer rounded-lg border border-pine-iris/40 bg-pine-iris/15 px-3.5 py-1.5 text-xs font-semibold text-pine-iris transition-colors hover:bg-pine-iris hover:text-pine-base disabled:opacity-50"
-        >
+        </Button>
+        <Button type="submit" tone="iris" variant="soft" size="sm" disabled={busy}>
           {busy ? 'Saving...' : submitLabel}
-        </button>
+        </Button>
       </div>
     </div>
   </form>
@@ -327,32 +317,17 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
   if (!isCoordinatorEnabled) {
     return (
       <SettingsLayout>
-        <Card class="p-6">
-          <div class="mb-1 flex flex-wrap items-center gap-2">
-            <Icon icon={faBook} class="size-5 text-pine-subtle" />
-            <h2 class="text-lg font-semibold text-pine-text">Skills &amp; Rules</h2>
+        <CoordinatorDisabledCard
+          icon={faBook}
+          title="Skills & Rules"
+          extraBadge={
             <span class="rounded-full border border-pine-gold/40 bg-pine-gold/15 px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-gold uppercase">
               Beta
             </span>
-            <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
-              Coordinator Off
-            </span>
-          </div>
-          <p class="mt-1 text-sm text-pine-subtle">
-            Enable the Task Coordinator first to manage external runner skills and rules.
-          </p>
-          <p class="mt-2 text-sm text-pine-subtle">
-            Enable it from{' '}
-            <Link
-              href="/settings/general"
-              class="inline-flex items-center gap-1 font-semibold text-pine-iris transition-colors hover:text-pine-foam"
-            >
-              <span>General Settings</span>
-              <Icon icon={faArrowRight} class="size-3" />
-            </Link>{' '}
-            to sync skills and rules to runners.
-          </p>
-        </Card>
+          }
+          description="Enable the Task Coordinator first to manage external runner skills and rules."
+          ctaSuffix="to sync skills and rules to runners."
+        />
       </SettingsLayout>
     );
   }
@@ -418,13 +393,9 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
       {loadError && (
         <Card class="flex flex-wrap items-center justify-between gap-3 border-pine-love/40 bg-pine-love/10 p-4 text-pine-love">
           <span class="text-sm font-medium">[Error] {loadError}</span>
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            class="cursor-pointer rounded-lg border border-pine-love/40 bg-pine-love/20 px-3 py-1 text-xs font-semibold hover:bg-pine-love hover:text-pine-base"
-          >
+          <Button tone="danger" variant="soft" size="sm" onClick={() => void refresh()}>
             Retry
-          </button>
+          </Button>
         </Card>
       )}
 
@@ -474,22 +445,18 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
                 </div>
 
                 <div class="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleExpand(ext)}
-                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-pine-highlight bg-pine-overlay px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-pine-subtle transition-colors hover:text-pine-text"
-                  >
+                  <Button tone="neutral" variant="soft" size="xs" onClick={() => toggleExpand(ext)}>
                     <span>{isExpanded ? 'Collapse' : 'Edit'}</span>
                     <Icon icon={isExpanded ? faChevronUp : faChevronDown} class="size-2.5" />
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    tone="danger"
+                    variant="soft"
+                    size="icon-sm"
+                    icon={faTrash}
                     aria-label={`Delete ${ext.kind} ${ext.name}`}
                     onClick={() => setPendingDelete(ext)}
-                    class="inline-flex cursor-pointer items-center justify-center rounded-lg border border-pine-love/30 bg-pine-love/10 p-1.5 text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base"
-                  >
-                    <Icon icon={faTrash} class="size-3" />
-                  </button>
+                  />
                 </div>
               </div>
 
@@ -539,22 +506,24 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
             )}
           </div>
           <div class="flex justify-end gap-2">
-            <button
-              type="button"
+            <Button
+              tone="neutral"
+              variant="soft"
+              size="sm"
               disabled={deleting}
               onClick={() => setPendingDelete(null)}
-              class="cursor-pointer rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-1.5 text-xs font-semibold text-pine-subtle transition-colors hover:text-pine-text disabled:opacity-50"
             >
               Cancel
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              tone="danger"
+              variant="soft"
+              size="sm"
               disabled={deleting}
               onClick={() => void handleConfirmDelete()}
-              class="cursor-pointer rounded-lg border border-pine-love/40 bg-pine-love/20 px-3.5 py-1.5 text-xs font-semibold text-pine-love transition-colors hover:bg-pine-love hover:text-pine-base disabled:opacity-50"
             >
               {deleting ? 'Deleting...' : 'Delete'}
-            </button>
+            </Button>
           </div>
         </div>
       </ModalDialog>

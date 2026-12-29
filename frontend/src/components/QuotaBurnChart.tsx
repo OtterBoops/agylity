@@ -98,6 +98,23 @@ const formatTooltipTimestamp = (ms: number, timeFormat: '12h' | '24h'): string =
   return `${dayLabel}, ${formatTime(ms, { timeFormat })}`;
 };
 
+const nearestWithin = <T extends { ms: number }>(
+  items: readonly T[],
+  atMs: number,
+  windowMs: number
+): T | null => {
+  let best: T | null = null;
+  let bestDist = Infinity;
+  for (const item of items) {
+    const dist = Math.abs(item.ms - atMs);
+    if (dist <= windowMs && dist < bestDist) {
+      bestDist = dist;
+      best = item;
+    }
+  }
+  return best;
+};
+
 const nearestSample = (samples: BurnSample[], targetMs: number): BurnSample | null => {
   let best: BurnSample | null = null;
   let bestDist = Infinity;
@@ -653,23 +670,8 @@ export const QuotaBurnChart = ({
       };
     });
 
-    const nearbyCluster = chart.taskClusters.reduce<{
-      tasks: QuotaHistoryTask[];
-      dist: number;
-    } | null>((best, entry) => {
-      const dist = Math.abs(entry.ms - atMs);
-      if (dist > snapWindowMs) return best;
-      return !best || dist < best.dist ? { tasks: entry.tasks, dist } : best;
-    }, null)?.tasks;
-
-    const nearbyReset = chart.resetMarkers.reduce<{
-      reset: QuotaHistoryReset;
-      dist: number;
-    } | null>((best, entry) => {
-      const dist = Math.abs(entry.ms - atMs);
-      if (dist > snapWindowMs) return best;
-      return !best || dist < best.dist ? { reset: entry.reset, dist } : best;
-    }, null)?.reset;
+    const nearbyCluster = nearestWithin(chart.taskClusters, atMs, snapWindowMs)?.tasks;
+    const nearbyReset = nearestWithin(chart.resetMarkers, atMs, snapWindowMs)?.reset;
 
     return {
       pct,

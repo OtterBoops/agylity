@@ -14,6 +14,7 @@ import { isHttpUrl } from '../../../../src/shared/urls.ts';
 import { resolveTaskTitle, UNTITLED_TASK_TITLE } from '../../../../src/shared/titles.ts';
 import { getTask } from '../../api';
 import { formatDateTime, formatDuration, useTimeFormat } from '../../utils/time';
+import { useVisibilityPoll } from '../../utils/useVisibilityPoll';
 import { Button } from '../Button';
 import { Icon } from '../Icon';
 import { isActiveTaskStatus, isLiveTaskStatus } from './badges';
@@ -138,14 +139,11 @@ export const ExecutionInspectorContent = ({
     };
   }, [taskId, task.output]);
 
-  useEffect(() => {
-    if (!polling) return;
-    let cancelled = false;
-    const poll = () => {
-      if (document.hidden) return;
+  useVisibilityPoll(
+    (isCancelled) => {
       getTask(taskId)
         .then(({ task: fresh, fingerprint }) => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           setOutputUnavailable(false);
           // Equal digests mean nothing rendered moved; skipping setLive skips the re-render and autoscroll pass.
           if (fingerprint !== undefined && fingerprint === lastFingerprint.current) {
@@ -163,20 +161,14 @@ export const ExecutionInspectorContent = ({
           setError(null);
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           console.error('[agylity] live refresh failed', err);
           setError(`Live refresh failed: ${err instanceof Error ? err.message : String(err)}`);
         });
-    };
-    const timer = setInterval(poll, POLL_INTERVAL_MS);
-    document.addEventListener('visibilitychange', poll);
-
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', poll);
-    };
-  }, [polling, taskId]);
+    },
+    POLL_INTERVAL_MS,
+    { enabled: polling, immediate: false, deps: [taskId] }
+  );
 
   // Follow the tail while output streams, but never yank the view back once the user scrolls up.
   useEffect(() => {

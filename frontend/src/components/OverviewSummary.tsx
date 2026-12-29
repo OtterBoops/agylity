@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type {
   AlertEvent,
@@ -18,6 +18,7 @@ import {
 import { Card } from './Card';
 import { MissingCredentialsBadge } from './tasks/MissingCredentialsBadge';
 import { formatRelativeTime, formatTime, useTimeFormat } from '../utils/time';
+import { useVisibilityPoll } from '../utils/useVisibilityPoll';
 import { readUiCache, RUNNERS_CACHE_KEY, writeUiCache } from '../state/quotaStore';
 import { POOL_GROUP_SHORT_LABELS, type PoolGroup } from '../../../src/shared/models.ts';
 import { toPercentFloor } from '../../../src/shared/percent.ts';
@@ -102,79 +103,64 @@ export const OverviewSummary = ({
   const [eventsLoaded, setEventsLoaded] = useState(false);
   const [eventsError, setEventsError] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadAlertEvents = () => {
+  useVisibilityPoll(
+    (isCancelled) => {
       getAlertEvents({ limit: 1 })
         .then((page) => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           setLatestEvent(page.events[0] ?? null);
           setEventsError(false);
           setEventsLoaded(true);
         })
         .catch(() => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           setEventsError(true);
           setEventsLoaded(true);
         });
-    };
 
-    const loadCoordinatorState = () => {
+      if (!coordinatorEnabled) return;
+
       getSummary()
         .then((next) => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           setSummary(next);
           setSummaryError(null);
         })
         .catch((err: any) => {
-          if (!cancelled) setSummaryError(err?.message || 'task state poll failed');
+          if (!isCancelled()) setSummaryError(err?.message || 'task state poll failed');
         });
 
       getRunners()
         .then((next) => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           setRunners(next.runners);
           setCredentialsAvailable(next.credentialsAvailable);
           writeUiCache(RUNNERS_CACHE_KEY, next.runners);
           setRunnersError(null);
         })
         .catch((err: any) => {
-          if (!cancelled) setRunnersError(err?.message || 'runner poll failed');
+          if (!isCancelled()) setRunnersError(err?.message || 'runner poll failed');
         });
 
       getRoutines()
         .then((next) => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           setRoutines(next);
           setRoutinesError(null);
         })
         .catch((err: any) => {
-          if (!cancelled) setRoutinesError(err?.message || 'routine poll failed');
+          if (!isCancelled()) setRoutinesError(err?.message || 'routine poll failed');
         });
 
       getTasks({ status: 'failed', limit: 1 })
         .then((page) => {
-          if (!cancelled) setFailedTasks(page.total);
+          if (!isCancelled()) setFailedTasks(page.total);
         })
         .catch(() => {});
-    };
-
-    const refresh = () => {
-      if (document.hidden) return;
-      loadAlertEvents();
-      if (coordinatorEnabled) loadCoordinatorState();
-    };
-
-    refresh();
-    const timer = setInterval(refresh, 10_000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [coordinatorEnabled]);
+    },
+    10_000,
+    { deps: [coordinatorEnabled] }
+  );
 
   const onlineRunners = runners.filter((runner) => runner.enabled && runner.status !== 'offline');
   const busyRunners = onlineRunners.filter((runner) => runner.status === 'busy');

@@ -5,9 +5,9 @@ import { Icon } from './Icon';
 import { ConnectionInspectorModal } from './ConnectionInspectorModal';
 import { describeProbe } from '../utils/probe';
 import { formatTime, useTimeFormat } from '../utils/time';
-import { NavCollapse } from './sidebar/NavCollapse';
-import { NavSection } from './sidebar/NavSection';
+import { BrandMark } from './sidebar/BrandMark';
 import { SidebarMobileDrawer } from './sidebar/SidebarMobileDrawer';
+import { SidebarNav } from './sidebar/SidebarNav';
 import { SidebarTelemetryCard } from './sidebar/SidebarTelemetryCard';
 import { buildNavItems } from './sidebar/navItems';
 import { useBuildHealth } from './sidebar/useBuildHealth';
@@ -109,19 +109,7 @@ export const Sidebar = ({
                 title="Agylity Dashboard"
               >
                 <div class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay">
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    class="size-5 text-pine-iris"
-                    aria-hidden="true"
-                  >
-                    <path
-                      fill-rule="evenodd"
-                      clip-rule="evenodd"
-                      d="M10.882 1.441A1.25 1.25 0 0 1 13.118 1.441L22.118 19.441A1.25 1.25 0 0 1 21 21.25H17A1.25 1.25 0 0 1 15.882 20.559L13.727 16.25H10.273L8.118 20.559A1.25 1.25 0 0 1 7 21.25H3A1.25 1.25 0 0 1 1.882 19.441ZM11.598 9.899A0.45 0.45 0 0 1 12.402 9.899L13.652 12.399A0.45 0.45 0 0 1 13.25 13.05H10.75A0.45 0.45 0 0 1 10.348 12.399Z"
-                      fill="currentColor"
-                    />
-                  </svg>
+                  <BrandMark />
                 </div>
                 <span
                   class={`text-xl leading-none font-bold tracking-tight whitespace-nowrap text-pine-text transition-opacity duration-150 ${
@@ -133,29 +121,14 @@ export const Sidebar = ({
               </Link>
             </div>
 
-            <nav class="flex flex-col">
-              <NavSection
-                title="Monitor"
-                items={monitorItems}
-                collapsed={railActive}
-                animate={animateCoordinatorNav}
-              />
-              <NavSection
-                title="Settings"
-                items={settingsItems}
-                collapsed={railActive}
-                animate={animateCoordinatorNav}
-              />
-              <NavCollapse revealed={coordinatorEnabled} animate={animateCoordinatorNav}>
-                <NavSection
-                  title="Coordinator"
-                  items={coordinatorItems}
-                  collapsed={railActive}
-                  animate={animateCoordinatorNav}
-                  rootClass="flex flex-col pt-3"
-                />
-              </NavCollapse>
-            </nav>
+            <SidebarNav
+              monitorItems={monitorItems}
+              settingsItems={settingsItems}
+              coordinatorItems={coordinatorItems}
+              coordinatorEnabled={coordinatorEnabled}
+              animateCoordinatorNav={animateCoordinatorNav}
+              collapsed={railActive}
+            />
           </div>
 
           <SidebarTelemetryCard

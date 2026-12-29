@@ -1,6 +1,5 @@
-import { useState, useEffect, useCallback } from 'preact/hooks';
-import { faArrowRight, faMinus, faNetworkWired, faPlus } from '@fortawesome/free-solid-svg-icons';
-import { Link } from 'preact-router/match';
+import { useState, useCallback } from 'preact/hooks';
+import { faMinus, faNetworkWired, faPlus } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData, SwarmRunnerRecord } from '../../types';
 import { getRunners, revokeRunner, setRunnerEnabled } from '../../api';
 import { Button } from '../../components/Button';
@@ -9,11 +8,12 @@ import { Card } from '../../components/Card';
 import { RunnerRegistrationPanel } from '../../components/RunnerRegistrationPanel';
 import { SwarmRunnersGrid } from '../../components/SwarmRunnersGrid';
 import { SettingsLayout } from '../../components/SettingsLayout';
+import { CoordinatorDisabledCard } from '../../components/settings/CoordinatorDisabledCard';
 import { pushErrorToast } from '../../state/toastStore';
+import { useVisibilityPoll } from '../../utils/useVisibilityPoll';
 
 interface RunnersViewProps {
   config: ConfigData;
-  onChanged: () => void;
 }
 
 export const RunnersView = ({ config }: RunnersViewProps) => {
@@ -35,23 +35,7 @@ export const RunnersView = ({ config }: RunnersViewProps) => {
       });
   }, []);
 
-  useEffect(() => {
-    if (!isCoordinatorEnabled) return;
-    refreshRunners();
-    // A hidden tab has nothing to look at; it refreshes once when it comes back instead.
-    const timer = setInterval(() => {
-      if (document.hidden) return;
-      refreshRunners();
-    }, 8000);
-    const onVisibilityChange = () => {
-      if (!document.hidden) refreshRunners();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [isCoordinatorEnabled, refreshRunners]);
+  useVisibilityPoll(refreshRunners, 8000, { enabled: isCoordinatorEnabled });
 
   // A refused write must say so: the grid would otherwise keep showing the old state as success.
   const handleToggleRunnerEnabled = async (runner: SwarmRunnerRecord) => {
@@ -88,29 +72,12 @@ export const RunnersView = ({ config }: RunnersViewProps) => {
   if (!isCoordinatorEnabled) {
     return (
       <SettingsLayout>
-        <Card class="p-6">
-          <div class="mb-1 flex flex-wrap items-center gap-2">
-            <Icon icon={faNetworkWired} class="size-5 text-pine-subtle" />
-            <h2 class="text-lg font-semibold text-pine-text">Runners</h2>
-            <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
-              Coordinator Off
-            </span>
-          </div>
-          <p class="mt-1 text-sm text-pine-subtle">
-            Enable the Task Coordinator first to register and manage swarm pull runners.
-          </p>
-          <p class="mt-2 text-sm text-pine-subtle">
-            Enable it from{' '}
-            <Link
-              href="/settings/general"
-              class="inline-flex items-center gap-1 font-semibold text-pine-iris transition-colors hover:text-pine-foam"
-            >
-              <span>General Settings</span>
-              <Icon icon={faArrowRight} class="size-3" />
-            </Link>{' '}
-            to accept runners.
-          </p>
-        </Card>
+        <CoordinatorDisabledCard
+          icon={faNetworkWired}
+          title="Runners"
+          description="Enable the Task Coordinator first to register and manage swarm pull runners."
+          ctaSuffix="to accept runners."
+        />
       </SettingsLayout>
     );
   }

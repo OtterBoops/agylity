@@ -13,6 +13,7 @@ import { getLogs } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { formatTime, useTimeFormat, type TimeFormat } from '../utils/time';
+import { useVisibilityPoll } from '../utils/useVisibilityPoll';
 
 const MAX_LINES = 1000;
 
@@ -46,15 +47,11 @@ export const LogsView = () => {
   const scroller = useRef<HTMLDivElement>(null);
   const rearmAutoscroll = useRef(false);
 
-  useEffect(() => {
-    if (paused) return;
-    let cancelled = false;
-
-    const poll = () => {
-      if (document.hidden) return;
+  useVisibilityPoll(
+    (isCancelled) => {
       getLogs(lastId.current, 'debug')
         .then((data) => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           setFetchError(null);
           setEnabled(data.enabled);
           if (data.latestId !== undefined && data.latestId < lastId.current) {
@@ -75,23 +72,13 @@ export const LogsView = () => {
           }
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
+          if (isCancelled()) return;
           setFetchError(err instanceof Error ? err.message : 'Backend unreachable');
         });
-    };
-
-    poll();
-    const timer = setInterval(poll, 2000);
-    const onVisible = () => {
-      if (!document.hidden) poll();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [paused, retryTick]);
+    },
+    2000,
+    { enabled: !paused, deps: [retryTick] }
+  );
 
   const q = query.trim().toLowerCase();
 
@@ -143,15 +130,17 @@ export const LogsView = () => {
     }
   };
 
-  const handleCopyLogs = async () => {
-    if (visible.length === 0) return;
-    const formatted = visible
+  const formatVisibleLogs = () =>
+    visible
       .map(
         (e) => `[${new Date(e.ts).toISOString()}] [${e.level.toUpperCase().padEnd(5)}] ${e.message}`
       )
       .join('\n');
+
+  const handleCopyLogs = async () => {
+    if (visible.length === 0) return;
     try {
-      await navigator.clipboard.writeText(formatted);
+      await navigator.clipboard.writeText(formatVisibleLogs());
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {}
@@ -159,12 +148,7 @@ export const LogsView = () => {
 
   const handleDownloadLogs = () => {
     if (visible.length === 0) return;
-    const formatted = visible
-      .map(
-        (e) => `[${new Date(e.ts).toISOString()}] [${e.level.toUpperCase().padEnd(5)}] ${e.message}`
-      )
-      .join('\n');
-    const blob = new Blob([formatted], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([formatVisibleLogs()], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
