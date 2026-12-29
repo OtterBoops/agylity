@@ -106,12 +106,12 @@ For homelabs managed via GitOps, Portainer, or Dockge:
 
 ### 2.1. Volumes and What Lives in Them
 
-| Volume                | Container mount      | Service             | Contents                                                                                                                                                      |
-| :-------------------- | :------------------- | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `agylity-data`        | `/app/data`          | coordinator         | SQLite database `agylity.db`: settings, task queue, sentry pools/milestones and the alert ledger. A legacy `state.json` is imported once and never rewritten. |
-| `agylity-gemini`      | `/home/node/.gemini` | coordinator, runner | Antigravity CLI credentials. Shared, so a single `agy` login covers both containers.                                                                          |
-| `agylity-runner-data` | `/data`              | runner              | `runner.json` (`RUNNER_STATE_PATH=/data/runner.json`): runner id, token and enrolment state.                                                                  |
-| `agylity-npm-cache`   | `/home/node/.npm`    | runner              | Warm npm tarball cache (`NPM_CONFIG_CACHE=/home/node/.npm`) for agent-run `npm ci`.                                                                           |
+| Volume                | Container mount      | Service             | Contents                                                                                           |
+| :-------------------- | :------------------- | :------------------ | :------------------------------------------------------------------------------------------------- |
+| `agylity-data`        | `/app/data`          | coordinator         | SQLite database `agylity.db`: settings, task queue, sentry pools/milestones, and the alert ledger. |
+| `agylity-gemini`      | `/home/node/.gemini` | coordinator, runner | Antigravity CLI credentials. Shared, so a single `agy` login covers both containers.               |
+| `agylity-runner-data` | `/data`              | runner              | `runner.json` (`RUNNER_STATE_PATH=/data/runner.json`): runner id, token and enrolment state.       |
+| `agylity-npm-cache`   | `/home/node/.npm`    | runner              | Warm npm tarball cache (`NPM_CONFIG_CACHE=/home/node/.npm`) for agent-run `npm ci`.                |
 
 The runner volume is **`/data`, not `/app/data`**. `RUNNER_STATE_PATH` points at `/data/runner.json`, so a runner volume mounted at `/app/data` loses its registration state on every restart and comes back as an unregistered runner.
 
