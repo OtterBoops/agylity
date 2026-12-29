@@ -167,6 +167,12 @@ export const SCHEDULING_FIELDS: FieldDef[] = [
     hint: 'Pause autonomous backlog and routines after a manual immediate run; 0 disables automatic quench (default: 120m).',
   },
   {
+    key: 'backlogAutoDispatch',
+    label: 'Auto-dispatch backlog',
+    type: 'boolean',
+    hint: 'When off (default), synced backlog items stay staged until you click Run Backlog or dispatch a card manually.',
+  },
+  {
     key: 'backlogMinHeadroomPercent',
     label: 'Backlog minimum headroom (%)',
     type: 'number',

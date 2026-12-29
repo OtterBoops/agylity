@@ -3781,6 +3781,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         'orch_backlog_paused_',
         (dir) => ({
           coordinatorEnabled: true,
+          backlogAutoDispatch: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -3859,6 +3860,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         'orch_blocked_backlog_',
         (dir) => ({
           coordinatorEnabled: true,
+          backlogAutoDispatch: true,
           defaultDispatchModel: 'gemini-4-hydrogen',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -3917,11 +3919,83 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       );
     });
 
+    it('keeps backlog staged by default until Run Backlog is armed, then auto-disarms when drained', async () => {
+      return withCoordinator(
+        'orch_backlog_manual_run_',
+        (dir) => ({
+          coordinatorEnabled: true,
+          defaultDispatchModel: 'gemini-4-hydrogen',
+          repositories: [
+            {
+              id: 'repo-1',
+              name: 'repo-1',
+              path: path.join(dir, 'repo-1'),
+              defaultBranch: 'main',
+            },
+          ],
+        }),
+        async ({ coordinator }) => {
+          const item = coordinator.queue.createBacklogTask({
+            title: 'Staged item',
+            prompt: 'Wait for Run Backlog',
+            repositoryId: 'repo-1',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          });
+          const snapshots: QuotaSnapshot[] = [
+            {
+              poolId: 'gemini',
+              poolGroup: 'gemini',
+              displayName: 'Gemini',
+              remainingFraction: 0.9,
+              resetTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
+              hoursUntilReset: 2,
+              models: ['gemini-4-hydrogen'],
+            },
+          ];
+
+          // Manual mode is the default: autonomous ticks leave staged backlog untouched.
+          coordinator.onQuotaUpdated(snapshots);
+          assert.equal(coordinator.isBacklogRunArmed(), false);
+          assert.equal((await coordinator.triggerEligibleAutonomousTasks(snapshots)).length, 0);
+          assert.equal(coordinator.queue.getBacklogTask(item.id)?.status, 'pending');
+
+          // Arming Run Backlog drains immediately and stays armed until settled.
+          const armed = await coordinator.setBacklogRunArmed(true);
+          assert.equal(armed.armed, true);
+          assert.equal(armed.spawnedCount, 1);
+          assert.equal(coordinator.isBacklogRunArmed(), true);
+
+          const activeTasks = coordinator.queue.listActiveBacklogTasks();
+          assert.equal(activeTasks.length, 1);
+          await coordinator.reportTaskStatus(activeTasks[0]!.id, {
+            status: 'completed',
+            durationMs: 100,
+          });
+
+          // Once active tasks settle and nothing unblocked remains, the next tick auto-disarms.
+          await coordinator.triggerEligibleAutonomousTasks(snapshots);
+          assert.equal(coordinator.isBacklogRunArmed(), false);
+
+          // Manual stop disarms immediately even while items remain pending.
+          coordinator.queue.createBacklogTask({
+            title: 'Second staged item',
+            prompt: 'Hold',
+            repositoryId: 'repo-1',
+            cascade: [{ model: 'gemini-4-hydrogen', effort: 'medium' }],
+          });
+          const stopped = await coordinator.setBacklogRunArmed(false);
+          assert.equal(stopped.armed, false);
+          assert.equal(coordinator.isBacklogRunArmed(), false);
+        }
+      );
+    });
+
     it('quenches autonomous tasks when manual dispatch occurred within past 2 hours', async () => {
       return withCoordinator(
         'orch_quench_',
         (dir) => ({
           coordinatorEnabled: true,
+          backlogAutoDispatch: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -4015,6 +4089,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         'orch_routine_sched_',
         (dir) => ({
           coordinatorEnabled: true,
+          backlogAutoDispatch: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -4092,6 +4167,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         'orch_routine_unmapped_',
         (dir) => ({
           coordinatorEnabled: true,
+          backlogAutoDispatch: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -4146,6 +4222,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         'orch_routine_pool_key_',
         (dir) => ({
           coordinatorEnabled: true,
+          backlogAutoDispatch: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -4211,6 +4288,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
         'orch_routine_loop_',
         (dir) => ({
           coordinatorEnabled: true,
+          backlogAutoDispatch: true,
           defaultDispatchModel: 'claude-sonnet-5-5',
           poolGroupPolicies: {
             claude: { alertsEnabled: true, dispatchEnabled: true },
@@ -5730,6 +5808,7 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
 
     const backlogConfig = (dir: string) => ({
       coordinatorEnabled: true,
+      backlogAutoDispatch: true,
       defaultDispatchModel: 'gemini-4-hydrogen',
       repositories: [
         {

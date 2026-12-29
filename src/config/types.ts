@@ -54,6 +54,7 @@ export interface AppConfig {
   quotaBurnMaxHours: number;
   quotaBurnMinHeadroomPercent: number;
   autonomyQuenchMinutes: number;
+  backlogAutoDispatch: boolean;
   backlogMinHeadroomPercent: number;
   backlogConcurrency: BacklogConcurrency;
 

@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { ConfigStore } from '../config/store.js';
 import {
   DEFAULT_AUTONOMY_QUENCH_MINUTES,
+  DEFAULT_BACKLOG_AUTO_DISPATCH,
   DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
 } from '../shared/defaults.js';
 import type { ModelCatalogProvider } from './catalog.js';
@@ -111,6 +112,7 @@ export class Coordinator {
       Number(this.queue.getRuntimeValue('lastManualDispatchAt') ?? 0) || 0;
     this.state.autonomyQuenchUntil =
       Number(this.queue.getRuntimeValue('autonomyQuenchUntil') ?? 0) || 0;
+    this.state.backlogRunArmed = this.queue.getRuntimeValue('backlogRunArmed') === '1';
   }
 
   private get core(): CoordinatorCore {
@@ -130,6 +132,8 @@ export class Coordinator {
       activeModelCatalog: () => this.activeModelCatalog(),
       getAutonomyQuench: (nowMs) => this.getAutonomyQuench(nowMs),
       setLastManualDispatchAt: (timestampMs) => this.setLastManualDispatchAt(timestampMs),
+      isBacklogRunArmed: () => this.isBacklogRunArmed(),
+      disarmBacklogRun: () => this.disarmBacklogRun(),
       evaluateEligibility: (params) => this.evaluateEligibility(params),
       triggerEligibleRoutines: (snapshots) => this.triggerEligibleRoutines(snapshots),
       reconcileBacklogOrigins: () => this.reconcileBacklogOrigins(),
@@ -173,6 +177,35 @@ export class Coordinator {
     } catch (notifyErr) {
       this.log.warn('Info notification failed for %s: %s', notice.kind, notifyErr);
     }
+  }
+
+  public isBacklogRunArmed(): boolean {
+    return this.state.backlogRunArmed;
+  }
+
+  private disarmBacklogRun(): void {
+    if (!this.state.backlogRunArmed) return;
+    this.state.backlogRunArmed = false;
+    this.queue.setRuntimeValue('backlogRunArmed', '0');
+  }
+
+  public async setBacklogRunArmed(
+    armed: boolean
+  ): Promise<{ armed: boolean; spawnedCount: number }> {
+    this.state.backlogRunArmed = armed;
+    this.queue.setRuntimeValue('backlogRunArmed', armed ? '1' : '0');
+    if (!armed) {
+      return { armed: false, spawnedCount: 0 };
+    }
+    const pools = this.getActivePools();
+    if (pools.length === 0) {
+      return { armed: this.state.backlogRunArmed, spawnedCount: 0 };
+    }
+    const spawned = await this.triggerEligibleAutonomousTasks(pools);
+    if (spawned.length > 0) {
+      this.bus.emit('task:available');
+    }
+    return { armed: this.state.backlogRunArmed, spawnedCount: spawned.length };
   }
 
   public getLastManualDispatchAt(): number {
@@ -442,6 +475,9 @@ export class Coordinator {
         activeRepositoryIds: activeBacklogRepositoryIds,
         activeCount: this.queue.countActiveBacklogTasks(),
         concurrency: resolved.backlogConcurrency,
+        autoDispatch:
+          (resolved.backlogAutoDispatch ?? DEFAULT_BACKLOG_AUTO_DISPATCH) ||
+          this.isBacklogRunArmed(),
         minHeadroomPercent: Math.max(
           resolved.backlogMinHeadroomPercent ?? DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
           resolved.minDispatchHeadroomPercent ?? 0

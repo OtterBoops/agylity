@@ -53,6 +53,7 @@ export const useTasksData = (showNotification: ShowNotification) => {
   const [backlogTasks, setBacklogTasks] = useState<BacklogTaskRecord[]>([]);
   const [backlogInitialLoaded, setBacklogInitialLoaded] = useState(false);
   const [finishedCount, setFinishedCount] = useState(0);
+  const [backlogRunArmed, setBacklogRunArmed] = useState(false);
 
   // One slot per fetch: a success must only ever clear its own failure.
   const [executionsError, setExecutionsError] = useState<string | null>(null);
@@ -172,6 +173,7 @@ export const useTasksData = (showNotification: ShowNotification) => {
       const page = await getBacklogPage({ scope: 'active', limit: 500 });
       setBacklogTasks(page.tasks);
       if (page.finishedCount !== null) setFinishedCount(page.finishedCount);
+      setBacklogRunArmed(page.runArmed);
       setBacklogError(null);
     } catch (err: any) {
       console.error('[agylity] could not load backlog', err);
@@ -301,6 +303,8 @@ export const useTasksData = (showNotification: ShowNotification) => {
     backlogError,
     finishedCount,
     setFinishedCount,
+    backlogRunArmed,
+    setBacklogRunArmed,
     routines,
     setRoutines,
     routinesInitialLoaded,

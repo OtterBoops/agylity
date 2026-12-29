@@ -35,6 +35,7 @@ export interface CoordinatorState {
   lastSnapshotAt: number;
   lastManualDispatchAt: number;
   autonomyQuenchUntil: number;
+  backlogRunArmed: boolean;
   routineNoDeadlineLogged: Set<string>;
   wedgedQueuedClaims: Set<string>;
   retryInFlight: Set<string>;
@@ -45,6 +46,7 @@ export const createCoordinatorState = (): CoordinatorState => ({
   lastSnapshotAt: 0,
   lastManualDispatchAt: 0,
   autonomyQuenchUntil: 0,
+  backlogRunArmed: false,
   routineNoDeadlineLogged: new Set<string>(),
   wedgedQueuedClaims: new Set<string>(),
   retryInFlight: new Set<string>(),
@@ -65,6 +67,8 @@ export interface CoordinatorCore {
   activeModelCatalog(): readonly AgyModelCatalogEntry[];
   getAutonomyQuench(nowMs?: number): { quenched: boolean; remainingMs: number };
   setLastManualDispatchAt(timestampMs: number): void;
+  isBacklogRunArmed(): boolean;
+  disarmBacklogRun(): void;
   evaluateEligibility(params: {
     model?: string;
     scheduleMode?: ScheduleMode;

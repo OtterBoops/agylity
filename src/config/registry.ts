@@ -30,7 +30,10 @@ import {
   milestoneHoursEnv,
   warnEnvFallback,
 } from './env.js';
-import { DEFAULT_AUTONOMY_QUENCH_MINUTES } from '../shared/defaults.js';
+import {
+  DEFAULT_AUTONOMY_QUENCH_MINUTES,
+  DEFAULT_BACKLOG_AUTO_DISPATCH,
+} from '../shared/defaults.js';
 import type { AppConfig, ConfigDocGroup } from './types.js';
 
 /** Section order and headings of the generated env reference. */
@@ -619,6 +622,19 @@ export const CONFIG_REGISTRY = [
     envSchema: z.coerce.number().int().min(0),
     description:
       'Minutes to quench autonomous backlog and routine scheduling after a manual `immediate` dispatch. Set to `0` to disable automatic quenching; manual pauses set via `POST /api/coordinator/quench` still apply.',
+  },
+  {
+    group: 'coordinator',
+    type: 'boolean',
+    defaultLabel: 'false',
+    example: 'comment',
+    key: 'backlogAutoDispatch',
+    value: DEFAULT_BACKLOG_AUTO_DISPATCH,
+    overrideSchema: z.boolean(),
+    env: 'BACKLOG_AUTO_DISPATCH',
+    envSchema: booleanEnv,
+    description:
+      'When `true`, Tier 2 backlog items auto-dispatch whenever headroom clears `BACKLOG_MIN_HEADROOM_PERCENT`. When `false` (default), synced backlog items stay staged until dispatched manually or drained via **Run Backlog** (`POST /api/backlog/run`). Editable as **Auto-dispatch backlog** in **Settings \u2192 Coordinator**.',
   },
   {
     group: 'coordinator',

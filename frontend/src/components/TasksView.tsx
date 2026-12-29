@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'preact/hooks';
+import { setBacklogRunArmed as updateBacklogRunArmed } from '../api';
 import type { BacklogTaskRecord, RepositoryConfig, RoutineTaskRecord, SwarmTask } from '../types';
 import { configStore, useStore } from '../state';
 import { pushToast, type ToastTone } from '../state/toastStore';
@@ -47,7 +48,9 @@ export const TasksView = ({
   const repos: RepositoryConfig[] = config.resolved?.repositories || [];
   const githubSyncConfigured = repos.length > 0;
   const routinesEnabled = config.resolved?.routinesEnabled !== false;
+  const backlogAutoDispatch = Boolean(config.resolved?.backlogAutoDispatch);
   const [pullModalOpen, setPullModalOpen] = useState(false);
+  const [backlogRunBusy, setBacklogRunBusy] = useState(false);
 
   const showNotification = useCallback((tone: ToastTone, title: string, message?: string) => {
     pushToast({ tone, title, message });
@@ -72,6 +75,8 @@ export const TasksView = ({
     backlogError,
     finishedCount,
     setFinishedCount,
+    backlogRunArmed,
+    setBacklogRunArmed,
     routines,
     setRoutines,
     routinesInitialLoaded,
@@ -196,12 +201,43 @@ export const TasksView = ({
         ? 'No backlog items waiting: active runs are shown above.'
         : 'No active backlog items.';
 
+  const pendingBacklogCount = backlogTasks.filter((item) => item.status === 'pending').length;
+
+  const handleToggleBacklogRun = async () => {
+    setBacklogRunBusy(true);
+    try {
+      const next = !backlogRunArmed;
+      const result = await updateBacklogRunArmed(next);
+      setBacklogRunArmed(result.armed);
+      showNotification(
+        'success',
+        result.armed
+          ? result.spawnedCount > 0
+            ? `Started backlog run (${result.spawnedCount} dispatched)`
+            : 'Backlog run armed'
+          : 'Backlog run stopped'
+      );
+      await loadBacklog();
+      loadExecutions();
+      onRefresh?.();
+    } catch (err: any) {
+      showNotification('error', `Could not update backlog run: ${err?.message || String(err)}`);
+    } finally {
+      setBacklogRunBusy(false);
+    }
+  };
+
   return (
     <div class="flex flex-col gap-5 pb-8 2xl:gap-7">
       <TasksToolbar
         githubSyncConfigured={githubSyncConfigured}
         syncingGithub={syncingGithub}
+        backlogAutoDispatch={backlogAutoDispatch}
+        backlogRunArmed={backlogRunArmed}
+        backlogRunBusy={backlogRunBusy}
+        pendingBacklogCount={pendingBacklogCount}
         onSyncGithub={() => setPullModalOpen(true)}
+        onToggleBacklogRun={() => void handleToggleBacklogRun()}
         onNewTask={() => onOpenComposer?.({})}
       />
 

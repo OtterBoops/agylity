@@ -1,4 +1,5 @@
 import {
+  DEFAULT_BACKLOG_AUTO_DISPATCH,
   DEFAULT_BACKLOG_CONCURRENCY,
   DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
 } from '../shared/defaults.js';
@@ -79,150 +80,166 @@ export const triggerEligibleAutonomousTasks = async (
   let activeBacklogMeasured = false;
   let pendingBacklogCount: number | undefined;
 
-  try {
-    // The tier gates at spawn and dispenses with the pre-reset window, so claim time only has to
-    // enforce the live safety floor. Concurrency is governed by `backlogConcurrency` (single,
-    // per_repo, or per_runner) and bounded by online enabled runners (minimum 1 so a task can
-    // still be queued before a runner registers).
-    const headroomFloor = Math.max(
-      resolved.backlogMinHeadroomPercent ?? DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
-      resolved.minDispatchHeadroomPercent ?? 0
-    );
-    const dispatchEnabled = (poolGroup: PoolGroup): boolean =>
-      poolDispatchEnabled(resolved, poolGroup);
-    const concurrencyMode = resolved.backlogConcurrency ?? DEFAULT_BACKLOG_CONCURRENCY;
-    const onlineRunners = core.queue.runners
-      .listRunners()
-      .filter((runner) => runner.enabled && runner.status !== 'offline').length;
-    const maxActiveBacklog = concurrencyMode === 'single' ? 1 : Math.max(1, onlineRunners);
+  const autoDispatchBacklog = resolved.backlogAutoDispatch ?? DEFAULT_BACKLOG_AUTO_DISPATCH;
+  const backlogArmed = core.isBacklogRunArmed();
 
-    const activeBacklogTasks = core.queue.listActiveBacklogTasks();
-    activeCount = activeBacklogTasks.length;
-    activeBacklogMeasured = true;
-    const activeRepos = new Set(activeBacklogTasks.map((t) => t.repositoryId.toLowerCase()));
+  if (autoDispatchBacklog || backlogArmed) {
+    try {
+      // The tier gates at spawn and dispenses with the pre-reset window, so claim time only has to
+      // enforce the live safety floor. Concurrency is governed by `backlogConcurrency` (single,
+      // per_repo, or per_runner) and bounded by online enabled runners (minimum 1 so a task can
+      // still be queued before a runner registers).
+      const headroomFloor = Math.max(
+        resolved.backlogMinHeadroomPercent ?? DEFAULT_BACKLOG_MIN_HEADROOM_PERCENT,
+        resolved.minDispatchHeadroomPercent ?? 0
+      );
+      const dispatchEnabled = (poolGroup: PoolGroup): boolean =>
+        poolDispatchEnabled(resolved, poolGroup);
+      const concurrencyMode = resolved.backlogConcurrency ?? DEFAULT_BACKLOG_CONCURRENCY;
+      const onlineRunners = core.queue.runners
+        .listRunners()
+        .filter((runner) => runner.enabled && runner.status !== 'offline').length;
+      const maxActiveBacklog = concurrencyMode === 'single' ? 1 : Math.max(1, onlineRunners);
 
-    if (activeCount < maxActiveBacklog) {
-      const candidates = core.queue.listEligibleBacklogTasks();
-      pendingBacklogCount = candidates.length;
-      for (const nextBacklog of candidates) {
-        if (activeCount >= maxActiveBacklog) {
-          core.log.debug(
-            'Backlog dispatch paused: %d active task(s) fill the %d-slot limit',
-            activeCount,
-            maxActiveBacklog
+      const activeBacklogTasks = core.queue.listActiveBacklogTasks();
+      activeCount = activeBacklogTasks.length;
+      activeBacklogMeasured = true;
+      const activeRepos = new Set(activeBacklogTasks.map((t) => t.repositoryId.toLowerCase()));
+
+      if (activeCount < maxActiveBacklog) {
+        const candidates = core.queue.listEligibleBacklogTasks();
+        pendingBacklogCount = candidates.length;
+        for (const nextBacklog of candidates) {
+          if (activeCount >= maxActiveBacklog) {
+            core.log.debug(
+              'Backlog dispatch paused: %d active task(s) fill the %d-slot limit',
+              activeCount,
+              maxActiveBacklog
+            );
+            break;
+          }
+
+          if (nextBacklog.blockedBy.length > 0) {
+            core.log.debug(
+              'Skipping backlog task #%d: blocked by %s',
+              nextBacklog.taskNumber,
+              nextBacklog.blockedBy.map((num) => `#${num}`).join(', ')
+            );
+            continue;
+          }
+
+          const canonicalRepositoryId =
+            findConfiguredRepository(resolved, nextBacklog.repositoryId)?.id ??
+            nextBacklog.repositoryId;
+          const repoKey = canonicalRepositoryId.toLowerCase();
+          if (concurrencyMode === 'per_repo' && activeRepos.has(repoKey)) {
+            core.log.debug(
+              'Skipping backlog task #%d: %s already has an active backlog task',
+              nextBacklog.taskNumber,
+              nextBacklog.repositoryId
+            );
+            continue;
+          }
+
+          const effectiveCascade: CascadeHop[] =
+            nextBacklog.cascade.length > 0
+              ? nextBacklog.cascade
+              : [{ model: resolved.defaultDispatchModel, effort: resolved.defaultDispatchEffort }];
+
+          const modelChoice = evaluateModelPreferenceChain({
+            cascade: effectiveCascade,
+            defaultModel: resolved.defaultDispatchModel,
+            pools: snapshots,
+            minHeadroomPercent: headroomFloor,
+            isPoolDispatchEnabled: dispatchEnabled,
+            catalog: core.activeModelCatalog(),
+          });
+
+          if (
+            !modelChoice.allowed ||
+            !modelChoice.selectedModel ||
+            modelChoice.selectedEffort === undefined
+          ) {
+            core.log.debug(
+              'Skipping backlog task #%d: %s',
+              nextBacklog.taskNumber,
+              modelChoice.reason ?? 'no candidate model is dispatchable'
+            );
+            continue;
+          }
+
+          let target;
+          try {
+            target = repositoryTarget(resolved, canonicalRepositoryId);
+          } catch (targetErr) {
+            core.log.warn(
+              'Skipping backlog task #%d: %s',
+              nextBacklog.taskNumber,
+              targetErr instanceof Error ? targetErr.message : String(targetErr)
+            );
+            continue;
+          }
+
+          // Ready to run: the spawn already cleared headroom, so a queued backlog task must be
+          // claimable by an idle runner and must not wait for a reset window it was never gated on.
+          const created = core.queue.spawnBacklogTask(
+            {
+              repositoryId: canonicalRepositoryId,
+              ...target,
+              prompt: nextBacklog.prompt,
+              title: nextBacklog.title,
+              tier: 'backlog',
+              originId: nextBacklog.id,
+              originNumber: nextBacklog.taskNumber,
+              originTitle: nextBacklog.title,
+              originIssueNumber: nextBacklog.githubIssueNumber,
+              requestedBy: `backlog:${nextBacklog.id}`,
+              prPolicy: resolved.prPolicy,
+              scheduleMode: 'immediate',
+              expiresAt: new Date(now + BACKLOG_QUEUE_TTL_MS).toISOString(),
+              cascade: resolveFallbackCascade({
+                cascade: effectiveCascade,
+                selectedModel: modelChoice.selectedModel,
+                selectedEffort: modelChoice.selectedEffort,
+                pools: snapshots,
+                minHeadroomPercent: headroomFloor,
+                isPoolDispatchEnabled: dispatchEnabled,
+                defaultModel: resolved.defaultDispatchModel,
+                catalog: core.activeModelCatalog(),
+              }),
+              autoCreatePr: nextBacklog.autoCreatePr,
+            },
+            { id: nextBacklog.id, attemptCount: nextBacklog.attemptCount + 1 }
           );
-          break;
-        }
 
-        if (nextBacklog.blockedBy.length > 0) {
-          core.log.debug(
-            'Skipping backlog task #%d: blocked by %s',
+          spawned.push(created);
+          activeCount += 1;
+          activeRepos.add(repoKey);
+          core.log.info(
+            'Dispatched backlog task #%d ("%s") via model %s (pool=%s, attempt %d/%d)',
             nextBacklog.taskNumber,
-            nextBacklog.blockedBy.map((num) => `#${num}`).join(', ')
+            nextBacklog.title,
+            modelChoice.selectedModel,
+            modelChoice.poolGroup,
+            nextBacklog.attemptCount + 1,
+            nextBacklog.maxAttempts
           );
-          continue;
         }
-
-        const canonicalRepositoryId =
-          findConfiguredRepository(resolved, nextBacklog.repositoryId)?.id ??
-          nextBacklog.repositoryId;
-        const repoKey = canonicalRepositoryId.toLowerCase();
-        if (concurrencyMode === 'per_repo' && activeRepos.has(repoKey)) {
-          core.log.debug(
-            'Skipping backlog task #%d: %s already has an active backlog task',
-            nextBacklog.taskNumber,
-            nextBacklog.repositoryId
-          );
-          continue;
-        }
-
-        const effectiveCascade: CascadeHop[] =
-          nextBacklog.cascade.length > 0
-            ? nextBacklog.cascade
-            : [{ model: resolved.defaultDispatchModel, effort: resolved.defaultDispatchEffort }];
-
-        const modelChoice = evaluateModelPreferenceChain({
-          cascade: effectiveCascade,
-          defaultModel: resolved.defaultDispatchModel,
-          pools: snapshots,
-          minHeadroomPercent: headroomFloor,
-          isPoolDispatchEnabled: dispatchEnabled,
-          catalog: core.activeModelCatalog(),
-        });
-
-        if (
-          !modelChoice.allowed ||
-          !modelChoice.selectedModel ||
-          modelChoice.selectedEffort === undefined
-        ) {
-          core.log.debug(
-            'Skipping backlog task #%d: %s',
-            nextBacklog.taskNumber,
-            modelChoice.reason ?? 'no candidate model is dispatchable'
-          );
-          continue;
-        }
-
-        let target;
-        try {
-          target = repositoryTarget(resolved, canonicalRepositoryId);
-        } catch (targetErr) {
-          core.log.warn(
-            'Skipping backlog task #%d: %s',
-            nextBacklog.taskNumber,
-            targetErr instanceof Error ? targetErr.message : String(targetErr)
-          );
-          continue;
-        }
-
-        // Ready to run: the spawn already cleared headroom, so a queued backlog task must be
-        // claimable by an idle runner and must not wait for a reset window it was never gated on.
-        const created = core.queue.spawnBacklogTask(
-          {
-            repositoryId: canonicalRepositoryId,
-            ...target,
-            prompt: nextBacklog.prompt,
-            title: nextBacklog.title,
-            tier: 'backlog',
-            originId: nextBacklog.id,
-            originNumber: nextBacklog.taskNumber,
-            originTitle: nextBacklog.title,
-            originIssueNumber: nextBacklog.githubIssueNumber,
-            requestedBy: `backlog:${nextBacklog.id}`,
-            prPolicy: resolved.prPolicy,
-            scheduleMode: 'immediate',
-            expiresAt: new Date(now + BACKLOG_QUEUE_TTL_MS).toISOString(),
-            cascade: resolveFallbackCascade({
-              cascade: effectiveCascade,
-              selectedModel: modelChoice.selectedModel,
-              selectedEffort: modelChoice.selectedEffort,
-              pools: snapshots,
-              minHeadroomPercent: headroomFloor,
-              isPoolDispatchEnabled: dispatchEnabled,
-              defaultModel: resolved.defaultDispatchModel,
-              catalog: core.activeModelCatalog(),
-            }),
-            autoCreatePr: nextBacklog.autoCreatePr,
-          },
-          { id: nextBacklog.id, attemptCount: nextBacklog.attemptCount + 1 }
-        );
-
-        spawned.push(created);
-        activeCount += 1;
-        activeRepos.add(repoKey);
-        core.log.info(
-          'Dispatched backlog task #%d ("%s") via model %s (pool=%s, attempt %d/%d)',
-          nextBacklog.taskNumber,
-          nextBacklog.title,
-          modelChoice.selectedModel,
-          modelChoice.poolGroup,
-          nextBacklog.attemptCount + 1,
-          nextBacklog.maxAttempts
-        );
       }
+
+      // Auto-disarm manual backlog drain once nothing active or unblocked-eligible remains.
+      if (backlogArmed && !autoDispatchBacklog && activeCount === 0) {
+        const remainingUnblocked = core.queue
+          .listEligibleBacklogTasks()
+          .filter((item) => item.blockedBy.length === 0).length;
+        if (remainingUnblocked === 0) {
+          core.disarmBacklogRun();
+          core.log.info('Manual backlog run finished: no eligible pending items remain');
+        }
+      }
+    } catch (backlogErr) {
+      core.log.error('Error evaluating backlog tasks: %s', backlogErr);
     }
-  } catch (backlogErr) {
-    core.log.error('Error evaluating backlog tasks: %s', backlogErr);
   }
   const backlogSpawned = spawned.length;
 

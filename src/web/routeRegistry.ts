@@ -36,6 +36,7 @@ import {
 } from './controllers/dispatchRunners.js';
 import {
   handleBacklogTasks,
+  handleBacklogRun,
   handleBacklogTaskById,
   handleBulkBacklogTasks,
   handleClearFinishedBacklog,
@@ -122,6 +123,8 @@ import {
   BacklogListQuerySchema,
   BacklogListResponseSchema,
   BacklogPatchRequestSchema,
+  BacklogRunRequestSchema,
+  BacklogRunResponseSchema,
   BacklogSyncRequestSchema,
   BacklogSyncResponseSchema,
   BacklogTaskSchema,
@@ -586,6 +589,19 @@ export const ROUTES: readonly RouteSpec[] = [
       },
     },
     invoke: ({ req, res, options, method }) => handleImportGithubIssue(req, res, options, method),
+  },
+  {
+    path: '/api/backlog/run',
+    methods: ['POST'],
+    auth: 'bearer',
+    summary: 'Arm or stop draining staged backlog items when auto-dispatch is off.',
+    operations: {
+      POST: {
+        request: { body: BacklogRunRequestSchema },
+        responses: { 200: BacklogRunResponseSchema, 400: ErrorResponseSchema },
+      },
+    },
+    invoke: ({ req, res, options, method }) => handleBacklogRun(req, res, options, method),
   },
   {
     path: '/api/backlog/bulk',

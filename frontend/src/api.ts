@@ -523,6 +523,7 @@ export const applyRoutineAuditAction = (
 export interface BacklogPage {
   tasks: BacklogTaskRecord[];
   finishedCount: number | null;
+  runArmed: boolean;
 }
 
 const parseFinishedCount = (header: string | null): number | null => {
@@ -552,8 +553,17 @@ export const getBacklogPage = async (
   return {
     tasks: await response.json<BacklogTaskRecord[]>(),
     finishedCount: parseFinishedCount(response.headers.get('X-Finished-Count')),
+    runArmed: response.headers.get('X-Backlog-Run-Armed') === '1',
   };
 };
+
+export interface BacklogRunResult {
+  armed: boolean;
+  spawnedCount: number;
+}
+
+export const setBacklogRunArmed = (active: boolean): Promise<BacklogRunResult> =>
+  api.post('backlog/run', { json: { active } }).json<BacklogRunResult>();
 
 export const getBacklogTasks = (): Promise<BacklogTaskRecord[]> =>
   getBacklogPage().then((page) => page.tasks);

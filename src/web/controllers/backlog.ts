@@ -82,6 +82,7 @@ export const handleBacklogTasks = async (
     return sendJson(res, 200, list, {
       'Cache-Control': 'no-store',
       'X-Finished-Count': String(coordinator.queue.countBacklogTasks({ scope: 'finished' })),
+      'X-Backlog-Run-Armed': coordinator.isBacklogRunArmed() ? '1' : '0',
     });
   }
 
@@ -840,4 +841,25 @@ export const handleImportGithubIssue = async (
     alreadyExists: false,
     item,
   });
+};
+
+export const handleBacklogRun = async (
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  options: WebServerOptions,
+  method: string
+): Promise<void> => {
+  if (method !== 'POST') return methodNotAllowed(res);
+  const parsed = await readJsonBody(req, res, { emptyBody: 'malformed' });
+  if (!parsed.ok) return;
+  if (!isPlainJsonObject(parsed.body)) {
+    return sendJson(res, 400, { error: 'active must be a boolean' });
+  }
+  const active = (parsed.body as Record<string, unknown>).active;
+  if (typeof active !== 'boolean') {
+    return sendJson(res, 400, { error: 'active must be a boolean' });
+  }
+  const coordinator = resolveCoordinator(options);
+  const result = await coordinator.setBacklogRunArmed(active);
+  return sendJson(res, 200, result, { 'Cache-Control': 'no-store' });
 };

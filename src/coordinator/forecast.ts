@@ -63,6 +63,7 @@ export interface DispatchForecastInput {
     activeRepositoryIds: readonly string[];
     activeCount: number;
     concurrency: BacklogConcurrency;
+    autoDispatch?: boolean;
     minHeadroomPercent: number;
   };
   routines: readonly ForecastRoutineState[];
@@ -178,6 +179,13 @@ const evaluateBacklogGate = (input: DispatchForecastInput): ForecastTierGate => 
   }
   if (pendingCount === 0) {
     return gate('off', 'No pending backlog items', 'Empty');
+  }
+  if (input.backlog.autoDispatch === false) {
+    return gate(
+      'off',
+      'Auto-dispatch backlog is off; click Run Backlog to process pending items',
+      `${pendingCount} staged`
+    );
   }
   const unblockedItems = input.backlog.pendingItems.filter(
     (item) => (item.blockedBy?.length ?? 0) === 0

@@ -172,3 +172,12 @@ export const BacklogBulkResponseSchema = z.union([
   BacklogBulkUpdateResponseSchema,
   BacklogBulkDeleteResponseSchema,
 ]);
+
+export const BacklogRunRequestSchema = z.object({
+  active: z.boolean(),
+});
+
+export const BacklogRunResponseSchema = z.object({
+  armed: z.boolean(),
+  spawnedCount: z.number(),
+});
