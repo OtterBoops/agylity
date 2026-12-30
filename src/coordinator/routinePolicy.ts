@@ -79,10 +79,27 @@ export const routineCycleStamp = (
   return pool.shortTerm?.resetTime || pool.resetTime;
 };
 
+const CYCLE_STAMP_TOLERANCE_MS = 2 * 60_000;
+
 const normalizeCycleStamp = (stamp: string | undefined): string => {
   if (!stamp) return '';
   if (stamp === ROUTINE_UNOPENED_CYCLE) return ROUTINE_UNOPENED_CYCLE;
   return normalizeResetTime(stamp) || stamp.trim();
+};
+
+// ACP /usage reports reset times at minute granularity while CLI/RPC report seconds, and upstream
+// deadlines can wobble across a :59 -> :00 boundary; any two ISO stamps within 2m are one cycle.
+const sameCycleStamp = (a: string | undefined, b: string | undefined): boolean => {
+  const normA = normalizeCycleStamp(a);
+  const normB = normalizeCycleStamp(b);
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  if (normA === ROUTINE_UNOPENED_CYCLE || normB === ROUTINE_UNOPENED_CYCLE) return false;
+  const aMs = Date.parse(normA);
+  const bMs = Date.parse(normB);
+  return (
+    Number.isFinite(aMs) && Number.isFinite(bMs) && Math.abs(aMs - bMs) <= CYCLE_STAMP_TOLERANCE_MS
+  );
 };
 
 export const routineRepoMayTriggerInCycle = (
@@ -93,9 +110,8 @@ export const routineRepoMayTriggerInCycle = (
   deps: RoutinePolicyDeps
 ): boolean => {
   const cycles = rt.lastTriggeredCycles ?? {};
-  const normalizedTarget = normalizeCycleStamp(resetTime);
   const stamped = Object.keys(cycles).length > 0 ? cycles[poolKey] : rt.lastTriggeredResetTime;
-  if (!stamped || normalizeCycleStamp(stamped) !== normalizedTarget) {
+  if (!stamped || !sameCycleStamp(stamped, resetTime)) {
     return true;
   }
   if (rt.triggerMode === 'on_reset') return false;
@@ -116,17 +132,16 @@ export const routineMayTriggerAgain = (
   deps: RoutinePolicyDeps
 ): boolean => {
   const cycles = rt.lastTriggeredCycles ?? {};
-  const normalizedTarget = normalizeCycleStamp(resetTime);
   if (rt.triggerMode === 'on_reset') {
     const stamped = Object.hasOwn(cycles, poolKey)
       ? cycles[poolKey]
       : Object.keys(cycles).length === 0
         ? rt.lastTriggeredResetTime
         : undefined;
-    return normalizeCycleStamp(stamped) !== normalizedTarget;
+    return !sameCycleStamp(stamped, resetTime);
   }
   const stamped = Object.keys(cycles).length > 0 ? cycles[poolKey] : rt.lastTriggeredResetTime;
-  if (!stamped || normalizeCycleStamp(stamped) !== normalizedTarget) {
+  if (!stamped || !sameCycleStamp(stamped, resetTime)) {
     return true;
   }
 

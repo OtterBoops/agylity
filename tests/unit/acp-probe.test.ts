@@ -10,6 +10,12 @@ import {
   type SpawnAcpFn,
 } from '../../src/sentry/acpProbe.js';
 import { ConnectRpcQuotaClient, LanguageServerError } from '../../src/sentry/client.js';
+import {
+  routineMayTriggerAgain,
+  routineRepoMayTriggerInCycle,
+  type RoutinePolicyDeps,
+} from '../../src/coordinator/routinePolicy.js';
+import type { RoutineTaskRecord } from '../../src/shared/contracts.js';
 import { createLogger } from '../../src/logs/logger.js';
 
 const SAMPLE_USAGE_MARKDOWN = [
@@ -411,5 +417,82 @@ describe('ACP /usage quota probe', () => {
     assert.equal(fromAcp[0]?.resetTime, '2027-01-02T22:49:34.000Z');
     assert.equal(fromAcp[0]?.weekly?.resetTime, '2027-01-02T22:49:34.000Z');
     assert.equal(client.getLastProbeSource(), 'acp');
+  });
+
+  it('preserves stored second-precision resetTime on cold boot via priorResetTimeProvider', async (t) => {
+    const fake = createFakeAcpSpawn({
+      usageText: () =>
+        [
+          '### Quota',
+          '- **Claude and GPT models**',
+          '  - Weekly Limit Remaining: 100% (resets 2027-01-03 00:47 UTC)',
+        ].join('\n'),
+    });
+    const client = new ConnectRpcQuotaClient({
+      enableCli: true,
+      enableAcp: true,
+      enableProcessDiscovery: false,
+      minRefreshIntervalMs: 0,
+      spawnAcpFn: fake.spawnFn,
+      priorResetTimeProvider: (poolId) =>
+        poolId === 'claude' ? '2027-01-03T00:47:51.000Z' : undefined,
+      logger: createLogger('test'),
+    });
+    t.after(async () => {
+      await client.close();
+    });
+
+    const snapshots = await client.fetchQuota(true);
+    assert.equal(snapshots[0]?.poolId, 'claude');
+    assert.equal(snapshots[0]?.resetTime, '2027-01-03T00:47:51.000Z');
+    assert.equal(snapshots[0]?.weekly?.resetTime, '2027-01-03T00:47:51.000Z');
+  });
+
+  it('treats routine cycle stamps within 2 minutes as the same cycle across ACP and CLI', () => {
+    const deps = {
+      config: { resolveConfig: () => ({}) as never },
+      queue: {
+        hasActiveTaskForOrigin: () => false,
+        getLatestTaskForOrigin: () => undefined,
+        getTask: () => undefined,
+      },
+      getActivePools: () => [],
+      resolveDispatchModel: (m: string | undefined, d: string) => m ?? d,
+    } satisfies RoutinePolicyDeps;
+
+    const rt = {
+      id: 'rt-1',
+      taskNumber: 9,
+      title: 'Open Claude pool',
+      prompt: 'ping',
+      repositoryId: 'repo-1',
+      repositoryIds: ['repo-1'],
+      repoStrategy: 'first_only',
+      repoCursor: 0,
+      cascade: [{ model: 'claude-sonnet-5-5', effort: 'medium' }],
+      enabled: true,
+      autoCreatePr: false,
+      prPolicy: 'none',
+      prMode: 'per_run',
+      triggerMode: 'on_reset',
+      triggerBeforeResetHours: null,
+      minHeadroomPercent: null,
+      lastTriggeredResetTime: '2027-01-03T00:47:51.000Z',
+      lastTriggeredCycles: { claude: '2027-01-03T00:47:51.000Z' },
+      lastTaskId: undefined,
+      createdAt: '2026-12-29T00:00:00.000Z',
+      updatedAt: '2026-12-29T00:00:00.000Z',
+    } satisfies RoutineTaskRecord;
+
+    // Minute-truncated ACP stamp (51s earlier) is the same cycle.
+    assert.equal(routineMayTriggerAgain(rt, 'claude', '2027-01-03T00:47:00.000Z', deps), false);
+    assert.equal(
+      routineRepoMayTriggerInCycle(rt, 'repo-1', 'claude', '2027-01-03T00:47:00.000Z', deps),
+      false
+    );
+    // Minute-boundary jitter (+10s across :59 -> :00) is also the same cycle.
+    assert.equal(routineMayTriggerAgain(rt, 'claude', '2027-01-03T00:48:01.000Z', deps), false);
+    // A genuinely new reset window (> 2m) still triggers.
+    assert.equal(routineMayTriggerAgain(rt, 'claude', '2027-01-10T00:47:00.000Z', deps), true);
   });
 });

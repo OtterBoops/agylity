@@ -26,6 +26,7 @@ export interface ConnectRpcQuotaClientOptions {
   enableAcp?: boolean;
   enableProcessDiscovery?: boolean;
   overageEnabledProvider?: () => boolean;
+  priorResetTimeProvider?: (poolId: string) => string | undefined;
   minRefreshIntervalMs?: number;
   logger?: Logger;
   fetchFn?: typeof fetch;
@@ -68,6 +69,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private hasExplicitCsrfToken: boolean;
   private isCreditsProbing: boolean = false;
   private overageEnabledProvider?: () => boolean;
+  private priorResetTimeProvider?: (poolId: string) => string | undefined;
   private lastKnownSnapshots: QuotaSnapshot[] = [];
   private lastLoggedQuotaSignature?: string;
   private lastUnusableResetSignature?: string;
@@ -105,6 +107,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     this.hasExplicitCsrfToken = Boolean(this.csrfToken && this.csrfToken.trim() !== '');
     this.hasExplicitRpcTarget = this.hasExplicitEndpointUrl || this.hasExplicitPort;
     this.overageEnabledProvider = options.overageEnabledProvider;
+    this.priorResetTimeProvider = options.priorResetTimeProvider;
     this.minRefreshIntervalMs = options.minRefreshIntervalMs ?? 3000;
     this.fetchFn = options.fetchFn;
     this.execFileFn = options.execFileFn ?? (defaultExecFileAsync as any);
@@ -538,7 +541,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   }
 
   private preserveSameMinuteResetTimes(snapshots: QuotaSnapshot[]): QuotaSnapshot[] {
-    if (this.lastKnownSnapshots.length === 0) return snapshots;
+    if (this.lastKnownSnapshots.length === 0 && !this.priorResetTimeProvider) return snapshots;
     const priorByPool = new Map(this.lastKnownSnapshots.map((s) => [s.poolId, s]));
     const align = (
       acpReset: string | undefined,
@@ -559,15 +562,19 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     };
     return snapshots.map((snap) => {
       const prior = priorByPool.get(snap.poolId);
-      if (!prior) return snap;
-      const resetTime = align(snap.resetTime, prior.resetTime) ?? snap.resetTime;
+      const storedReset = prior?.resetTime ?? this.priorResetTimeProvider?.(snap.poolId);
+      if (!prior && !storedReset) return snap;
+      const resetTime = align(snap.resetTime, storedReset) ?? snap.resetTime;
       const weekly = snap.weekly
-        ? { ...snap.weekly, resetTime: align(snap.weekly.resetTime, prior.weekly?.resetTime) }
+        ? {
+            ...snap.weekly,
+            resetTime: align(snap.weekly.resetTime, prior?.weekly?.resetTime ?? storedReset),
+          }
         : undefined;
       const shortTerm = snap.shortTerm
         ? {
             ...snap.shortTerm,
-            resetTime: align(snap.shortTerm.resetTime, prior.shortTerm?.resetTime),
+            resetTime: align(snap.shortTerm.resetTime, prior?.shortTerm?.resetTime),
           }
         : undefined;
       return { ...snap, resetTime, weekly, shortTerm };

@@ -56,6 +56,7 @@ export const buildDaemonRuntime = async (
       minRefreshIntervalMs: quotaRefreshWindowMs(resolved.quotaCheckIntervalSeconds),
       logger: options.logger ? options.logger.child('sentry') : logger.child('sentry'),
       overageEnabledProvider: () => configStore.resolveConfig().allowOverage,
+      priorResetTimeProvider: (poolId) => sentryState.getPoolState(poolId)?.resetTime,
     });
 
   const coordinator =
