@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { logger, type Logger } from '../logs/logger.js';
+import { AcpQuotaProbe, type SpawnAcpFn } from './acpProbe.js';
 import { fetchCliCredits, probeCliUsage, type ExecFileFn } from './cliProbe.js';
 import { defaultExecFileAsync, discoverLocalLanguageServer } from './discovery.js';
 import { errorMessage, isCliAuthFailure, LanguageServerError } from './errors.js';
@@ -22,12 +23,14 @@ export interface ConnectRpcQuotaClientOptions {
   fallbackPorts?: number[];
   agyBinPath?: string;
   enableCli?: boolean;
+  enableAcp?: boolean;
   enableProcessDiscovery?: boolean;
   overageEnabledProvider?: () => boolean;
   minRefreshIntervalMs?: number;
   logger?: Logger;
   fetchFn?: typeof fetch;
   execFileFn?: ExecFileFn;
+  spawnAcpFn?: SpawnAcpFn;
 }
 
 const buildCliAuthErrorMessage = (): string => {
@@ -57,6 +60,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private fallbackPorts: number[];
   private agyBinPath: string;
   private enableCli: boolean;
+  private acpProbe?: AcpQuotaProbe;
   private enableProcessDiscovery: boolean;
   private hasExplicitRpcTarget: boolean;
   private hasExplicitEndpointUrl: boolean;
@@ -94,6 +98,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       options.fallbackPorts ?? (this.port === 60643 ? [60643, 60642] : [this.port, 60643, 60642]);
     this.agyBinPath = options.agyBinPath ?? process.env.AGY_BIN_PATH ?? 'agy';
     this.enableCli = options.enableCli ?? true;
+    const enableAcp = options.enableAcp ?? options.execFileFn === undefined;
     this.enableProcessDiscovery = options.enableProcessDiscovery ?? true;
     this.hasExplicitEndpointUrl = Boolean(this.endpointUrl && this.endpointUrl.trim() !== '');
     this.hasExplicitPort = options.port !== undefined;
@@ -103,6 +108,13 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     this.minRefreshIntervalMs = options.minRefreshIntervalMs ?? 3000;
     this.fetchFn = options.fetchFn;
     this.execFileFn = options.execFileFn ?? (defaultExecFileAsync as any);
+    if (this.enableCli && enableAcp) {
+      this.acpProbe = new AcpQuotaProbe({
+        agyBinPath: this.agyBinPath,
+        logger: this.logger,
+        spawnFn: options.spawnAcpFn,
+      });
+    }
   }
 
   async fetchQuota(force = false): Promise<QuotaSnapshot[]> {
@@ -178,7 +190,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     if (preferCliPrimary) {
       cliProbeAttempted = true;
       try {
-        const cliSnapshots = await this.probeViaCli();
+        const cliSnapshots = await this.probeViaAcpOrCli();
         if (cliSnapshots.length > 0) {
           return this.recordProbeSuccess(cliSnapshots, 'cli');
         }
@@ -207,7 +219,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     if (!shouldProbeRpc && this.enableCli) {
       cliProbeAttempted = true;
       try {
-        const cliSnapshots = await this.probeViaCli();
+        const cliSnapshots = await this.probeViaAcpOrCli();
         if (cliSnapshots.length > 0) {
           return this.recordProbeSuccess(cliSnapshots, 'cli');
         }
@@ -264,7 +276,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     if (this.enableCli && !preferCliPrimary && !cliProbeAttempted) {
       this.logger.info('Querying Antigravity CLI (/usage) via %s...', this.agyBinPath);
       try {
-        const cliSnapshots = await this.probeViaCli();
+        const cliSnapshots = await this.probeViaAcpOrCli();
         if (cliSnapshots.length > 0) {
           this.nextRpcProbeAt = Date.now() + 15 * 60 * 1000;
           this.logger.info('Retrieved %d model pools via Antigravity CLI', cliSnapshots.length);
@@ -393,10 +405,15 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     this.lastAuthErrorMessage = undefined;
     this.lastFailedAt = 0;
     this.lastProbeError = undefined;
+    void this.acpProbe?.close();
     this.logger.info(
       'Updated Language Server config (endpoint: %s)',
       this.endpointUrl ?? 'dynamic'
     );
+  }
+
+  public async close(): Promise<void> {
+    await this.acpProbe?.close();
   }
 
   public getRemainingCredits(force = false): Promise<number | null> {
@@ -514,6 +531,67 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
       logQuotaStatus: (snapshots) => this.logQuotaStatus(snapshots),
       logUnusableResetTimes: (entries) => this.logUnusableResetTimes(entries),
     });
+  }
+
+  private preserveSameMinuteResetTimes(snapshots: QuotaSnapshot[]): QuotaSnapshot[] {
+    if (this.lastKnownSnapshots.length === 0) return snapshots;
+    const priorByPool = new Map(this.lastKnownSnapshots.map((s) => [s.poolId, s]));
+    const align = (
+      acpReset: string | undefined,
+      priorReset: string | undefined
+    ): string | undefined => {
+      if (!acpReset || !priorReset) return acpReset;
+      const acpMs = Date.parse(acpReset);
+      const priorMs = Date.parse(priorReset);
+      if (
+        Number.isFinite(acpMs) &&
+        Number.isFinite(priorMs) &&
+        priorMs >= acpMs &&
+        priorMs - acpMs < 60_000
+      ) {
+        return priorReset;
+      }
+      return acpReset;
+    };
+    return snapshots.map((snap) => {
+      const prior = priorByPool.get(snap.poolId);
+      if (!prior) return snap;
+      const resetTime = align(snap.resetTime, prior.resetTime) ?? snap.resetTime;
+      const weekly = snap.weekly
+        ? { ...snap.weekly, resetTime: align(snap.weekly.resetTime, prior.weekly?.resetTime) }
+        : undefined;
+      const shortTerm = snap.shortTerm
+        ? {
+            ...snap.shortTerm,
+            resetTime: align(snap.shortTerm.resetTime, prior.shortTerm?.resetTime),
+          }
+        : undefined;
+      return { ...snap, resetTime, weekly, shortTerm };
+    });
+  }
+
+  private async probeViaAcpOrCli(): Promise<QuotaSnapshot[]> {
+    if (this.acpProbe && !this.acpProbe.isUnsupported()) {
+      try {
+        const snapshots = await this.acpProbe.probe({
+          getRemainingCredits: () => this.getRemainingCredits(),
+          logUnusableResetTimes: (entries) => this.logUnusableResetTimes(entries),
+          logQuotaStatus: (items) => this.logQuotaStatus(items),
+        });
+        if (snapshots.length > 0) {
+          return this.preserveSameMinuteResetTimes(snapshots);
+        }
+      } catch (err: unknown) {
+        if (isCliAuthFailure(err)) {
+          throw err;
+        }
+        this.logger.debug(
+          'ACP /usage probe failed (%s); falling back to CLI /usage',
+          errorMessage(err)
+        );
+      }
+    }
+    return this.probeViaCli();
   }
 
   public probeViaCli(): Promise<QuotaSnapshot[]> {

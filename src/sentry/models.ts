@@ -182,6 +182,8 @@ export interface QuotaClient {
   getLastProbeSource?(): ProbeSource;
   /** Full in-memory snapshots from the last completed probe (includes 5h buckets and credits). */
   getCachedSnapshots?(): QuotaSnapshot[];
+  /** Tears down any persistent probe subprocess (for shutdown or before `agy update`). */
+  close?(): Promise<void> | void;
 }
 
 export const calculateHoursUntilReset = (resetTime: string, nowMs: number = Date.now()): number => {
