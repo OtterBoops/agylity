@@ -279,7 +279,12 @@ export class Coordinator {
     const state = this.sentryState?.getState();
     if (!state) return [];
     if (state.authRequired === true) return [];
-    if (state.lastProbeSource !== 'connect_rpc' && state.lastProbeSource !== 'cli') return [];
+    if (
+      state.lastProbeSource !== 'connect_rpc' &&
+      state.lastProbeSource !== 'acp' &&
+      state.lastProbeSource !== 'cli'
+    )
+      return [];
     const probedAt = Date.parse(state.lastProbeAt);
     if (!Number.isFinite(probedAt) || Date.now() - probedAt > maxAgeMs) return [];
     return snapshotsFromSentryState(state);

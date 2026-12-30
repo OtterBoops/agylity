@@ -67,6 +67,7 @@ export const PR_POLICY_VALUES = [
 
 export const PROBE_SOURCE_VALUES = [
   'connect_rpc',
+  'acp',
   'cli',
   'unreachable',
   'auth_required',

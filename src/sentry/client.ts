@@ -75,7 +75,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private lastFetchedAt: number = 0;
   private inFlightFetch: Promise<QuotaSnapshot[]> | null = null;
   private activeProvider: 'rpc' | 'cli' | 'unknown' = 'unknown';
-  private lastProbeSource: 'connect_rpc' | 'cli' = 'connect_rpc';
+  private lastProbeSource: 'connect_rpc' | 'acp' | 'cli' = 'connect_rpc';
   private nextRpcProbeAt: number = 0;
   private authBlockedUntil: number = 0;
   private lastAuthErrorMessage?: string;
@@ -190,9 +190,9 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     if (preferCliPrimary) {
       cliProbeAttempted = true;
       try {
-        const cliSnapshots = await this.probeViaAcpOrCli();
-        if (cliSnapshots.length > 0) {
-          return this.recordProbeSuccess(cliSnapshots, 'cli');
+        const cliResult = await this.probeViaAcpOrCli();
+        if (cliResult.snapshots.length > 0) {
+          return this.recordProbeSuccess(cliResult.snapshots, 'cli', cliResult.source);
         }
       } catch (cliErr: unknown) {
         this.activeProvider = 'unknown';
@@ -219,9 +219,9 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     if (!shouldProbeRpc && this.enableCli) {
       cliProbeAttempted = true;
       try {
-        const cliSnapshots = await this.probeViaAcpOrCli();
-        if (cliSnapshots.length > 0) {
-          return this.recordProbeSuccess(cliSnapshots, 'cli');
+        const cliResult = await this.probeViaAcpOrCli();
+        if (cliResult.snapshots.length > 0) {
+          return this.recordProbeSuccess(cliResult.snapshots, 'cli', cliResult.source);
         }
       } catch (cliErr: unknown) {
         this.activeProvider = 'unknown';
@@ -276,11 +276,15 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     if (this.enableCli && !preferCliPrimary && !cliProbeAttempted) {
       this.logger.info('Querying Antigravity CLI (/usage) via %s...', this.agyBinPath);
       try {
-        const cliSnapshots = await this.probeViaAcpOrCli();
-        if (cliSnapshots.length > 0) {
+        const cliResult = await this.probeViaAcpOrCli();
+        if (cliResult.snapshots.length > 0) {
           this.nextRpcProbeAt = Date.now() + 15 * 60 * 1000;
-          this.logger.info('Retrieved %d model pools via Antigravity CLI', cliSnapshots.length);
-          return this.recordProbeSuccess(cliSnapshots, 'cli');
+          this.logger.info(
+            'Retrieved %d model pools via Antigravity %s',
+            cliResult.snapshots.length,
+            cliResult.source === 'acp' ? 'ACP' : 'CLI'
+          );
+          return this.recordProbeSuccess(cliResult.snapshots, 'cli', cliResult.source);
         }
       } catch (cliErr: unknown) {
         this.activeProvider = 'unknown';
@@ -320,7 +324,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
   private recordProbeSuccess(
     snapshots: QuotaSnapshot[],
     provider: 'rpc' | 'cli',
-    source: 'connect_rpc' | 'cli' = 'cli'
+    source: 'connect_rpc' | 'acp' | 'cli' = 'cli'
   ): QuotaSnapshot[] {
     this.activeProvider = provider;
     this.lastProbeSource = source;
@@ -373,7 +377,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     return applied;
   }
 
-  public getLastProbeSource(): 'connect_rpc' | 'cli' {
+  public getLastProbeSource(): 'connect_rpc' | 'acp' | 'cli' {
     return this.lastProbeSource;
   }
 
@@ -570,7 +574,10 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
     });
   }
 
-  private async probeViaAcpOrCli(): Promise<QuotaSnapshot[]> {
+  private async probeViaAcpOrCli(): Promise<{
+    snapshots: QuotaSnapshot[];
+    source: 'acp' | 'cli';
+  }> {
     if (this.acpProbe && !this.acpProbe.isUnsupported()) {
       try {
         const snapshots = await this.acpProbe.probe({
@@ -579,7 +586,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
           logQuotaStatus: (items) => this.logQuotaStatus(items),
         });
         if (snapshots.length > 0) {
-          return this.preserveSameMinuteResetTimes(snapshots);
+          return { snapshots: this.preserveSameMinuteResetTimes(snapshots), source: 'acp' };
         }
       } catch (err: unknown) {
         if (isCliAuthFailure(err)) {
@@ -591,7 +598,7 @@ export class ConnectRpcQuotaClient implements IQuotaClient {
         );
       }
     }
-    return this.probeViaCli();
+    return { snapshots: await this.probeViaCli(), source: 'cli' };
   }
 
   public probeViaCli(): Promise<QuotaSnapshot[]> {

@@ -403,11 +403,13 @@ describe('ACP /usage quota probe', () => {
 
     const fromCli = await client.fetchQuota(true);
     assert.equal(fromCli[0]?.resetTime, '2027-01-02T22:49:34.000Z');
+    assert.equal(client.getLastProbeSource(), 'cli');
 
     acpEnabledNow = true;
     const fromAcp = await client.fetchQuota(true);
     assert.equal(fromAcp[0]?.remainingFraction, 0.58);
     assert.equal(fromAcp[0]?.resetTime, '2027-01-02T22:49:34.000Z');
     assert.equal(fromAcp[0]?.weekly?.resetTime, '2027-01-02T22:49:34.000Z');
+    assert.equal(client.getLastProbeSource(), 'acp');
   });
 });
