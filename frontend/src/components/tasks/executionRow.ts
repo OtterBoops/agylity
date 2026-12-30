@@ -127,10 +127,10 @@ export const taskOriginChip = (task: SwarmTask): { label: string; title: string 
   }
   if (task.tier === 'backlog') {
     const issueNum = extractIssueNumber(task);
-    const label = issueNum ? `Backlog #${issueNum}` : 'Backlog';
+    const prefix = issueNum ? `Backlog #${issueNum}` : 'Backlog';
     return {
-      label,
-      title: task.originTitle ? `${label}: ${stripGhTitlePrefix(task.originTitle)}` : label,
+      label: 'Backlog',
+      title: task.originTitle ? `${prefix}: ${stripGhTitlePrefix(task.originTitle)}` : prefix,
     };
   }
   const requester = (task.requestedBy ?? '').toLowerCase();

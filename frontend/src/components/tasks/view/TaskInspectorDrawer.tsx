@@ -11,8 +11,6 @@ interface TaskInspectorDrawerProps {
   handleRetryTask: (taskId: string) => void;
   onFollowUp?: (task: SwarmTask) => void;
   requestDeleteTask: (taskId: string) => void;
-  pendingAbortId: string | null;
-  pendingDeleteTaskId: string | null;
   actionLoading: Set<string>;
   runners: SwarmRunnerRecord[];
   renderOrigin: (task: SwarmTask) => ComponentChildren;
@@ -26,8 +24,6 @@ export const TaskInspectorDrawer = ({
   handleRetryTask,
   onFollowUp,
   requestDeleteTask,
-  pendingAbortId,
-  pendingDeleteTaskId,
   actionLoading,
   runners,
   renderOrigin,
@@ -44,11 +40,9 @@ export const TaskInspectorDrawer = ({
       task={task}
       trackedPr={trackedPr}
       onAbort={requestAbort}
-      abortArmed={pendingAbortId === task.id}
       onRetry={handleRetryTask}
       onFollowUp={onFollowUp}
       onDelete={requestDeleteTask}
-      deleteArmed={pendingDeleteTaskId === task.id}
       actionLoading={actionLoading.has(task.id)}
       noRunnerOnline={!runnerCoversRepo(runners, task.repositoryId)}
       renderOrigin={renderOrigin}

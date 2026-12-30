@@ -18,3 +18,18 @@ export const normalizeResetTime = (value?: string | null): string => {
   const ms = resetTimeMs(value);
   return ms === null ? '' : new Date(ms).toISOString();
 };
+
+const RESET_CYCLE_TOLERANCE_MS = 2 * 60_000;
+
+/**
+ * Two ISO reset deadlines within 2 minutes refer to the same quota cycle, smoothing ACP's
+ * minute-granularity timestamps and upstream :59 -> :00 clock wobble without colliding 5h/weekly windows.
+ */
+export const sameResetCycle = (a?: string | null, b?: string | null): boolean => {
+  const aMs = resetTimeMs(a);
+  const bMs = resetTimeMs(b);
+  if (aMs !== null && bMs !== null) {
+    return Math.abs(aMs - bMs) <= RESET_CYCLE_TOLERANCE_MS;
+  }
+  return Boolean(a && b && a.trim() === b.trim());
+};

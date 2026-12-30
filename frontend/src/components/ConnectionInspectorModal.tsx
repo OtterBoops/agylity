@@ -161,7 +161,7 @@ export const ConnectionInspectorModal = ({
       onClose={onClose}
       id="connection-inspector-dialog"
       ariaLabelledby="connection-inspector-title"
-      class="fixed inset-0 m-auto flex max-h-[85vh] w-[calc(100%-2rem)] max-w-lg flex-col overflow-y-auto overscroll-contain rounded-xl border border-pine-highlight bg-pine-surface p-4 text-pine-text backdrop:bg-black/60 backdrop:backdrop-blur-xs sm:p-6"
+      class="fixed inset-0 m-auto flex max-h-[85vh] w-[calc(100%-2rem)] max-w-lg flex-col overflow-y-auto p-4 sm:p-6"
     >
       <div class="flex items-center justify-between gap-3 border-b border-pine-highlight pb-4">
         <div class="flex min-w-0 items-center gap-2.5">

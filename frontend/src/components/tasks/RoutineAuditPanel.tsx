@@ -1,24 +1,36 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
-import { faClipboardCheck } from '@fortawesome/free-solid-svg-icons';
+import {
+  faChevronRight,
+  faClipboardCheck,
+  faTimes,
+  faTrash,
+} from '@fortawesome/free-solid-svg-icons';
 import type {
   ReasoningEffort,
   RoutineAuditAction,
   RoutineAuditFinding,
   RoutineAuditResponse,
-  RoutineAuditSeverity,
   RoutineTaskRecord,
 } from '../../types';
-import { applyRoutineAuditAction, getRoutineAudit, getRoutines, runRoutineAudit } from '../../api';
+import {
+  applyRoutineAuditAction,
+  deleteRoutineAudit,
+  getRoutineAudit,
+  getRoutines,
+  runRoutineAudit,
+} from '../../api';
 import { useModelCatalog } from '../../state/modelCatalogStore';
 import { pushErrorToast, pushSuccessToast } from '../../state/toastStore';
 import { toneBadgeClass } from '../../utils/status';
 import { formatDateTime, formatDuration, formatRelativeTime } from '../../utils/time';
 import { Button } from '../Button';
 import { Card } from '../Card';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { Icon } from '../Icon';
+import { ModalDialog } from '../ModalDialog';
 import { TableHeadRow, TableShell, TH } from '../TableShell';
 import { STATUS_PILL_CLASS } from './badges';
-import { fieldClass, labelClass } from './composer/composerFields';
+import { fieldClass } from './composer/composerFields';
 import { EFFORT_OPTIONS, MODEL_OPTIONS, resolveModelEffort } from '../../config/fields';
 
 const ACTION_TOAST_TITLE: Record<RoutineAuditAction['type'], string> = {
@@ -36,13 +48,6 @@ const formatDurationValue = (ms: number): string =>
 const formatTokens = (tokens: number): string =>
   tokens > 0 && Number.isFinite(tokens) ? Math.round(tokens).toLocaleString() : '-';
 
-const severityBadgeClass = (severity: RoutineAuditSeverity): string =>
-  severity === 'critical'
-    ? toneBadgeClass('bad')
-    : severity === 'warning'
-      ? toneBadgeClass('busy')
-      : toneBadgeClass('neutral');
-
 export const RoutineAuditPanel = () => {
   const catalog = useModelCatalog();
   const [routines, setRoutines] = useState<RoutineTaskRecord[]>([]);
@@ -51,10 +56,28 @@ export const RoutineAuditPanel = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
-  const [model, setModel] = useState<string | null>(null);
-  const [effort, setEffort] = useState<ReasoningEffort | null>(null);
+  const [model, setModel] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('agylity:routineAuditModel');
+    } catch {
+      return null;
+    }
+  });
+  const [effort, setEffort] = useState<ReasoningEffort | null>(() => {
+    try {
+      return window.localStorage.getItem('agylity:routineAuditEffort') as ReasoningEffort | null;
+    } catch {
+      return null;
+    }
+  });
   const [applyingId, setApplyingId] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [dismissFinding, setDismissFinding] = useState<RoutineAuditFinding | null>(null);
+  const [inspectedFinding, setInspectedFinding] = useState<RoutineAuditFinding | null>(null);
   const [applyErrors, setApplyErrors] = useState<Record<string, string>>({});
+
+  const isBusy = running || clearing || (data?.inFlight ?? false);
 
   const loadRoutines = useCallback(async () => {
     try {
@@ -88,6 +111,25 @@ export const RoutineAuditPanel = () => {
     };
   }, [loadRoutines]);
 
+  // If an audit was already running when this view mounted (or after a tab switch), poll until it settles.
+  useEffect(() => {
+    if (!data?.inFlight || running) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void getRoutineAudit()
+        .then((next) => {
+          if (!active) return;
+          setData(next);
+          setLoadError(null);
+        })
+        .catch(() => {});
+    }, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [data?.inFlight, running]);
+
   const refreshAudit = async (): Promise<void> => {
     const next = await getRoutineAudit();
     setData(next);
@@ -98,8 +140,10 @@ export const RoutineAuditPanel = () => {
     catalog.models.length > 0
       ? catalog.models.map((entry) => ({ value: entry.id, label: entry.label }))
       : MODEL_OPTIONS;
-  const selectedModel = model ?? catalog.defaultModel ?? MODEL_OPTIONS[0]?.value ?? '';
-  const preferredEffort = effort ?? (catalog.defaultEffort as ReasoningEffort | null);
+  const selectedModel =
+    model ?? data?.report?.model ?? catalog.defaultModel ?? MODEL_OPTIONS[0]?.value ?? '';
+  const preferredEffort =
+    effort ?? data?.report?.effort ?? (catalog.defaultEffort as ReasoningEffort | null);
   const effortResolution = resolveModelEffort(catalog.models, selectedModel, preferredEffort);
   const supportedEfforts = effortResolution.supported;
   const selectedEffort = effortResolution.defaultEffort;
@@ -116,7 +160,7 @@ export const RoutineAuditPanel = () => {
     id;
 
   const handleRun = async () => {
-    if (running || loading || data?.inFlight) return;
+    if (isBusy || loading) return;
     setRunning(true);
     setRunError(null);
     try {
@@ -141,6 +185,41 @@ export const RoutineAuditPanel = () => {
     }
   };
 
+  const handleClear = async () => {
+    if (isBusy || !data?.report) return;
+    setClearing(true);
+    try {
+      const next = await deleteRoutineAudit();
+      setData(next);
+      setLoadError(null);
+      setConfirmClear(false);
+      pushSuccessToast('Audit report cleared');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      pushErrorToast('Could not clear audit report', message);
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const handleDismissFinding = async (finding: RoutineAuditFinding) => {
+    if (isBusy) return;
+    setClearing(true);
+    try {
+      const next = await deleteRoutineAudit(finding.id);
+      setData(next);
+      setLoadError(null);
+      setDismissFinding(null);
+      setInspectedFinding((current) => (current?.id === finding.id ? null : current));
+      pushSuccessToast('Finding dismissed');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      pushErrorToast('Could not dismiss finding', message);
+    } finally {
+      setClearing(false);
+    }
+  };
+
   const handleApply = async (finding: RoutineAuditFinding) => {
     const action = finding.action;
     if (!action || applyingId !== null) return;
@@ -152,10 +231,11 @@ export const RoutineAuditPanel = () => {
       return next;
     });
     try {
-      const result = await applyRoutineAuditAction(action);
+      const result = await applyRoutineAuditAction(action, finding.id);
       if (!result.success) {
         throw new Error('The routine action was not applied.');
       }
+      setInspectedFinding((current) => (current?.id === finding.id ? null : current));
       const titles = result.updated.map((routine) => routine.title).filter(Boolean);
       pushSuccessToast(
         ACTION_TOAST_TITLE[action.type],
@@ -179,39 +259,40 @@ export const RoutineAuditPanel = () => {
   };
 
   return (
-    <Card
-      as="section"
-      aria-labelledby="routine-audit-heading"
-      class="flex flex-col gap-4 p-4 sm:p-5"
-    >
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div class="flex min-w-0 flex-1 flex-col gap-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <Icon icon={faClipboardCheck} class="size-4 text-pine-iris" />
-            <h3 id="routine-audit-heading" class="text-sm font-semibold text-pine-text">
-              Routine Audit
-            </h3>
-            {data?.stale && (
-              <span class={`${STATUS_PILL_CLASS} ${toneBadgeClass('busy')}`}>Stale</span>
-            )}
+    <section aria-labelledby="routine-audit-heading" class="flex flex-col gap-6">
+      <Card class="flex flex-col gap-3 p-6">
+        <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div class="flex min-w-0 flex-col gap-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <Icon icon={faClipboardCheck} class="size-4.5 text-pine-iris" />
+              <h2 id="routine-audit-heading" class="text-lg font-semibold text-pine-text">
+                Routine Audit
+              </h2>
+              {data?.stale && (
+                <span class={`${STATUS_PILL_CLASS} ${toneBadgeClass('busy')}`}>Stale</span>
+              )}
+            </div>
+            <p class="text-xs text-pine-subtle">
+              Runs an on-demand LLM audit on your routine history; uses quota from the selected
+              model.
+            </p>
           </div>
-          <p class="text-xs text-pine-subtle">
-            Inspect per-routine run stats, no-op rates, and PR outcomes, or run an optional
-            on-demand LLM audit to catch overlapping prompts and stale schedules.
-          </p>
-        </div>
 
-        <div class="flex flex-wrap items-end gap-2">
-          <label class="flex min-w-0 flex-col gap-1 sm:w-56">
-            <span class={labelClass}>Model</span>
+          <div class="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
             <select
+              aria-label="Audit model"
               value={selectedModel}
-              disabled={running}
+              disabled={isBusy}
               onChange={(event) => {
-                setModel((event.target as HTMLSelectElement).value);
+                const nextModel = (event.target as HTMLSelectElement).value;
+                setModel(nextModel);
                 setEffort(null);
+                try {
+                  window.localStorage.setItem('agylity:routineAuditModel', nextModel);
+                  window.localStorage.removeItem('agylity:routineAuditEffort');
+                } catch {}
               }}
-              class={`cursor-pointer ${fieldClass} disabled:cursor-not-allowed disabled:opacity-50`}
+              class={`cursor-pointer sm:w-52 ${fieldClass} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               {modelChoices.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -219,16 +300,18 @@ export const RoutineAuditPanel = () => {
                 </option>
               ))}
             </select>
-          </label>
-          <label class="flex min-w-0 flex-col gap-1 sm:w-32">
-            <span class={labelClass}>Effort</span>
             <select
+              aria-label="Audit reasoning effort"
               value={effortChoices.length > 0 ? selectedEffort : ''}
-              disabled={running || effortChoices.length === 0}
-              onChange={(event) =>
-                setEffort((event.target as HTMLSelectElement).value as ReasoningEffort)
-              }
-              class={`cursor-pointer ${fieldClass} disabled:cursor-not-allowed disabled:opacity-50`}
+              disabled={isBusy || effortChoices.length === 0}
+              onChange={(event) => {
+                const nextEffort = (event.target as HTMLSelectElement).value as ReasoningEffort;
+                setEffort(nextEffort);
+                try {
+                  window.localStorage.setItem('agylity:routineAuditEffort', nextEffort);
+                } catch {}
+              }}
+              class={`cursor-pointer sm:w-32 ${fieldClass} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               {effortChoices.length > 0 ? (
                 effortChoices.map((option) => (
@@ -237,64 +320,57 @@ export const RoutineAuditPanel = () => {
                   </option>
                 ))
               ) : (
-                <option value="">None</option>
+                <option value="">No effort</option>
               )}
             </select>
-          </label>
-          <Button
-            tone="iris"
-            variant="solid"
-            size="md"
-            onClick={() => void handleRun()}
-            disabled={running || loading || (data?.inFlight ?? false)}
-          >
-            {running || data?.inFlight ? 'Running...' : 'Run Audit'}
-          </Button>
+            <Button
+              tone="iris"
+              variant="solid"
+              size="md"
+              onClick={() => void handleRun()}
+              disabled={isBusy || loading}
+            >
+              {isBusy ? 'Running...' : 'Run Audit'}
+            </Button>
+          </div>
         </div>
-      </div>
 
-      {runError && <p class="text-xs wrap-break-word text-pine-love">{runError}</p>}
+        {runError && <p class="text-xs wrap-break-word text-pine-love">{runError}</p>}
+        {loadError && data && <p class="text-xs wrap-break-word text-pine-love">{loadError}</p>}
+      </Card>
 
       <div class="flex flex-col gap-2">
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h4 class="text-xs font-semibold tracking-wide text-pine-subtle uppercase">
-            Run statistics
-          </h4>
-          {data && (
-            <span
-              class="font-mono text-[11px] whitespace-nowrap text-pine-muted"
-              title={formatDateTime(data.stats.generatedAt)}
-            >
-              {formatRelativeTime(data.stats.generatedAt)}
-            </span>
-          )}
-        </div>
+        <h3 class="text-xs font-semibold tracking-wide text-pine-subtle uppercase">
+          Run statistics
+        </h3>
 
         {loading && !data ? (
-          <p class="text-xs text-pine-subtle">Loading routine audit...</p>
+          <Card as="p" class="p-4 text-xs text-pine-subtle">
+            Loading routine audit...
+          </Card>
         ) : !data ? (
-          <p class="rounded-lg border border-pine-highlight/60 bg-pine-overlay/40 p-6 text-center text-xs text-pine-subtle">
+          <Card as="p" class="p-6 text-center text-xs text-pine-subtle">
             {loadError ? `Could not load routine audit: ${loadError}` : 'No routine audit data.'}
-          </p>
+          </Card>
         ) : data.stats.routines.length === 0 ? (
-          <p class="rounded-lg border border-pine-highlight/60 bg-pine-overlay/40 p-4 text-center text-xs text-pine-subtle">
+          <Card as="p" class="p-4 text-center text-xs text-pine-subtle">
             No routine run statistics yet.
-          </p>
+          </Card>
         ) : (
           <TableShell>
             <table class="w-full border-collapse text-left text-xs">
               <thead>
                 <TableHeadRow>
                   <TH>Routine</TH>
-                  <TH>Enabled</TH>
-                  <TH>Runs</TH>
-                  <TH>No-op %</TH>
-                  <TH>Fail %</TH>
-                  <TH>PRs opened</TH>
-                  <TH>PRs merged</TH>
-                  <TH>PRs closed</TH>
-                  <TH>Avg duration</TH>
-                  <TH>Avg tokens</TH>
+                  <TH>Status</TH>
+                  <TH class="text-right">Runs</TH>
+                  <TH class="text-right">No-op</TH>
+                  <TH class="text-right">Fail</TH>
+                  <TH class="text-right">PRs</TH>
+                  <TH class="text-right">Merged</TH>
+                  <TH class="text-right">Closed</TH>
+                  <TH class="text-right">Avg time</TH>
+                  <TH class="text-right">Avg tokens</TH>
                 </TableHeadRow>
               </thead>
               <tbody>
@@ -303,12 +379,12 @@ export const RoutineAuditPanel = () => {
                     key={row.routineId}
                     class="border-b border-pine-highlight/50 last:border-0 hover:bg-pine-overlay/40"
                   >
-                    <td class="min-w-40 px-2.5 py-2 align-top">
+                    <td class="min-w-44 px-3 py-2.5 align-middle">
                       <p class="text-xs font-semibold wrap-break-word text-pine-text">
                         {row.title || row.routineId}
                       </p>
                     </td>
-                    <td class="px-2.5 py-2 align-top">
+                    <td class="px-3 py-2.5 align-middle">
                       <span
                         class={`${STATUS_PILL_CLASS} ${
                           row.enabled ? toneBadgeClass('good') : toneBadgeClass('neutral')
@@ -317,28 +393,28 @@ export const RoutineAuditPanel = () => {
                         {row.enabled ? 'Enabled' : 'Disabled'}
                       </span>
                     </td>
-                    <td class="px-2.5 py-2 align-top font-mono whitespace-nowrap text-pine-text">
+                    <td class="px-3 py-2.5 text-right align-middle font-mono whitespace-nowrap text-pine-text tabular-nums">
                       {row.runs}
                     </td>
-                    <td class="px-2.5 py-2 align-top font-mono whitespace-nowrap text-pine-text">
+                    <td class="px-3 py-2.5 text-right align-middle font-mono whitespace-nowrap text-pine-text tabular-nums">
                       {formatPercent(row.noOpPercent)}
                     </td>
-                    <td class="px-2.5 py-2 align-top font-mono whitespace-nowrap text-pine-text">
+                    <td class="px-3 py-2.5 text-right align-middle font-mono whitespace-nowrap text-pine-text tabular-nums">
                       {formatPercent(row.failPercent)}
                     </td>
-                    <td class="px-2.5 py-2 align-top font-mono whitespace-nowrap text-pine-text">
+                    <td class="px-3 py-2.5 text-right align-middle font-mono whitespace-nowrap text-pine-text tabular-nums">
                       {row.prsOpened}
                     </td>
-                    <td class="px-2.5 py-2 align-top font-mono whitespace-nowrap text-pine-text">
+                    <td class="px-3 py-2.5 text-right align-middle font-mono whitespace-nowrap text-pine-text tabular-nums">
                       {row.prsMerged}
                     </td>
-                    <td class="px-2.5 py-2 align-top font-mono whitespace-nowrap text-pine-text">
+                    <td class="px-3 py-2.5 text-right align-middle font-mono whitespace-nowrap text-pine-text tabular-nums">
                       {row.prsClosed}
                     </td>
-                    <td class="px-2.5 py-2 align-top font-mono whitespace-nowrap text-pine-text">
+                    <td class="px-3 py-2.5 text-right align-middle font-mono whitespace-nowrap text-pine-text tabular-nums">
                       {formatDurationValue(row.avgDurationMs)}
                     </td>
-                    <td class="px-2.5 py-2 align-top font-mono whitespace-nowrap text-pine-text">
+                    <td class="px-3 py-2.5 text-right align-middle font-mono whitespace-nowrap text-pine-text tabular-nums">
                       {formatTokens(row.avgTokens)}
                     </td>
                   </tr>
@@ -347,142 +423,256 @@ export const RoutineAuditPanel = () => {
             </table>
           </TableShell>
         )}
+      </div>
 
-        {data && data.stats.repoOverlap.length > 0 && (
-          <div class="flex flex-col gap-1.5 pt-1">
-            <h4 class="text-xs font-semibold tracking-wide text-pine-subtle uppercase">
-              Shared repositories
-            </h4>
-            <div class="divide-y divide-pine-highlight/40 rounded-lg border border-pine-highlight/60 bg-pine-overlay/30">
-              {data.stats.repoOverlap.map((overlap) => (
-                <div key={overlap.repositoryId} class="flex flex-col gap-1.5 px-3 py-2">
-                  <span class="font-mono text-xs font-semibold break-all text-pine-text">
-                    {overlap.repositoryId}
+      {data?.report && (
+        <Card as="section" class="p-6">
+          <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-col gap-0.5">
+              <h3 class="text-lg font-semibold text-pine-text">
+                Audit Report ({data.report.findings.length})
+              </h3>
+              <span
+                class="text-xs text-pine-subtle"
+                title={formatDateTime(data.report.generatedAt)}
+              >
+                {formatRelativeTime(data.report.generatedAt)} &middot;{' '}
+                {modelLabel(data.report.model)}
+                {data.report.effort ? ` (${data.report.effort})` : ''}
+              </span>
+            </div>
+            <Button
+              tone="danger"
+              variant="soft"
+              size="sm"
+              icon={faTrash}
+              onClick={() => setConfirmClear(true)}
+              disabled={isBusy}
+            >
+              Clear
+            </Button>
+          </div>
+
+          <div class="divide-y divide-pine-highlight/40 border-t border-pine-highlight/40">
+            <div class="-mx-6 flex flex-col gap-1.5 px-6 py-4">
+              <div class="flex items-center gap-2">
+                <span class={`${STATUS_PILL_CLASS} ${toneBadgeClass('issue')}`}>Summary</span>
+              </div>
+              <p class="text-sm/relaxed wrap-break-word text-pine-text">{data.report.summary}</p>
+            </div>
+
+            {data.report.findings.length === 0 ? (
+              <p class="pt-4 text-xs text-pine-subtle">No findings in this report.</p>
+            ) : (
+              data.report.findings.map((finding) => {
+                const applyError = applyErrors[finding.id];
+                const applying = applyingId === finding.id;
+                return (
+                  <article
+                    key={finding.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setInspectedFinding(finding)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setInspectedFinding(finding);
+                      }
+                    }}
+                    class="-mx-6 flex cursor-pointer flex-col gap-3 px-6 py-4 transition-colors last:pb-0 hover:bg-pine-overlay/40 focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class={`${STATUS_PILL_CLASS} ${toneBadgeClass('neutral')}`}>
+                          {finding.category}
+                        </span>
+                        <h4 class="text-sm font-semibold wrap-break-word text-pine-text">
+                          {finding.title}
+                        </h4>
+                      </div>
+                      <p class="line-clamp-2 text-xs/relaxed wrap-break-word text-pine-subtle">
+                        {finding.detail}
+                      </p>
+                      {finding.routineIds.length > 0 && (
+                        <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {finding.routineIds.map((id) => (
+                            <span
+                              key={id}
+                              class="inline-flex shrink-0 items-center rounded-sm border border-pine-highlight/70 bg-pine-overlay/50 px-1.5 py-0.5 text-[11px] whitespace-nowrap text-pine-text"
+                            >
+                              {routineTitle(id)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {applyError && (
+                        <p class="text-xs wrap-break-word text-pine-love">{applyError}</p>
+                      )}
+                    </div>
+
+                    <div class="flex shrink-0 items-center gap-2">
+                      {finding.action && (
+                        <Button
+                          tone="iris"
+                          variant="soft"
+                          size="sm"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleApply(finding);
+                          }}
+                          disabled={applyingId !== null || isBusy}
+                        >
+                          {applying ? 'Applying...' : 'Apply fix'}
+                        </Button>
+                      )}
+                      <Button
+                        tone="danger"
+                        variant="soft"
+                        size="icon-sm"
+                        icon={faTrash}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDismissFinding(finding);
+                        }}
+                        disabled={applyingId !== null || isBusy}
+                        title="Dismiss finding"
+                        aria-label={`Dismiss ${finding.title}`}
+                      />
+                      {!finding.action && (
+                        <Icon icon={faChevronRight} class="size-3.5 text-pine-muted" />
+                      )}
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        </Card>
+      )}
+
+      <ConfirmDialog
+        isOpen={confirmClear}
+        title="Clear audit report?"
+        description="Removes the saved routine audit findings. Per-routine run statistics are unaffected."
+        confirmLabel={clearing ? 'Clearing...' : 'Clear report'}
+        busy={clearing}
+        onConfirm={() => void handleClear()}
+        onCancel={() => setConfirmClear(false)}
+      />
+
+      <ConfirmDialog
+        isOpen={dismissFinding !== null}
+        title="Dismiss finding?"
+        description={
+          dismissFinding ? (
+            <>
+              Remove <span class="font-medium text-pine-text">{dismissFinding.title}</span> from
+              this audit report without changing any routine.
+            </>
+          ) : null
+        }
+        confirmLabel={clearing ? 'Dismissing...' : 'Dismiss'}
+        busy={clearing}
+        onConfirm={() => {
+          if (dismissFinding) void handleDismissFinding(dismissFinding);
+        }}
+        onCancel={() => setDismissFinding(null)}
+      />
+
+      <ModalDialog
+        isOpen={inspectedFinding !== null}
+        onClose={() => setInspectedFinding(null)}
+        ariaLabel="Routine audit finding details"
+        class="m-auto w-[calc(100%-2rem)] max-w-2xl p-0"
+      >
+        {inspectedFinding && (
+          <div class="flex flex-col gap-4 p-5 sm:p-6">
+            <div class="flex items-start justify-between gap-3 border-b border-pine-highlight/60 pb-3">
+              <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class={`${STATUS_PILL_CLASS} ${toneBadgeClass('neutral')}`}>
+                    {inspectedFinding.category}
                   </span>
-                  <div class="flex flex-wrap gap-1.5">
-                    {overlap.routineIds.map((id) => (
-                      <span
-                        key={id}
-                        class="inline-flex shrink-0 items-center rounded-sm border border-pine-highlight bg-pine-overlay/60 px-1.5 py-0.5 text-[11px] whitespace-nowrap text-pine-subtle"
-                      >
-                        {routineTitle(id)}
-                      </span>
-                    ))}
-                  </div>
                 </div>
-              ))}
+                <h3 class="text-base font-semibold wrap-break-word text-pine-text">
+                  {inspectedFinding.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close finding details"
+                onClick={() => setInspectedFinding(null)}
+                class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay text-pine-subtle transition-colors hover:text-pine-text"
+              >
+                <Icon icon={faTimes} class="size-3.5" />
+              </button>
+            </div>
+
+            <p class="text-xs/relaxed wrap-break-word text-pine-text">{inspectedFinding.detail}</p>
+
+            {inspectedFinding.routineIds.length > 0 && (
+              <div class="flex flex-wrap items-center gap-1.5">
+                {inspectedFinding.routineIds.map((id) => (
+                  <span
+                    key={id}
+                    class="inline-flex shrink-0 items-center rounded-sm border border-pine-highlight/70 bg-pine-overlay/50 px-1.5 py-0.5 text-[11px] whitespace-nowrap text-pine-text"
+                  >
+                    {routineTitle(id)}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {inspectedFinding.evidence && (
+              <div class="overflow-hidden rounded-lg border border-pine-highlight bg-pine-base">
+                <div class="border-b border-pine-highlight/70 bg-pine-overlay/60 px-3 py-1.5 font-mono text-[11px] font-semibold text-pine-subtle">
+                  Evidence
+                </div>
+                <pre class="overflow-x-auto px-3.5 py-2.5 font-mono text-xs/relaxed wrap-break-word whitespace-pre-wrap text-pine-subtle">
+                  {inspectedFinding.evidence}
+                </pre>
+              </div>
+            )}
+
+            {inspectedFinding.action && (
+              <div class="overflow-hidden rounded-lg border border-pine-highlight bg-pine-base">
+                <div class="border-b border-pine-highlight/70 bg-pine-overlay/60 px-3 py-1.5 font-mono text-[11px] font-semibold text-pine-subtle">
+                  Proposed fix ({inspectedFinding.action.type})
+                </div>
+                <pre class="overflow-x-auto px-3.5 py-2.5 font-mono text-xs/relaxed whitespace-pre text-pine-text">
+                  <code>{JSON.stringify(inspectedFinding.action, null, 2)}</code>
+                </pre>
+              </div>
+            )}
+
+            <div class="flex items-center justify-end gap-2 pt-1">
+              <Button
+                tone="neutral"
+                variant="soft"
+                size="sm"
+                onClick={() => setInspectedFinding(null)}
+              >
+                Close
+              </Button>
+              {inspectedFinding.action && (
+                <Button
+                  tone="iris"
+                  variant="solid"
+                  size="sm"
+                  disabled={applyingId !== null}
+                  onClick={() => {
+                    const target = inspectedFinding;
+                    setInspectedFinding(null);
+                    void handleApply(target);
+                  }}
+                >
+                  {applyingId === inspectedFinding.id ? 'Applying...' : 'Apply fix'}
+                </Button>
+              )}
             </div>
           </div>
         )}
-      </div>
-
-      {loadError && data && <p class="text-xs wrap-break-word text-pine-love">{loadError}</p>}
-
-      {data && (
-        <div class="flex flex-col gap-3 border-t border-pine-highlight/60 pt-4">
-          <div class="flex flex-wrap items-center gap-2">
-            <h4 class="text-xs font-semibold tracking-wide text-pine-subtle uppercase">
-              Persisted report
-            </h4>
-            {data.stale && (
-              <span class={`${STATUS_PILL_CLASS} ${toneBadgeClass('busy')}`}>Stale</span>
-            )}
-          </div>
-
-          {data.report ? (
-            <>
-              <div class="flex flex-col gap-2 rounded-lg border border-pine-highlight/60 bg-pine-overlay/30 p-3">
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-pine-subtle">
-                  <span title={formatDateTime(data.report.generatedAt)}>
-                    {formatRelativeTime(data.report.generatedAt)}
-                  </span>
-                  <span aria-hidden="true">&middot;</span>
-                  <span class="break-all">{modelLabel(data.report.model)}</span>
-                  <span class="inline-flex shrink-0 items-center rounded-sm border border-pine-iris/40 bg-pine-iris/10 px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-pine-iris">
-                    {data.report.effort}
-                  </span>
-                </div>
-                <p class="text-sm wrap-break-word text-pine-text">{data.report.summary}</p>
-              </div>
-
-              <div class="flex flex-col gap-2">
-                <h4 class="text-xs font-semibold tracking-wide text-pine-subtle uppercase">
-                  Findings ({data.report.findings.length})
-                </h4>
-                {data.report.findings.length === 0 ? (
-                  <p class="text-xs text-pine-subtle">No findings in this report.</p>
-                ) : (
-                  <div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                    {data.report.findings.map((finding) => {
-                      const applyError = applyErrors[finding.id];
-                      const applying = applyingId === finding.id;
-                      return (
-                        <article
-                          key={finding.id}
-                          class="flex flex-col gap-2 rounded-lg border border-pine-highlight/60 bg-pine-overlay/30 p-3"
-                        >
-                          <div class="flex flex-wrap items-center gap-2">
-                            <span
-                              class={`${STATUS_PILL_CLASS} ${severityBadgeClass(finding.severity)}`}
-                            >
-                              {finding.severity}
-                            </span>
-                            <span class="inline-flex shrink-0 items-center rounded-sm border border-pine-highlight bg-pine-overlay/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold whitespace-nowrap text-pine-subtle">
-                              {finding.category}
-                            </span>
-                          </div>
-                          <h5 class="text-sm font-semibold wrap-break-word text-pine-text">
-                            {finding.title}
-                          </h5>
-                          <p class="text-xs wrap-break-word text-pine-subtle">{finding.detail}</p>
-                          {finding.routineIds.length > 0 && (
-                            <div class="flex flex-wrap items-center gap-1.5">
-                              <span class="text-[11px] font-semibold text-pine-subtle">
-                                Routines
-                              </span>
-                              {finding.routineIds.map((id) => (
-                                <span
-                                  key={id}
-                                  class="inline-flex shrink-0 items-center rounded-sm bg-pine-overlay/60 px-1.5 py-0.5 text-[11px] whitespace-nowrap text-pine-text"
-                                >
-                                  {routineTitle(id)}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          <pre class="overflow-x-auto rounded-lg border border-pine-highlight/60 bg-pine-overlay/40 p-2 font-mono text-[11px] wrap-break-word whitespace-pre-wrap text-pine-subtle">
-                            {finding.evidence}
-                          </pre>
-                          {finding.action && (
-                            <div class="flex flex-wrap items-center gap-2">
-                              <Button
-                                tone="iris"
-                                variant="soft"
-                                size="sm"
-                                onClick={() => void handleApply(finding)}
-                                disabled={applyingId !== null}
-                              >
-                                {applying ? 'Applying...' : 'Apply'}
-                              </Button>
-                              {applyError && (
-                                <p class="min-w-0 text-xs wrap-break-word text-pine-love">
-                                  {applyError}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <p class="text-xs text-pine-subtle">No audit report yet.</p>
-          )}
-        </div>
-      )}
-    </Card>
+      </ModalDialog>
+    </section>
   );
 };

@@ -7,7 +7,7 @@ import type {
 import type { PoolGroup, QuotaSnapshot } from '../sentry/models.js';
 import type { ResolvedConfig } from '../config/types.js';
 import { DEFAULT_QUOTA_BURN_MAX_HOURS } from '../shared/defaults.js';
-import { normalizeResetTime } from '../shared/resetTime.js';
+import { normalizeResetTime, sameResetCycle } from '../shared/resetTime.js';
 import {
   ROUTINE_CYCLE_REARM_STATUSES,
   calculateEffectiveHeadroomPercent,
@@ -79,27 +79,19 @@ export const routineCycleStamp = (
   return pool.shortTerm?.resetTime || pool.resetTime;
 };
 
-const CYCLE_STAMP_TOLERANCE_MS = 2 * 60_000;
-
 const normalizeCycleStamp = (stamp: string | undefined): string => {
   if (!stamp) return '';
   if (stamp === ROUTINE_UNOPENED_CYCLE) return ROUTINE_UNOPENED_CYCLE;
   return normalizeResetTime(stamp) || stamp.trim();
 };
 
-// ACP /usage reports reset times at minute granularity while CLI/RPC report seconds, and upstream
-// deadlines can wobble across a :59 -> :00 boundary; any two ISO stamps within 2m are one cycle.
 const sameCycleStamp = (a: string | undefined, b: string | undefined): boolean => {
   const normA = normalizeCycleStamp(a);
   const normB = normalizeCycleStamp(b);
   if (!normA || !normB) return false;
   if (normA === normB) return true;
   if (normA === ROUTINE_UNOPENED_CYCLE || normB === ROUTINE_UNOPENED_CYCLE) return false;
-  const aMs = Date.parse(normA);
-  const bMs = Date.parse(normB);
-  return (
-    Number.isFinite(aMs) && Number.isFinite(bMs) && Math.abs(aMs - bMs) <= CYCLE_STAMP_TOLERANCE_MS
-  );
+  return sameResetCycle(normA, normB);
 };
 
 export const routineRepoMayTriggerInCycle = (

@@ -17,33 +17,14 @@ import {
 import { pushErrorToast, pushToast, type ToastTone } from '../../../state/toastStore';
 import { ACTIVE_TASK_STATUSES } from '../badges';
 import type { StatusBucketId } from '../statusLabels';
-import { ABORT_CONFIRM_WINDOW_MS, BULK_PAUSE_CHUNK, clearSearchId } from './constants';
+import { BULK_PAUSE_CHUNK, clearSearchId } from './constants';
 import { pruneSelection } from './selection';
 
-const useArmedId = (windowMs: number) => {
-  const [armedId, setArmedId] = useState<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    },
-    []
-  );
-
-  const confirmOrArm = (id: string, onConfirm: () => void) => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    if (armedId === id) {
-      setArmedId(null);
-      onConfirm();
-      return;
-    }
-    setArmedId(id);
-    timerRef.current = setTimeout(() => setArmedId(null), windowMs);
-  };
-
-  return { armedId, confirmOrArm };
-};
+export type PendingTaskConfirm =
+  | { kind: 'abort-task'; id: string; label: string }
+  | { kind: 'delete-task'; id: string; label: string }
+  | { kind: 'delete-backlog'; id: string; label: string }
+  | { kind: 'delete-routine'; id: string; label: string };
 
 interface TaskActionsOptions {
   tasks: SwarmTask[];
@@ -76,14 +57,10 @@ export const useTaskActions = ({
   onRefresh,
   showNotification,
 }: TaskActionsOptions) => {
-  const { armedId: pendingDeleteTaskId, confirmOrArm: confirmOrArmDelete } =
-    useArmedId(ABORT_CONFIRM_WINDOW_MS);
-  const { armedId: pendingAbortId, confirmOrArm: confirmOrArmAbort } =
-    useArmedId(ABORT_CONFIRM_WINDOW_MS);
   const [actionLoading, setActionLoading] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingTaskConfirm | null>(null);
   const [syncingGithub, setSyncingGithub] = useState(false);
   const [importingIssue, setImportingIssue] = useState(false);
   const [backlogActionId, setBacklogActionId] = useState<string | null>(null);
@@ -135,8 +112,18 @@ export const useTaskActions = ({
     }
   };
 
+  const taskLabelFor = (taskId: string): string => {
+    const task =
+      tasks.find((candidate) => candidate.id === taskId) ??
+      (selectedTask?.id === taskId ? selectedTask : undefined);
+    if (!task) return 'this run';
+    const num = task.taskNumber ? `#${task.taskNumber}` : '';
+    const title = (task.title ?? '').trim();
+    return num && title ? `${num} (${title})` : num || title || 'this run';
+  };
+
   const requestDeleteTask = (taskId: string) =>
-    confirmOrArmDelete(taskId, () => void handleDeleteTask(taskId));
+    setPendingConfirm({ kind: 'delete-task', id: taskId, label: taskLabelFor(taskId) });
 
   const handleDeleteSelected = async () => {
     const targets = visibleTasks.filter((task) => selectedIds.has(task.id));
@@ -189,8 +176,14 @@ export const useTaskActions = ({
       tasks.find((candidate) => candidate.id === taskId) ??
       (selectedTask?.id === taskId ? selectedTask : undefined);
     if (!task || !ACTIVE_TASK_STATUSES.has(task.status)) return;
-    confirmOrArmAbort(taskId, () => void handleCancelTask(taskId));
+    setPendingConfirm({ kind: 'abort-task', id: taskId, label: taskLabelFor(taskId) });
   };
+
+  const requestDeleteBacklog = (item: BacklogTaskRecord) =>
+    setPendingConfirm({ kind: 'delete-backlog', id: item.id, label: item.title });
+
+  const requestDeleteRoutine = (routine: RoutineTaskRecord) =>
+    setPendingConfirm({ kind: 'delete-routine', id: routine.id, label: routine.title });
 
   const toggleSelected = (id: string) => {
     setSelectedIds((prev) => {
@@ -473,15 +466,24 @@ export const useTaskActions = ({
     }
   };
 
+  const confirmPendingAction = () => {
+    if (!pendingConfirm) return;
+    const action = pendingConfirm;
+    setPendingConfirm(null);
+    if (action.kind === 'abort-task') void handleCancelTask(action.id);
+    else if (action.kind === 'delete-task') void handleDeleteTask(action.id);
+    else if (action.kind === 'delete-backlog') void handleDeleteBacklog(action.id);
+    else void handleDeleteRoutine(action.id);
+  };
+
   return {
     selectedIds,
     toggleSelected,
     toggleAllVisible,
     actionLoading,
-    pendingAbortId,
-    pendingDeleteTaskId,
-    pendingDelete,
-    setPendingDelete,
+    pendingConfirm,
+    clearPendingConfirm: () => setPendingConfirm(null),
+    confirmPendingAction,
     bulkBusy,
     backlogActionId,
     routineActionId,
@@ -489,6 +491,8 @@ export const useTaskActions = ({
     importingIssue,
     requestAbort,
     requestDeleteTask,
+    requestDeleteBacklog,
+    requestDeleteRoutine,
     handleRetryTask,
     handleDeleteSelected,
     handleRetryFailed,
@@ -497,9 +501,7 @@ export const useTaskActions = ({
     handleSyncGithub,
     handleImportIssue,
     handleDispatchBacklog,
-    handleDeleteBacklog,
     handleToggleRoutineItem,
     handleTriggerRoutineNow,
-    handleDeleteRoutine,
   };
 };

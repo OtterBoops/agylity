@@ -18,11 +18,13 @@ import {
   applyRoutineAuditAction,
   buildRoutineAuditPrompt,
   buildRoutineAuditResponse,
+  clearRoutineAuditReport,
   collectRoutineAuditSources,
   computeRoutineAuditStats,
   computeRoutinesAuditHash,
   createRoutineAuditRunner,
   parseRoutineAuditOutput,
+  removeRoutineAuditFinding,
   RoutineAuditActionSchema,
   RoutineAuditApplyError,
   writeRoutineAuditReport,
@@ -43,11 +45,24 @@ export const handleRoutineAudit = async (
   req: http.IncomingMessage,
   res: http.ServerResponse,
   options: WebServerOptions,
-  method: string
+  method: string,
+  url?: URL
 ): Promise<void> => {
   const coordinator = resolveCoordinator(options);
 
   if (method === 'GET') {
+    const response = buildRoutineAuditResponse(coordinator.queue, {
+      inFlight: auditsInFlight.has(coordinator),
+    });
+    return sendJson(res, 200, response, NO_STORE);
+  }
+  if (method === 'DELETE') {
+    const findingId = url?.searchParams.get('findingId')?.trim();
+    if (findingId) {
+      removeRoutineAuditFinding(coordinator.queue, findingId);
+    } else {
+      clearRoutineAuditReport(coordinator.queue);
+    }
     const response = buildRoutineAuditResponse(coordinator.queue, {
       inFlight: auditsInFlight.has(coordinator),
     });
@@ -103,6 +118,7 @@ export const handleRoutineAudit = async (
       routines: sources.routines,
       stats,
       extensions: sources.extensions,
+      prTrackingEnabled: resolvedConfig.prAutoHealEnabled,
     });
     const stdout = await resolveAuditRunner(options)({ prompt, model, effort });
     const { summary, findings } = parseRoutineAuditOutput(stdout, sources.routines);
@@ -158,6 +174,9 @@ export const handleRoutineAuditApply = async (
   const coordinator = resolveCoordinator(options);
   try {
     const result = applyRoutineAuditAction(coordinator.queue, actionParsed.data);
+    if (typeof payload.findingId === 'string' && payload.findingId.trim() !== '') {
+      removeRoutineAuditFinding(coordinator.queue, payload.findingId.trim());
+    }
     return sendJson(res, 200, result, NO_STORE);
   } catch (err) {
     if (err instanceof RoutineAuditApplyError) {

@@ -85,7 +85,7 @@ export const PullIssuesModal = ({
       onClose={onClose}
       id="pull-issues-modal"
       ariaLabelledby="pull-issues-modal-title"
-      class="m-auto w-[calc(100%-2rem)] max-w-xl overscroll-contain rounded-2xl border border-pine-highlight bg-pine-surface p-0 transition-all backdrop:bg-black/60 backdrop:backdrop-blur-xs"
+      class="m-auto w-[calc(100%-2rem)] max-w-xl p-0"
     >
       <form onSubmit={handleSubmit} class="flex flex-col gap-5 p-5 sm:p-6">
         <div class="flex items-center justify-between border-b border-pine-highlight/60 pb-3">

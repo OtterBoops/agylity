@@ -69,11 +69,9 @@ interface ExecutionInspectorProps {
   task: SwarmTask;
   trackedPr?: TrackedPrRecord;
   onAbort?: (taskId: string) => void;
-  abortArmed?: boolean;
   onRetry?: (taskId: string) => void;
   onFollowUp?: (task: SwarmTask) => void;
   onDelete?: (taskId: string) => void;
-  deleteArmed?: boolean;
   actionLoading?: boolean;
   noRunnerOnline?: boolean;
   renderOrigin: (task: SwarmTask) => ComponentChildren;
@@ -83,11 +81,9 @@ export const ExecutionInspectorContent = ({
   task,
   trackedPr,
   onAbort,
-  abortArmed = false,
   onRetry,
   onFollowUp,
   onDelete,
-  deleteArmed = false,
   actionLoading,
   noRunnerOnline,
   renderOrigin,
@@ -226,7 +222,7 @@ export const ExecutionInspectorContent = ({
               onClick={() => onAbort(live.id)}
               disabled={actionLoading}
             >
-              {abortArmed ? 'Confirm abort' : 'Abort'}
+              Abort
             </Button>
           )}
           {canFollowUp && onFollowUp && (
@@ -254,12 +250,12 @@ export const ExecutionInspectorContent = ({
           {!canAbort && onDelete && (
             <Button
               tone="danger"
-              variant={deleteArmed ? 'solid' : 'soft'}
+              variant="soft"
               size="md"
               onClick={() => onDelete(live.id)}
               disabled={actionLoading}
             >
-              {deleteArmed ? 'Confirm delete' : 'Delete'}
+              Delete
             </Button>
           )}
         </div>

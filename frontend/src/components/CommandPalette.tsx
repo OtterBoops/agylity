@@ -417,7 +417,7 @@ export const CommandPalette = ({
       onClose={onClose}
       id="command-palette-dialog"
       ariaLabel="Command palette"
-      class="fixed inset-0 m-auto mt-20 flex w-full max-w-xl flex-col overflow-hidden overscroll-contain rounded-xl border border-pine-highlight bg-pine-surface p-0 text-pine-text backdrop:bg-black/60 backdrop:backdrop-blur-xs"
+      class="fixed inset-0 m-auto mt-20 flex w-full max-w-xl flex-col overflow-hidden p-0"
     >
       <div class="flex items-center gap-3 border-b border-pine-highlight px-4 py-3">
         <Icon icon={faSearch} class="size-4 text-pine-muted" />

@@ -15,16 +15,13 @@ interface RoutinesPanelProps {
   trackedPrs: TrackedPrRecord[];
   highlightedId: string | null;
   actionId: string | null;
-  pendingDelete: string | null;
   repositoryLabel: (repositoryId: string) => string;
   onOpenTask: (task: SwarmTask) => void;
   onToggle: (routine: RoutineTaskRecord) => void;
   onTrigger: (routine: RoutineTaskRecord) => void;
   onEdit: (routine: RoutineTaskRecord) => void;
   onUseTemplate?: (template: RoutineTemplate) => void;
-  onAskDelete: (id: string) => void;
-  onConfirmDelete: (id: string) => void;
-  onCancelDelete: () => void;
+  onAskDelete: (routine: RoutineTaskRecord) => void;
 }
 
 const latestRoutineRun = (routine: RoutineTaskRecord, tasks: SwarmTask[]): SwarmTask | undefined =>
@@ -39,7 +36,6 @@ export const RoutinesPanel = ({
   trackedPrs,
   highlightedId,
   actionId,
-  pendingDelete,
   repositoryLabel,
   onOpenTask,
   onToggle,
@@ -47,8 +43,6 @@ export const RoutinesPanel = ({
   onEdit,
   onUseTemplate,
   onAskDelete,
-  onConfirmDelete,
-  onCancelDelete,
 }: RoutinesPanelProps) => (
   <section aria-labelledby="routines-heading" class={SECTION}>
     <SectionHeader id="routines-heading" title="Routines" count={routines.length} />
@@ -108,14 +102,11 @@ export const RoutinesPanel = ({
             openPr={trackedPrs.find((pr) => pr.originId === routine.id && pr.state === 'open')}
             highlighted={highlightedId === routine.id}
             busy={actionId === routine.id}
-            confirmingDelete={pendingDelete === routine.id}
             onOpenTask={onOpenTask}
             onToggle={() => onToggle(routine)}
             onTrigger={() => onTrigger(routine)}
             onEdit={() => onEdit(routine)}
-            onAskDelete={() => onAskDelete(routine.id)}
-            onConfirmDelete={() => onConfirmDelete(routine.id)}
-            onCancelDelete={onCancelDelete}
+            onAskDelete={() => onAskDelete(routine)}
           />
         ))}
       </div>

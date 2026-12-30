@@ -7,6 +7,7 @@ import { toneBadgeClass } from '../../utils/status';
 import { pushErrorToast } from '../../state/toastStore';
 import { Button } from '../Button';
 import { Card } from '../Card';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { Icon } from '../Icon';
 import { SlideOverDrawer } from '../SlideOverDrawer';
 import { STATUS_PILL_CLASS } from './badges';
@@ -46,6 +47,7 @@ export const FinishedBacklogDrawer = ({
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<BacklogTaskRecord | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
 
   // The parent re-renders this drawer with fresh inline callbacks every poll; held by ref, they
@@ -211,7 +213,7 @@ export const FinishedBacklogDrawer = ({
                   variant="soft"
                   size="icon-sm"
                   icon={faTrash}
-                  onClick={() => void handleDelete(item.id)}
+                  onClick={() => setConfirmDeleteItem(item)}
                   disabled={deletingId === item.id}
                   aria-label={`Delete ${stripGhTitlePrefix(item.title)}`}
                   title="Delete"
@@ -235,6 +237,33 @@ export const FinishedBacklogDrawer = ({
           )}
         </>
       )}
+
+      <ConfirmDialog
+        isOpen={confirmDeleteItem !== null}
+        title="Delete backlog item?"
+        description={
+          confirmDeleteItem ? (
+            <>
+              Permanently remove{' '}
+              <span class="font-medium text-pine-text">
+                {stripGhTitlePrefix(confirmDeleteItem.title)}
+              </span>
+              .
+            </>
+          ) : null
+        }
+        confirmLabel={
+          confirmDeleteItem && deletingId === confirmDeleteItem.id ? 'Deleting...' : 'Delete'
+        }
+        busy={confirmDeleteItem !== null && deletingId === confirmDeleteItem.id}
+        onConfirm={() => {
+          if (!confirmDeleteItem) return;
+          const target = confirmDeleteItem;
+          setConfirmDeleteItem(null);
+          void handleDelete(target.id);
+        }}
+        onCancel={() => setConfirmDeleteItem(null)}
+      />
     </SlideOverDrawer>
   );
 };

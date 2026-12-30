@@ -16,6 +16,7 @@ import {
   type PoolGroup,
 } from '../../../src/shared/models.ts';
 import { Button } from '../components/Button';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { TableHeadRow, TableRow, TableShell, TH } from '../components/TableShell';
 
 interface AlertsViewProps {
@@ -263,37 +264,42 @@ export const AlertsView = ({ alerts }: AlertsViewProps) => {
           {events.length > 0 && (
             <Button
               tone="danger"
-              variant={confirmingClear ? 'solid' : 'soft'}
+              variant="soft"
               size="sm"
               class="ml-auto"
               disabled={clearing}
-              onClick={async () => {
-                if (!confirmingClear) {
-                  setConfirmingClear(true);
-                  return;
-                }
-                setClearing(true);
-                try {
-                  const res = await clearAlertEvents();
-                  setConfirmingClear(false);
-                  setEvents([]);
-                  setNextBefore(null);
-                  pushToast({
-                    tone: 'success',
-                    title: `Cleared ${res.cleared} alert${res.cleared === 1 ? '' : 's'}.`,
-                  });
-                } catch (err: any) {
-                  pushErrorToast(`Failed to clear alert history: ${err?.message || String(err)}`);
-                } finally {
-                  setClearing(false);
-                }
-              }}
-              onBlur={() => setConfirmingClear(false)}
+              onClick={() => setConfirmingClear(true)}
             >
-              {clearing ? 'Clearing...' : confirmingClear ? 'Confirm clear?' : 'Clear history'}
+              Clear history
             </Button>
           )}
         </div>
+
+        <ConfirmDialog
+          isOpen={confirmingClear}
+          title="Clear alert history?"
+          description="Permanently deletes all recorded quota alert events."
+          confirmLabel={clearing ? 'Clearing...' : 'Clear history'}
+          busy={clearing}
+          onConfirm={async () => {
+            setClearing(true);
+            try {
+              const res = await clearAlertEvents();
+              setConfirmingClear(false);
+              setEvents([]);
+              setNextBefore(null);
+              pushToast({
+                tone: 'success',
+                title: `Cleared ${res.cleared} alert${res.cleared === 1 ? '' : 's'}.`,
+              });
+            } catch (err: any) {
+              pushErrorToast(`Failed to clear alert history: ${err?.message || String(err)}`);
+            } finally {
+              setClearing(false);
+            }
+          }}
+          onCancel={() => setConfirmingClear(false)}
+        />
 
         {error && (
           <div

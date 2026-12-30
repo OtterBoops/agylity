@@ -1,4 +1,9 @@
-import { faNetworkWired } from '@fortawesome/free-solid-svg-icons';
+import {
+  faClock,
+  faCodeBranch,
+  faNetworkWired,
+  faShieldHalved,
+} from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData } from '../../types';
 import { SettingsForm } from '../../components/SettingsForm';
 import { SettingsLayout } from '../../components/SettingsLayout';
@@ -31,35 +36,32 @@ export const CoordinatorView = ({ config, onChanged }: CoordinatorViewProps) => 
 
   return (
     <SettingsLayout wide>
-      <div class="flex flex-col gap-4">
-        <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-          <div class="flex flex-col gap-4">
-            <SettingsForm
-              title="Model &amp; Quota Safety"
-              fields={DISPATCH_SAFETY_FIELDS}
-              config={config}
-              onSaved={onChanged}
-              modelOptions={toModelOptions(catalog.models)}
-            />
+      <div class="flex flex-col gap-6">
+        <SettingsForm
+          title="Model &amp; Quota Safety"
+          icon={faShieldHalved}
+          fields={DISPATCH_SAFETY_FIELDS}
+          config={config}
+          onSaved={onChanged}
+          modelOptions={toModelOptions(catalog.models)}
+        />
 
-            <SettingsForm
-              title="Autonomous Scheduling"
-              fields={SCHEDULING_FIELDS}
-              config={config}
-              onSaved={onChanged}
-              modelOptions={toModelOptions(catalog.models)}
-            />
-          </div>
+        <SettingsForm
+          title="Autonomous Scheduling"
+          icon={faClock}
+          fields={SCHEDULING_FIELDS}
+          config={config}
+          onSaved={onChanged}
+          modelOptions={toModelOptions(catalog.models)}
+        />
 
-          <div class="flex flex-col gap-4">
-            <SettingsForm
-              title="Git &amp; GitHub"
-              fields={GIT_GITHUB_FIELDS}
-              config={config}
-              onSaved={onChanged}
-            />
-          </div>
-        </div>
+        <SettingsForm
+          title="Git &amp; GitHub"
+          icon={faCodeBranch}
+          fields={GIT_GITHUB_FIELDS}
+          config={config}
+          onSaved={onChanged}
+        />
 
         <RoutineAuditPanel />
       </div>

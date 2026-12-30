@@ -38,31 +38,28 @@ export const GeneralView = ({ config, onChanged }: GeneralViewProps) => {
 
       <GeneralSettingsCard />
 
-      <Card class="p-6">
-        <div class="mb-5 flex flex-wrap items-center gap-2">
-          <Icon icon={faNetworkWired} class="size-4.5 text-pine-iris" />
-          <h2 class="text-lg font-semibold text-pine-text">Task Coordinator</h2>
-          <ProvenanceBadge source={config.sources?.coordinatorEnabled} />
-          {!isCoordinatorEnabled && (
-            <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
-              Disabled
-            </span>
-          )}
+      <Card class="flex flex-col gap-3 p-6 sm:flex-row sm:items-center sm:justify-between">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <Icon icon={faNetworkWired} class="size-4.5 text-pine-iris" />
+            <h2 class="text-lg font-semibold text-pine-text">Task Coordinator</h2>
+            <ProvenanceBadge source={config.sources?.coordinatorEnabled} />
+          </div>
+          <p class="mt-1 text-xs text-pine-subtle">
+            {isCoordinatorEnabled
+              ? 'Autonomous execution and swarm runner dispatch enabled.'
+              : 'Quota Sentry only; enable to queue tasks and connect runners.'}
+          </p>
         </div>
 
         <div
-          class={`flex flex-wrap items-center justify-between gap-4 border-t border-pine-highlight/40 pt-4 ${
-            coordinatorEnvLocked ? 'opacity-60' : ''
-          }`}
+          class={`flex shrink-0 items-center gap-2.5 ${coordinatorEnvLocked ? 'opacity-60' : ''}`}
         >
-          <span class="text-xs text-pine-subtle">
-            {coordinatorEnvLocked
-              ? 'Controlled by COORDINATOR_ENABLED in the server environment.'
-              : isCoordinatorEnabled
-                ? 'Autonomous execution enabled'
-                : 'Quota Sentry only'}
+          <span class="text-xs font-medium whitespace-nowrap text-pine-subtle">
+            {isCoordinatorEnabled ? 'Enabled' : 'Disabled'}
           </span>
           <ToggleSwitch
+            size="sm"
             checked={isCoordinatorEnabled}
             disabled={coordinatorEnvLocked}
             onChange={(next) => setDraft('coordinatorEnabled', next)}

@@ -8,7 +8,6 @@ interface ActiveRunsPanelProps {
   activeRuns: SwarmTask[];
   highlightedId: string | null;
   actionLoading: Set<string>;
-  pendingAbortId: string | null;
   runners: SwarmRunnerRecord[];
   onOpen: (task: SwarmTask) => void;
   requestAbort: (taskId: string) => void;
@@ -18,7 +17,6 @@ export const ActiveRunsPanel = ({
   activeRuns,
   highlightedId,
   actionLoading,
-  pendingAbortId,
   runners,
   onOpen,
   requestAbort,
@@ -38,7 +36,6 @@ export const ActiveRunsPanel = ({
             run={run}
             highlighted={highlightedId === run.id}
             busy={actionLoading.has(run.id)}
-            abortArmed={pendingAbortId === run.id}
             noRunnerOnline={!runnerCoversRepo(runners, run.repositoryId)}
             onOpen={onOpen}
             onAbort={requestAbort}

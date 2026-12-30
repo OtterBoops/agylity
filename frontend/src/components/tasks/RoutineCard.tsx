@@ -22,14 +22,11 @@ interface RoutineCardProps {
   openPr?: TrackedPrRecord;
   highlighted: boolean;
   busy: boolean;
-  confirmingDelete: boolean;
   onOpenTask: (task: SwarmTask) => void;
   onToggle: () => void;
   onTrigger: () => void;
   onEdit?: () => void;
   onAskDelete: () => void;
-  onConfirmDelete: () => void;
-  onCancelDelete: () => void;
 }
 
 const REPO_STRATEGY_LABELS: Record<RoutineTaskRecord['repoStrategy'], string> = {
@@ -45,14 +42,11 @@ export const RoutineCard = ({
   openPr,
   highlighted,
   busy,
-  confirmingDelete,
   onOpenTask,
   onToggle,
   onTrigger,
   onEdit,
   onAskDelete,
-  onConfirmDelete,
-  onCancelDelete,
 }: RoutineCardProps) => {
   const [timeFormat] = useTimeFormat();
   const { models: catalogModels } = useModelCatalog();
@@ -213,11 +207,8 @@ export const RoutineCard = ({
         <CardActionButtons
           entityLabel={routine.title}
           busy={busy}
-          confirmingDelete={confirmingDelete}
           onTrigger={onTrigger}
           onAskDelete={onAskDelete}
-          onConfirmDelete={onConfirmDelete}
-          onCancelDelete={onCancelDelete}
         />
       </div>
     </Card>

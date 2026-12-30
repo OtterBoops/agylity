@@ -10,6 +10,7 @@ import {
   type SpawnAcpFn,
 } from '../../src/sentry/acpProbe.js';
 import { ConnectRpcQuotaClient, LanguageServerError } from '../../src/sentry/client.js';
+import { computeBurnProjection } from '../../src/sentry/models.js';
 import {
   routineMayTriggerAgain,
   routineRepoMayTriggerInCycle,
@@ -494,5 +495,33 @@ describe('ACP /usage quota probe', () => {
     assert.equal(routineMayTriggerAgain(rt, 'claude', '2027-01-03T00:48:01.000Z', deps), false);
     // A genuinely new reset window (> 2m) still triggers.
     assert.equal(routineMayTriggerAgain(rt, 'claude', '2027-01-10T00:47:00.000Z', deps), true);
+  });
+
+  it('merges mixed second-precision and minute-precision samples in computeBurnProjection', () => {
+    const nowMs = Date.parse('2026-12-30T15:00:00.000Z');
+    const projection = computeBurnProjection({
+      nowMs,
+      resetTime: '2027-01-02T22:49:00.000Z',
+      samples: [
+        {
+          at: '2026-12-27T15:00:00.000Z',
+          remainingFraction: 1.0,
+          resetTime: '2027-01-02T22:49:34.000Z',
+        },
+        {
+          at: '2026-12-30T14:40:00.000Z',
+          remainingFraction: 0.54,
+          resetTime: '2027-01-02T22:49:34.000Z',
+        },
+        {
+          at: '2026-12-30T15:00:00.000Z',
+          remainingFraction: 0.52,
+          resetTime: '2027-01-02T22:49:00.000Z',
+        },
+      ],
+    });
+    assert.ok(projection, 'projection should be computed across mixed second/minute stamps');
+    // 48% burned over 72h (~0.667%/hr) with ~79.8h left -> projects ~0%, not a damped 40%+.
+    assert.equal(projection.projectedRemainingAtResetPercent, 0);
   });
 });

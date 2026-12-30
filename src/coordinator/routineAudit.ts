@@ -209,6 +209,19 @@ export const writeRoutineAuditReport = (queue: TaskQueue, report: RoutineAuditRe
   queue.setRuntimeValue(ROUTINE_AUDIT_HASH_KEY, report.routinesHash);
 };
 
+export const clearRoutineAuditReport = (queue: TaskQueue): void => {
+  queue.setRuntimeValue(ROUTINE_AUDIT_REPORT_KEY, '');
+  queue.setRuntimeValue(ROUTINE_AUDIT_HASH_KEY, '');
+};
+
+export const removeRoutineAuditFinding = (queue: TaskQueue, findingId: string): void => {
+  const report = readRoutineAuditReport(queue);
+  if (!report) return;
+  const nextFindings = report.findings.filter((finding) => finding.id !== findingId);
+  if (nextFindings.length === report.findings.length) return;
+  writeRoutineAuditReport(queue, { ...report, findings: nextFindings });
+};
+
 export const buildRoutineAuditResponse = (
   queue: TaskQueue,
   options: { inFlight: boolean; nowMs?: number }
@@ -266,6 +279,7 @@ export const buildRoutineAuditPrompt = (input: {
   routines: readonly RoutineTaskRecord[];
   stats: RoutineAuditStats;
   extensions: readonly RunnerExtensionPayload[];
+  prTrackingEnabled?: boolean;
 }): string => {
   const routineSummaries = input.routines.map((routine) => ({
     id: routine.id,
@@ -290,11 +304,19 @@ export const buildRoutineAuditPrompt = (input: {
   }));
 
   return [
-    'You are auditing the scheduled routines of an autonomous coding coordinator.',
+    'You are auditing the scheduled routines of an autonomous coding coordinator (Agylity).',
     'Each routine runs an AI coding agent against repositories on a schedule; the stats come from SQLite run history.',
     'Identify concrete problems: overlapping routines on the same repository, vague or risky prompts, wasteful schedules, repeated failures or no-op runs, and policy issues.',
     'Every finding must cite routine ids from the input and state the evidence behind it.',
     'This is a read-only analysis: do not edit files, run commands or create tasks.',
+    '',
+    'Domain rules (do not violate these):',
+    '- Concise copy: Keep `summary` to 1 short sentence (<= 25 words). Keep `title` <= 8 words. Keep `detail` to 1-2 short, plain sentences (<= 35 words) stating what is wrong and what the fix changes - never write multi-clause essays, numbered lists, or raw shell/JSON dumps in `detail`. Keep `evidence` to 1 short line of key numbers or field names.',
+    '- Actionable findings only: Every finding should carry a concrete `action` (`update_routine`, `disable_routine`, or `merge_routines`) whenever a routine config, prompt, repo list, or cascade change fixes it. Skip vague observations that have no clear fix, and cap the report at the top 5 highest-impact findings.',
+    '- PR policies (`prPolicy`): `all` allows code & doc PRs; `docs_only` allows documentation-only PRs; `issues_only` ALREADY enforces no repository edits and suppresses PR creation (even if `autoCreatePr` is true) while allowing GitHub Issues to be filed; `none` is read-only analysis with no edits, PRs, or issues. Never recommend switching an issue-filing routine from `issues_only` to `none` or claim `autoCreatePr: true` can open PRs under `issues_only`.',
+    `- PR merge/close telemetry: \`prsMerged\` and \`prsClosed\` only count PRs tracked by Agylity's PR poller (currently ${input.prTrackingEnabled === false ? 'DISABLED' : input.prTrackingEnabled === true ? 'ENABLED' : 'unknown'}). When \`prsOpened > 0\` with \`prsMerged === 0\` and \`prsClosed === 0\`, merge/close outcomes are untracked (humans may merge PRs directly on GitHub) - NEVER assume PRs are sitting unmerged or raise a critical backlog finding solely from 0 merged/closed.`,
+    '- Pool-opener routines (`triggerMode: "on_reset"`): Minimal 1-turn prompts with ~100% `no_changes` are intentionally designed to start the reset clock on idle "starts on first use" quota pools (e.g. Claude). Do not flag them as wasteful no-ops or leftover tests.',
+    '- Disabled routines (`enabled: false`): Do not treat historical stats from disabled routines as active emergencies; only mention concrete config bugs that would break them when re-enabled (at `info` or `warning` severity).',
     '',
     'Respond with ONLY a JSON object, no prose and no Markdown fences, in this shape:',
     '{',

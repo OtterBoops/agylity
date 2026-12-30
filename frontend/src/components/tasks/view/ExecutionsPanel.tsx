@@ -43,7 +43,6 @@ interface ExecutionsPanelProps {
   onLoadMore: () => void;
   desktopLayout: boolean;
   actionLoading: Set<string>;
-  pendingAbortId: string | null;
   onOpen: (task: SwarmTask) => void;
   requestAbort: (taskId: string) => void;
   onRetry: (taskId: string) => void;
@@ -63,7 +62,6 @@ export const ExecutionsPanel = ({
   onLoadMore,
   desktopLayout,
   actionLoading,
-  pendingAbortId,
   onOpen,
   requestAbort,
   onRetry,
@@ -179,7 +177,6 @@ export const ExecutionsPanel = ({
               onAbort={requestAbort}
               activeFilterLabel={filter.activeFilterLabel}
               onClearFilters={filter.onClear}
-              pendingAbortId={pendingAbortId}
               selectedIds={bulk.selectedIds}
               onToggleSelected={bulk.onToggleSelected}
               onToggleAll={bulk.onToggleAll}
@@ -199,7 +196,6 @@ export const ExecutionsPanel = ({
                   task.prUrl ? trackedPrsByUrl.get(normalizePrUrlKey(task.prUrl)) : undefined
                 }
                 busy={actionLoading.has(task.id)}
-                abortArmed={pendingAbortId === task.id}
                 onOpen={onOpen}
                 onAbort={requestAbort}
                 onRetry={onRetry}

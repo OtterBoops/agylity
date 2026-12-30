@@ -2,8 +2,8 @@ import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { faTimes } from '@fortawesome/free-solid-svg-icons';
 import { Icon } from './Icon';
+import { ConfirmDialog } from './ConfirmDialog';
 import { dialogBackdropClickHandler, useDialogScrollLock } from '../utils/dialog';
-import { DiscardStrip } from './tasks/DiscardStrip';
 
 export interface SlideOverDrawerHandle {
   open: () => void;
@@ -172,11 +172,15 @@ export const SlideOverDrawer = ({
           <div class="flex min-w-0 flex-1 flex-col gap-4 p-4">{children}</div>
         </div>
 
-        {discardArmed && (
-          <footer class="flex shrink-0 flex-col gap-2 border-t border-pine-highlight bg-pine-surface px-4 py-3">
-            <DiscardStrip onConfirm={close} onCancel={() => setDiscardArmed(false)} />
-          </footer>
-        )}
+        <ConfirmDialog
+          isOpen={discardArmed}
+          title="Discard unsaved changes?"
+          description="Closing this drawer will discard your edits."
+          confirmLabel="Discard"
+          cancelLabel="Keep editing"
+          onConfirm={close}
+          onCancel={() => setDiscardArmed(false)}
+        />
       </div>
     </dialog>
   );

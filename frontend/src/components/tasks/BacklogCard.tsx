@@ -27,12 +27,9 @@ interface BacklogCardProps {
   repositoryLabel: string;
   highlighted: boolean;
   busy: boolean;
-  confirmingDelete: boolean;
   onDispatch: () => void;
   onEdit?: () => void;
   onAskDelete: () => void;
-  onConfirmDelete: () => void;
-  onCancelDelete: () => void;
 }
 
 export const BacklogCard = ({
@@ -40,12 +37,9 @@ export const BacklogCard = ({
   repositoryLabel,
   highlighted,
   busy,
-  confirmingDelete,
   onDispatch,
   onEdit,
   onAskDelete,
-  onConfirmDelete,
-  onCancelDelete,
 }: BacklogCardProps) => {
   const { models: catalogModels } = useModelCatalog();
   const { config } = useStore(configStore);
@@ -173,14 +167,7 @@ export const BacklogCard = ({
               {live ? 'Queue' : 'Dispatch'}
             </Button>
           )}
-          <CardActionButtons
-            entityLabel={item.title}
-            busy={busy}
-            confirmingDelete={confirmingDelete}
-            onAskDelete={onAskDelete}
-            onConfirmDelete={onConfirmDelete}
-            onCancelDelete={onCancelDelete}
-          />
+          <CardActionButtons entityLabel={item.title} busy={busy} onAskDelete={onAskDelete} />
         </div>
       </div>
     </Card>

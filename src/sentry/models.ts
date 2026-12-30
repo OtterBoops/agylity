@@ -23,7 +23,7 @@ import type {
 export type { BurnSample, QuotaBucket, QuotaBurnProjection, QuotaSnapshot };
 
 export { isValidResetTime, normalizeResetTime, resetTimeMs } from '../shared/resetTime.js';
-import { normalizeResetTime, resetTimeMs } from '../shared/resetTime.js';
+import { normalizeResetTime, resetTimeMs, sameResetCycle } from '../shared/resetTime.js';
 
 export const QuotaInfoSchema = z.object({
   remainingFraction: z.number().min(0).max(1),
@@ -220,7 +220,13 @@ export const computeBurnProjection = (input: {
   let firstSameCycleIdx = -1;
   for (let i = 0; i < allSamples.length; i += 1) {
     const s = allSamples[i]!;
-    if (s.resetTime !== input.resetTime) continue;
+    if (
+      !s.resetTime || !input.resetTime
+        ? s.resetTime !== input.resetTime
+        : !sameResetCycle(s.resetTime, input.resetTime)
+    ) {
+      continue;
+    }
     const atMs = Date.parse(s.at);
     if (!Number.isFinite(atMs) || atMs > nowMs) continue;
     if (firstSameCycleIdx === -1) firstSameCycleIdx = i;

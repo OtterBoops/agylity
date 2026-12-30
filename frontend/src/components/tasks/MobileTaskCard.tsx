@@ -19,7 +19,6 @@ interface MobileTaskCardProps {
   task: SwarmTask;
   trackedPr?: TrackedPrRecord;
   busy: boolean;
-  abortArmed: boolean;
   onOpen: (task: SwarmTask) => void;
   onAbort: (taskId: string) => void;
   onRetry: (taskId: string) => void;
@@ -31,7 +30,6 @@ export const MobileTaskCard = ({
   task,
   trackedPr,
   busy,
-  abortArmed,
   onOpen,
   onAbort,
   onRetry,
@@ -150,12 +148,12 @@ export const MobileTaskCard = ({
         {stoppable ? (
           <Button
             tone="danger"
-            variant={abortArmed ? 'solid' : 'soft'}
+            variant="soft"
             size="sm"
             onClick={() => onAbort(task.id)}
             disabled={busy}
           >
-            {abortArmed ? 'Confirm abort' : 'Abort'}
+            Abort
           </Button>
         ) : (
           <Button

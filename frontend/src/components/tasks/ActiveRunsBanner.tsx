@@ -14,7 +14,6 @@ interface ActiveRunCardProps {
   run: SwarmTask;
   highlighted?: boolean;
   busy: boolean;
-  abortArmed?: boolean;
   noRunnerOnline?: boolean;
   onOpen: (task: SwarmTask) => void;
   onAbort: (taskId: string) => void;
@@ -24,7 +23,6 @@ export const ActiveRunCard = ({
   run,
   highlighted,
   busy,
-  abortArmed = false,
   noRunnerOnline,
   onOpen,
   onAbort,
@@ -97,12 +95,12 @@ export const ActiveRunCard = ({
         <div class="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
           <Button
             tone="danger"
-            variant={abortArmed ? 'solid' : 'soft'}
+            variant="soft"
             size="xs"
             onClick={() => onAbort(run.id)}
             disabled={busy}
           >
-            {abortArmed ? 'Confirm abort' : 'Abort'}
+            Abort
           </Button>
         </div>
       </div>

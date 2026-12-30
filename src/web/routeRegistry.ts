@@ -133,6 +133,7 @@ import {
 import {
   RoutineAuditApplyRequestSchema,
   RoutineAuditApplyResponseSchema,
+  RoutineAuditDeleteQuerySchema,
   RoutineAuditRequestSchema,
   RoutineAuditResponseSchema,
   RoutineCreateRequestSchema,
@@ -714,11 +715,15 @@ export const ROUTES: readonly RouteSpec[] = [
   {
     // Registered before /api/routines/{id}, which would otherwise capture the literal segment.
     path: '/api/routines/audit',
-    methods: ['GET', 'POST'],
+    methods: ['GET', 'POST', 'DELETE'],
     auth: 'bearer',
     summary: 'Deterministic routine stats, the persisted audit report, or a fresh on-demand audit.',
     operations: {
       GET: { responses: { 200: RoutineAuditResponseSchema } },
+      DELETE: {
+        request: { query: RoutineAuditDeleteQuerySchema },
+        responses: { 200: RoutineAuditResponseSchema },
+      },
       POST: {
         request: { body: RoutineAuditRequestSchema, bodyOptional: true },
         responses: {
@@ -729,7 +734,8 @@ export const ROUTES: readonly RouteSpec[] = [
         },
       },
     },
-    invoke: ({ req, res, options, method }) => handleRoutineAudit(req, res, options, method),
+    invoke: ({ req, res, options, url, method }) =>
+      handleRoutineAudit(req, res, options, method, url),
   },
   {
     path: '/api/routines/audit/apply',

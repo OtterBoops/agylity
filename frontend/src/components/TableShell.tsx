@@ -21,7 +21,7 @@ interface TableHeadRowProps {
 }
 
 export const TableHeadRow = ({ children }: TableHeadRowProps) => (
-  <tr class="h-8 bg-pine-overlay/40 text-xs tracking-wider text-pine-subtle uppercase">
+  <tr class="h-9 border-b border-pine-highlight/60 bg-pine-overlay/60 text-[11px] font-semibold tracking-wider text-pine-subtle uppercase">
     {children}
   </tr>
 );
@@ -32,7 +32,10 @@ interface THProps {
 }
 
 export const TH = ({ children, class: className }: THProps) => (
-  <th scope="col" class={cx('px-2.5 text-left align-middle font-normal', className)}>
+  <th
+    scope="col"
+    class={cx('px-3 text-left align-middle font-semibold whitespace-nowrap', className)}
+  >
     {children}
   </th>
 );

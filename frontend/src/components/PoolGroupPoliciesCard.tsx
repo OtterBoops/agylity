@@ -5,6 +5,7 @@ import { configStore, POOL_POLICY_DEFAULTS, setDraft, type PoolPolicy } from '..
 import { useStore } from '../state/store';
 import { Card } from './Card';
 import { Icon } from './Icon';
+import { SettingsToggleRow } from './SettingsToggleRow';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface PoolGroupPoliciesCardProps {
@@ -69,42 +70,40 @@ export const PoolGroupPoliciesCard = ({ config }: PoolGroupPoliciesCardProps) =>
           const policy = currentPolicies[pool.key];
 
           return (
-            <div
+            <SettingsToggleRow
               key={pool.key}
-              class="flex flex-col gap-3 py-4 first:pt-4 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div class="min-w-0 flex-1">
-                <h4 class="text-sm font-semibold text-pine-text">{pool.name}</h4>
-                <p class="mt-0.5 text-xs text-pine-subtle">{pool.description}</p>
-              </div>
+              title={pool.name}
+              description={pool.description}
+              flushBottom
+              controls={
+                <div class="flex flex-wrap items-center gap-6">
+                  <div class="flex items-center gap-2.5">
+                    <span class="text-xs font-medium text-pine-subtle">Alerts</span>
+                    <ToggleSwitch
+                      size="sm"
+                      checked={policy.alertsEnabled}
+                      onChange={() => togglePolicy(pool.key, 'alertsEnabled')}
+                      label={policy.alertsEnabled ? 'Disable pool alerts' : 'Enable pool alerts'}
+                    />
+                  </div>
 
-              <div class="flex flex-wrap items-center gap-6">
-                <div class="flex items-center gap-2.5">
-                  <span class="text-xs font-medium text-pine-subtle">Alerts</span>
-                  <ToggleSwitch
-                    size="sm"
-                    checked={policy.alertsEnabled}
-                    onChange={() => togglePolicy(pool.key, 'alertsEnabled')}
-                    label={policy.alertsEnabled ? 'Disable pool alerts' : 'Enable pool alerts'}
-                  />
+                  <div class="flex items-center gap-2.5">
+                    <span class="text-xs font-medium text-pine-subtle">Swarm Dispatch</span>
+                    <ToggleSwitch
+                      size="sm"
+                      activeClass="bg-pine-pine"
+                      checked={policy.dispatchEnabled}
+                      onChange={() => togglePolicy(pool.key, 'dispatchEnabled')}
+                      label={
+                        policy.dispatchEnabled
+                          ? 'Disable swarm dispatches'
+                          : 'Enable swarm dispatches'
+                      }
+                    />
+                  </div>
                 </div>
-
-                <div class="flex items-center gap-2.5">
-                  <span class="text-xs font-medium text-pine-subtle">Swarm Dispatch</span>
-                  <ToggleSwitch
-                    size="sm"
-                    activeClass="bg-pine-pine"
-                    checked={policy.dispatchEnabled}
-                    onChange={() => togglePolicy(pool.key, 'dispatchEnabled')}
-                    label={
-                      policy.dispatchEnabled
-                        ? 'Disable swarm dispatches'
-                        : 'Enable swarm dispatches'
-                    }
-                  />
-                </div>
-              </div>
-            </div>
+              }
+            />
           );
         })}
       </div>

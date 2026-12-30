@@ -480,6 +480,11 @@ export const triggerRoutine = (
 export const getRoutineAudit = (): Promise<RoutineAuditResponse> =>
   api.get('routines/audit').json<RoutineAuditResponse>();
 
+export const deleteRoutineAudit = (findingId?: string): Promise<RoutineAuditResponse> =>
+  api
+    .delete('routines/audit', findingId ? { searchParams: { findingId } } : undefined)
+    .json<RoutineAuditResponse>();
+
 export const runRoutineAudit = (payload?: {
   model?: string;
   effort?: ReasoningEffort;
@@ -489,9 +494,12 @@ export const runRoutineAudit = (payload?: {
     .json<RoutineAuditResponse>();
 
 export const applyRoutineAuditAction = (
-  action: RoutineAuditAction
+  action: RoutineAuditAction,
+  findingId?: string
 ): Promise<RoutineAuditApplyResult> =>
-  api.post('routines/audit/apply', { json: { action } }).json<RoutineAuditApplyResult>();
+  api
+    .post('routines/audit/apply', { json: findingId ? { action, findingId } : { action } })
+    .json<RoutineAuditApplyResult>();
 
 export interface BacklogPage {
   tasks: BacklogTaskRecord[];

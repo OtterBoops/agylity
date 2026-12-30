@@ -143,6 +143,10 @@ export const RoutineAuditResponseSchema = z.object({
   inFlight: z.boolean(),
 });
 
+export const RoutineAuditDeleteQuerySchema = z.object({
+  findingId: z.string().min(1).optional(),
+});
+
 export const RoutineAuditRequestSchema = z.object({
   model: z.string().optional(),
   effort: ReasoningEffortSchema.optional(),
@@ -150,6 +154,7 @@ export const RoutineAuditRequestSchema = z.object({
 
 export const RoutineAuditApplyRequestSchema = z.object({
   action: RoutineAuditActionSchema,
+  findingId: z.string().min(1).optional(),
 });
 
 export const RoutineAuditApplyResponseSchema = z.object({

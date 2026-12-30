@@ -1,8 +1,5 @@
 import { STATUS_BUCKETS, type StatusBucketId } from '../statusLabels';
 
-/** Abort is destructive and one keypress away from the arrow keys, so it needs a second press. */
-export const ABORT_CONFIRM_WINDOW_MS = 3000;
-
 export const CARD_GRID = 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
 
 export const TASK_PAGE_SIZE = 50;

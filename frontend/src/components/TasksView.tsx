@@ -4,6 +4,7 @@ import type { RoutineTemplate } from '../config/routineTemplates';
 import type { BacklogTaskRecord, RepositoryConfig, RoutineTaskRecord, SwarmTask } from '../types';
 import { configStore, useStore } from '../state';
 import { pushToast, type ToastTone } from '../state/toastStore';
+import { ConfirmDialog } from './ConfirmDialog';
 import { STATUS_BUCKETS, statusMatchesBucket } from './tasks/statusLabels';
 import { buildTrackedPrMap, normalizePrUrlKey } from './tasks/PrStatusBadge';
 import { TaskOriginLabel, type TaskOriginLists } from './tasks/TaskOrigin';
@@ -132,10 +133,9 @@ export const TasksView = ({
     toggleSelected,
     toggleAllVisible,
     actionLoading,
-    pendingAbortId,
-    pendingDeleteTaskId,
-    pendingDelete,
-    setPendingDelete,
+    pendingConfirm,
+    clearPendingConfirm,
+    confirmPendingAction,
     bulkBusy,
     backlogActionId,
     routineActionId,
@@ -143,6 +143,8 @@ export const TasksView = ({
     importingIssue,
     requestAbort,
     requestDeleteTask,
+    requestDeleteBacklog,
+    requestDeleteRoutine,
     handleRetryTask,
     handleDeleteSelected,
     handleRetryFailed,
@@ -151,10 +153,8 @@ export const TasksView = ({
     handleSyncGithub,
     handleImportIssue,
     handleDispatchBacklog,
-    handleDeleteBacklog,
     handleToggleRoutineItem,
     handleTriggerRoutineNow,
-    handleDeleteRoutine,
   } = useTaskActions({
     tasks: allKnownTasks,
     visibleTasks,
@@ -258,7 +258,6 @@ export const TasksView = ({
           activeRuns={activeRuns}
           highlightedId={highlightedId}
           actionLoading={actionLoading}
-          pendingAbortId={pendingAbortId}
           runners={runners}
           onOpen={setSelectedTask}
           requestAbort={requestAbort}
@@ -279,17 +278,11 @@ export const TasksView = ({
           finishedCount={finishedCount}
           highlightedId={highlightedId}
           actionId={backlogActionId}
-          pendingDelete={pendingDelete}
           repositoryLabel={repoLabel}
           onOpenFinished={openFinishedDrawer}
           onDispatch={handleDispatchBacklog}
           onEdit={(item) => onOpenComposer?.({ backlog: item })}
-          onAskDelete={setPendingDelete}
-          onConfirmDelete={(id) => {
-            setPendingDelete(null);
-            void handleDeleteBacklog(id);
-          }}
-          onCancelDelete={() => setPendingDelete(null)}
+          onAskDelete={requestDeleteBacklog}
         />
 
         {routinesEnabled && (
@@ -301,19 +294,13 @@ export const TasksView = ({
             trackedPrs={trackedPrs}
             highlightedId={highlightedId}
             actionId={routineActionId}
-            pendingDelete={pendingDelete}
             repositoryLabel={repoLabel}
             onOpenTask={setSelectedTask}
             onToggle={handleToggleRoutineItem}
             onTrigger={handleTriggerRoutineNow}
             onEdit={(routine) => onOpenComposer?.({ routine })}
             onUseTemplate={(routineTemplate) => onOpenComposer?.({ routineTemplate })}
-            onAskDelete={setPendingDelete}
-            onConfirmDelete={(id) => {
-              setPendingDelete(null);
-              void handleDeleteRoutine(id);
-            }}
-            onCancelDelete={() => setPendingDelete(null)}
+            onAskDelete={requestDeleteRoutine}
           />
         )}
 
@@ -329,7 +316,6 @@ export const TasksView = ({
           onLoadMore={handleLoadMore}
           desktopLayout={desktopLayout}
           actionLoading={actionLoading}
-          pendingAbortId={pendingAbortId}
           onOpen={setSelectedTask}
           requestAbort={requestAbort}
           onRetry={handleRetryTask}
@@ -369,14 +355,41 @@ export const TasksView = ({
             onOpenComposer?.({ followUp: task });
           }}
           requestDeleteTask={requestDeleteTask}
-          pendingAbortId={pendingAbortId}
-          pendingDeleteTaskId={pendingDeleteTaskId}
           actionLoading={actionLoading}
           runners={runners}
           renderOrigin={renderOriginLink}
           onClosed={closeInspector}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={pendingConfirm !== null}
+        title={
+          pendingConfirm?.kind === 'abort-task'
+            ? 'Abort active run?'
+            : pendingConfirm?.kind === 'delete-routine'
+              ? 'Delete routine?'
+              : pendingConfirm?.kind === 'delete-backlog'
+                ? 'Delete backlog item?'
+                : 'Delete execution record?'
+        }
+        description={
+          pendingConfirm?.kind === 'abort-task' ? (
+            <>
+              Cancel <span class="font-medium text-pine-text">{pendingConfirm.label}</span>. Any
+              in-flight work on the runner will be stopped.
+            </>
+          ) : pendingConfirm ? (
+            <>
+              Permanently remove{' '}
+              <span class="font-medium text-pine-text">{pendingConfirm.label}</span>.
+            </>
+          ) : null
+        }
+        confirmLabel={pendingConfirm?.kind === 'abort-task' ? 'Abort' : 'Delete'}
+        onConfirm={confirmPendingAction}
+        onCancel={clearPendingConfirm}
+      />
 
       {finishedDrawerOpen && (
         <FinishedBacklogDrawer

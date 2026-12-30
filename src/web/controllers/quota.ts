@@ -19,6 +19,7 @@ import type {
   QuotaHistoryTask,
 } from '../../shared/contracts.js';
 import { toPercentFloor } from '../../shared/percent.js';
+import { sameResetCycle } from '../../shared/resetTime.js';
 import {
   createInitialState,
   type SentryAlertState,
@@ -193,7 +194,7 @@ export const handleQuotaHistory = (
     for (let i = 1; i < deduped.length; i += 1) {
       const prev = deduped[i - 1]!;
       const next = deduped[i]!;
-      if (prev.resetTime && next.resetTime && prev.resetTime !== next.resetTime) {
+      if (prev.resetTime && next.resetTime && !sameResetCycle(prev.resetTime, next.resetTime)) {
         resets.push({
           poolId,
           poolGroup: entry.poolGroup,

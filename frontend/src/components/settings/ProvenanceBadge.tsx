@@ -45,13 +45,6 @@ export const ProvenanceBadge = ({ source, isSecretSet, secret }: ProvenanceBadge
     );
   }
 
-  if (source === 'override') {
-    return (
-      <span class={OVERRIDE_CHIP} title={TITLE.override}>
-        override
-      </span>
-    );
-  }
   if (source === 'env') {
     return (
       <span class={ENV_CHIP} title={TITLE.env}>

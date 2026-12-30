@@ -15,6 +15,7 @@ import { useStore } from '../state/store';
 import { Card } from './Card';
 import { Icon } from './Icon';
 import { ProvenanceBadge } from './settings/ProvenanceBadge';
+import { SettingsToggleRow } from './SettingsToggleRow';
 import { ToggleSwitch } from './ToggleSwitch';
 
 interface SettingsFormProps {
@@ -101,6 +102,9 @@ export const SettingsForm = ({
   const inputClass =
     'rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text placeholder-pine-subtle transition-colors outline-none focus:border-pine-iris';
 
+  const booleanFields = fields.filter((f) => f.type === 'boolean');
+  const inputFields = fields.filter((f) => f.type !== 'boolean');
+
   // Preact types `autoComplete` on <form> only, so the spread is the one way to keep the attribute on a section.
   return (
     <Card as="section" {...{ autoComplete: 'off' }} class="p-6">
@@ -109,46 +113,28 @@ export const SettingsForm = ({
         <h2 class="text-lg font-semibold text-pine-text">{title}</h2>
       </div>
 
-      <div class="grid grid-cols-1 gap-4 border-t border-pine-highlight/40 pt-4 md:grid-cols-2">
-        {fields.map((f) => {
-          const isSecret = f.type === 'password';
-          const isEnvLocked = config.sources?.[f.key] === 'env';
-          const isConfigured = Boolean(config.secretsMeta?.[f.key]?.isSet || resolved[f.key]);
-          const placeholder = isEnvLocked
-            ? 'Controlled by server environment'
-            : (f.placeholder ??
-              (isSecret && isConfigured ? 'Enter new secret to update...' : undefined));
-          const isEffortField = f.key === 'defaultDispatchEffort';
-          const hintText = isEnvLocked
-            ? 'Controlled by environment variable (read-only in dashboard).'
-            : isEffortField && dispatchEffortLocked
-              ? 'This model has no effort variants; agy runs it without --effort.'
-              : f.hint;
+      {booleanFields.length > 0 && (
+        <div class="divide-y divide-pine-highlight/40 border-t border-pine-highlight/40">
+          {booleanFields.map((f) => {
+            const isEnvLocked = config.sources?.[f.key] === 'env';
+            const checked = valueOf(f) === 'true';
+            const hintText = f.hint;
 
-          return (
-            <div
-              key={f.key}
-              class={`flex flex-col gap-1.5 ${f.colSpan === 2 ? 'md:col-span-2' : ''}`}
-            >
-              <div class="flex items-center justify-between gap-2 text-xs font-medium text-pine-subtle">
-                {f.type === 'boolean' ? (
-                  <span class="min-w-0 truncate" title={f.label}>
-                    {f.label}
-                  </span>
-                ) : (
-                  <label class="min-w-0 truncate" for={`f-${f.key}`} title={f.label}>
-                    {f.label}
-                  </label>
-                )}
-                <span class="flex shrink-0 items-center gap-1.5">
-                  <ProvenanceBadge
-                    source={config.sources?.[f.key]}
-                    isSecretSet={config.secretsMeta?.[f.key]?.isSet}
-                    secret={isSecret}
-                  />
-                  {Object.prototype.hasOwnProperty.call(overrides, f.key) &&
-                    !isSecret &&
-                    !isEnvLocked && (
+            return (
+              <SettingsToggleRow
+                key={f.key}
+                title={f.label}
+                description={hintText}
+                disabled={isEnvLocked}
+                flushBottom={inputFields.length === 0}
+                badges={
+                  <>
+                    <ProvenanceBadge
+                      source={config.sources?.[f.key]}
+                      isSecretSet={config.secretsMeta?.[f.key]?.isSet}
+                      secret={false}
+                    />
+                    {Object.prototype.hasOwnProperty.call(overrides, f.key) && !isEnvLocked && (
                       <button
                         type="button"
                         class="cursor-pointer text-xs text-pine-subtle transition-colors hover:text-pine-love"
@@ -157,101 +143,152 @@ export const SettingsForm = ({
                         (reset)
                       </button>
                     )}
-                </span>
-              </div>
-              {f.type === 'boolean' ? (
-                <div
-                  class={`flex items-center gap-3 rounded-lg border border-pine-highlight px-3 py-2 ${
-                    isEnvLocked ? 'opacity-60' : ''
-                  }`}
-                >
-                  <ToggleSwitch
-                    checked={valueOf(f) === 'true'}
-                    disabled={isEnvLocked}
-                    onChange={(next) => setDraft(f.key, String(next))}
-                    label={f.label}
-                  />
-                  <span class="text-sm text-pine-text">
-                    {valueOf(f) === 'true' ? (f.onLabel ?? 'Allowed') : (f.offLabel ?? 'Blocked')}
+                  </>
+                }
+                controls={
+                  <div class="flex shrink-0 items-center gap-2.5">
+                    <span class="text-xs font-medium whitespace-nowrap text-pine-subtle">
+                      {checked ? (f.onLabel ?? 'Allowed') : (f.offLabel ?? 'Blocked')}
+                    </span>
+                    <ToggleSwitch
+                      size="sm"
+                      checked={checked}
+                      disabled={isEnvLocked}
+                      onChange={(next) => setDraft(f.key, String(next))}
+                      label={f.label}
+                    />
+                  </div>
+                }
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {inputFields.length > 0 && (
+        <div class="grid grid-cols-1 gap-4 border-t border-pine-highlight/40 pt-4 md:grid-cols-2">
+          {inputFields.map((f) => {
+            const isSecret = f.type === 'password';
+            const isEnvLocked = config.sources?.[f.key] === 'env';
+            const isConfigured = Boolean(config.secretsMeta?.[f.key]?.isSet || resolved[f.key]);
+            const placeholder = isEnvLocked
+              ? isSecret
+                ? '••••••••'
+                : undefined
+              : (f.placeholder ??
+                (isSecret && isConfigured ? 'Enter new secret to update...' : undefined));
+            const isEffortField = f.key === 'defaultDispatchEffort';
+            const hintText =
+              isEffortField && dispatchEffortLocked
+                ? 'This model has no effort variants; agy runs it without --effort.'
+                : f.hint;
+
+            return (
+              <div
+                key={f.key}
+                class={`flex flex-col gap-1.5 ${f.colSpan === 2 ? 'md:col-span-2' : ''}`}
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-pine-subtle">
+                  <label class="min-w-0 wrap-break-word" for={`f-${f.key}`} title={f.label}>
+                    {f.label}
+                  </label>
+                  <span class="flex shrink-0 items-center gap-1.5">
+                    <ProvenanceBadge
+                      source={config.sources?.[f.key]}
+                      isSecretSet={config.secretsMeta?.[f.key]?.isSet}
+                      secret={isSecret}
+                    />
+                    {Object.prototype.hasOwnProperty.call(overrides, f.key) &&
+                      !isSecret &&
+                      !isEnvLocked && (
+                        <button
+                          type="button"
+                          class="cursor-pointer text-xs text-pine-subtle transition-colors hover:text-pine-love"
+                          onClick={() => handleDropOverride(f.key)}
+                        >
+                          (reset)
+                        </button>
+                      )}
                   </span>
                 </div>
-              ) : f.type === 'select' ? (
-                <select
-                  id={`f-${f.key}`}
-                  name={`agylity_cfg_${f.key}`}
-                  autoComplete={autocompleteFor(f)}
-                  class={`${inputClass} cursor-pointer disabled:cursor-not-allowed disabled:opacity-60`}
-                  value={valueOf(f)}
-                  disabled={isEnvLocked || (isEffortField && dispatchEffortLocked)}
-                  onChange={(e) => setDraft(f.key, (e.target as HTMLSelectElement).value)}
-                >
-                  {optionsFor(f).map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              ) : isSecret ? (
-                <div class="relative flex items-center">
+                {f.type === 'select' ? (
+                  <select
+                    id={`f-${f.key}`}
+                    name={`agylity_cfg_${f.key}`}
+                    autoComplete={autocompleteFor(f)}
+                    class={`${inputClass} cursor-pointer disabled:cursor-not-allowed disabled:opacity-60`}
+                    value={valueOf(f)}
+                    disabled={isEnvLocked || (isEffortField && dispatchEffortLocked)}
+                    onChange={(e) => setDraft(f.key, (e.target as HTMLSelectElement).value)}
+                  >
+                    {optionsFor(f).map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : isSecret ? (
+                  <div class="relative flex items-center">
+                    <input
+                      id={`f-${f.key}`}
+                      name={`agylity_cfg_${f.key}`}
+                      type={showSecrets[f.key] ? 'text' : 'password'}
+                      autoComplete={autocompleteFor(f)}
+                      data-1p-ignore="true"
+                      data-lpignore="true"
+                      data-form-type="other"
+                      data-bwignore="true"
+                      disabled={isEnvLocked}
+                      class={`${inputClass} w-full pr-24 disabled:cursor-not-allowed disabled:opacity-60`}
+                      placeholder={placeholder}
+                      value={valueOf(f)}
+                      onInput={(e) => setDraft(f.key, (e.target as HTMLInputElement).value)}
+                    />
+                    <div class="absolute right-2 flex items-center gap-1">
+                      {isConfigured && !isEnvLocked && (
+                        <button
+                          type="button"
+                          class="cursor-pointer rounded-sm px-1.5 py-0.5 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-love focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+                          onClick={() => handleDropOverride(f.key)}
+                        >
+                          Clear
+                        </button>
+                      )}
+                      {!isEnvLocked && (
+                        <button
+                          type="button"
+                          aria-label={showSecrets[f.key] ? `Hide ${f.label}` : `Show ${f.label}`}
+                          class="inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center px-1.5 py-0.5 text-xs text-pine-subtle transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
+                          onClick={() =>
+                            setShowSecrets({ ...showSecrets, [f.key]: !showSecrets[f.key] })
+                          }
+                        >
+                          {showSecrets[f.key] ? 'Hide' : 'Show'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
                   <input
                     id={`f-${f.key}`}
                     name={`agylity_cfg_${f.key}`}
-                    type={showSecrets[f.key] ? 'text' : 'password'}
+                    type={f.type === 'number' ? 'number' : 'text'}
                     autoComplete={autocompleteFor(f)}
                     data-1p-ignore="true"
                     data-lpignore="true"
-                    data-form-type="other"
-                    data-bwignore="true"
                     disabled={isEnvLocked}
-                    class={`${inputClass} w-full pr-24 disabled:cursor-not-allowed disabled:opacity-60`}
+                    class={`${inputClass} disabled:cursor-not-allowed disabled:opacity-60`}
                     placeholder={placeholder}
                     value={valueOf(f)}
                     onInput={(e) => setDraft(f.key, (e.target as HTMLInputElement).value)}
                   />
-                  <div class="absolute right-2 flex items-center gap-1">
-                    {isConfigured && !isEnvLocked && (
-                      <button
-                        type="button"
-                        class="cursor-pointer rounded-sm px-1.5 py-0.5 text-xs font-medium text-pine-subtle transition-colors hover:text-pine-love focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-                        onClick={() => handleDropOverride(f.key)}
-                      >
-                        Clear
-                      </button>
-                    )}
-                    {!isEnvLocked && (
-                      <button
-                        type="button"
-                        aria-label={showSecrets[f.key] ? `Hide ${f.label}` : `Show ${f.label}`}
-                        class="inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center px-1.5 py-0.5 text-xs text-pine-subtle transition-colors hover:text-pine-text focus-visible:ring-2 focus-visible:ring-pine-iris focus-visible:outline-hidden"
-                        onClick={() =>
-                          setShowSecrets({ ...showSecrets, [f.key]: !showSecrets[f.key] })
-                        }
-                      >
-                        {showSecrets[f.key] ? 'Hide' : 'Show'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <input
-                  id={`f-${f.key}`}
-                  name={`agylity_cfg_${f.key}`}
-                  type={f.type === 'number' ? 'number' : 'text'}
-                  autoComplete={autocompleteFor(f)}
-                  data-1p-ignore="true"
-                  data-lpignore="true"
-                  disabled={isEnvLocked}
-                  class={`${inputClass} disabled:cursor-not-allowed disabled:opacity-60`}
-                  placeholder={placeholder}
-                  value={valueOf(f)}
-                  onInput={(e) => setDraft(f.key, (e.target as HTMLInputElement).value)}
-                />
-              )}
-              {hintText && <p class="text-xs text-pine-subtle">{hintText}</p>}
-            </div>
-          );
-        })}
-      </div>
+                )}
+                {hintText && <p class="text-xs text-pine-subtle">{hintText}</p>}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </Card>
   );
 };

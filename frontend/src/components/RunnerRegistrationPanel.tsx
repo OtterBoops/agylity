@@ -1,9 +1,11 @@
-import { faCopy } from '@fortawesome/free-solid-svg-icons';
+import { faCopy, faTimes } from '@fortawesome/free-solid-svg-icons';
 import { useState } from 'preact/hooks';
 import type { RunnerRegistrationTokenResult } from '../types';
 import { createRegistrationToken } from '../api';
 import { pushErrorToast } from '../state/toastStore';
 import { Button } from './Button';
+import { Icon } from './Icon';
+import { ModalDialog } from './ModalDialog';
 
 interface RunnerRegistrationPanelProps {
   coordinatorOrigin: string;
@@ -11,16 +13,19 @@ interface RunnerRegistrationPanelProps {
 
 export const RunnerRegistrationPanel = ({ coordinatorOrigin }: RunnerRegistrationPanelProps) => {
   const [runnerNameHint, setRunnerNameHint] = useState('');
-  const [runnerLabelsInput, setRunnerLabelsInput] = useState('docker, linux');
+  const [runnerLabelsInput, setRunnerLabelsInput] = useState('');
   const [isGeneratingToken, setIsGeneratingToken] = useState(false);
   const [generatedReg, setGeneratedReg] = useState<RunnerRegistrationTokenResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const inputClass =
-    'rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text transition-colors outline-none focus:border-pine-iris';
+    'rounded-lg border border-pine-highlight bg-pine-overlay px-3 py-2 text-sm text-pine-text placeholder-pine-subtle transition-colors outline-none focus:border-pine-iris';
+
+  const canGenerate = Boolean(runnerNameHint.trim() && runnerLabelsInput.trim());
 
   const handleGenerateRegistrationToken = async (e: Event) => {
     e.preventDefault();
+    if (!canGenerate) return;
     setIsGeneratingToken(true);
     try {
       const labels = runnerLabelsInput
@@ -89,122 +94,138 @@ export const RunnerRegistrationPanel = ({ coordinatorOrigin }: RunnerRegistratio
     : '';
 
   return (
-    <div class="mt-4 border-t border-pine-highlight/60 pt-4">
-      <h3 class="text-sm font-semibold text-pine-text">Register New Swarm Runner</h3>
-      <p class="mt-0.5 text-xs text-pine-subtle">
-        Generate a short-lived one-time registration token (valid for 1 hour). The runner exchanges
-        it on first boot for a unique persistent credential stored in{' '}
-        <code class="font-mono text-pine-foam">runner.json</code>.
-      </p>
-
-      <form
-        onSubmit={handleGenerateRegistrationToken}
-        class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2"
-      >
-        <div class="flex flex-col gap-1">
-          <label class="text-xs font-medium text-pine-subtle" for="runner-name-hint">
-            Runner name
-          </label>
-          <input
-            id="runner-name-hint"
-            type="text"
-            placeholder="runner-1"
-            autoComplete="off"
-            data-1p-ignore="true"
-            data-lpignore="true"
-            class={inputClass}
-            value={runnerNameHint}
-            onInput={(e) => setRunnerNameHint((e.target as HTMLInputElement).value)}
-          />
-        </div>
-
-        <div class="flex flex-col gap-1">
-          <label class="text-xs font-medium text-pine-subtle" for="runner-labels-input">
-            Labels (comma-separated)
-          </label>
-          <div class="flex flex-col gap-2 sm:flex-row">
-            <input
-              id="runner-labels-input"
-              type="text"
-              placeholder="docker, linux, fast"
-              autoComplete="off"
-              data-1p-ignore="true"
-              data-lpignore="true"
-              class={`${inputClass} min-w-0 flex-1`}
-              value={runnerLabelsInput}
-              onInput={(e) => setRunnerLabelsInput((e.target as HTMLInputElement).value)}
-            />
-            <Button
-              type="submit"
-              tone="iris"
-              variant="solid"
-              size="md"
-              disabled={isGeneratingToken}
-            >
-              {isGeneratingToken ? 'Generating...' : 'Generate Token'}
-            </Button>
-          </div>
-        </div>
+    <div class="flex flex-col gap-3">
+      <form onSubmit={handleGenerateRegistrationToken} class="flex flex-col gap-2 sm:flex-row">
+        <input
+          id="runner-name-hint"
+          aria-label="Runner name"
+          type="text"
+          placeholder="Runner name (e.g. runner-1)"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          class={`min-w-0 flex-1 ${inputClass}`}
+          value={runnerNameHint}
+          onInput={(e) => setRunnerNameHint((e.target as HTMLInputElement).value)}
+        />
+        <input
+          id="runner-labels-input"
+          aria-label="Labels (comma-separated)"
+          type="text"
+          placeholder="Labels (e.g. docker, linux)"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          class={`min-w-0 flex-1 ${inputClass}`}
+          value={runnerLabelsInput}
+          onInput={(e) => setRunnerLabelsInput((e.target as HTMLInputElement).value)}
+        />
+        <Button
+          type="submit"
+          tone="iris"
+          variant="solid"
+          size="md"
+          disabled={isGeneratingToken || !canGenerate}
+        >
+          {isGeneratingToken ? 'Generating...' : 'Generate Token'}
+        </Button>
       </form>
 
-      {generatedReg && (
-        <div class="mt-4 flex flex-col gap-3 border-t border-pine-highlight pt-3 text-xs">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-medium text-pine-foam">
-              [Notice] One-time registration token generated (expires{' '}
-              {new Date(generatedReg.expiresAt).toLocaleTimeString()}):
-            </span>
-            <Button
-              tone="neutral"
-              variant="surface"
-              size="xs"
-              icon={faCopy}
-              class="font-mono"
-              onClick={() => copyToClipboard('token', generatedReg.registrationToken)}
-            >
-              {copiedKey === 'token' ? 'Copied' : 'Copy Token'}
-            </Button>
-          </div>
-
-          <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <div class="rounded-lg border border-pine-highlight bg-pine-base p-3">
-              <div class="mb-1.5 flex items-center justify-between">
-                <span class="font-semibold text-pine-subtle">
-                  Option A: Container Runner (agylity-runner)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => copyToClipboard('docker', dockerCommand)}
-                  class="cursor-pointer text-xs text-pine-iris hover:underline"
-                >
-                  {copiedKey === 'docker' ? 'Copied' : 'Copy'}
-                </button>
+      <ModalDialog
+        isOpen={generatedReg !== null}
+        onClose={() => setGeneratedReg(null)}
+        ariaLabel="Runner registration token"
+        class="m-auto w-[calc(100%-2rem)] max-w-3xl p-0"
+      >
+        {generatedReg && (
+          <div class="flex flex-col gap-4 p-5 text-xs sm:p-6">
+            <div class="flex items-center justify-between gap-3 border-b border-pine-highlight/60 pb-3">
+              <div class="flex flex-col gap-0.5">
+                <h3 class="text-base font-semibold text-pine-text">Runner Registration Token</h3>
+                <p class="text-xs text-pine-subtle">
+                  One-time token valid for 1 hour (expires{' '}
+                  {new Date(generatedReg.expiresAt).toLocaleTimeString()}). Exchanges on first boot
+                  for <code class="font-mono text-pine-foam">runner.json</code>.
+                </p>
               </div>
-              <pre class="overflow-x-auto font-mono text-xs/relaxed whitespace-pre-wrap text-pine-text">
-                {dockerCommand}
-              </pre>
+              <button
+                type="button"
+                aria-label="Close registration token dialog"
+                onClick={() => setGeneratedReg(null)}
+                class="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-pine-highlight bg-pine-overlay text-pine-subtle transition-colors hover:text-pine-text"
+              >
+                <Icon icon={faTimes} class="size-3.5" />
+              </button>
             </div>
 
-            <div class="rounded-lg border border-pine-highlight bg-pine-base p-3">
-              <div class="mb-1.5 flex items-center justify-between">
-                <span class="font-semibold text-pine-subtle">
-                  Option B: Host / Desktop CLI Runner
-                </span>
-                <button
-                  type="button"
-                  onClick={() => copyToClipboard('cli', cliCommand)}
-                  class="cursor-pointer text-xs text-pine-iris hover:underline"
-                >
-                  {copiedKey === 'cli' ? 'Copied' : 'Copy'}
-                </button>
+            <div class="flex items-center justify-between gap-2 rounded-lg border border-pine-highlight bg-pine-base px-3 py-2">
+              <code class="min-w-0 font-mono text-xs break-all text-pine-text">
+                {generatedReg.registrationToken}
+              </code>
+              <Button
+                tone="neutral"
+                variant="surface"
+                size="xs"
+                icon={faCopy}
+                class="shrink-0 font-mono"
+                onClick={() => copyToClipboard('token', generatedReg.registrationToken)}
+              >
+                {copiedKey === 'token' ? 'Copied' : 'Copy Token'}
+              </Button>
+            </div>
+
+            <div class="flex flex-col gap-3">
+              <div class="overflow-hidden rounded-lg border border-pine-highlight bg-pine-base">
+                <div class="flex items-center justify-between gap-2 border-b border-pine-highlight/70 bg-pine-overlay/60 px-3 py-2">
+                  <span class="font-mono text-[11px] font-semibold text-pine-subtle">
+                    Option A: Container Runner (agylity-runner)
+                  </span>
+                  <Button
+                    tone="neutral"
+                    variant="surface"
+                    size="xs"
+                    icon={faCopy}
+                    class="font-mono"
+                    onClick={() => copyToClipboard('docker', dockerCommand)}
+                  >
+                    {copiedKey === 'docker' ? 'Copied' : 'Copy'}
+                  </Button>
+                </div>
+                <pre class="overflow-x-auto px-3.5 py-3 font-mono text-xs/relaxed whitespace-pre text-pine-text">
+                  <code>{dockerCommand}</code>
+                </pre>
               </div>
-              <pre class="overflow-x-auto font-mono text-xs/relaxed whitespace-pre-wrap text-pine-text">
-                {cliCommand}
-              </pre>
+
+              <div class="overflow-hidden rounded-lg border border-pine-highlight bg-pine-base">
+                <div class="flex items-center justify-between gap-2 border-b border-pine-highlight/70 bg-pine-overlay/60 px-3 py-2">
+                  <span class="font-mono text-[11px] font-semibold text-pine-subtle">
+                    Option B: Host / Desktop CLI Runner
+                  </span>
+                  <Button
+                    tone="neutral"
+                    variant="surface"
+                    size="xs"
+                    icon={faCopy}
+                    class="font-mono"
+                    onClick={() => copyToClipboard('cli', cliCommand)}
+                  >
+                    {copiedKey === 'cli' ? 'Copied' : 'Copy'}
+                  </Button>
+                </div>
+                <pre class="overflow-x-auto px-3.5 py-3 font-mono text-xs/relaxed whitespace-pre text-pine-text">
+                  <code>{cliCommand}</code>
+                </pre>
+              </div>
+            </div>
+
+            <div class="flex justify-end">
+              <Button tone="neutral" variant="soft" size="sm" onClick={() => setGeneratedReg(null)}>
+                Done
+              </Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalDialog>
     </div>
   );
 };

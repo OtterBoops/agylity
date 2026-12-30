@@ -216,8 +216,7 @@ export const RepoEditor = ({ config, onSaved }: RepoEditorProps) => {
 
         {envLocked ? (
           <p class="text-xs text-pine-subtle">
-            Repositories are controlled by <code>REPOSITORIES_JSON</code> in the server environment
-            (read-only in dashboard).
+            Managed by <code>REPOSITORIES_JSON</code>.
           </p>
         ) : (
           <form onSubmit={handleAddRepo} class="flex flex-col gap-2 sm:flex-row">

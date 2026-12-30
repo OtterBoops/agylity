@@ -13,8 +13,8 @@ import type { ConfigData, RunnerExtensionKind, RunnerExtensionRecord } from '../
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Checkbox } from '../../components/Checkbox';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Icon } from '../../components/Icon';
-import { ModalDialog } from '../../components/ModalDialog';
 import { SettingsLayout } from '../../components/SettingsLayout';
 import { CoordinatorDisabledCard } from '../../components/settings/CoordinatorDisabledCard';
 import { pushErrorToast, pushSuccessToast } from '../../state/toastStore';
@@ -484,49 +484,25 @@ export const ExtensionsView = ({ config }: ExtensionsViewProps) => {
         })}
       </div>
 
-      <ModalDialog
+      <ConfirmDialog
         isOpen={pendingDelete !== null}
-        onClose={() => {
-          if (!deleting) setPendingDelete(null);
-        }}
-        ariaLabel="Delete extension"
-        class="m-auto w-full max-w-md rounded-xl border border-pine-highlight bg-pine-surface p-5 text-pine-text backdrop:bg-black/60"
-      >
-        <div class="flex flex-col gap-4">
-          <div class="flex flex-col gap-1">
-            <h3 class="text-base font-semibold text-pine-text">Delete extension?</h3>
-            {pendingDelete && (
-              <p class="text-sm text-pine-subtle">
-                Remove{' '}
-                <span class="font-mono text-pine-text">
-                  {pendingDelete.kind}:{pendingDelete.name}
-                </span>
-                . Runners will prune it on their next sync.
-              </p>
-            )}
-          </div>
-          <div class="flex justify-end gap-2">
-            <Button
-              tone="neutral"
-              variant="soft"
-              size="sm"
-              disabled={deleting}
-              onClick={() => setPendingDelete(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              tone="danger"
-              variant="soft"
-              size="sm"
-              disabled={deleting}
-              onClick={() => void handleConfirmDelete()}
-            >
-              {deleting ? 'Deleting...' : 'Delete'}
-            </Button>
-          </div>
-        </div>
-      </ModalDialog>
+        title="Delete extension?"
+        description={
+          pendingDelete ? (
+            <>
+              Remove{' '}
+              <span class="font-mono text-pine-text">
+                {pendingDelete.kind}:{pendingDelete.name}
+              </span>
+              . Runners will prune it on their next sync.
+            </>
+          ) : null
+        }
+        confirmLabel={deleting ? 'Deleting...' : 'Delete'}
+        busy={deleting}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setPendingDelete(null)}
+      />
     </SettingsLayout>
   );
 };

@@ -1,8 +1,7 @@
 import { useState, useCallback } from 'preact/hooks';
-import { faMinus, faNetworkWired, faPlus } from '@fortawesome/free-solid-svg-icons';
+import { faNetworkWired } from '@fortawesome/free-solid-svg-icons';
 import type { ConfigData, SwarmRunnerRecord } from '../../types';
 import { getRunners, revokeRunner, setRunnerEnabled } from '../../api';
-import { Button } from '../../components/Button';
 import { Icon } from '../../components/Icon';
 import { Card } from '../../components/Card';
 import { RunnerRegistrationPanel } from '../../components/RunnerRegistrationPanel';
@@ -20,7 +19,6 @@ export const RunnersView = ({ config }: RunnersViewProps) => {
   const [runners, setRunners] = useState<SwarmRunnerRecord[]>([]);
   // Optimistic until the first poll answers: a transient failure must not accuse the config.
   const [credentialsAvailable, setCredentialsAvailable] = useState(true);
-  const [showRegisterPanel, setShowRegisterPanel] = useState(false);
 
   const isCoordinatorEnabled = Boolean(config.resolved?.coordinatorEnabled);
 
@@ -84,35 +82,26 @@ export const RunnersView = ({ config }: RunnersViewProps) => {
 
   return (
     <SettingsLayout>
-      <Card class="flex flex-col gap-4 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div class="mb-1 flex flex-wrap items-center gap-2">
-              <Icon icon={faNetworkWired} class="size-5 text-pine-iris" />
-              <h2 class="text-lg font-semibold text-pine-text">Runners</h2>
-            </div>
+      <div class="flex flex-col gap-4">
+        <Card class="flex flex-col gap-3 p-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <Icon icon={faNetworkWired} class="size-4.5 text-pine-iris" />
+            <h2 class="text-lg font-semibold text-pine-text">Runners</h2>
+            <span class="rounded-full border border-pine-highlight bg-pine-overlay px-2.5 py-0.5 text-xs font-bold tracking-wider whitespace-nowrap text-pine-subtle uppercase">
+              {runners.length} registered
+            </span>
           </div>
 
-          <Button
-            tone="iris"
-            variant="soft"
-            size="md"
-            icon={showRegisterPanel ? faMinus : faPlus}
-            onClick={() => setShowRegisterPanel(!showRegisterPanel)}
-          >
-            {showRegisterPanel ? 'Hide Form' : 'New Runner'}
-          </Button>
-        </div>
+          <RunnerRegistrationPanel coordinatorOrigin={coordinatorOrigin} />
+        </Card>
 
-        {showRegisterPanel && <RunnerRegistrationPanel coordinatorOrigin={coordinatorOrigin} />}
-      </Card>
-
-      <SwarmRunnersGrid
-        runners={runners}
-        credentialsAvailable={credentialsAvailable}
-        onToggleEnabled={handleToggleRunnerEnabled}
-        onRevoke={handleRevokeRunner}
-      />
+        <SwarmRunnersGrid
+          runners={runners}
+          credentialsAvailable={credentialsAvailable}
+          onToggleEnabled={handleToggleRunnerEnabled}
+          onRevoke={handleRevokeRunner}
+        />
+      </div>
     </SettingsLayout>
   );
 };

@@ -12,14 +12,11 @@ interface BacklogPanelProps {
   finishedCount: number;
   highlightedId: string | null;
   actionId: string | null;
-  pendingDelete: string | null;
   repositoryLabel: (repositoryId: string) => string;
   onOpenFinished: () => void;
   onDispatch: (item: BacklogTaskRecord) => void;
   onEdit: (item: BacklogTaskRecord) => void;
-  onAskDelete: (id: string) => void;
-  onConfirmDelete: (id: string) => void;
-  onCancelDelete: () => void;
+  onAskDelete: (item: BacklogTaskRecord) => void;
 }
 
 export const BacklogPanel = ({
@@ -30,14 +27,11 @@ export const BacklogPanel = ({
   finishedCount,
   highlightedId,
   actionId,
-  pendingDelete,
   repositoryLabel,
   onOpenFinished,
   onDispatch,
   onEdit,
   onAskDelete,
-  onConfirmDelete,
-  onCancelDelete,
 }: BacklogPanelProps) => (
   <section aria-labelledby="backlog-heading" class={SECTION}>
     <SectionHeader id="backlog-heading" title="Backlog" count={items.length}>
@@ -61,12 +55,9 @@ export const BacklogPanel = ({
             repositoryLabel={repositoryLabel(item.repositoryId)}
             highlighted={highlightedId === item.id}
             busy={actionId === item.id}
-            confirmingDelete={pendingDelete === item.id}
             onDispatch={() => onDispatch(item)}
             onEdit={() => onEdit(item)}
-            onAskDelete={() => onAskDelete(item.id)}
-            onConfirmDelete={() => onConfirmDelete(item.id)}
-            onCancelDelete={onCancelDelete}
+            onAskDelete={() => onAskDelete(item)}
           />
         ))}
       </div>

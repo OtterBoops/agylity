@@ -26,7 +26,6 @@ interface ExecutionTableProps {
   onAbort: (taskId: string) => void;
   activeFilterLabel: string;
   onClearFilters: () => void;
-  pendingAbortId: string | null;
   selectedIds?: Set<string>;
   onToggleSelected?: (id: string) => void;
   onToggleAll?: () => void;
@@ -45,7 +44,6 @@ export const ExecutionTable = ({
   onAbort,
   activeFilterLabel,
   onClearFilters,
-  pendingAbortId,
   selectedIds,
   onToggleSelected,
   onToggleAll,
@@ -173,7 +171,7 @@ export const ExecutionTable = ({
                   <td class={`${CELL} text-sm text-pine-text`}>
                     <div class="flex min-w-0 items-center gap-2">
                       <span
-                        class="shrink-0 rounded-xs border border-pine-highlight bg-pine-overlay/70 px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap text-pine-subtle"
+                        class="w-16 shrink-0 rounded-xs border border-pine-highlight bg-pine-overlay/70 py-0.5 text-center font-mono text-[10px] leading-none whitespace-nowrap text-pine-subtle"
                         title={origin.title}
                       >
                         {origin.label}
@@ -206,15 +204,9 @@ export const ExecutionTable = ({
                     {task.repositoryName}
                   </td>
                   <td class={CELL}>
-                    {pendingAbortId === task.id ? (
-                      <span class="font-mono text-xs whitespace-nowrap text-pine-love">
-                        press x again to abort
-                      </span>
-                    ) : (
-                      <span class="block truncate font-mono text-xs text-pine-text">
-                        {task.model}
-                      </span>
-                    )}
+                    <span class="block truncate font-mono text-xs text-pine-text">
+                      {task.model}
+                    </span>
                   </td>
                   <td class={`${CELL} text-right font-mono text-xs text-pine-subtle tabular-nums`}>
                     {formatDuration(task.durationMs)}
