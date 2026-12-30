@@ -471,6 +471,9 @@ export class AgylityDaemon {
 
   private async runAgyUpdate(): Promise<boolean> {
     try {
+      // Tear down any persistent `agy acp` probe before replacing the binary (releases Windows
+      // file locks and ensures the next probe spawns the updated binary).
+      await this.quotaClient.close?.();
       await this.agyUpdater.update();
       return true;
     } catch (err: any) {
@@ -528,6 +531,12 @@ export class AgylityDaemon {
       this.githubBacklogSyncInFlightPromise,
       this.prPollInFlightPromise,
     ]);
+
+    try {
+      await this.quotaClient.close?.();
+    } catch (err) {
+      this.logger.error('Quota client close error:', err);
+    }
 
     if (!this.isNotifierShutdown) {
       try {

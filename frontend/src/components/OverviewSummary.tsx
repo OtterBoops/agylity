@@ -29,6 +29,7 @@ const KIND_LABEL: Record<string, string> = {
 
 const PROBE_SOURCE_LABEL: Record<string, string> = {
   connect_rpc: 'Connect RPC',
+  acp: 'Antigravity ACP',
   cli: 'Antigravity CLI',
   unreachable: 'Unreachable',
   auth_required: 'Auth required',

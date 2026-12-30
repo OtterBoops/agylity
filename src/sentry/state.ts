@@ -226,7 +226,7 @@ export class SentryStateManager {
     at: string = new Date().toISOString(),
     authInfo?: { authRequired?: boolean; authErrorMessage?: string }
   ): void {
-    const succeeded = source === 'connect_rpc' || source === 'cli';
+    const succeeded = source === 'connect_rpc' || source === 'acp' || source === 'cli';
     let authRequired = this.state.authRequired;
     let authErrorMessage = this.state.authErrorMessage;
     if (authInfo) {

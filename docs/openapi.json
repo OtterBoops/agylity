@@ -1057,6 +1057,7 @@
                       "type": "string",
                       "enum": [
                         "connect_rpc",
+                        "acp",
                         "cli",
                         "unreachable",
                         "auth_required"
@@ -3747,6 +3748,7 @@
                           "type": "string",
                           "enum": [
                             "connect_rpc",
+                            "acp",
                             "cli",
                             "unreachable",
                             "auth_required"
