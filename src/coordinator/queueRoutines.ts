@@ -209,7 +209,7 @@ export const deleteRoutineTask = (ctx: QueueContext, id: string): boolean =>
 export const listRoutineAuditRuns = (ctx: QueueContext): RoutineAuditRunRow[] => {
   const rows = ctx.rawDb
     .prepare(
-      "SELECT origin_id, status, duration_ms, total_tokens FROM swarm_tasks WHERE tier = 'routine' ORDER BY created_at ASC, id ASC"
+      "SELECT origin_id, status, duration_ms, total_tokens, pr_url FROM swarm_tasks WHERE tier = 'routine' ORDER BY created_at ASC, id ASC"
     )
     .all() as Array<Record<string, any>>;
   return rows.map((row) => ({
@@ -217,5 +217,6 @@ export const listRoutineAuditRuns = (ctx: QueueContext): RoutineAuditRunRow[] =>
     status: (row.status as RoutineAuditRunRow['status']) || 'queued',
     durationMs: Number(row.duration_ms ?? 0) || 0,
     totalTokens: row.total_tokens == null ? null : Number(row.total_tokens),
+    prUrl: row.pr_url == null ? null : String(row.pr_url),
   }));
 };

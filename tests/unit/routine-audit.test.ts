@@ -92,6 +92,38 @@ const auditStdout = (findings: unknown[], summary = 'Audit summary'): string =>
   });
 
 describe('Routine audit deterministic stats', () => {
+  it('counts historical swarm_tasks pr_url values in prsOpened and deduplicates against tracked_prs', () => {
+    const routines = [makeRoutine({ id: 'r1', taskNumber: 1, enabled: true })];
+    const tracked = makeTrackedPr('r1', 1, 'merged');
+    const runs: RoutineAuditRunRow[] = [
+      {
+        originId: 'r1',
+        status: 'completed',
+        durationMs: 1000,
+        totalTokens: 100,
+        prUrl: tracked.prUrl,
+      },
+      {
+        originId: 'r1',
+        status: 'completed',
+        durationMs: 1000,
+        totalTokens: 100,
+        prUrl: tracked.prUrl,
+      },
+      {
+        originId: 'r1',
+        status: 'completed',
+        durationMs: 1000,
+        totalTokens: 100,
+        prUrl: 'https://github.com/org/repo/pull/99',
+      },
+    ];
+    const stats = computeRoutineAuditStats({ routines, runs, prs: [tracked] });
+    assert.equal(stats.routines[0]?.prsOpened, 2);
+    assert.equal(stats.routines[0]?.prsMerged, 1);
+    assert.equal(stats.routines[0]?.prsClosed, 0);
+  });
+
   it('computes run, no-op, failure, PR, duration, token and overlap stats deterministically', () => {
     const nowMs = Date.parse('2026-03-01T12:00:00.000Z');
     const routines = [

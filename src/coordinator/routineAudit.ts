@@ -87,6 +87,15 @@ export const computeRoutineAuditStats = (input: {
         (value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
       );
     const routinePrs = prs.filter((pr) => pr.originId === routine.id);
+    const openedPrUrls = new Set<string>();
+    for (const pr of routinePrs) {
+      if (pr.prUrl) openedPrUrls.add(pr.prUrl);
+    }
+    for (const run of routineRuns) {
+      const url = run.prUrl?.trim();
+      if (url) openedPrUrls.add(url);
+    }
+    const prsOpened = Math.max(routinePrs.length, openedPrUrls.size);
 
     return {
       routineId: routine.id,
@@ -95,7 +104,7 @@ export const computeRoutineAuditStats = (input: {
       runs: routineRuns.length,
       noOpPercent: percentOf(noOps, terminal.length),
       failPercent: percentOf(failures, terminal.length),
-      prsOpened: routinePrs.length,
+      prsOpened,
       prsMerged: routinePrs.filter((pr) => pr.state === 'merged').length,
       prsClosed: routinePrs.filter((pr) => pr.state === 'closed').length,
       avgDurationMs:

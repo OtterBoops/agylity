@@ -171,6 +171,7 @@ export interface RoutineAuditRunRow {
   status: TaskStatus;
   durationMs: number;
   totalTokens: number | null;
+  prUrl?: string | null;
 }
 
 export type UpdateRoutineTaskPatch = Partial<RoutineTaskPatch>;
