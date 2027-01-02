@@ -209,7 +209,10 @@ export class RunnerRegistry {
             labels_json = excluded.labels_json,
             repositories_json = excluded.repositories_json,
             system_info_json = excluded.system_info_json,
-            status = 'idle',
+            status = CASE
+              WHEN swarm_runners.active_task_id IS NOT NULL THEN swarm_runners.status
+              ELSE 'idle'
+            END,
             last_seen_at = excluded.last_seen_at`
         )
         .run(
