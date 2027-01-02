@@ -894,6 +894,41 @@ describe('Unit & Integration Tests: Task Coordinator, Model Routing & Pull-Runne
       });
     });
 
+    it('does not prune a terminal task whose backlog origin is paused', () => {
+      return withQueue('orch_prune_origin_paused_', ({ queue }) => {
+        const origin = queue.createBacklogTask({
+          title: 'Paused sync docs',
+          prompt: 'Do the paused thing',
+          repositoryId: 'agylity',
+        });
+        queue.updateBacklogTask(origin.id, { status: 'paused' });
+
+        const linked = queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Paused linked run',
+          scheduleMode: 'immediate',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+          tier: 'backlog',
+          originId: origin.id,
+        });
+        const loose = queue.enqueue({
+          repositoryName: 'agylity',
+          prompt: 'Loose run',
+          scheduleMode: 'immediate',
+          cascade: [{ model: 'gemini-4-hydrogen', effort: 'high' }],
+        });
+
+        queue.updateTaskStatus(linked.id, { status: 'completed', durationMs: 10 });
+        queue.updateTaskStatus(loose.id, { status: 'completed', durationMs: 10 });
+
+        queue.pruneOldTasks(0);
+
+        // reconcileBacklogOrigins inspects both 'dispatched' and 'paused' origins.
+        assert.ok(queue.getTask(linked.id));
+        assert.equal(queue.getTask(loose.id), undefined);
+      });
+    });
+
     it('protects a terminal task referenced by a routine last_task_id from pruning', () => {
       return withQueue('orch_prune_routine_', ({ queue }) => {
         const routine = queue.createRoutineTask({
