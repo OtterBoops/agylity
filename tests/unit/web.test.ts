@@ -1186,6 +1186,50 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
       });
     });
 
+    it('DELETE /api/config/:key returns 409 for env-controlled keys without deleting overrides', async () => {
+      return withTempDir('web_test_config_delete_env_', async (dir) => {
+        const store = new ConfigStore(path.join(dir, 'test.db'), {
+          quotaAlertThresholdPercent: 35,
+        });
+        store.setOverride('quotaAlertThresholdPercent', 45);
+        let changeCount = 0;
+        store.on('change', () => {
+          changeCount += 1;
+        });
+        let server: http.Server | undefined;
+
+        try {
+          const started = await startWebServer({
+            configStore: store,
+            host: '127.0.0.1',
+            port: 0,
+          });
+          server = started.server;
+          const base = `http://127.0.0.1:${started.port}`;
+
+          for (const key of ['quotaAlertThresholdPercent', 'QUOTA_ALERT_THRESHOLD_PERCENT']) {
+            const res = await ky.delete(`${base}/api/config/${key}`, {
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 409, `${key} should be rejected with 409`);
+            const body = await res.json<{ error: string }>();
+            assert.equal(
+              body.error,
+              'Controlled by environment variable (cannot modify via dashboard): quotaAlertThresholdPercent'
+            );
+          }
+
+          assert.equal(changeCount, 0);
+          assert.equal(store.getAllOverrides().quotaAlertThresholdPercent, 45);
+        } finally {
+          if (server) await closeWebServer(server);
+
+          store.close();
+        }
+      });
+    });
+
     it('POST /api/config reconciles routine and backlog references on repository rename and removal', async () => {
       return withTempDir('web_test_config_repo_reconcile_', async (dir) => {
         const store = new ConfigStore(path.join(dir, 'test.db'), {});
