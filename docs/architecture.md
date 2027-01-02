@@ -481,8 +481,10 @@ A runner cycle is gated in four places, and every gate fails safe rather than bu
    token in a tight loop is treated as the bug it is.
 4. **Final status report**: attempted twice (one retry) on transport failures and 5xx only; a 4xx will
    never get better, so it is not retried. A `409` means the task is already terminal and is treated as
-   settled. The body is pre-clipped to 56 KB by `fitStatusPayload`, which shortens `output`/`error`
-   tail-first, so a legitimate report always fits under the server's 64 KB ceiling.
+   settled. The body is pre-clipped to 56 KB by `fitStatusPayload` (`src/runner/remoteTransport.ts`),
+   which middle-truncates string fields (`output`, `error`, `message`, `title`, `branchName`,
+   `outputTail`) while keeping head and tail windows, then drops trailing `issueUrls` entries if still
+   over budget, so a legitimate report always fits under the server's 64 KB ceiling.
 
 Coordinator-side bookkeeping matches it: an executing lease with no heartbeat for **10 minutes** is
 reaped as `failed` (the reaper deliberately does not refresh `last_seen_at`, so the offline sweep still
