@@ -7075,6 +7075,36 @@ describe('Queue and runner registry regressions', () => {
     });
   });
 
+  it('preserves busy status when re-registering a runner that holds an active task', () => {
+    return withQueue('registry_token_busy_', ({ queue }) => {
+      const initial = queue.runners.createRegistrationToken({});
+      queue.runners.exchangeRegistrationToken({
+        registrationToken: initial.registrationToken,
+        runnerId: 'r-busy',
+      });
+      queue.runners.markRegistrationTokenUsed('r-busy');
+
+      const task = queue.enqueue({
+        prompt: 'Keep runner busy across re-registration',
+        repositoryId: 'owner/repo',
+        repositoryName: 'owner/repo',
+      });
+      const claimed = queue.claimNext({ runnerId: 'r-busy' });
+      assert.equal(claimed?.id, task.id);
+      assert.equal(queue.runners.getRunner('r-busy')?.status, 'busy');
+      assert.equal(queue.runners.getRunner('r-busy')?.activeTaskId, task.id);
+
+      const rotated = queue.runners.createRegistrationToken({});
+      const result = queue.runners.exchangeRegistrationToken({
+        registrationToken: rotated.registrationToken,
+        runnerId: 'r-busy',
+      });
+
+      assert.equal(result.runner.activeTaskId, task.id);
+      assert.equal(result.runner.status, 'busy');
+    });
+  });
+
   it('clamps a huge registration token TTL instead of throwing a RangeError', () => {
     return withQueue('registry_token_ttl_', ({ queue }) => {
       const before = Date.now();
