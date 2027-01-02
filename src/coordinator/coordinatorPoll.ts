@@ -29,13 +29,14 @@ export const pollForTask = async (
   pollReq: RunnerPollRequest,
   abortSignal?: AbortSignal
 ): Promise<SwarmTask | null> => {
-  const tryClaim = (): SwarmTask | null => {
+  const tryClaim = (skipIdleHeartbeat = false): SwarmTask | null => {
     const claimed = core.queue.claimNext({
       runnerId: pollReq.runnerId,
       runnerName: pollReq.runnerName,
       labels: pollReq.labels,
       repositories: pollReq.repositories,
       systemInfo: pollReq.systemInfo,
+      skipIdleHeartbeat,
       eligibilityCheck: (candidate) => {
         if (pollReq.leaseGithubTasks === false && isGithubRemoteTask(candidate)) {
           core.log.debug(
@@ -142,7 +143,7 @@ export const pollForTask = async (
         resolve(null);
         return;
       }
-      const claimed = tryClaim();
+      const claimed = tryClaim(true);
       if (claimed) {
         cleanup();
         core.burnKick.fire(claimed);

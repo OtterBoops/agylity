@@ -922,6 +922,37 @@ const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 21,
+    name: 'v21_query_indexes',
+    up: (db) => {
+      if (tableExists(db, 'swarm_tasks')) {
+        // Ascending created_at lets SQLite walk the index in reverse for `ORDER BY created_at DESC, rowid DESC` with no temp B-tree.
+        db.exec(
+          'CREATE INDEX IF NOT EXISTS idx_swarm_tasks_created ON swarm_tasks (created_at ASC)'
+        );
+        db.exec(
+          'CREATE INDEX IF NOT EXISTS idx_swarm_tasks_origin ON swarm_tasks (origin_id, created_at ASC) WHERE origin_id IS NOT NULL'
+        );
+        db.exec(
+          'CREATE INDEX IF NOT EXISTS idx_swarm_tasks_tier_created ON swarm_tasks (tier, created_at ASC, id ASC)'
+        );
+      }
+      if (tableExists(db, 'pool_samples')) {
+        db.exec('CREATE INDEX IF NOT EXISTS idx_pool_samples_at ON pool_samples (at ASC)');
+      }
+      if (tableExists(db, 'backlog_tasks')) {
+        db.exec(
+          'CREATE INDEX IF NOT EXISTS idx_backlog_tasks_status_number ON backlog_tasks (status, task_number ASC, created_at ASC)'
+        );
+      }
+      if (tableExists(db, 'swarm_runners')) {
+        db.exec(
+          'CREATE INDEX IF NOT EXISTS idx_swarm_runners_token_hash ON swarm_runners (token_hash) WHERE token_hash IS NOT NULL'
+        );
+      }
+    },
+  },
 ];
 
 /** Applies every recorded-but-unapplied version in order; re-running replays only the gaps. */

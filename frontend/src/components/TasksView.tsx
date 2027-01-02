@@ -46,7 +46,7 @@ export const TasksView = ({
   onClearPendingInspection,
   onRefresh,
   onOpenComposer,
-}: TasksViewProps = {}) => {
+}: TasksViewProps) => {
   const config = useStore(configStore).config;
   const repos: RepositoryConfig[] = config.resolved?.repositories || [];
   const githubSyncConfigured = repos.length > 0;

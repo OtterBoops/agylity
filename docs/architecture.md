@@ -566,7 +566,7 @@ directory, so a run never adopts a parent repository or a stale non-repo directo
 
 The whole persistent schema (`settings`, the coordinator tables and the sentry tables) is declared as
 column specs and applied through one forward-only registry in `src/storage/migrations.ts`, recorded in
-`schema_migrations` (current head: `v20_repeat_early_resets`). One version per release: a schema change
+`schema_migrations` (current head: `v21_query_indexes`). One version per release: a schema change
 made while the head version is still unreleased folds into that head, and a new version is minted only
 once the head has shipped (a released migration is never edited, because every live database has
 already recorded it and would skip the change). `AppDatabase` owns it: opening the database creates
@@ -686,6 +686,11 @@ drained via `POST /api/backlog/run` (an armed drain latch that respects `backlog
 Migration v20 (`v20_repeat_early_resets`) drops the unique partial index `idx_alert_events_cycle` on
 `alert_events` and replaces it with the non-unique `idx_alert_events_cycle_lookup (pool_id, reset_time, kind, fired_at DESC) WHERE milestone_hours IS NULL`, allowing multiple `early_reset` events per weekly
 cycle gated by the 15-minute cooldown instead of once per cycle.
+
+Migration v21 (`v21_query_indexes`) adds targeted indexes on hot/growing query paths (`idx_swarm_tasks_created`,
+`idx_swarm_tasks_origin`, `idx_swarm_tasks_tier_created`, `idx_pool_samples_at`, `idx_backlog_tasks_status_number`,
+and `idx_swarm_runners_token_hash`) to eliminate full-table scans and temp B-tree sorts on task history,
+origin lookups, routine audit stats, burn-sample queries, backlog counts, and runner token auth.
 
 | Table                        | Columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

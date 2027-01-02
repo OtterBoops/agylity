@@ -24,7 +24,7 @@ test('applies the migration set in order, keeps pr_policy on swarm/routines, and
     ).map((row) => row.version);
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
       'every migration must be applied, in order'
     );
 
@@ -384,8 +384,8 @@ test('opening AppDatabase alone applies every migration and creates the coordina
     ).map((row) => Number(row.version));
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
-      'AppDatabase must take the database to v20 on open'
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
+      'AppDatabase must take the database to v21 on open'
     );
 
     const tables = new Set(
@@ -562,7 +562,7 @@ test('migration v11 seeds repository_ids_json from the legacy repository_id and 
     ).map((row) => Number(row.version));
     assert.deepEqual(
       versions,
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
     );
 
     const columns = new Map(columnsOf(raw, 'routine_tasks').map((column) => [column.name, column]));
@@ -816,6 +816,40 @@ test('migration v18 creates runner_extensions with unique (kind, name) index and
     assert.equal(count.c, 2);
   } finally {
     raw.close();
+    cleanup();
+  }
+});
+
+test('migration v21 creates hot-path query indexes and is idempotent on replay', () => {
+  const { dir, cleanup } = makeTempDir('schema_v21_query_indexes_');
+  const db = new AppDatabase(path.join(dir, 'head.db'));
+  try {
+    const raw = db.getRawDb();
+    const expectedIndexes: ReadonlyArray<{ table: string; name: string }> = [
+      { table: 'swarm_tasks', name: 'idx_swarm_tasks_created' },
+      { table: 'swarm_tasks', name: 'idx_swarm_tasks_origin' },
+      { table: 'swarm_tasks', name: 'idx_swarm_tasks_tier_created' },
+      { table: 'pool_samples', name: 'idx_pool_samples_at' },
+      { table: 'backlog_tasks', name: 'idx_backlog_tasks_status_number' },
+      { table: 'swarm_runners', name: 'idx_swarm_runners_token_hash' },
+    ];
+
+    const hasIndex = (table: string, name: string): boolean =>
+      (raw.prepare(`PRAGMA index_list(${table})`).all() as Array<{ name?: string }>).some(
+        (idx) => idx.name === name
+      );
+
+    for (const { table, name } of expectedIndexes) {
+      assert.ok(hasIndex(table, name), `expected ${table}.${name} to exist after v21`);
+    }
+
+    raw.prepare('DELETE FROM schema_migrations WHERE version = 21').run();
+    assert.doesNotThrow(() => applyMigrations(raw));
+    for (const { table, name } of expectedIndexes) {
+      assert.ok(hasIndex(table, name), `expected ${table}.${name} to survive v21 replay`);
+    }
+  } finally {
+    db.close();
     cleanup();
   }
 });

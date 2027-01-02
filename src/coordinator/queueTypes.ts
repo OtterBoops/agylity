@@ -47,6 +47,8 @@ export interface ClaimTaskOptions {
   labels?: string[];
   repositories?: string[];
   systemInfo?: RunnerSystemInfo;
+  /** Skip the idle heartbeat write when re-checking on an in-flight long-poll wakeup. */
+  skipIdleHeartbeat?: boolean;
   eligibilityCheck?: (task: SwarmTask) => {
     allowed: boolean;
     resolvedModel?: string;

@@ -8,14 +8,11 @@ import { ControlPlaneGate } from './components/ControlPlaneGate';
 import { SessionModal } from './components/SessionModal';
 import { CommandPalette } from './components/CommandPalette';
 import { ToastStack } from './components/ToastStack';
-import { TasksView, type PendingTaskInspection } from './components/TasksView';
-import { AlertsView } from './views/AlertsView';
-import { NotificationsView } from './views/NotificationsView';
+import type { PendingTaskInspection } from './components/TasksView';
 import { OverviewView } from './views/OverviewView';
-import { LogsView } from './views/LogsView';
-import { UnifiedSettingsView } from './views/settings/UnifiedSettingsView';
 import { SlideOverDrawer, type SlideOverDrawerHandle } from './components/SlideOverDrawer';
-import { UnifiedTaskComposer, type ComposerPayload } from './components/tasks/UnifiedTaskComposer';
+import type { ComposerPayload } from './components/tasks/UnifiedTaskComposer';
+import { lazyView } from './utils/lazy';
 import {
   createBacklogTask,
   createRoutine,
@@ -44,6 +41,19 @@ import {
 } from './state';
 import { HEADROOM_CACHE_KEY, readUiCache, writeUiCache } from './state/quotaStore';
 import { dirtyKeys } from './state/configStore';
+
+const TasksView = lazyView(() => import('./components/TasksView').then((mod) => mod.TasksView));
+const LogsView = lazyView(() => import('./views/LogsView').then((mod) => mod.LogsView));
+const AlertsView = lazyView(() => import('./views/AlertsView').then((mod) => mod.AlertsView));
+const NotificationsView = lazyView(() =>
+  import('./views/NotificationsView').then((mod) => mod.NotificationsView)
+);
+const UnifiedSettingsView = lazyView(() =>
+  import('./views/settings/UnifiedSettingsView').then((mod) => mod.UnifiedSettingsView)
+);
+const UnifiedTaskComposer = lazyView(() =>
+  import('./components/tasks/UnifiedTaskComposer').then((mod) => mod.UnifiedTaskComposer)
+);
 
 const COORDINATOR_CACHE_KEY = 'agylity.coordinatorEnabled';
 

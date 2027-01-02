@@ -31,6 +31,7 @@ const TASK_LIST_COLUMNS = [
 ].join(', ');
 
 const TERMINAL_STATUS_SQL = TERMINAL_TASK_STATUSES.map((s) => `'${s}'`).join(', ');
+const ACTIVE_STATUS_SQL = "'queued', 'claimed', 'executing'";
 
 // Assumes the caller holds the write transaction, so a spawn can add its own origin write to it.
 export const insertTaskRow = (
@@ -267,19 +268,19 @@ export const hasActiveTaskForBranch = (
       `SELECT 1 AS active FROM swarm_tasks
        WHERE repository_id = ?
          AND (branch_name = ? OR continue_branch = ?)
-         AND status NOT IN (${TERMINAL_STATUS_SQL})
+         AND status IN (${ACTIVE_STATUS_SQL})
        LIMIT 1`
     )
     .get(repositoryId, branchName, branchName) as { active?: number } | undefined;
   return row?.active === 1;
 };
 
-// Counted over the same terminal set the reconciler settles on so an inline status list can never drift.
+// Active statuses are the exact complement of TERMINAL_TASK_STATUSES; using IN lets SQLite seek idx_swarm_tasks_queue.
 export const countActiveBacklogTasks = (ctx: QueueContext): number => {
   const row = ctx.rawDb
     .prepare(
       `SELECT COUNT(*) AS active FROM swarm_tasks
-       WHERE tier = 'backlog' AND status NOT IN (${TERMINAL_STATUS_SQL})`
+       WHERE tier = 'backlog' AND status IN (${ACTIVE_STATUS_SQL})`
     )
     .get() as { active?: number } | undefined;
   return Number(row?.active ?? 0);
@@ -289,7 +290,7 @@ export const listActiveBacklogTasks = (ctx: QueueContext): SwarmTask[] => {
   const rows = ctx.rawDb
     .prepare(
       `SELECT * FROM swarm_tasks
-       WHERE tier = 'backlog' AND status NOT IN (${TERMINAL_STATUS_SQL})`
+       WHERE tier = 'backlog' AND status IN (${ACTIVE_STATUS_SQL})`
     )
     .all() as Array<Record<string, any>>;
   return rows.map((row) => mapRowToTask(row));
@@ -409,6 +410,14 @@ export const claimNext = (
   store: BacklogOriginStore,
   options: ClaimTaskOptions
 ): SwarmTask | null => {
+  // Fast read-only exit on long-poll wakeups so losing runners skip BEGIN IMMEDIATE write locks.
+  if (options.skipIdleHeartbeat) {
+    const queued = ctx.rawDb
+      .prepare("SELECT 1 AS hit FROM swarm_tasks WHERE status = 'queued' LIMIT 1")
+      .get();
+    if (!queued) return null;
+  }
+
   return ctx.inTransaction(() => {
     const existingRunner = runners.getRunner(options.runnerId);
     // A non-empty registration narrows the poll payload; an empty one declares no restriction.
@@ -575,7 +584,9 @@ export const claimNext = (
       }
     }
 
-    beat('idle');
+    if (!options.skipIdleHeartbeat) {
+      beat('idle');
+    }
 
     return null;
   });

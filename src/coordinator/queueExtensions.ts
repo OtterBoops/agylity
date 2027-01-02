@@ -172,6 +172,7 @@ export const createRunnerExtension = (
     throw err;
   }
 
+  ctx.invalidateRunnerExtensionsCache();
   return getRunnerExtension(ctx, id)!;
 };
 
@@ -208,20 +209,29 @@ export const updateRunnerExtension = (
     throw err;
   }
 
+  ctx.invalidateRunnerExtensionsCache();
   return getRunnerExtension(ctx, id);
 };
 
-export const deleteRunnerExtension = (ctx: QueueContext, id: string): boolean =>
-  deleteRowById(ctx.rawDb, 'runner_extensions', id);
+export const deleteRunnerExtension = (ctx: QueueContext, id: string): boolean => {
+  const deleted = deleteRowById(ctx.rawDb, 'runner_extensions', id);
+  if (deleted) ctx.invalidateRunnerExtensionsCache();
+  return deleted;
+};
 
 export const getRunnerExtensionsBundle = (ctx: QueueContext): RunnerExtensionsBundle => {
+  if (ctx.runnerExtensionsBundleCache) {
+    return ctx.runnerExtensionsBundleCache;
+  }
   const extensions: RunnerExtensionPayload[] = listRunnerExtensions(ctx, { enabledOnly: true }).map(
     ({ kind, name, description, content }) => ({ kind, name, description, content })
   );
-  return {
+  const bundle: RunnerExtensionsBundle = {
     hash: computeRunnerExtensionsHash(extensions),
     extensions,
   };
+  ctx.runnerExtensionsBundleCache = bundle;
+  return bundle;
 };
 
 export const getRunnerExtensionsHash = (ctx: QueueContext): string =>

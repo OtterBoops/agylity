@@ -73,8 +73,23 @@ export const computeRoutineAuditStats = (input: {
 }): RoutineAuditStats => {
   const { routines, runs, prs, nowMs = Date.now() } = input;
 
+  const runsByOrigin = new Map<string, RoutineAuditRunRow[]>();
+  for (const run of runs) {
+    if (!run.originId) continue;
+    const bucket = runsByOrigin.get(run.originId);
+    if (bucket) bucket.push(run);
+    else runsByOrigin.set(run.originId, [run]);
+  }
+  const prsByOrigin = new Map<string, TrackedPrRecord[]>();
+  for (const pr of prs) {
+    if (!pr.originId) continue;
+    const bucket = prsByOrigin.get(pr.originId);
+    if (bucket) bucket.push(pr);
+    else prsByOrigin.set(pr.originId, [pr]);
+  }
+
   const routineStats = routines.map((routine): RoutineAuditRoutineStats => {
-    const routineRuns = runs.filter((run) => run.originId === routine.id);
+    const routineRuns = runsByOrigin.get(routine.id) ?? [];
     const terminal = routineRuns.filter((run) => TERMINAL_ROUTINE_STATUSES.has(run.status));
     const noOps = terminal.filter((run) => run.status === 'no_changes').length;
     const failures = terminal.filter((run) => run.status === 'failed').length;
@@ -86,7 +101,7 @@ export const computeRoutineAuditStats = (input: {
       .filter(
         (value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
       );
-    const routinePrs = prs.filter((pr) => pr.originId === routine.id);
+    const routinePrs = prsByOrigin.get(routine.id) ?? [];
     const openedPrUrls = new Set<string>();
     for (const pr of routinePrs) {
       if (pr.prUrl) openedPrUrls.add(pr.prUrl);

@@ -659,7 +659,7 @@ export const RoutineAuditPanel = () => {
                   tone="iris"
                   variant="solid"
                   size="sm"
-                  disabled={applyingId !== null}
+                  disabled={applyingId !== null || isBusy}
                   onClick={() => {
                     const target = inspectedFinding;
                     setInspectedFinding(null);

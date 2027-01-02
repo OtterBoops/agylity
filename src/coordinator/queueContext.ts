@@ -1,11 +1,17 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { RunnerExtensionsBundle } from '../shared/contracts.js';
 
 export type TaskNumberTable = 'swarm_tasks' | 'backlog_tasks' | 'routine_tasks';
 
 export class QueueContext {
   private txDepth = 0;
+  public runnerExtensionsBundleCache: RunnerExtensionsBundle | null = null;
 
   constructor(public readonly rawDb: DatabaseSync) {}
+
+  public invalidateRunnerExtensionsCache(): void {
+    this.runnerExtensionsBundleCache = null;
+  }
 
   public inTransaction<T>(fn: () => T): T {
     if (this.txDepth > 0) {
