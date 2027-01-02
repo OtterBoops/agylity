@@ -56,6 +56,7 @@ const DOC_SPECIAL_BASENAMES = new Set([
 ]);
 
 const EXAMPLE_COMPOSE_BASENAME_RE = /^(?:docker-)?compose\.example\.ya?ml$/i;
+const MANIFEST_TXT_BASENAME_RE = /^(?:(?:requirements|constraints)[^/]*|cmakelists)\.txt$/i;
 
 // `git diff --name-only` C-quotes unusual paths (`"docs/caf\303\251.md"`) when path quoting is on,
 // and a quoted path must classify exactly like the bare one.
@@ -77,6 +78,10 @@ export const isDocumentationFile = (filePath: string): boolean => {
   // A bare `README`/`LICENSE` with no extension is documentation; a doc extension is handled below.
   if (!ext && (nameWithoutExt.startsWith('readme') || DOC_SPECIAL_BASENAMES.has(nameWithoutExt))) {
     return true;
+  }
+
+  if (MANIFEST_TXT_BASENAME_RE.test(baseName)) {
+    return false;
   }
 
   if (DOC_EXTENSIONS.has(ext) || EXAMPLE_COMPOSE_BASENAME_RE.test(baseName)) {
