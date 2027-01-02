@@ -3688,6 +3688,9 @@ describe('Notifications: type registry and per-type switches', () => {
     assert.equal(notificationKindEnabled(undefined, 'burn_kick'), true);
     assert.equal(notificationKindEnabled({}, 'burn_kick'), true);
     assert.equal(notificationKindEnabled({ burn_kick: false }, 'burn_kick'), false);
+    assert.equal(notificationKindEnabled(undefined, 'credit_drop'), false);
+    assert.equal(notificationKindEnabled({}, 'credit_drop'), false);
+    assert.equal(notificationKindEnabled({ credit_drop: true }, 'credit_drop'), true);
   });
 
   it('accepts a partial map from a settings override', () => {
