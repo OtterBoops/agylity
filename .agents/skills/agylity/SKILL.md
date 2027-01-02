@@ -19,7 +19,7 @@ Canonical deep dives live in `docs/architecture.md` (topology, module map, lifec
 - **Single-Source Files (never duplicate or hand-edit generated outputs):**
   - Config knobs -> `src/config/registry.ts` (`CONFIG_REGISTRY`, compile-time `UnregisteredConfigKeys` tripwire) -> run `npm run docs:config` to regenerate `docs/configuration.md` and `.env.example`.
   - HTTP surface -> `src/web/routeRegistry.ts` -> run `npm run docs:api` to regenerate `docs/openapi.json` (also served at `GET /api/openapi.json`).
-  - Shared wire contracts & catalogs -> `src/shared/{contracts,models,policies,titles,notificationKinds,resetTime,percent,github,text,build}.ts`. Must stay **import-free and erasable-syntax-only** because `frontend/` bundles them directly via Vite (`server.fs.allow` points at repo root).
+  - Shared wire contracts & catalogs -> `src/shared/{contracts,models,policies,titles,notificationKinds,notificationPayloads,resetTime,percent,github,text,build,layout,urls,destinations}.ts` and `src/shared/embeds/`. Must have **no runtime imports outside `src/shared/` and stay erasable-syntax-only** because `frontend/` bundles them directly via Vite (`server.fs.allow` points at repo root).
   - Schema DDL -> `src/storage/migrations.ts` (forward-only `applyMigrations()` + `ensureTableSchema()`). Never edit a shipped migration; add a new version.
   - Version -> root `package.json` only (`src/version.ts` and `frontend/vite.config.ts` both read it).
   - Module map -> `docs/architecture.md` §10. Keep facades (`Coordinator`, `TaskQueue`, `AgylityDaemon`, `ConnectRpcQuotaClient`, `TaskExecutor`, `RemoteSwarmRunner`) thin and put logic in concern modules. Never introduce runtime import cycles (`tests/unit/architecture.test.ts` fails on cycles).
