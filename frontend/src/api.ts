@@ -598,6 +598,7 @@ interface GithubSyncResult {
   success: boolean;
   importedCount: number;
   canceledCount?: number;
+  refreshedCount?: number;
   label: string;
   failedRepos?: string[];
   failures?: GithubSyncFailure[];
