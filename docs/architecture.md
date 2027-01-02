@@ -117,7 +117,7 @@ A task is blocked from dispatch when the headroom of its chosen pool is **strict
 
 The check **fails closed**: headroom is also treated as below the floor when it cannot be established (no readable pool for the requested group, stale telemetry, or an unparseable fraction). An unknown quota is never assumed to be full. The refusal reaches the caller as HTTP 400 with `OVERAGE_PROTECTION_TRIGGERED` or `TELEMETRY_UNAVAILABLE`.
 
-`allowOverage: true` is the override, and it is the honest record of your billing posture: the language server does not report whether overages are enabled, so Agylity cannot detect it for you. Note that setting the floor to `0` disables the check entirely; with overages enabled on your account that is an unbounded spend path, so only do it for flat-tier or non-metered accounts.
+`allowOverage: true` is the override, and it is the honest record of your billing posture: the ACP and CLI `/usage` probes do not report overage status, and while the Connect-RPC `RetrieveUserQuotaSummary` path queries `GetUserStatus` (`deriveOverageEnabled()` in `src/sentry/models.ts`) to populate `overageEnabled` from `planInfo.monthlyFlexCreditPurchaseAmount` and `planInfo.canBuyMoreCredits` (and `GetCascadeModelConfigData` falls back to `overageEnabledProvider`, i.e. `allowOverage`), that flag is not always available and does not gate dispatch. Note that setting the floor to `0` disables the check entirely; with overages enabled on your account that is an unbounded spend path, so only do it for flat-tier or non-metered accounts.
 
 ### 3.4. Strict Single-User Binding (Single-Tenant Invariant)
 
