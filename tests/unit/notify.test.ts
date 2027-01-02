@@ -2993,6 +2993,7 @@ describe('Owner ping gating', () => {
     assert.equal(shouldPingOwner(defaults, true, 'dispatch_failed'), true);
     assert.equal(shouldPingOwner(defaults, true, 'auth_required'), true);
     assert.equal(shouldPingOwner(defaults, true, 'runner_health'), true);
+    assert.equal(shouldPingOwner(defaults, true, 'credit_drop'), true);
     assert.equal(shouldPingOwner(defaults, true, 'dispatch_completed'), false);
   });
 
@@ -3050,6 +3051,7 @@ describe('Owner ping gating', () => {
       'dispatch_failed',
       'auth_required',
       'runner_health',
+      'credit_drop',
     ]);
   });
 

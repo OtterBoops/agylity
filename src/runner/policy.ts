@@ -55,6 +55,8 @@ const DOC_SPECIAL_BASENAMES = new Set([
   'security',
 ]);
 
+const EXAMPLE_COMPOSE_BASENAME_RE = /^(?:docker-)?compose\.example\.ya?ml$/i;
+
 // `git diff --name-only` C-quotes unusual paths (`"docs/caf\303\251.md"`) when path quoting is on,
 // and a quoted path must classify exactly like the bare one.
 const GIT_C_QUOTED_PATH_RE = /^"([^"]*)"$/;
@@ -77,7 +79,7 @@ export const isDocumentationFile = (filePath: string): boolean => {
     return true;
   }
 
-  if (DOC_EXTENSIONS.has(ext)) {
+  if (DOC_EXTENSIONS.has(ext) || EXAMPLE_COMPOSE_BASENAME_RE.test(baseName)) {
     return true;
   }
 

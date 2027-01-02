@@ -233,7 +233,7 @@ export const CONFIG_REGISTRY = [
   {
     group: 'notifications',
     type: 'string',
-    defaultLabel: 'quota_alert,dispatch_failed,auth_required,runner_health',
+    defaultLabel: 'quota_alert,dispatch_failed,auth_required,runner_health,credit_drop',
     example: 'comment',
     key: 'notificationPingEvents',
     value: [...DEFAULT_NOTIFICATION_PING_EVENTS],
@@ -241,9 +241,9 @@ export const CONFIG_REGISTRY = [
     env: 'NOTIFICATION_PING_EVENTS',
     envSchema: NotificationPingEventsSchema,
     invalidReason:
-      'expected a comma-separated list of quota_alert, dispatch_queued, dispatch_completed, dispatch_failed, burn_kick, early_reset, auth_required, runner_health',
+      'expected a comma-separated list of quota_alert, dispatch_queued, dispatch_completed, dispatch_failed, burn_kick, early_reset, auth_required, runner_health, credit_drop',
     description:
-      "Comma-separated notification kinds that may mention the owner: `quota_alert`, `dispatch_queued`, `dispatch_completed`, `dispatch_failed`, `burn_kick`, `early_reset`, `auth_required`, `runner_health`. Empty pings on no event. Each still needs the master switch above and the destination's own `pingOwner` toggle; test notifications only honour those two.",
+      "Comma-separated notification kinds that may mention the owner: `quota_alert`, `dispatch_queued`, `dispatch_completed`, `dispatch_failed`, `burn_kick`, `early_reset`, `auth_required`, `runner_health`, `credit_drop`. Empty pings on no event. Each still needs the master switch above and the destination's own `pingOwner` toggle; test notifications only honour those two.",
   },
   {
     group: 'notifications',
@@ -375,7 +375,7 @@ export const CONFIG_REGISTRY = [
     env: 'MIN_DISPATCH_HEADROOM_PERCENT',
     envSchema: z.coerce.number().min(0).max(100),
     description:
-      'Safety floor headroom % preventing paid overages. Setting it to `0` disables the floor entirely, so pair that with `ALLOW_OVERAGE` below.',
+      'Safety floor headroom % blocking dispatches before paid overages. Setting it to `0` disables the floor entirely (only safe on non-metered accounts, or override individual requests with `allowOverage: true`).',
   },
   {
     group: 'sentry',
@@ -389,7 +389,7 @@ export const CONFIG_REGISTRY = [
     envSchema: booleanEnv,
     invalidReason: 'invalid boolean value',
     description:
-      'Whether usage past 0% quota may draw purchased credits. The language server does not report this, so set it to match your account; it is the honest record of your overage posture.',
+      'Manual account-billing posture flag shown in the UI badge (neither ACP nor the CLI exposes the account overage switch). Never bypasses dispatch safety gates; only per-request `allowOverage: true` overrides them.',
   },
   {
     group: 'coordinator',
@@ -558,7 +558,7 @@ export const CONFIG_REGISTRY = [
     env: 'PR_POLICY',
     envSchema: PrPolicyEnum,
     description:
-      'Governance policy for every tier (`immediate`, `backlog`, `routine`), emitted as a `[Policy: ...]` directive. `all` lets every change through. `docs_only` rejects the run when any changed file is not documentation (no push, no PR, and the offending paths land in the task error) (doc extensions `.md` `.markdown` `.mdown` `.mkdn` `.txt` `.rst` `.adoc`; `README*`; `license`, `licence`, `notice`, `copying`, `authors`, `contributors`, `changelog`, `changes`, `code_of_conduct`, `contributing`, `security`; and `.svg`/`.png`/`.jpg`/`.jpeg`/`.gif`/`.webp` under `docs/` or `doc/`). `issues_only` and `none` suppress both the push and the PR regardless of content: no commit is taken, the working tree is cleaned and the branch is discarded, and the run reports a success with `no_changes` unless it filed GitHub issues, which then settle it `completed` with `issueUrls` (`issues_only` always checks for them, even when the agent left edits behind). A `docs_only` rejection settles the run `failed` with the offending paths in its error rather than a silent `no_changes`. Overridable per task via the `pr_policy` column (default `inherit`, meaning fall back to this value).',
+      'Governance policy for every tier (`immediate`, `backlog`, `routine`), emitted as a `[Policy: ...]` directive. `all` lets every change through. `docs_only` rejects the run when any changed file is not documentation (no push, no PR, and the offending paths land in the task error) (doc extensions `.md` `.markdown` `.mdown` `.mkdn` `.txt` `.rst` `.adoc`; `README*`; `license`, `licence`, `notice`, `copying`, `authors`, `contributors`, `changelog`, `changes`, `code_of_conduct`, `contributing`, `security`; example compose templates `compose.example.yaml`, `compose.example.yml`, `docker-compose.example.yaml`, `docker-compose.example.yml`; and `.svg`/`.png`/`.jpg`/`.jpeg`/`.gif`/`.webp` under `docs/` or `doc/`). `issues_only` and `none` suppress both the push and the PR regardless of content: no commit is taken, the working tree is cleaned and the branch is discarded, and the run reports a success with `no_changes` unless it filed GitHub issues, which then settle it `completed` with `issueUrls` (`issues_only` always checks for them, even when the agent left edits behind). A `docs_only` rejection settles the run `failed` with the offending paths in its error rather than a silent `no_changes`. Overridable per task via the `pr_policy` column (default `inherit`, meaning fall back to this value).',
   },
   {
     group: 'coordinator',

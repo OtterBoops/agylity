@@ -46,3 +46,41 @@ export const buildEarlyResetNotice = (pools: EarlyResetPool[], detectedAt: strin
   }
   return notice;
 };
+
+export interface CreditDropActiveTask {
+  taskNumber: number;
+  title: string;
+  model: string;
+}
+
+export interface CreditDropNoticeInput {
+  previous: number;
+  current: number;
+  activeTasks: readonly CreditDropActiveTask[];
+  detectedAt?: string;
+}
+
+export const formatActiveCreditDropTasks = (tasks: readonly CreditDropActiveTask[]): string =>
+  tasks
+    .map((task) => {
+      const label = task.title.trim() || 'Untitled task';
+      return `#${task.taskNumber} ${label} (${task.model})`;
+    })
+    .join(', ');
+
+export const buildCreditDropNotice = (input: CreditDropNoticeInput): InfoNotice => {
+  const delta = input.previous - input.current;
+  const detectedAt = input.detectedAt ?? new Date().toISOString();
+  const attribution =
+    input.activeTasks.length > 0
+      ? `Active Agylity runner task${input.activeTasks.length === 1 ? '' : 's'}: ${formatActiveCreditDropTasks(input.activeTasks)}.`
+      : 'No Agylity runner tasks were active (likely IDE or external usage).';
+
+  return {
+    kind: 'credit_drop',
+    title: 'AI credits decreased',
+    message: `AI credits dropped by ${delta} (${input.previous} -> ${input.current} remaining). ${attribution}`,
+    path: '/overview',
+    timestamp: detectedAt,
+  };
+};

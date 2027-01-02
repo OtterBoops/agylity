@@ -40,6 +40,7 @@ export interface ListAlertEventsOptions {
 }
 
 const ALERTS_CLEARED_MAX_ID_KEY = 'alerts_cleared_max_id';
+const LAST_REMAINING_CREDITS_KEY = 'last_remaining_credits';
 const SUPPRESSED_CYCLE_ALERT_PREFIX = 'suppressed-cycle-alert:';
 
 interface StoredProbe {
@@ -114,6 +115,28 @@ export class SentryStore {
     if (map.has('authRequired')) probe.authRequired = map.get('authRequired') === '1';
     if (map.has('authErrorMessage')) probe.authErrorMessage = map.get('authErrorMessage');
     return probe;
+  }
+
+  public readLastRemainingCredits(): number | null {
+    const row = this.db
+      .prepare('SELECT v FROM probe_state WHERE k = ?')
+      .get(LAST_REMAINING_CREDITS_KEY) as { v?: string | null } | undefined;
+    if (row?.v === undefined || row?.v === null || row.v.trim() === '') return null;
+    const parsed = Number(row.v);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  public writeLastRemainingCredits(credits: number | null): void {
+    if (credits === null || !Number.isFinite(credits)) {
+      this.db.prepare('DELETE FROM probe_state WHERE k = ?').run(LAST_REMAINING_CREDITS_KEY);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO probe_state (k, v) VALUES (?, ?)
+         ON CONFLICT(k) DO UPDATE SET v = excluded.v`
+      )
+      .run(LAST_REMAINING_CREDITS_KEY, String(credits));
   }
 
   public readPools(): Record<string, SentryPoolState> {
@@ -434,11 +457,12 @@ export class SentryStore {
       this.db.exec('DELETE FROM pool_state');
       this.db.exec('DELETE FROM pool_milestones');
       this.db.exec('DELETE FROM pool_samples');
-      // Preserve the cleared-history watermark and suppressed cycle markers across full replacements.
+      // Preserve the cleared-history watermark, last credit balance and suppressed cycle markers across full replacements.
       this.db
-        .prepare('DELETE FROM probe_state WHERE k != ? AND substr(k, 1, ?) != ?')
+        .prepare('DELETE FROM probe_state WHERE k NOT IN (?, ?) AND substr(k, 1, ?) != ?')
         .run(
           ALERTS_CLEARED_MAX_ID_KEY,
+          LAST_REMAINING_CREDITS_KEY,
           SUPPRESSED_CYCLE_ALERT_PREFIX.length,
           SUPPRESSED_CYCLE_ALERT_PREFIX
         );

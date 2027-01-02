@@ -2670,6 +2670,175 @@ describe('buildNotifierHooks', () => {
   });
 });
 
+describe('AI credit drop tracking', () => {
+  const makeSnapshot = (remainingCredits: number | null): QuotaSnapshot[] => [
+    {
+      poolId: 'claude',
+      poolGroup: 'claude',
+      displayName: 'Claude Pool',
+      remainingFraction: 0.9,
+      resetTime: new Date(Date.now() + 100 * 3600 * 1000).toISOString(),
+      hoursUntilReset: 100,
+      models: ['claude-sonnet-4-6'],
+      remainingCredits,
+    },
+  ];
+
+  const buildCreditDaemon = async (
+    dir: string,
+    notices: InfoNotice[],
+    creditState: { current: number | null },
+    config: Record<string, unknown> = {}
+  ): Promise<Awaited<ReturnType<typeof createDaemon>>> => {
+    class RecordingNotifier extends NotifierStub {
+      override async notifyInfo(notice: InfoNotice): Promise<DeliveryOutcome> {
+        notices.push(notice);
+        return { delivered: true, results: {} };
+      }
+    }
+
+    return createDaemon({
+      dbPath: path.join(dir, 'test.db'),
+      quotaClient: {
+        async fetchQuota(): Promise<QuotaSnapshot[]> {
+          return makeSnapshot(creditState.current);
+        },
+      },
+      notifier: new RecordingNotifier(),
+      autoCheckOnStart: false,
+      config: { webUiEnabled: false, ...config },
+      logger: createLogger({ minLevel: 'error', sinks: [() => {}] }),
+    });
+  };
+
+  it('records baseline silently on first observation and updates silently on refill', async () => {
+    return withTempDir('daemon_credit_baseline_', async (dir) => {
+      const notices: InfoNotice[] = [];
+      const creditState = { current: 500 as number | null };
+      const daemon = await buildCreditDaemon(dir, notices, creditState);
+
+      try {
+        await daemon.checkQuota();
+        assert.equal(daemon.sentryState.getLastRemainingCredits(), 500);
+        assert.equal(notices.length, 0, 'first observation must record baseline silently');
+
+        creditState.current = 750;
+        await daemon.checkQuota();
+        assert.equal(daemon.sentryState.getLastRemainingCredits(), 750);
+        assert.equal(notices.length, 0, 'credit refill must update baseline without alerting');
+      } finally {
+        await daemon.shutdown();
+      }
+    });
+  });
+
+  it('emits a credit_drop notice when credits fall with no active runner tasks', async () => {
+    return withTempDir('daemon_credit_drop_idle_', async (dir) => {
+      const notices: InfoNotice[] = [];
+      const creditState = { current: 1000 as number | null };
+      const daemon = await buildCreditDaemon(dir, notices, creditState);
+
+      try {
+        await daemon.checkQuota();
+        assert.equal(notices.length, 0);
+
+        creditState.current = 820;
+        await daemon.checkQuota();
+        assert.equal(daemon.sentryState.getLastRemainingCredits(), 820);
+        assert.equal(notices.length, 1);
+        assert.equal(notices[0]!.kind, 'credit_drop');
+        assert.equal(notices[0]!.title, 'AI credits decreased');
+        assert.match(notices[0]!.message, /180/);
+        assert.match(notices[0]!.message, /1000 -> 820 remaining/);
+        assert.match(notices[0]!.message, /No Agylity runner tasks were active/);
+
+        // Repeat poll at the same balance must not re-alert.
+        await daemon.checkQuota();
+        assert.equal(notices.length, 1);
+      } finally {
+        await daemon.shutdown();
+      }
+    });
+  });
+
+  it('names active executing and claimed runner tasks in the credit_drop notice', async () => {
+    return withTempDir('daemon_credit_drop_active_', async (dir) => {
+      const notices: InfoNotice[] = [];
+      const creditState = { current: 600 as number | null };
+      const daemon = await buildCreditDaemon(dir, notices, creditState);
+
+      try {
+        await daemon.checkQuota();
+
+        const executingTask = daemon.coordinator.queue.enqueue({
+          title: 'Refactor auth flow',
+          repositoryName: 'agylity',
+          prompt: 'Refactor auth',
+          cascade: [{ model: 'claude-sonnet-4-6', effort: 'medium' }],
+        });
+        const claimedFirst = daemon.coordinator.queue.claimNext({
+          runnerId: 'runner-1',
+          runnerName: 'runner-1',
+        });
+        assert.equal(claimedFirst?.id, executingTask.id);
+        daemon.coordinator.queue.updateTaskStatus(executingTask.id, {
+          status: 'executing',
+          runnerId: 'runner-1',
+        });
+
+        const claimedTask = daemon.coordinator.queue.enqueue({
+          title: 'Audit SQLite indexes',
+          repositoryName: 'agylity',
+          prompt: 'Audit indexes',
+          cascade: [{ model: 'gemini-3-1-pro', effort: 'high' }],
+        });
+        const claimedSecond = daemon.coordinator.queue.claimNext({
+          runnerId: 'runner-2',
+          runnerName: 'runner-2',
+        });
+        assert.equal(claimedSecond?.id, claimedTask.id);
+
+        creditState.current = 540;
+        await daemon.checkQuota();
+        assert.equal(notices.length, 1);
+        assert.equal(notices[0]!.kind, 'credit_drop');
+        assert.match(notices[0]!.message, /60/);
+        assert.match(notices[0]!.message, /600 -> 540 remaining/);
+        assert.match(
+          notices[0]!.message,
+          new RegExp(`#${executingTask.taskNumber} Refactor auth flow \\(claude-sonnet-4-6\\)`)
+        );
+        assert.match(
+          notices[0]!.message,
+          new RegExp(`#${claimedTask.taskNumber} Audit SQLite indexes \\(gemini-3-1-pro\\)`)
+        );
+      } finally {
+        await daemon.shutdown();
+      }
+    });
+  });
+
+  it('stays silent when credit_drop notifications are switched off', async () => {
+    return withTempDir('daemon_credit_drop_off_', async (dir) => {
+      const notices: InfoNotice[] = [];
+      const creditState = { current: 400 as number | null };
+      const daemon = await buildCreditDaemon(dir, notices, creditState, {
+        notificationTypes: { credit_drop: false },
+      });
+
+      try {
+        await daemon.checkQuota();
+        creditState.current = 350;
+        await daemon.checkQuota();
+        assert.equal(daemon.sentryState.getLastRemainingCredits(), 350);
+        assert.equal(notices.length, 0);
+      } finally {
+        await daemon.shutdown();
+      }
+    });
+  });
+});
+
 describe('buildEarlyResetNotice', () => {
   it('carries rounded hours into days when formatting the remaining window', () => {
     const detectedAt = '2027-01-01T00:00:00.000Z';
