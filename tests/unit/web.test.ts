@@ -4304,6 +4304,12 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             { lastTriggeredCycles: { gemini: '2099-01-01T00:00:00.000Z' } },
             { lastTaskId: 'task-elsewhere' },
             { prPolicy: 'bogus-policy' },
+            { enabled: 'false' },
+            { enabled: 0 },
+            { enabled: null },
+            { autoCreatePr: 'false' },
+            { autoCreatePr: 1 },
+            { autoCreatePr: null },
           ];
           for (const patch of rejected) {
             const res = await ky.patch(url, { json: patch, retry: 0, throwHttpErrors: false });
@@ -4366,6 +4372,58 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             { model: 'gemini-4-hydrogen', effort: 'low' },
             { model: 'claude-sonnet-5-5', effort: 'high' },
           ]);
+        }
+      );
+    });
+
+    it('POST /api/routines and POST /api/backlog reject non-boolean flag values', async () => {
+      return withWebServer(
+        'web_post_boolean_guard_',
+        { config: { coordinatorEnabled: true } },
+        async ({ port }) => {
+          const base = `http://127.0.0.1:${port}`;
+          const routineBase = {
+            title: 'Boolean guard routine',
+            prompt: 'Prompt',
+            repositoryId: 'agylity',
+          };
+          for (const extra of [
+            { enabled: 'false' },
+            { enabled: 0 },
+            { enabled: null },
+            { autoCreatePr: 'false' },
+            { autoCreatePr: 1 },
+            { autoCreatePr: null },
+          ]) {
+            const res = await ky.post(`${base}/api/routines`, {
+              json: { ...routineBase, ...extra },
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 400, `POST /api/routines ${JSON.stringify(extra)}`);
+            const body = await res.json<{ error: string }>();
+            assert.match(body.error, /must be a boolean/);
+          }
+
+          const backlogBase = {
+            title: 'Boolean guard backlog',
+            prompt: 'Prompt',
+            repositoryId: 'agylity',
+          };
+          for (const extra of [
+            { autoCreatePr: 'false' },
+            { autoCreatePr: 0 },
+            { autoCreatePr: null },
+          ]) {
+            const res = await ky.post(`${base}/api/backlog`, {
+              json: { ...backlogBase, ...extra },
+              retry: 0,
+              throwHttpErrors: false,
+            });
+            assert.equal(res.status, 400, `POST /api/backlog ${JSON.stringify(extra)}`);
+            const body = await res.json<{ error: string }>();
+            assert.match(body.error, /must be a boolean/);
+          }
         }
       );
     });
@@ -4435,6 +4493,9 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             { cascade: 'gemini-4-hydrogen' },
             { cascade: [{}] },
             { cascade: [{ model: 'gemini-9-turbo', effort: 'low' }] },
+            { autoCreatePr: 'false' },
+            { autoCreatePr: 0 },
+            { autoCreatePr: null },
           ]) {
             const res = await ky.patch(url, { json: patch, retry: 0, throwHttpErrors: false });
             assert.equal(

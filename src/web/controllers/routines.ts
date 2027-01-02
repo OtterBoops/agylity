@@ -23,7 +23,7 @@ import {
   ROUTINE_REPO_STRATEGY_VALUES,
   ROUTINE_TRIGGER_MODE_VALUES,
 } from '../../shared/contracts.js';
-import { validateTextFieldPatch } from './patchFields.js';
+import { validateBooleanFields, validateTextFieldPatch } from './patchFields.js';
 
 const ROUTINE_PATCH_FIELDS = [
   'title',
@@ -214,6 +214,10 @@ export const handleRoutineTasks = async (
     if (prModeError) {
       return sendJson(res, 400, { error: prModeError });
     }
+    const booleanError = validateBooleanFields(payload, ['autoCreatePr', 'enabled']);
+    if (booleanError) {
+      return sendJson(res, 400, { error: booleanError });
+    }
 
     const cascadeParse = cascadeFromBody(payload.cascade, options);
     if (!cascadeParse.ok) {
@@ -314,6 +318,8 @@ export const handleRoutineTaskById = async (
     if (triggerModeError) return sendJson(res, 400, { error: triggerModeError });
     const prModeError = validatePrMode(patch);
     if (prModeError) return sendJson(res, 400, { error: prModeError });
+    const booleanError = validateBooleanFields(patch, ['autoCreatePr', 'enabled']);
+    if (booleanError) return sendJson(res, 400, { error: booleanError });
 
     const policyParsed = parseOptionalPrPolicy(patch?.prPolicy);
     if (!policyParsed.ok) {
