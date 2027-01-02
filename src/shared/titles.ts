@@ -145,7 +145,9 @@ const tailWindowLines = (tail: string): string[] => {
   if (cut === 0) return outputLines(window, false);
 
   const dropped = tail.slice(0, cut);
-  const continuesLine = window[0] !== '\n' && window[0] !== '\r';
+  const lastDropped = dropped[dropped.length - 1];
+  const continuesLine =
+    lastDropped !== '\n' && lastDropped !== '\r' && window[0] !== '\n' && window[0] !== '\r';
   const breakAt = window.search(/\r?\n/);
   // Both halves of the line the cut split are unusable: a fragment is neither a fence nor a
   // sentence, so it is dropped instead of being read as either.

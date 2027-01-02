@@ -303,6 +303,27 @@ describe('Shared: summarizeRunOutput', () => {
     );
   });
 
+  it('keeps the first complete line when the 4000-char cut lands on a line boundary', () => {
+    const body = ['```', 'All twelve are already triaged, nothing new to file.'].join('\n');
+    const afterBoundary = `${body}\n${' '.repeat(4000 - body.length - 1)}`;
+    const output = `Header.\n\`\`\`\n${'x'.repeat(100)}\n${afterBoundary}`;
+
+    assert.equal(output.slice(-4000), afterBoundary);
+    assert.equal(
+      summarizeRunOutput(output),
+      'All twelve are already triaged, nothing new to file.'
+    );
+  });
+
+  it('keeps the first complete sentence when it starts right after a 4000-char cut boundary', () => {
+    const line = 'Only summary line remaining in tail window.';
+    const afterBoundary = `${line}\n${' '.repeat(4000 - line.length - 1)}`;
+    const output = `Earlier sentence that should not win.\n${afterBoundary}`;
+
+    assert.equal(output.slice(-4000), afterBoundary);
+    assert.equal(summarizeRunOutput(output), line);
+  });
+
   it('falls back to the earlier prose when the tail window never leaves a block', () => {
     const output = ['The scheduler is still healthy.', '```', 'log line here\n'.repeat(400)].join(
       '\n'
