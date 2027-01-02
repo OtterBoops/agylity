@@ -194,6 +194,7 @@ export const openPullRequest = async (
     title: string;
     capturedOutput: string;
     tier: TaskTier;
+    prPolicy?: PrPolicy;
     issueNumber?: number;
     prompt: string;
     githubFooterEnabled?: boolean;
@@ -216,8 +217,8 @@ export const openPullRequest = async (
         ? rawBody
         : `${rawBody}\n\n${agylityFooter(input.hop.model, effort)}`;
 
-    // A routine is a recurring autonomous run, so its PR waits for review instead of merging.
-    const draft = input.tier === 'routine' ? ['--draft'] : [];
+    // Routine code PRs wait as drafts; docs_only PRs are already policy-guarded so they open ready.
+    const draft = input.tier === 'routine' && input.prPolicy !== 'docs_only' ? ['--draft'] : [];
 
     const { stdout: prOut } = await deps.execFile(
       'gh',
