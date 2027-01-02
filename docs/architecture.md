@@ -233,8 +233,8 @@ Agylity incorporates a lightweight, universal logging subsystem designed for pro
    - Powered purely by Node's native `node:util` `format` module, supporting format specifiers (`%s`, `%d`, `%j`), multiple arguments, and `Error` stack traces.
 2. **Pluggable Sinks & Extensibility**:
    - Consumers can add or replace sinks via `logger.addSink(sink)`, `logger.removeSink(sink)`, and `logger.setSinks([...])`.
-   - Built-in sinks:
-     - `createConsoleSink()`: Standard output to stdout/stderr with component tagging (`[sentry]`, `[daemon]`, `[web]`).
+   - Default sink:
+     - `DefaultLogger` automatically attaches a private console sink (`createConsoleSink()` inside `src/logs/logger.ts`, not exported) that routes records to `console.debug`/`console.log`/`console.warn`/`console.error` with component tagging (`[sentry]`, `[daemon]`, `[web]`).
    - The buffer and in-memory sinks live in the test harness (`tests/e2e/harness/index.ts`): `createBufferSink(buffer)` feeds the bounded, secret-redacting `LogBuffer`, and `createMemorySink()` records entries for assertion.
 3. **Fault-Isolated Execution**:
    - Sinks are executed inside individual `try ... catch` blocks. A failing or throwing sink (e.g. disk write failure or network transport crash) will never crash the daemon or prevent other sinks from logging.
