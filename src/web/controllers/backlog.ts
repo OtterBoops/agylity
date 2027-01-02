@@ -602,7 +602,11 @@ export const syncGithubBacklog = async (
   targetRepoIds?: readonly string[],
   cascade?: CascadeHop[]
 ): Promise<GithubBacklogSyncResult> => {
-  const scopeKey = targetRepoIds ? targetRepoIds.join(',') : '*';
+  const cascadeKey =
+    cascade && cascade.length > 0
+      ? JSON.stringify(cascade.map((hop) => [hop.model, hop.effort]))
+      : 'default';
+  const scopeKey = `${targetRepoIds ? targetRepoIds.join(',') : '*'}|${cascadeKey}`;
   let inflightMap = githubBacklogSyncInFlight.get(ctx.configStore);
   if (!inflightMap) {
     inflightMap = new Map();
