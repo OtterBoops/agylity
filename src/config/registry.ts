@@ -903,6 +903,16 @@ export const CONFIG_REGISTRY = [
   },
   {
     group: 'runner',
+    type: 'string',
+    defaultLabel: '<dirname(RUNNER_STATE_PATH)>/extensions',
+    example: 'comment',
+    exampleValue: '',
+    env: 'RUNNER_EXTENSIONS_DIR',
+    description:
+      'Directory where the runner materializes coordinator-managed skills and rules (also accepts `--extensions-dir`). Defaults to a sibling `extensions/` directory beside `RUNNER_STATE_PATH`, or a temp directory when state path is unset.',
+  },
+  {
+    group: 'runner',
     type: 'number',
     defaultLabel: '25000',
     example: 'comment',
