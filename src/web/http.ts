@@ -40,6 +40,13 @@ export const safeDecodeSegment = (value: string): string | null => {
   }
 };
 
+export const extractBearerToken = (authHeader: string | undefined): string | undefined => {
+  if (!authHeader) return undefined;
+  const match = /^bearer\s+(.*)$/i.exec(authHeader);
+  const token = match?.[1]?.trim();
+  return token ? token : undefined;
+};
+
 export const methodNotAllowed = (res: http.ServerResponse): void => {
   sendJson(res, 405, { error: 'Method Not Allowed' });
 };
