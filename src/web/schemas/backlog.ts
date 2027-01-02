@@ -135,6 +135,7 @@ export const BacklogSyncResponseSchema = z.object({
   success: z.boolean(),
   importedCount: z.number(),
   canceledCount: z.number(),
+  refreshedCount: z.number(),
   label: z.string(),
   failedRepos: z.array(z.string()),
   failures: z.array(BacklogSyncFailureSchema),

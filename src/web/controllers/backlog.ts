@@ -630,6 +630,7 @@ const sendSyncResult = (res: http.ServerResponse, result: GithubBacklogSyncResul
     success: result.success,
     importedCount: result.importedCount,
     canceledCount: result.canceledCount,
+    refreshedCount: result.refreshedCount,
     label: result.label,
     failedRepos: result.failedRepos,
     failures: result.failures,

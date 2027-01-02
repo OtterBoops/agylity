@@ -8753,6 +8753,9 @@
                     "canceledCount": {
                       "type": "number"
                     },
+                    "refreshedCount": {
+                      "type": "number"
+                    },
                     "label": {
                       "type": "string"
                     },
@@ -8786,6 +8789,7 @@
                     "success",
                     "importedCount",
                     "canceledCount",
+                    "refreshedCount",
                     "label",
                     "failedRepos",
                     "failures"
