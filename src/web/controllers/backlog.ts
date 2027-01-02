@@ -35,7 +35,7 @@ import { resolveGithubRepoSlug } from '../../shared/github.js';
 import type { ConfigStore } from '../../config/store.js';
 import type { Coordinator } from '../../coordinator/index.js';
 import type { Logger } from '../../logs/logger.js';
-import { isPlainJsonObject, validateTextFieldPatch } from './patchFields.js';
+import { isPlainJsonObject, validateBooleanFields, validateTextFieldPatch } from './patchFields.js';
 
 export const handleBacklogTasks = async (
   req: http.IncomingMessage,
@@ -101,6 +101,11 @@ export const handleBacklogTasks = async (
     const cascadeParse = cascadeFromBody(payload.cascade, options);
     if (!cascadeParse.ok) {
       return sendJson(res, 400, { error: cascadeParse.error });
+    }
+
+    const booleanError = validateBooleanFields(payload, ['autoCreatePr']);
+    if (booleanError) {
+      return sendJson(res, 400, { error: booleanError });
     }
 
     const unreadableNumber = (value: unknown): boolean =>
@@ -207,6 +212,9 @@ export const handleBacklogTaskById = async (
 
     const textError = validateTextFieldPatch(patch);
     if (textError) return sendJson(res, 400, { error: textError });
+
+    const booleanError = validateBooleanFields(patch, ['autoCreatePr']);
+    if (booleanError) return sendJson(res, 400, { error: booleanError });
 
     if ('cascade' in patch) {
       const cascadeParse = cascadeFromBody(patch.cascade, options);
