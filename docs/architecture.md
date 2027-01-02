@@ -413,10 +413,11 @@ lets the dashboard link a run back to the item that produced it.
   It is informational by construction: no owner mention, so it cannot page anyone. The announced cycle
   per pool is recorded in `runtime_state` (`burnKickAnnouncedCycles`), so looping inside the same cycle
   does not repeat it and a redeploy does not re-announce it.
-- **Model preference chains**: both autonomous tiers store an ordered `models[]` and dispatch the
+- **Model preference chains**: both autonomous tiers store an ordered `cascade` (`CascadeHop[]`, persisted in SQLite `models_json`) and dispatch the
   first candidate whose pool clears the floor (`evaluateModelPreferenceChain`). A model id that maps
-  to no pool is refused rather than charged to another group's headroom; an id the active catalog
-  withholds is first substituted by the newest model of its own group.
+  to no pool is refused rather than charged to another group's headroom; when a live catalog is
+  available, hops whose configured model is served are tried before retired/withheld hops are
+  substituted with the newest model of their own group.
 - **Origin runs stack; execution is serialized**: `POST /api/tasks/:id/retry`,
   `POST /api/backlog/:id/dispatch` and `POST /api/routines/:id/dispatch` all funnel through
   `coordinator.dispatch`, which enqueues another run for an origin that already has one in flight
