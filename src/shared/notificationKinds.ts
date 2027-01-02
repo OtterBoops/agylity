@@ -58,7 +58,7 @@ export const NOTIFICATION_KINDS = [
     kind: 'credit_drop',
     label: 'AI credit drops',
     description: 'Alerts when the purchased AI credits balance drops between quota polls.',
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
 ] as const satisfies readonly NotificationKindDescriptor[];
 
@@ -129,7 +129,7 @@ export const DEFAULT_NOTIFICATION_TYPES: Record<NotificationKind, boolean> = Obj
   NOTIFICATION_KINDS.map((entry) => [entry.kind, entry.defaultEnabled])
 ) as Record<NotificationKind, boolean>;
 
-/** An unset entry inherits the registry default, so a new kind ships enabled. */
+/** An unset entry inherits its registry default. */
 export const notificationKindEnabled = (
   types: Partial<Record<NotificationKind, boolean>> | undefined,
   kind: NotificationKind

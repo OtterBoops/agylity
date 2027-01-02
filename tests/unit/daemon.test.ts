@@ -2736,7 +2736,9 @@ describe('AI credit drop tracking', () => {
     return withTempDir('daemon_credit_drop_idle_', async (dir) => {
       const notices: InfoNotice[] = [];
       const creditState = { current: 1000 as number | null };
-      const daemon = await buildCreditDaemon(dir, notices, creditState);
+      const daemon = await buildCreditDaemon(dir, notices, creditState, {
+        notificationTypes: { credit_drop: true },
+      });
 
       try {
         await daemon.checkQuota();
@@ -2765,7 +2767,9 @@ describe('AI credit drop tracking', () => {
     return withTempDir('daemon_credit_drop_active_', async (dir) => {
       const notices: InfoNotice[] = [];
       const creditState = { current: 600 as number | null };
-      const daemon = await buildCreditDaemon(dir, notices, creditState);
+      const daemon = await buildCreditDaemon(dir, notices, creditState, {
+        notificationTypes: { credit_drop: true },
+      });
 
       try {
         await daemon.checkQuota();
@@ -2818,13 +2822,11 @@ describe('AI credit drop tracking', () => {
     });
   });
 
-  it('stays silent when credit_drop notifications are switched off', async () => {
+  it('stays silent by default when credit_drop notifications are not enabled', async () => {
     return withTempDir('daemon_credit_drop_off_', async (dir) => {
       const notices: InfoNotice[] = [];
       const creditState = { current: 400 as number | null };
-      const daemon = await buildCreditDaemon(dir, notices, creditState, {
-        notificationTypes: { credit_drop: false },
-      });
+      const daemon = await buildCreditDaemon(dir, notices, creditState);
 
       try {
         await daemon.checkQuota();
