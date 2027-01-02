@@ -466,11 +466,13 @@ lets the dashboard link a run back to the item that produced it.
 
 A runner cycle is gated in four places, and every gate fails safe rather than burning a run:
 
-1. **CLI auth gate (before any claim)**: the runner executes `agy --output-format json models` and
-   claims nothing until that returns successfully. A pass is cached for 5 minutes, so polling does not
-   shell out on every cycle; a CLI auth failure backs off 30 seconds and logs a `[Blocked]` line telling
-   the operator to authenticate (`docker exec -it agylity agy`). Without this gate an unauthenticated
-   CLI would be discovered only after a clone and a full agent run.
+1. **CLI auth gate (before any claim)**: the runner executes `agy --output-format json models` before
+   claiming. A pass is cached for 5 minutes so polling does not shell out on every cycle; a CLI auth
+   failure backs off 30 seconds, pauses polling, and logs a `[Blocked]` line telling the operator to
+   authenticate (`docker exec -it agylity agy`). Any other probe failure (missing binary, timeout,
+   upstream 500) also backs off 30 seconds to avoid respawning on every idle poll, but allows polling
+   to proceed rather than blocking the runner. Without this gate an unauthenticated CLI would be
+   discovered only after a clone and a full agent run.
 2. **Lease heartbeat (while executing)**: `POST /api/runners/heartbeat` every 10 seconds with `taskId`,
    `runnerId` and a tail of the live output. A `409` means the lease is gone (the task was cancelled or
    reaped and now belongs to someone else), so the runner aborts the task immediately. Every other
