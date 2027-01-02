@@ -219,8 +219,7 @@ export const shouldAutoHealPr = (
   if (context.hasActiveTaskOnBranch) return false;
   if (
     pr.lastAuthorLogin &&
-    context.botLogin &&
-    pr.lastAuthorLogin.toLowerCase() !== context.botLogin.toLowerCase()
+    (!context.botLogin || pr.lastAuthorLogin.toLowerCase() !== context.botLogin.toLowerCase())
   ) {
     return false;
   }

@@ -132,7 +132,7 @@ export const pruneOldTasks = (ctx: QueueContext, keepTerminalCount = 250): void 
              AND origin_id IS NOT NULL
              AND EXISTS (
                SELECT 1 FROM backlog_tasks AS b
-               WHERE b.id = swarm_tasks.origin_id AND b.status = 'dispatched'
+               WHERE b.id = swarm_tasks.origin_id AND b.status IN ('dispatched', 'paused')
              )
            )
            AND NOT EXISTS (

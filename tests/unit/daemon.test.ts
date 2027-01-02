@@ -19,6 +19,7 @@ import { createLogger, logger, type Logger } from '../../src/logs/logger.js';
 import { createDaemon, startDaemon, stopDaemon } from '../../src/index.js';
 import { quotaRefreshWindowMs, type AgylityDaemonOptions } from '../../src/daemon/daemon.js';
 import { buildNotifierHooks } from '../../src/daemon/notifierHooks.js';
+import { buildEarlyResetNotice } from '../../src/daemon/notices.js';
 import { ConfigStore } from '../../src/config/store.js';
 import { Coordinator } from '../../src/coordinator/index.js';
 
@@ -2835,5 +2836,39 @@ describe('AI credit drop tracking', () => {
         await daemon.shutdown();
       }
     });
+  });
+});
+
+describe('buildEarlyResetNotice', () => {
+  it('carries rounded hours into days when formatting the remaining window', () => {
+    const detectedAt = '2027-01-01T00:00:00.000Z';
+    const detectedMs = Date.parse(detectedAt);
+    const cases: Array<[number, string]> = [
+      [0.25, '15m'],
+      [12.4, '12h'],
+      [23.6, '1d 0h'],
+      [47.6, '2d 0h'],
+      [71.5, '3d 0h'],
+    ];
+
+    for (const [hours, expected] of cases) {
+      const notice = buildEarlyResetNotice(
+        [
+          {
+            poolId: 'claude',
+            displayName: 'Claude Pool',
+            previousRemainingFraction: 0.4,
+            remainingFraction: 1,
+            previousResetTime: new Date(detectedMs + hours * 3600 * 1000).toISOString(),
+            resetTime: new Date(detectedMs + 120 * 3600 * 1000).toISOString(),
+          },
+        ],
+        detectedAt
+      );
+      assert.equal(
+        notice.message,
+        `Claude Pool: 40% -> 100% remaining, ${expected} before its scheduled reset. Upstream replenished this pool ahead of schedule.`
+      );
+    }
   });
 });

@@ -7,8 +7,9 @@ export const formatPercent = (fraction: number): string => `${Math.round(fractio
 
 const formatWindow = (hours: number): string => {
   if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`;
-  if (hours < 24) return `${Math.round(hours)}h`;
-  return `${Math.floor(hours / 24)}d ${Math.round(hours % 24)}h`;
+  const totalHours = Math.round(hours);
+  if (totalHours < 24) return `${totalHours}h`;
+  return `${Math.floor(totalHours / 24)}d ${totalHours % 24}h`;
 };
 
 export const buildEarlyResetNotice = (pools: EarlyResetPool[], detectedAt: string): InfoNotice => {

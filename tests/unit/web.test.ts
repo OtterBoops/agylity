@@ -5533,6 +5533,7 @@ describe('Web: Antigravity CLI version reporting', () => {
             success: true,
             importedCount: 2,
             canceledCount: 0,
+            refreshedCount: 0,
             label: 'backlog',
             failedRepos: [],
             failures: [],
@@ -5628,6 +5629,7 @@ describe('Web: Antigravity CLI version reporting', () => {
           );
 
           assert.equal(mockRes.getStatus(), 200);
+          assert.equal(mockRes.getBody().refreshedCount, 1);
           const tasks = coordinator.queue.listBacklogTasks();
 
           const imported = tasks.find((task) => task.githubIssueNumber === 30);
@@ -6051,6 +6053,7 @@ describe('Web: Antigravity CLI version reporting', () => {
             success: false,
             importedCount: 0,
             canceledCount: 0,
+            refreshedCount: 0,
             label: 'backlog',
             failedRepos: ['OtterBoops/broken', 'local-only'],
             failures: [
