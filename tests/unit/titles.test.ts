@@ -303,6 +303,14 @@ describe('Shared: summarizeRunOutput', () => {
     );
   });
 
+  it('keeps a closing fence that starts the tail window right after a line break', () => {
+    const sentence = 'All twelve are already triaged, nothing new to file.';
+    const windowText = `\`\`\`\n${sentence}\n`;
+    const output = `Reviewed the backlog.\n\`\`\`\n${'x'.repeat(4300)}\n${windowText}${'y'.repeat(4000 - windowText.length)}`;
+
+    assert.equal(summarizeRunOutput(output), sentence);
+  });
+
   it('falls back to the earlier prose when the tail window never leaves a block', () => {
     const output = ['The scheduler is still healthy.', '```', 'log line here\n'.repeat(400)].join(
       '\n'
