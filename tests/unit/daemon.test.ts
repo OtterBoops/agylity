@@ -2609,4 +2609,62 @@ describe('buildNotifierHooks', () => {
       }
     });
   });
+
+  it('returns false from runScheduledAgyUpdate when agyUpdater.update() resolves with an error', async () => {
+    await withTempDir('agylity_daemon_agy_err_', async (dir) => {
+      const daemon = await createDaemon({
+        dbPath: path.join(dir, 'test.db'),
+        autoCheckOnStart: false,
+        config: { webUiEnabled: false },
+        notifier: new NotifierStub(),
+        agyUpdater: {
+          getVersion: async () => null,
+          getCachedVersion: () => null,
+          invalidate: () => {},
+          update: async () => ({ before: '1.0.0', after: null, updated: false, error: 'boom' }),
+        },
+        logger: createLogger({ minLevel: 'error', sinks: [() => {}] }),
+      });
+      try {
+        assert.equal(await daemon.runScheduledAgyUpdate(), false);
+      } finally {
+        await daemon.shutdown();
+      }
+    });
+  });
+
+  it('closes webServer before quotaClient and notifier during shutdown', async () => {
+    await withTempDir('agylity_daemon_shutdown_order_', async (dir) => {
+      const events: string[] = [];
+      const quotaClient: QuotaClient = {
+        fetchQuota: async () => [],
+        getCachedSnapshots: () => [],
+        close: async () => {
+          events.push('quotaClient.close');
+        },
+      };
+      class RecordingNotifier extends NotifierStub {
+        override async shutdown(): Promise<void> {
+          events.push('notifier.shutdown');
+          await super.shutdown();
+        }
+      }
+      const daemon = await startDaemon({
+        dbPath: path.join(dir, 'test.db'),
+        autoCheckOnStart: false,
+        config: { webUiEnabled: true, webUiHost: '127.0.0.1', webUiPort: 0 },
+        quotaClient,
+        notifier: new RecordingNotifier(),
+        logger: createLogger({ minLevel: 'error', sinks: [() => {}] }),
+      });
+      assert.ok(daemon.webServer, 'webServer should be running');
+      daemon.webServer.once('close', () => {
+        events.push('webServer.close');
+      });
+
+      await stopDaemon(daemon);
+
+      assert.deepEqual(events, ['webServer.close', 'quotaClient.close', 'notifier.shutdown']);
+    });
+  });
 });

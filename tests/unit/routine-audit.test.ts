@@ -938,4 +938,101 @@ describe('Routine audit HTTP routes', () => {
       }
     );
   });
+
+  it('rejects unknown repositoryIds and unknown models in apply actions', () => {
+    const db = new AppDatabase(':memory:');
+    try {
+      const queue = new TaskQueue(db);
+      const routine = queue.createRoutineTask({
+        title: 'Repo routine',
+        prompt: 'Audit repo',
+        repositoryId: 'repo-a',
+        cascade: [{ model: 'gemini-4-argon', effort: 'high' }],
+      });
+
+      assert.throws(
+        () =>
+          applyRoutineAuditAction(
+            queue,
+            {
+              type: 'update_routine',
+              routineId: routine.id,
+              patch: { repositoryIds: ['hallucinated-repo'] },
+            },
+            { allowedRepositoryIds: new Set(['repo-a']) }
+          ),
+        (err: unknown) =>
+          err instanceof RoutineAuditApplyError &&
+          err.statusCode === 400 &&
+          /Unknown repository id/.test(err.message)
+      );
+
+      assert.throws(
+        () =>
+          applyRoutineAuditAction(
+            queue,
+            {
+              type: 'update_routine',
+              routineId: routine.id,
+              patch: { cascade: [{ model: 'hallucinated-model', effort: 'high' }] },
+            },
+            { allowedModelIds: new Set(['gemini-4-argon']) }
+          ),
+        (err: unknown) =>
+          err instanceof RoutineAuditApplyError &&
+          err.statusCode === 400 &&
+          /Unknown model id/.test(err.message)
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('aborts in-flight routine audit runner when the client disconnects', async () => {
+    let seenSignal: AbortSignal | undefined;
+    let notifyStarted: (() => void) | null = null;
+    const runnerStarted = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+
+    await withAuditServer(
+      {
+        runner: async (invocation) => {
+          seenSignal = (invocation as { signal?: AbortSignal }).signal;
+          notifyStarted?.();
+          return await new Promise<string>((_resolve, reject) => {
+            seenSignal?.addEventListener('abort', () => reject(new Error('aborted')), {
+              once: true,
+            });
+          });
+        },
+      },
+      async ({ baseUrl }) => {
+        const clientAbort = new AbortController();
+        const reqPromise = fetch(`${baseUrl}/api/routines/audit`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({}),
+          signal: clientAbort.signal,
+        }).catch(() => null);
+
+        await runnerStarted;
+        assert.ok(seenSignal, 'audit runner should receive an AbortSignal');
+        assert.equal(seenSignal.aborted, false);
+
+        clientAbort.abort();
+        await reqPromise;
+
+        // Wait briefly for server socket close to propagate to the AbortController.
+        for (let i = 0; i < 20 && !seenSignal.aborted; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        assert.equal(seenSignal.aborted, true);
+
+        const afterRes = await fetch(`${baseUrl}/api/routines/audit`, { headers: authHeaders });
+        const afterBody = (await afterRes.json()) as { inFlight: boolean };
+        assert.equal(afterBody.inFlight, false);
+      }
+    );
+  });
 });

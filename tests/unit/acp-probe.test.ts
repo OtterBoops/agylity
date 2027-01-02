@@ -524,4 +524,229 @@ describe('ACP /usage quota probe', () => {
     // 48% burned over 72h (~0.667%/hr) with ~79.8h left -> projects ~0%, not a damped 40%+.
     assert.equal(projection.projectedRemainingAtResetPercent, 0);
   });
+
+  it('scrubs host credential env vars when spawning agy acp', async (t) => {
+    const capturedEnvs: NodeJS.ProcessEnv[] = [];
+    const fake = createFakeAcpSpawn();
+    const probe = new AcpQuotaProbe({
+      agyBinPath: 'agy',
+      logger: createLogger('test'),
+      spawnFn: (cmd, args, options) => {
+        capturedEnvs.push(options.env);
+        return fake.spawnFn(cmd, args, options);
+      },
+    });
+    t.after(async () => {
+      await probe.close();
+    });
+
+    const prevGithub = process.env.GITHUB_TOKEN;
+    const prevWeb = process.env.WEB_UI_AUTH_TOKEN;
+    const prevSecret = process.env.AGYLITY_SECRET_KEY;
+    process.env.GITHUB_TOKEN = 'ghp_secret_leak_check';
+    process.env.WEB_UI_AUTH_TOKEN = 'web_secret_leak_check';
+    process.env.AGYLITY_SECRET_KEY = 'enc_secret_leak_check';
+    try {
+      await probe.probe({
+        getRemainingCredits: async () => null,
+        logUnusableResetTimes: () => {},
+        logQuotaStatus: () => {},
+      });
+    } finally {
+      if (prevGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = prevGithub;
+      if (prevWeb === undefined) delete process.env.WEB_UI_AUTH_TOKEN;
+      else process.env.WEB_UI_AUTH_TOKEN = prevWeb;
+      if (prevSecret === undefined) delete process.env.AGYLITY_SECRET_KEY;
+      else process.env.AGYLITY_SECRET_KEY = prevSecret;
+    }
+
+    assert.equal(capturedEnvs.length, 1);
+    assert.equal(capturedEnvs[0]!.TZ, 'UTC');
+    assert.equal(capturedEnvs[0]!.GITHUB_TOKEN, undefined);
+    assert.equal(capturedEnvs[0]!.WEB_UI_AUTH_TOKEN, undefined);
+    assert.equal(capturedEnvs[0]!.AGYLITY_SECRET_KEY, undefined);
+  });
+
+  it('does not latch unsupported=true when startup fails before available_commands_update', async (t) => {
+    let attempts = 0;
+    const healthy = createFakeAcpSpawn();
+    const probe = new AcpQuotaProbe({
+      agyBinPath: 'agy',
+      logger: createLogger('test'),
+      commandAdvertiseWaitMs: 30,
+      spawnFn: (cmd, args, options) => {
+        attempts += 1;
+        if (attempts === 1) {
+          // Responds to initialize and session/new but never sends available_commands_update.
+          const silentChild = new FakeChildProcess();
+          let buf = '';
+          silentChild.stdin.on('data', (chunk: Buffer | string) => {
+            buf += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+            let nl = buf.indexOf('\n');
+            while (nl !== -1) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              nl = buf.indexOf('\n');
+              if (!line) continue;
+              const msg = JSON.parse(line) as { id?: number; method?: string };
+              if (msg.method === 'initialize') {
+                silentChild.stdout.write(
+                  `${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } })}\n`
+                );
+              } else if (msg.method === 'session/new') {
+                silentChild.stdout.write(
+                  `${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-silent' } })}\n`
+                );
+              }
+            }
+          });
+          return silentChild as unknown as ChildProcess;
+        }
+        return healthy.spawnFn(cmd, args, options);
+      },
+    });
+    t.after(async () => {
+      await probe.close();
+    });
+
+    const deps = {
+      getRemainingCredits: async () => null,
+      logUnusableResetTimes: () => {},
+      logQuotaStatus: () => {},
+    };
+
+    await assert.rejects(
+      () => probe.probe(deps),
+      (err: unknown) => err instanceof LanguageServerError && err.code === 'ACP_START_ERROR'
+    );
+    assert.equal(probe.isUnsupported(), false);
+
+    const recovered = await probe.probe(deps);
+    assert.equal(recovered.length, 2);
+    assert.equal(attempts, 2);
+  });
+
+  it('handles proc.stdin EPIPE errors without crashing and recovers on next probe', async (t) => {
+    const fake = createFakeAcpSpawn();
+    const probe = new AcpQuotaProbe({
+      agyBinPath: 'agy',
+      logger: createLogger('test'),
+      spawnFn: fake.spawnFn,
+    });
+    t.after(async () => {
+      await probe.close();
+    });
+
+    const deps = {
+      getRemainingCredits: async () => null,
+      logUnusableResetTimes: () => {},
+      logQuotaStatus: () => {},
+    };
+
+    await probe.probe(deps);
+    const firstProc = fake.getProcesses()[0]!;
+    firstProc.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    assert.equal(firstProc.killed, true);
+
+    const recovered = await probe.probe(deps);
+    assert.equal(recovered.length, 2);
+    assert.equal(fake.getSpawnCount(), 2);
+  });
+
+  it('does not let a slow close() tear down a newer ACP process started concurrently', async (t) => {
+    let releaseCloseRpc = (): void => {};
+    let spawnCount = 0;
+    const procs: FakeChildProcess[] = [];
+
+    const spawnFn: SpawnAcpFn = () => {
+      spawnCount += 1;
+      const mySpawn = spawnCount;
+      const child = new FakeChildProcess();
+      procs.push(child);
+      let buf = '';
+      child.stdin.on('data', (chunk: Buffer | string) => {
+        buf += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        let nl = buf.indexOf('\n');
+        while (nl !== -1) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          nl = buf.indexOf('\n');
+          if (!line) continue;
+          const msg = JSON.parse(line) as { id?: number; method?: string };
+          const writeMsg = (payload: Record<string, unknown>) => {
+            if (!child.killed) child.stdout.write(`${JSON.stringify(payload)}\n`);
+          };
+          if (msg.method === 'initialize') {
+            writeMsg({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+          } else if (msg.method === 'session/new') {
+            writeMsg({ jsonrpc: '2.0', id: msg.id, result: { sessionId: `sess-${mySpawn}` } });
+            writeMsg({
+              jsonrpc: '2.0',
+              method: 'session/update',
+              params: {
+                sessionId: `sess-${mySpawn}`,
+                update: {
+                  sessionUpdate: 'available_commands_update',
+                  availableCommands: [{ name: 'usage' }],
+                },
+              },
+            });
+          } else if (msg.method === 'session/prompt') {
+            writeMsg({
+              jsonrpc: '2.0',
+              method: 'session/update',
+              params: {
+                sessionId: `sess-${mySpawn}`,
+                update: {
+                  sessionUpdate: 'agent_message_chunk',
+                  content: { type: 'text', text: SAMPLE_USAGE_MARKDOWN },
+                },
+              },
+            });
+            writeMsg({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+          } else if (msg.method === 'session/close') {
+            if (mySpawn === 1) {
+              releaseCloseRpc = () => writeMsg({ jsonrpc: '2.0', id: msg.id, result: {} });
+            } else {
+              writeMsg({ jsonrpc: '2.0', id: msg.id, result: {} });
+            }
+          }
+        }
+      });
+      return child as unknown as ChildProcess;
+    };
+
+    const probe = new AcpQuotaProbe({
+      agyBinPath: 'agy',
+      logger: createLogger('test'),
+      spawnFn,
+    });
+    t.after(async () => {
+      await probe.close();
+    });
+
+    const deps = {
+      getRemainingCredits: async () => null,
+      logUnusableResetTimes: () => {},
+      logQuotaStatus: () => {},
+    };
+
+    await probe.probe(deps);
+    assert.equal(spawnCount, 1);
+
+    // Start close() which pauses on session/close RPC.
+    const closing = probe.close();
+    // Simulate first process dying and a new probe starting while close() is still awaiting.
+    procs[0]!.kill();
+    await new Promise((resolve) => setImmediate(resolve));
+    await probe.probe(deps);
+    assert.equal(spawnCount, 2);
+
+    releaseCloseRpc();
+    await closing;
+
+    // The second process must still be alive.
+    assert.equal(procs[1]!.killed, false);
+  });
 });

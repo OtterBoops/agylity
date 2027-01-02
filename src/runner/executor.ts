@@ -217,6 +217,7 @@ export class TaskExecutor {
 
     const cwd = task.repositoryPath;
     const baseBranch = (task.defaultBranch || 'main').trim() || 'main';
+    let finalBranchName = branchName;
     let capturedOutput = '';
     let capturedTelemetryRaw = '';
     let telemetry: TaskExecutionTelemetry = {};
@@ -403,7 +404,6 @@ export class TaskExecutor {
         resolvedTitle = resolveTaskTitle(deliverableTitle, task.prompt);
       }
 
-      let finalBranchName = branchName;
       if (!continueBranch && !hasExplicitTitleOverride && resolvedTitle) {
         const nextBranchName = buildContinuationBranchName(task.id, resolvedTitle);
         if (nextBranchName !== branchName) {
@@ -503,7 +503,7 @@ export class TaskExecutor {
       const failureOutput = redactGitSecrets(capturedOutput || String(err?.stdout ?? '').trim(), [
         githubToken,
       ]);
-      return failureResult(branchName, startMs, errMessage, {
+      return failureResult(finalBranchName, startMs, errMessage, {
         output: failureOutput,
         telemetry: failureTelemetry,
       });

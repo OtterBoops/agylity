@@ -87,6 +87,10 @@ const withWebServer = <T>(
         port: 0,
         host: '127.0.0.1',
         configStore: store,
+        // Never spawn the host `agy` binary from web route tests unless a test explicitly injects one.
+        routineAuditRunner: async () => {
+          throw new Error('stubbed routine audit runner');
+        },
         ...options?.server,
         ...extra,
       });

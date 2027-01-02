@@ -45,6 +45,7 @@ interface PoolQuotaUpdate {
 const EARLY_RESET_UNUSED_FRACTION = 0.99;
 const EARLY_RESET_MIN_GAIN = 0.05;
 const EARLY_RESET_GUARD_MS = 5 * 60_000;
+const EARLY_RESET_DEDUPE_COOLDOWN_MS = 15 * 60_000;
 
 const detectEarlyReset = (
   poolId: string,
@@ -289,10 +290,12 @@ export class SentryStateManager {
     const priorResetMs = resetTimeMs(priorResetTime);
     const effectiveResetTime = nextResetTime || priorResetTime;
     const detected = detectEarlyReset(poolId, pool, remainingFraction, nextResetTime, nowMs);
-    // Upstream can refill, drain and refill again inside one cycle; the ledger key
-    // (pool, cycle, kind) is the invariant, so a repeat refill is not a second early reset.
+    // Suppress rapid repeat refills within the dedupe cooldown while allowing genuine later refills
+    // inside the same weekly cycle to fire.
     const earlyReset =
-      detected && this.hasEarlyResetAlert(poolId, detected.previousResetTime) ? null : detected;
+      detected && this.hasEarlyResetAlert(poolId, detected.previousResetTime, nowMs)
+        ? null
+        : detected;
 
     // A single glitch probe must not rewrite the cycle, wipe the milestone ledger or steer a
     // dispatch, so the refill only lands after it has been seen on consecutive probes.
@@ -555,8 +558,22 @@ export class SentryStateManager {
     firedAt?: string;
     suppressed?: boolean;
   }): boolean {
+    const firedAt = input.firedAt ?? new Date().toISOString();
+    const firedAtMs = Date.parse(firedAt);
     if (input.suppressed) {
-      return this.store.recordSuppressedCycleAlert(input.poolId, input.resetTime, input.kind);
+      return this.store.recordSuppressedCycleAlert(
+        input.poolId,
+        input.resetTime,
+        input.kind,
+        firedAt,
+        EARLY_RESET_DEDUPE_COOLDOWN_MS
+      );
+    }
+    if (
+      Number.isFinite(firedAtMs) &&
+      this.hasEarlyResetAlert(input.poolId, input.resetTime, firedAtMs)
+    ) {
+      return false;
     }
     return this.store.recordAlertEvent({
       poolId: input.poolId,
@@ -565,12 +582,15 @@ export class SentryStateManager {
       milestoneHours: null,
       headroomPercent: input.headroomPercent ?? null,
       channels: input.channels ?? {},
-      firedAt: input.firedAt,
+      firedAt,
     });
   }
 
-  hasEarlyResetAlert(poolId: string, resetTime: string): boolean {
-    return this.store.hasCycleAlert(poolId, resetTime, 'early_reset');
+  hasEarlyResetAlert(poolId: string, resetTime: string, nowMs: number = Date.now()): boolean {
+    return this.store.hasCycleAlert(poolId, resetTime, 'early_reset', {
+      nowMs,
+      cooldownMs: EARLY_RESET_DEDUPE_COOLDOWN_MS,
+    });
   }
 
   listAlertEvents(options: ListAlertEventsOptions = {}): AlertEventPage {

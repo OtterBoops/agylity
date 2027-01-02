@@ -239,6 +239,7 @@ export interface RoutineAuditInvocation {
   prompt: string;
   model: string;
   effort: ReasoningEffort;
+  signal?: AbortSignal;
 }
 
 export type RoutineAuditRunner = (invocation: RoutineAuditInvocation) => Promise<string>;
@@ -258,7 +259,7 @@ export const createRoutineAuditRunner = (
   const timeoutMs = options.timeoutMs ?? ROUTINE_AUDIT_TIMEOUT_MS;
   const log = options.logger ?? rootLogger.child('routine-audit');
 
-  return async ({ prompt, model, effort }) => {
+  return async ({ prompt, model, effort, signal }) => {
     const args = ['--output-format', 'json', '-p', prompt, '--model', model];
     if (modelSupportsEffort(model)) args.push('--effort', effort);
     log.info('Running routine audit with model %s (effort %s)', model, effort);
@@ -269,6 +270,7 @@ export const createRoutineAuditRunner = (
       windowsHide: true,
       maxBuffer: ROUTINE_AUDIT_MAX_BUFFER,
       env: scrubCredentialEnv(process.env),
+      ...(signal ? { signal } : {}),
     });
     log.debug('Routine audit agy run finished in %dms', Date.now() - startedAt);
     return stdout;
@@ -524,9 +526,42 @@ export const parseRoutineAuditOutput = (
   return { summary: parsed.data.summary.trim(), findings };
 };
 
+export interface ApplyRoutineAuditOptions {
+  allowedRepositoryIds?: ReadonlySet<string>;
+  allowedModelIds?: ReadonlySet<string>;
+}
+
+const validateRoutineAuditPatch = (
+  patch: RoutineAuditRoutinePatch | undefined,
+  options?: ApplyRoutineAuditOptions
+): void => {
+  if (!patch || !options) return;
+  if (patch.repositoryIds && options.allowedRepositoryIds) {
+    const unknownRepos = patch.repositoryIds.filter((id) => !options.allowedRepositoryIds!.has(id));
+    if (unknownRepos.length > 0) {
+      throw new RoutineAuditApplyError(
+        `Unknown repository id(s) in audit action: ${unknownRepos.join(', ')}`,
+        400
+      );
+    }
+  }
+  if (patch.cascade && options.allowedModelIds) {
+    const unknownModels = patch.cascade
+      .map((hop) => hop.model)
+      .filter((model) => !options.allowedModelIds!.has(model));
+    if (unknownModels.length > 0) {
+      throw new RoutineAuditApplyError(
+        `Unknown model id(s) in audit action: ${unknownModels.join(', ')}`,
+        400
+      );
+    }
+  }
+};
+
 export const applyRoutineAuditAction = (
   queue: TaskQueue,
-  action: RoutineAuditAction
+  action: RoutineAuditAction,
+  options?: ApplyRoutineAuditOptions
 ): RoutineAuditApplyResult => {
   const patchRoutine = (id: string, patch: RoutineAuditRoutinePatch): RoutineTaskRecord => {
     if (!queue.getRoutineTask(id)) {
@@ -538,12 +573,14 @@ export const applyRoutineAuditAction = (
   };
 
   if (action.type === 'update_routine') {
+    validateRoutineAuditPatch(action.patch, options);
     return { success: true, updated: [patchRoutine(action.routineId, action.patch)] };
   }
   if (action.type === 'disable_routine') {
     return { success: true, updated: [patchRoutine(action.routineId, { enabled: false })] };
   }
 
+  validateRoutineAuditPatch(action.patch, options);
   const target = queue.getRoutineTask(action.targetRoutineId);
   if (!target) {
     throw new RoutineAuditApplyError(`Routine task ${action.targetRoutineId} not found`, 404);
@@ -560,10 +597,12 @@ export const applyRoutineAuditAction = (
     throw new RoutineAuditApplyError(`Routine task ${missing.join(', ')} not found`, 404);
   }
 
-  const updatedTarget =
-    action.patch && Object.keys(action.patch).length > 0
-      ? patchRoutine(action.targetRoutineId, action.patch)
-      : target;
-  const disabled = absorbedIds.map((id) => patchRoutine(id, { enabled: false }));
-  return { success: true, updated: [updatedTarget, ...disabled] };
+  return queue.inTransaction(() => {
+    const updatedTarget =
+      action.patch && Object.keys(action.patch).length > 0
+        ? patchRoutine(action.targetRoutineId, action.patch)
+        : target;
+    const disabled = absorbedIds.map((id) => patchRoutine(id, { enabled: false }));
+    return { success: true, updated: [updatedTarget, ...disabled] };
+  });
 };

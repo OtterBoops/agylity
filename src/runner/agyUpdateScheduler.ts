@@ -61,8 +61,8 @@ export class AgyUpdateScheduler {
     }
     this.updating = true;
     try {
-      await this.agyUpdater.update();
-      return 'updated';
+      const result = await this.agyUpdater.update();
+      return result.error ? 'failed' : 'updated';
     } catch (err: any) {
       this.log.warn('Scheduled agy update failed: %s', err?.message ?? err);
       return 'failed';

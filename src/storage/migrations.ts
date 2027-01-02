@@ -910,6 +910,18 @@ const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
+  {
+    version: 20,
+    name: 'v20_repeat_early_resets',
+    up: (db) => {
+      db.exec('DROP INDEX IF EXISTS idx_alert_events_cycle');
+      if (tableExists(db, 'alert_events')) {
+        db.exec(
+          'CREATE INDEX IF NOT EXISTS idx_alert_events_cycle_lookup ON alert_events (pool_id, reset_time, kind, fired_at DESC) WHERE milestone_hours IS NULL'
+        );
+      }
+    },
+  },
 ];
 
 /** Applies every recorded-but-unapplied version in order; re-running replays only the gaps. */

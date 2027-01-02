@@ -65,12 +65,13 @@ const SENTRY_STATE_TABLES: ReadonlyArray<{ name: string; columns: readonly Colum
   { name: 'alert_events', columns: ALERT_EVENT_COLUMNS },
 ];
 
-// SQLite treats NULLs as distinct in a UNIQUE constraint, so the milestone key cannot dedupe an
-// early-reset row on its own; the partial index makes one event per (pool, cycle) authoritative.
+// SQLite treats NULLs as distinct in a UNIQUE constraint, so multiple early-reset rows can exist
+// for the same (pool, cycle); a non-unique partial index supports fast latest-event cooldown lookups.
 const SENTRY_STATE_INDEXES = `
+      DROP INDEX IF EXISTS idx_alert_events_cycle;
       CREATE INDEX IF NOT EXISTS idx_alert_events_fired_at ON alert_events (fired_at DESC, id DESC);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_alert_events_cycle
-        ON alert_events (pool_id, reset_time, kind) WHERE milestone_hours IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_alert_events_cycle_lookup
+        ON alert_events (pool_id, reset_time, kind, fired_at DESC) WHERE milestone_hours IS NULL;
     `;
 
 export const ensureSentryStateSchema = (db: DatabaseSync): void => {

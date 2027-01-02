@@ -371,7 +371,7 @@ export class AgylityDaemon {
   }
 
   public async runScheduledGithubBacklogSync(): Promise<void> {
-    if (this.shutdownRequested) return;
+    if (this.shutdownRequested || this.githubBacklogSyncInFlightPromise) return;
     const sync = (async () => {
       try {
         const { syncGithubBacklog } = await import('../web/controllers/backlog.js');
@@ -474,8 +474,8 @@ export class AgylityDaemon {
       // Tear down any persistent `agy acp` probe before replacing the binary (releases Windows
       // file locks and ensures the next probe spawns the updated binary).
       await this.quotaClient.close?.();
-      await this.agyUpdater.update();
-      return true;
+      const result = await this.agyUpdater.update();
+      return !result.error;
     } catch (err: any) {
       this.logger.warn('Scheduled agy update failed: %s', err?.message ?? err);
       return false;
@@ -521,6 +521,32 @@ export class AgylityDaemon {
     }
     this.isSentryStopped = true;
 
+    // Stop accepting and drain HTTP requests first so late requests cannot re-spawn ACP probes or
+    // invoke a shut-down notifier.
+    let serverToClose = this.webServer;
+    if (this.webServerStartPromise) {
+      const pendingStart = this.webServerStartPromise;
+      this.webServerStartPromise = null;
+      try {
+        const startedServer = await pendingStart;
+        if (startedServer && !serverToClose) {
+          serverToClose = startedServer;
+        }
+      } catch {}
+    }
+    serverToClose ??= this.webServer;
+
+    if (serverToClose) {
+      try {
+        const { closeWebServer } = await import('../web/server.js');
+        await closeWebServer(serverToClose);
+        this.logger.info('Web server stopped cleanly.');
+      } catch (err) {
+        this.logger.error('Web server shutdown error:', err);
+      }
+      this.webServer = undefined;
+    }
+
     // A queued config sync may still append work, so it drains under the shutdown deadline.
     await settleWithin(this.configSyncChain);
 
@@ -546,30 +572,6 @@ export class AgylityDaemon {
         this.logger.error('Notification shutdown error:', err);
       }
       this.isNotifierShutdown = true;
-    }
-
-    let serverToClose = this.webServer;
-    if (this.webServerStartPromise) {
-      const pendingStart = this.webServerStartPromise;
-      this.webServerStartPromise = null;
-      try {
-        const startedServer = await pendingStart;
-        if (startedServer && !serverToClose) {
-          serverToClose = startedServer;
-        }
-      } catch {}
-    }
-    serverToClose ??= this.webServer;
-
-    if (serverToClose) {
-      try {
-        const { closeWebServer } = await import('../web/server.js');
-        await closeWebServer(serverToClose);
-        this.logger.info('Web server stopped cleanly.');
-      } catch (err) {
-        this.logger.error('Web server shutdown error:', err);
-      }
-      this.webServer = undefined;
     }
 
     if (!this.isDbClosed) {

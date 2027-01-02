@@ -145,6 +145,10 @@ export class TaskQueue {
     return row?.value ?? undefined;
   }
 
+  public inTransaction<T>(fn: () => T): T {
+    return this.ctx.inTransaction(fn);
+  }
+
   public setRuntimeValue(key: string, value: string): void {
     this.ctx.rawDb
       .prepare(

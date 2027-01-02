@@ -46,7 +46,8 @@ export const handleRoutineAudit = async (
   res: http.ServerResponse,
   options: WebServerOptions,
   method: string,
-  url?: URL
+  url?: URL,
+  shutdownSignal?: AbortSignal
 ): Promise<void> => {
   const coordinator = resolveCoordinator(options);
 
@@ -109,6 +110,15 @@ export const handleRoutineAudit = async (
       : (resolvedConfig.defaultDispatchEffort ?? DEFAULT_DISPATCH_EFFORT)
   );
 
+  const abortController = new AbortController();
+  const onAbort = () => abortController.abort();
+  if (shutdownSignal?.aborted) {
+    abortController.abort();
+  } else {
+    shutdownSignal?.addEventListener('abort', onAbort, { once: true });
+  }
+  res.once('close', onAbort);
+
   auditsInFlight.add(coordinator);
   try {
     const sources = collectRoutineAuditSources(coordinator.queue);
@@ -120,7 +130,12 @@ export const handleRoutineAudit = async (
       extensions: sources.extensions,
       prTrackingEnabled: resolvedConfig.prAutoHealEnabled,
     });
-    const stdout = await resolveAuditRunner(options)({ prompt, model, effort });
+    const stdout = await resolveAuditRunner(options)({
+      prompt,
+      model,
+      effort,
+      signal: abortController.signal,
+    });
     const { summary, findings } = parseRoutineAuditOutput(stdout, sources.routines);
     const report: RoutineAuditReport = {
       generatedAt: new Date().toISOString(),
@@ -131,23 +146,35 @@ export const handleRoutineAudit = async (
       findings,
     };
     writeRoutineAuditReport(coordinator.queue, report);
-    return sendJson(
-      res,
-      200,
-      buildRoutineAuditResponse(coordinator.queue, { inFlight: false }),
-      NO_STORE
-    );
+    if (!res.writableEnded && !res.destroyed) {
+      sendJson(
+        res,
+        200,
+        buildRoutineAuditResponse(coordinator.queue, { inFlight: false }),
+        NO_STORE
+      );
+    }
   } catch (err) {
+    if (abortController.signal.aborted) {
+      logger
+        .child('web')
+        .info('Routine audit aborted (client disconnected or server shutting down)');
+      return;
+    }
     logger
       .child('web')
       .error(
         'Routine audit failed: %s',
         err instanceof Error ? (err.stack ?? err.message) : String(err)
       );
-    return sendJson(res, 502, {
-      error: 'Routine audit runner failed; check server logs for details',
-    });
+    if (!res.writableEnded && !res.destroyed) {
+      sendJson(res, 502, {
+        error: 'Routine audit runner failed; check server logs for details',
+      });
+    }
   } finally {
+    res.off('close', onAbort);
+    shutdownSignal?.removeEventListener('abort', onAbort);
     auditsInFlight.delete(coordinator);
   }
 };
@@ -172,8 +199,20 @@ export const handleRoutineAuditApply = async (
   }
 
   const coordinator = resolveCoordinator(options);
+  const resolvedConfig = options.configStore.resolveConfig();
+  const allowedRepositoryIds =
+    resolvedConfig.repositories.length > 0
+      ? new Set(resolvedConfig.repositories.map((repo) => repo.id))
+      : undefined;
+  const allowedModelIds = new Set([
+    ...CANONICAL_AGY_MODELS.map((entry) => entry.id),
+    ...(options.modelCatalog?.getModels() ?? []).map((entry) => entry.id),
+  ]);
   try {
-    const result = applyRoutineAuditAction(coordinator.queue, actionParsed.data);
+    const result = applyRoutineAuditAction(coordinator.queue, actionParsed.data, {
+      allowedRepositoryIds,
+      allowedModelIds,
+    });
     if (typeof payload.findingId === 'string' && payload.findingId.trim() !== '') {
       removeRoutineAuditFinding(coordinator.queue, payload.findingId.trim());
     }

@@ -734,8 +734,8 @@ export const ROUTES: readonly RouteSpec[] = [
         },
       },
     },
-    invoke: ({ req, res, options, url, method }) =>
-      handleRoutineAudit(req, res, options, method, url),
+    invoke: ({ req, res, options, url, method, shutdownSignal }) =>
+      handleRoutineAudit(req, res, options, method, url, shutdownSignal),
   },
   {
     path: '/api/routines/audit/apply',

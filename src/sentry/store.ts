@@ -333,34 +333,73 @@ export class SentryStore {
   public recordSuppressedCycleAlert(
     poolId: string,
     resetTime: string,
-    kind: AlertEventKind
+    kind: AlertEventKind,
+    firedAt: string = new Date().toISOString(),
+    cooldownMs?: number
   ): boolean {
     return this.inTransaction(() => {
-      const result = this.db
-        .prepare('INSERT OR IGNORE INTO probe_state (k, v) VALUES (?, ?)')
-        .run(this.suppressedCycleAlertKey(poolId, resetTime, kind), new Date().toISOString());
-      return Number(result.changes) > 0;
+      const firedAtMs = Date.parse(firedAt);
+      if (
+        cooldownMs !== undefined &&
+        Number.isFinite(firedAtMs) &&
+        this.hasCycleAlert(poolId, resetTime, kind, { nowMs: firedAtMs, cooldownMs })
+      ) {
+        return false;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO probe_state (k, v) VALUES (?, ?)
+           ON CONFLICT(k) DO UPDATE SET v = excluded.v`
+        )
+        .run(this.suppressedCycleAlertKey(poolId, resetTime, kind), firedAt);
+      return true;
     });
   }
 
-  public hasSuppressedCycleAlert(poolId: string, resetTime: string, kind: AlertEventKind): boolean {
-    const row = this.db
-      .prepare('SELECT 1 AS hit FROM probe_state WHERE k = ?')
-      .get(this.suppressedCycleAlertKey(poolId, resetTime, kind)) as { hit?: number } | undefined;
-    return row !== undefined;
-  }
-
-  public hasCycleAlert(poolId: string, resetTime: string, kind: AlertEventKind): boolean {
-    // A cycle event is the alert_events row whose milestone is NULL; policy-suppressed cycles hold
-    // only the probe_state marker so alert history stays clean.
-    const row = this.db
+  public getLatestCycleAlertTimestamp(
+    poolId: string,
+    resetTime: string,
+    kind: AlertEventKind
+  ): string | null {
+    const eventRow = this.db
       .prepare(
-        `SELECT 1 AS hit FROM alert_events
+        `SELECT fired_at FROM alert_events
          WHERE pool_id = ? AND reset_time = ? AND kind = ? AND milestone_hours IS NULL
+         ORDER BY fired_at DESC, id DESC
          LIMIT 1`
       )
-      .get(poolId, resetTime, kind) as { hit?: number } | undefined;
-    return row !== undefined || this.hasSuppressedCycleAlert(poolId, resetTime, kind);
+      .get(poolId, resetTime, kind) as { fired_at?: string } | undefined;
+    const suppressedRow = this.db
+      .prepare('SELECT v FROM probe_state WHERE k = ?')
+      .get(this.suppressedCycleAlertKey(poolId, resetTime, kind)) as { v?: string } | undefined;
+
+    const eventAt = eventRow?.fired_at ?? null;
+    const suppressedAt = suppressedRow?.v ?? null;
+    if (!eventAt) return suppressedAt;
+    if (!suppressedAt) return eventAt;
+    const eventMs = Date.parse(eventAt);
+    const suppressedMs = Date.parse(suppressedAt);
+    if (Number.isFinite(eventMs) && Number.isFinite(suppressedMs)) {
+      return eventMs >= suppressedMs ? eventAt : suppressedAt;
+    }
+    return eventAt >= suppressedAt ? eventAt : suppressedAt;
+  }
+
+  public hasCycleAlert(
+    poolId: string,
+    resetTime: string,
+    kind: AlertEventKind,
+    options?: { nowMs?: number; cooldownMs?: number }
+  ): boolean {
+    // A cycle event is the alert_events row whose milestone is NULL; policy-suppressed cycles hold
+    // only the probe_state marker so alert history stays clean.
+    const latest = this.getLatestCycleAlertTimestamp(poolId, resetTime, kind);
+    if (!latest) return false;
+    if (options?.cooldownMs === undefined) return true;
+    const latestMs = Date.parse(latest);
+    if (!Number.isFinite(latestMs)) return true;
+    const nowMs = options.nowMs ?? Date.now();
+    return nowMs - latestMs < options.cooldownMs;
   }
 
   private insertAlertEventRow(input: RecordAlertEventInput): boolean {

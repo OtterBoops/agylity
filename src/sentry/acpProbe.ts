@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import readline from 'node:readline';
 import type { Logger } from '../logs/logger.js';
+import { scrubCredentialEnv } from '../shared/childEnv.js';
 import { errorMessage, isCliAuthFailure, LanguageServerError } from './errors.js';
 import {
   aggregateUserQuotaSummary,
@@ -15,6 +16,7 @@ export type SpawnAcpFn = (
   options: {
     stdio: ['pipe', 'pipe', 'pipe'];
     windowsHide: boolean;
+    detached?: boolean;
     env: NodeJS.ProcessEnv;
   }
 ) => ChildProcess;
@@ -361,13 +363,24 @@ export class AcpQuotaProbe {
     const proc = this.spawnFn(this.agyBinPath, ['acp'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      env: { ...process.env, TZ: 'UTC' },
+      detached: process.platform !== 'win32',
+      env: {
+        ...scrubCredentialEnv(process.env),
+        TZ: 'UTC',
+        ...(process.platform === 'win32' ? { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } : {}),
+      },
     });
 
     if (!proc.stdin || !proc.stdout) {
       proc.kill();
       throw new LanguageServerError('ACP process missing stdio pipes', 'ACP_START_ERROR');
     }
+
+    proc.stdin.on('error', (err) => {
+      if (this.proc === proc) {
+        this.teardownProcess(`ACP stdin error: ${err.message}`, err, proc);
+      }
+    });
 
     this.proc = proc;
     this.stderrTail = '';
@@ -430,9 +443,21 @@ export class AcpQuotaProbe {
         await this.waitForCommandsUpdate();
       }
 
+      if (!this.commandsReceived) {
+        this.teardownProcess(
+          'ACP server did not advertise commands during startup',
+          undefined,
+          proc
+        );
+        throw new LanguageServerError(
+          'Antigravity ACP server did not advertise commands during startup',
+          'ACP_START_ERROR'
+        );
+      }
+
       if (!this.usageCommandAdvertised) {
         this.unsupported = true;
-        this.teardownProcess('ACP server does not advertise /usage command');
+        this.teardownProcess('ACP server does not advertise /usage command', undefined, proc);
         throw new LanguageServerError(
           'Antigravity ACP server does not advertise /usage',
           'ACP_USAGE_UNSUPPORTED'
@@ -547,8 +572,11 @@ export class AcpQuotaProbe {
     });
   }
 
-  private teardownProcess(reason: string, cause?: Error): void {
+  private teardownProcess(reason: string, cause?: Error, targetProc?: ChildProcess | null): void {
     const proc = this.proc;
+    if (targetProc !== undefined && proc !== targetProc) {
+      return;
+    }
     const rl = this.rl;
     this.proc = null;
     this.rl = null;
@@ -572,7 +600,25 @@ export class AcpQuotaProbe {
       } catch {}
       try {
         if (!proc.killed && proc.exitCode === null) {
-          proc.kill();
+          if (proc.pid && process.platform === 'win32') {
+            const killer = spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], {
+              windowsHide: true,
+              stdio: 'ignore',
+            });
+            killer.on('error', () => {
+              try {
+                proc.kill();
+              } catch {}
+            });
+          } else if (proc.pid && process.platform !== 'win32') {
+            try {
+              process.kill(-proc.pid, 'SIGTERM');
+            } catch {
+              proc.kill();
+            }
+          } else {
+            proc.kill();
+          }
         }
       } catch {}
     }
@@ -589,6 +635,6 @@ export class AcpQuotaProbe {
         await this.sendRequest('session/close', { sessionId }, CLOSE_RPC_TIMEOUT_MS);
       } catch {}
     }
-    this.teardownProcess('ACP quota session closed');
+    this.teardownProcess('ACP quota session closed', undefined, proc);
   }
 }

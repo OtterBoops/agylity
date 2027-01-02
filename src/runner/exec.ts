@@ -346,8 +346,16 @@ export const runStreamedCommand = async (
       flushOutput();
       const stdout = stdoutBuffer.toString();
       const stderr = stderrBuffer.toString();
-      // The child is a group leader even on a clean exit, so descendants left in its group are reaped.
-      void ensureKilled().then(() => {
+      const skipWindowsReap =
+        process.platform === 'win32' &&
+        deps.killProcessTree === defaultKillProcessTree &&
+        !timedOut &&
+        !aborted &&
+        child.exitCode !== null;
+      // On POSIX the child is a group leader even on a clean exit, so descendants left in its group
+      // are reaped. On Windows, spawning taskkill after a clean exit adds overhead and risks PID reuse.
+      const reap = skipWindowsReap ? Promise.resolve() : ensureKilled();
+      void reap.then(() => {
         if (error) reject(error);
         else resolve({ stdout, stderr });
       });

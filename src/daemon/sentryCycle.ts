@@ -238,12 +238,13 @@ export const announceEarlyResetPools = async (
   pools: EarlyResetPool[]
 ): Promise<void> => {
   const { logger, sentryState, notifier } = deps;
-  const detectedAt = new Date().toISOString();
+  const detectedAtMs = Date.now();
+  const detectedAt = new Date(detectedAtMs).toISOString();
   const fresh: EarlyResetPool[] = [];
   for (const pool of pools) {
-    if (sentryState.hasEarlyResetAlert(pool.poolId, pool.previousResetTime)) {
+    if (sentryState.hasEarlyResetAlert(pool.poolId, pool.previousResetTime, detectedAtMs)) {
       logger.debug(
-        '%s already announced an early reset for the %s cycle; skipping the notice',
+        '%s already announced an early reset for the %s cycle within cooldown; skipping the notice',
         pool.displayName || pool.poolId,
         pool.previousResetTime
       );

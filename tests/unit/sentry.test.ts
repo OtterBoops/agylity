@@ -849,7 +849,7 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       assert.ok(refill.earlyReset);
     });
 
-    it('reports a premature reset once per cycle when upstream flaps back and forth', () => {
+    it('dedupes repeat early-reset flaps within cooldown but fires a genuine later refill in the same cycle', () => {
       const manager = openState(stateFile);
       const nowMs = Date.parse('2026-11-14T12:00:00Z');
       const resetTime = new Date(nowMs + 48 * 3600 * 1000).toISOString();
@@ -858,15 +858,17 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const refill = confirmRefill(manager, 'claude', 1, resetTime, nowMs + 60_000);
       assert.ok(refill.earlyReset);
 
+      const firstFiredAtMs = nowMs + 180_000;
       const recorded = manager.recordCycleAlert({
         poolId: 'claude',
         resetTime,
         kind: 'early_reset',
-        firedAt: new Date(nowMs + 180_000).toISOString(),
+        firedAt: new Date(firstFiredAtMs).toISOString(),
       });
       assert.equal(recorded, true);
-      assert.equal(manager.hasEarlyResetAlert('claude', resetTime), true);
+      assert.equal(manager.hasEarlyResetAlert('claude', resetTime, firstFiredAtMs + 60_000), true);
 
+      // A rapid flap within the 15-minute cooldown is deduped.
       const drain = manager.updatePoolQuota('claude', 0.43, resetTime, nowMs + 240_000);
       assert.equal(drain.earlyReset, null);
       const flap = confirmRefill(manager, 'claude', 1, resetTime, nowMs + 300_000);
@@ -877,9 +879,29 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
           poolId: 'claude',
           resetTime,
           kind: 'early_reset',
+          firedAt: new Date(firstFiredAtMs + 5 * 60_000).toISOString(),
         }),
         false
       );
+
+      // Hours later in the same weekly cycle, burning down and refilling again fires a second early reset.
+      const laterMs = firstFiredAtMs + 2 * 3600_000;
+      assert.equal(manager.hasEarlyResetAlert('claude', resetTime, laterMs), false);
+      const secondDrain = manager.updatePoolQuota('claude', 0.26, resetTime, laterMs);
+      assert.equal(secondDrain.earlyReset, null);
+      const secondRefill = confirmRefill(manager, 'claude', 1, resetTime, laterMs + 60_000);
+      assert.ok(secondRefill.earlyReset);
+      assert.equal(secondRefill.earlyReset.previousResetTime, resetTime);
+
+      const secondRecorded = manager.recordCycleAlert({
+        poolId: 'claude',
+        resetTime,
+        kind: 'early_reset',
+        headroomPercent: 100,
+        firedAt: new Date(laterMs + 180_000).toISOString(),
+      });
+      assert.equal(secondRecorded, true);
+      assert.equal(manager.listAlertEvents().events.length, 2);
     });
 
     it('clears the dead cycle behind a deduped early reset that reports an idle epoch', () => {
@@ -896,7 +918,12 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
         manager.updatePoolQuota(poolId, 0.5, resetTime, nowMs);
         manager.updatePoolQuota(poolId, 0.4, resetTime, nowMs + 20 * 60_000);
         manager.recordMilestoneFired(poolId, 24, firedAt);
-        manager.recordCycleAlert({ poolId, resetTime, kind: 'early_reset' });
+        manager.recordCycleAlert({
+          poolId,
+          resetTime,
+          kind: 'early_reset',
+          firedAt: new Date(nowMs + 25 * 60_000).toISOString(),
+        });
         assert.equal(manager.getPoolState(poolId)?.samples?.length, 2, poolId);
 
         const update = confirmRefill(manager, poolId, 1, idleResetTime, nowMs + 30 * 60_000);
@@ -1337,7 +1364,14 @@ describe('Milestone 2: Quota Sentry & RPC Engine', () => {
       const cleared = manager.clearAlertEvents();
       assert.equal(cleared, 6);
       assert.equal(manager.listAlertEvents().events.length, 0);
-      assert.equal(manager.hasEarlyResetAlert('gemini', '2026-04-12T10:00:00Z'), true);
+      assert.equal(
+        manager.hasEarlyResetAlert(
+          'gemini',
+          '2026-04-12T10:00:00Z',
+          Date.parse('2026-04-12T06:05:00Z')
+        ),
+        true
+      );
     });
   });
 

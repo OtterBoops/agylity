@@ -8,6 +8,7 @@ import {
   AgyUpdater,
   parseAgyVersion,
 } from '../../src/agy/updater.js';
+import { AgyUpdateScheduler } from '../../src/runner/agyUpdateScheduler.js';
 
 const quietLogger = (): Logger => createLogger({ minLevel: 'error', sinks: [() => {}] });
 
@@ -289,5 +290,16 @@ describe('Antigravity CLI: unusable binary', () => {
     const result = await updater.update();
     assert.deepEqual([result.before, result.after, result.updated], [null, null, false]);
     assert.match(result.error ?? '', /ENOENT/);
+  });
+
+  it('reports failed from AgyUpdateScheduler when AgyUpdater.update() returns an error object', async () => {
+    const updater = new AgyUpdater({ execFileFn: alwaysFails, logger: quietLogger() });
+    const scheduler = new AgyUpdateScheduler({
+      agyUpdater: updater,
+      logger: quietLogger(),
+      intervalHours: 24,
+    });
+    assert.equal(await scheduler.perform(() => true), 'failed');
+    assert.equal(await scheduler.runNow(() => true), false);
   });
 });
