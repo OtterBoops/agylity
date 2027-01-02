@@ -133,7 +133,7 @@ Both images are built from the same multi-stage `Dockerfile`, use `node:26-slim`
 
 The image healthcheck runs every 30s with a 5s timeout and 3 retries, over a **120s start period**. That grace window is what covers the entrypoint's `agy` refresh, which can outlast a fast application boot. The shipped compose file shortens the start period to 5s, so a coordinator still refreshing `agy` can sit at `unhealthy` for a moment; the runner's `depends_on: service_healthy` simply holds it back until the coordinator reports healthy.
 
-`AGY_UPDATE_ON_BOOT` drives the entrypoint: `blocking` refreshes `agy` before starting the app, `background` starts the app first and refreshes alongside. Either way the refresh is fail-soft: no network does not stop the container.
+`AGY_UPDATE_ON_BOOT` drives the entrypoint: `blocking` refreshes `agy` before starting the app, `background` starts the app first and refreshes alongside, and `off` (or `skip`, `false`, `0`) skips the boot refresh altogether. Either way the refresh is fail-soft: no network does not stop the container.
 
 ### 2.3. Container Image Tags & Release Channels
 
