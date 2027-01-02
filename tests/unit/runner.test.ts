@@ -1619,6 +1619,7 @@ describe('Runner: pr policy and documentation classification', () => {
       'Docs/diagram.png',
       '.github/CONTRIBUTING.md',
       'notes.txt',
+      'docs/notes.txt',
       'docs/images/flow.svg',
       'compose.example.yaml',
       'compose.example.yml',
@@ -1639,6 +1640,12 @@ describe('Runner: pr policy and documentation classification', () => {
       'docker-compose.yaml',
       'docker-compose.yml',
       'deploy/compose.yaml',
+      'requirements.txt',
+      'requirements-dev.txt',
+      'backend/requirements.txt',
+      'constraints.txt',
+      'CMakeLists.txt',
+      'native/CMakeLists.txt',
     ]) {
       assert.equal(isDocumentationFile(file), false, `expected code: ${file}`);
     }
