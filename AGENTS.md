@@ -24,7 +24,7 @@ When cutting or editing a GitHub release (`vX.Y.Z`):
   3. `## What's Changed` with grouped, bold-prefixed bullet items (do not dump raw commit lists or duplicate `**Full Changelog**` lines).
   4. `**Full Changelog**: https://github.com/OtterBoops/agylity/compare/<prev>...vX.Y.Z`
 - **CI Race Guard**: Pushing tag `vX.Y.Z` triggers `.github/workflows/docker-publish.yml` (`softprops/action-gh-release@v2`), which overwrites the release body when it finishes. Wait for the tag run to complete before running `gh release edit vX.Y.Z --title "vX.Y.Z" --notes-file ...`, then verify the published body.
-- **Docs-Only Re-Tag Guard**: `docker-publish.yml` path-ignores `docs/**` and `.agents/**` on `main` pushes. If you push a docs/skill commit to `main` and re-tag `vX.Y.Z`, also run `gh workflow run docker-publish.yml --ref main` so the `:main` image SHA matches `main` HEAD and does not leave a stale update badge.
+- **Docs-Only Re-Tag Guard**: `docker-publish.yml` path-ignores `docs/**`, `*.md`, `skills/**`, and `.agents/**` on `main` pushes and pull requests. If you push a docs/markdown/skill commit to `main` and re-tag `vX.Y.Z`, also run `gh workflow run docker-publish.yml --ref main` so the `:main` image SHA matches `main` HEAD and does not leave a stale update badge.
 
 ## Verification
 
