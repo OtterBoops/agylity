@@ -384,10 +384,16 @@ export const handleDeleteConfigOverride = (
   if (!isWritableConfigKey(decodedKey)) {
     return sendJson(res, 400, { error: `Unknown configuration key: ${decodedKey}` });
   }
-  if (normalizeConfigKey(decodedKey) === 'webUiAuthToken' && isBoundToNonLoopback(options)) {
+  const normalizedKey = normalizeConfigKey(decodedKey);
+  if (normalizedKey === 'webUiAuthToken' && isBoundToNonLoopback(options)) {
     return sendJson(res, 400, {
       error:
         'webUiAuthToken cannot be cleared while the web server is bound to a non-loopback address',
+    });
+  }
+  if (options.configStore.isEnvControlled(normalizedKey)) {
+    return sendJson(res, 409, {
+      error: `Controlled by environment variable (cannot modify via dashboard): ${normalizedKey}`,
     });
   }
   const previousRepositories = options.configStore.resolveConfig().repositories;
