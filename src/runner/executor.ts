@@ -457,6 +457,7 @@ export class TaskExecutor {
               title: prTitle,
               capturedOutput,
               tier: task.tier || 'immediate',
+              prPolicy: effectivePrPolicy,
               issueNumber: task.originIssueNumber,
               prompt: task.prompt,
               githubFooterEnabled,

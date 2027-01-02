@@ -2711,6 +2711,14 @@ describe('Runner: push, pull request and policy guards', () => {
       { onGh: () => 'https://github.com/OtterBoops/agylity/pull/6\n' }
     );
     assert.equal(prCreateCall(immediate.exec)?.includes('--draft'), false);
+
+    const docsRoutine = await runWithWorkspace(
+      { tier: 'routine', prPolicy: 'docs_only' },
+      { onGh: () => 'https://github.com/OtterBoops/agylity/pull/7\n' }
+    );
+    const docsCall = prCreateCall(docsRoutine.exec);
+    assert.ok(docsCall, 'expected a gh pr create invocation for docs_only routine');
+    assert.equal(docsCall.includes('--draft'), false);
   });
 
   it('fails a pushed run whose gh pr create printed no pull request URL', async () => {
