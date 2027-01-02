@@ -7672,6 +7672,71 @@ describe('Backlog GitHub sync hardening', () => {
       }
     });
   });
+
+  it('does not coalesce concurrent GitHub backlog syncs with different cascades', async () => {
+    return withTempDir('hardening_sync_cascade_concurrent_', async (dir) => {
+      const store = new ConfigStore(path.join(dir, 'test.db'), repoConfig(dir));
+      const coordinator = new Coordinator({ configStore: store });
+      let releaseIssues: () => void = () => {};
+      const issuesGate = new Promise<void>((resolve) => {
+        releaseIssues = resolve;
+      });
+      let issueCalls = 0;
+
+      try {
+        const deps = {
+          listOpenIssues: async () => {
+            issueCalls += 1;
+            const callNumber = issueCalls;
+            await issuesGate;
+            return {
+              ok: true as const,
+              truncated: false,
+              issues: [{ number: callNumber, title: `Issue ${callNumber}`, body: 'Body' }],
+            };
+          },
+          listIssueRelations: async () => ({
+            ok: true as const,
+            relations: { blockedBy: [], blocking: [], subIssues: [] },
+          }),
+        };
+        const { Readable } = await import('node:stream');
+        const jsonReq = (body: unknown): http.IncomingMessage =>
+          Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as http.IncomingMessage;
+        const options = { configStore: store, coordinator };
+        const res1 = createMockResponse();
+        const res2 = createMockResponse();
+        const req1 = jsonReq({
+          cascade: [{ model: 'gemini-helium', effort: 'high' }],
+        });
+        const req2 = jsonReq({
+          cascade: [{ model: 'gemini-helium', effort: 'low' }],
+        });
+        const first = handleSyncGithubBacklog(req1, res1.res, options, 'POST', deps);
+
+        while (issueCalls === 0) await sleep(5);
+
+        const second = handleSyncGithubBacklog(req2, res2.res, options, 'POST', deps);
+        while (issueCalls < 2) await sleep(5);
+
+        releaseIssues();
+        await Promise.all([first, second]);
+
+        assert.equal(res1.getStatus(), 200);
+        assert.equal(res2.getStatus(), 200);
+        assert.equal(issueCalls, 2, 'concurrent syncs with different cascades must run separately');
+        const tasks = coordinator.queue.listBacklogTasks();
+        const task1 = tasks.find((task) => task.githubIssueNumber === 1);
+        const task2 = tasks.find((task) => task.githubIssueNumber === 2);
+        assert.deepEqual(task1?.cascade, [{ model: 'gemini-helium', effort: 'high' }]);
+        assert.deepEqual(task2?.cascade, [{ model: 'gemini-helium', effort: 'low' }]);
+      } finally {
+        releaseIssues();
+
+        store.close();
+      }
+    });
+  });
 });
 
 describe('GET /api/quota/history', () => {
