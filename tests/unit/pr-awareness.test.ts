@@ -489,6 +489,16 @@ describe('pollTrackedPrs & bounded self-heal', () => {
         false
       );
       assert.match(buildAutoHealPrompt(healedPr, 'develop'), /git merge origin\/develop/);
+
+      const humanPr = h.coordinator.queue.getTrackedPr('acme-app', 11)!;
+      assert.equal(
+        shouldAutoHealPr(humanPr, {
+          enabled: true,
+          hasActiveTaskOnBranch: false,
+          botLogin: null,
+        }),
+        false
+      );
     } finally {
       h.teardown();
     }
