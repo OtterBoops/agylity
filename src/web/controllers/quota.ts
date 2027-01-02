@@ -150,8 +150,8 @@ export const handleQuotaHistory = (
 ): void => {
   if (method !== 'GET') return methodNotAllowed(res);
 
-  const rawDays = url.searchParams.get('days');
-  const parsedDays = rawDays === null ? NaN : Number(rawDays);
+  const rawDays = url.searchParams.get('days')?.trim();
+  const parsedDays = rawDays ? Number(rawDays) : NaN;
   const days = Number.isFinite(parsedDays)
     ? Math.min(MAX_HISTORY_DAYS, Math.max(MIN_HISTORY_DAYS, Math.floor(parsedDays)))
     : DEFAULT_HISTORY_DAYS;

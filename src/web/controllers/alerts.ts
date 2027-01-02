@@ -25,8 +25,8 @@ export const handleAlertEvents = (
 
   const params = url.searchParams;
   // The store clamps and defaults the page size, so only a usable number is forwarded.
-  const rawLimit = params.get('limit');
-  const parsedLimit = rawLimit === null ? undefined : Number(rawLimit);
+  const rawLimit = params.get('limit')?.trim();
+  const parsedLimit = rawLimit ? Number(rawLimit) : undefined;
   const limit = Number.isFinite(parsedLimit) ? parsedLimit : undefined;
   const before = params.get('before');
   const pool = params.get('pool');
