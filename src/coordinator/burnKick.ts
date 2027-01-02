@@ -6,6 +6,7 @@ import {
   resolvePoolGroupForModel,
 } from './models.js';
 import { DEFAULT_QUOTA_BURN_MAX_HOURS } from '../shared/defaults.js';
+import { sameResetCycle } from '../shared/resetTime.js';
 import type { InfoNotice } from '../notify/types.js';
 import type { ResolvedConfig } from '../config/types.js';
 import type { SwarmTask } from '../shared/contracts.js';
@@ -58,7 +59,7 @@ export const createBurnKickTracker = (deps: BurnKickDeps) => {
     const { resetTime } = params.pool;
     if (!resetTime) return;
     const cycles = readCycles();
-    if (cycles[poolGroup] === resetTime) return;
+    if (sameResetCycle(cycles[poolGroup], resetTime)) return;
     cycles[poolGroup] = resetTime;
     writeCycles(cycles);
 
