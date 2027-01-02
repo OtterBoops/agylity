@@ -708,8 +708,8 @@ Defaults worth knowing about: `swarm_tasks.tier` is `immediate`, `schedule_mode`
 `allow_overage` is `0`, and `status` starts at `queued`. `backlog_tasks.max_attempts` defaults to `2`;
 on `routine_tasks`, `enabled` defaults to `1` and `trigger_mode` to `pre_reset`, while
 `trigger_before_reset_hours` and `min_headroom_percent` are nullable with no column default, so a
-routine inherits the global defaults (`QUOTA_BURN_MAX_HOURS` and `QUOTA_BURN_MIN_HEADROOM_PERCENT`,
-default `30`, floored by `MIN_DISPATCH_HEADROOM_PERCENT`). All three task tables
+routine inherits the global defaults (`QUOTA_BURN_MAX_HOURS`, default `12`, and
+`QUOTA_BURN_MIN_HEADROOM_PERCENT`, default `30`, floored by `MIN_DISPATCH_HEADROOM_PERCENT`). All three task tables
 carry a `title`; `swarm_tasks` also denormalises `repository_name`, `repository_path`, `clone_url` and
 `default_branch` so a run is reproducible from its own row. `swarm_tasks.output` is capped at 512 KB
 per task (tail-kept, with a truncation marker), and `GET /api/tasks` omits that column, sending instead
