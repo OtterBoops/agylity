@@ -4071,4 +4071,40 @@ describe('SentryStore sample retention', () => {
       cleanup();
     }
   });
+
+  it('persists lastRemainingCredits across SentryStateManager reloads and setState', () => {
+    const { dir, cleanup } = makeTempDir('sentry_credits_persist_');
+    const statePath = join(dir, 'state.json');
+    const manager = new SentryStateManager(statePath);
+
+    try {
+      assert.equal(manager.getLastRemainingCredits(), null);
+
+      manager.setLastRemainingCredits(1200);
+      assert.equal(manager.getLastRemainingCredits(), 1200);
+
+      // Full state replacement must keep the stored credit baseline intact.
+      manager.setState(manager.getState());
+      assert.equal(manager.getLastRemainingCredits(), 1200);
+
+      const reloaded = new SentryStateManager(statePath);
+      try {
+        assert.equal(reloaded.getLastRemainingCredits(), 1200);
+        reloaded.setLastRemainingCredits(950);
+        assert.equal(reloaded.getLastRemainingCredits(), 950);
+      } finally {
+        reloaded.close();
+      }
+
+      const reloadedAgain = new SentryStateManager(statePath);
+      try {
+        assert.equal(reloadedAgain.getLastRemainingCredits(), 950);
+      } finally {
+        reloadedAgain.close();
+      }
+    } finally {
+      manager.close();
+      cleanup();
+    }
+  });
 });

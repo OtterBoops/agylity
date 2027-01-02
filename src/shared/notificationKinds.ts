@@ -54,6 +54,12 @@ export const NOTIFICATION_KINDS = [
     description: 'Alerts when an online runner goes offline or an executing lease expires.',
     defaultEnabled: true,
   },
+  {
+    kind: 'credit_drop',
+    label: 'AI credit drops',
+    description: 'Alerts when the purchased AI credits balance drops between quota polls.',
+    defaultEnabled: true,
+  },
 ] as const satisfies readonly NotificationKindDescriptor[];
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]['kind'];
@@ -67,6 +73,7 @@ export const DEFAULT_NOTIFICATION_PING_EVENTS: readonly NotificationKind[] = [
   'dispatch_failed',
   'auth_required',
   'runner_health',
+  'credit_drop',
 ];
 
 /** A queued notice is the dispatch; every finished step is the result, failures have their own switch. */

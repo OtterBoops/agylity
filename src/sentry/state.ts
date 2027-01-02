@@ -141,6 +141,7 @@ export class SentryStateManager {
   private readonly store: SentryStore;
   private readonly ownsDatabase?: AppDatabase;
   private state: SentryAlertState;
+  private lastRemainingCredits: number | null = null;
   private readonly missingProbeCounts = new Map<string, number>();
   private readonly earlyResetCandidates = new Map<
     string,
@@ -164,6 +165,7 @@ export class SentryStateManager {
       this.store = new SentryStore(raw);
     }
     this.state = this.hydrate();
+    this.lastRemainingCredits = this.store.readLastRemainingCredits();
   }
 
   public close(): void {
@@ -617,6 +619,16 @@ export class SentryStateManager {
 
   getPoolState(poolId: string): SentryPoolState | undefined {
     return this.state.pools[poolId];
+  }
+
+  getLastRemainingCredits(): number | null {
+    return this.lastRemainingCredits;
+  }
+
+  setLastRemainingCredits(credits: number | null): void {
+    const normalized = typeof credits === 'number' && Number.isFinite(credits) ? credits : null;
+    this.store.writeLastRemainingCredits(normalized);
+    this.lastRemainingCredits = normalized;
   }
 
   /** Returns a detached draft; callers commit it to state only after their store writes succeed. */

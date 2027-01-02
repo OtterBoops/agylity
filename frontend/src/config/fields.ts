@@ -131,7 +131,7 @@ export const DISPATCH_SAFETY_FIELDS: FieldDef[] = [
     key: 'allowOverage',
     label: 'Allow billable overage',
     type: 'boolean',
-    hint: 'Whether usage past 0% quota may draw purchased credits; the language server does not report this, so match your account.',
+    hint: 'Manual account-billing posture flag for the UI badge (neither ACP nor the CLI exposes the account overage switch). Does not bypass dispatch safety gates; per-request allowOverage overrides them.',
   },
 ];
 

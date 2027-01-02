@@ -5,10 +5,15 @@ import type { AgyUpdaterLike } from '../agy/updater.js';
 import type { Logger } from '../logs/logger.js';
 import type { DeliveryOutcome, Notifier } from '../notify/types.js';
 import { notificationKindEnabled } from '../shared/notificationKinds.js';
-import type { QuotaAlert, QuotaClient as IQuotaClient } from '../sentry/models.js';
+import type { QuotaAlert, QuotaClient as IQuotaClient, QuotaSnapshot } from '../sentry/models.js';
 import type { EarlyResetPool, SentryStateManager } from '../sentry/state.js';
 import type { QuotaEvaluator } from '../sentry/evaluator.js';
-import { buildEarlyResetNotice, formatPercent } from './notices.js';
+import {
+  buildCreditDropNotice,
+  buildEarlyResetNotice,
+  formatActiveCreditDropTasks,
+  formatPercent,
+} from './notices.js';
 import {
   deliverQuotaAlert,
   evaluateMilestonePlan,
@@ -84,6 +89,11 @@ export const runProbeCycle = async (deps: SentryCycleDeps): Promise<QuotaAlert[]
     warnOnAgyDrift(logger, agyUpdater, coordinator, warnings.warnedAgyDrift);
     coordinator.onQuotaUpdated(confirmed);
     reaped = true;
+
+    await trackRemainingCredits(
+      { sentryState, coordinator, configStore, notifier, logger },
+      confirmed
+    );
 
     for (const s of confirmed) {
       const poolKey = s.poolId || s.poolGroup;
@@ -308,5 +318,68 @@ const notifyAuthRequired = async (
     });
   } catch (notifyErr: any) {
     deps.logger.warn('Auth-required notice delivery failed: %s', notifyErr?.message ?? notifyErr);
+  }
+};
+
+const trackRemainingCredits = async (
+  deps: {
+    sentryState: SentryStateManager;
+    coordinator: Coordinator;
+    configStore: ConfigStore;
+    notifier: Notifier;
+    logger: Logger;
+  },
+  snapshots: readonly QuotaSnapshot[]
+): Promise<void> => {
+  const current = snapshots.find(
+    (snapshot) =>
+      typeof snapshot.remainingCredits === 'number' && Number.isFinite(snapshot.remainingCredits)
+  )?.remainingCredits;
+  if (typeof current !== 'number') return;
+
+  const previous = deps.sentryState.getLastRemainingCredits();
+  if (previous === null) {
+    deps.sentryState.setLastRemainingCredits(current);
+    return;
+  }
+
+  if (current > previous) {
+    deps.sentryState.setLastRemainingCredits(current);
+    deps.logger.info('AI credits increased: %d -> %d (+%d)', previous, current, current - previous);
+    return;
+  }
+
+  if (current < previous) {
+    const delta = previous - current;
+    const activeTasks = deps.coordinator.queue.listTasks({
+      statuses: ['executing', 'claimed'],
+      limit: 50,
+    });
+    const activeSummary =
+      activeTasks.length > 0
+        ? `active tasks: ${formatActiveCreditDropTasks(activeTasks)}`
+        : 'no Agylity runner tasks were active';
+    deps.logger.warn(
+      'AI credits dropped: %d -> %d (-%d; %s)',
+      previous,
+      current,
+      delta,
+      activeSummary
+    );
+    deps.sentryState.setLastRemainingCredits(current);
+
+    const kinds = deps.configStore.resolveConfig().notificationTypes;
+    if (!notificationKindEnabled(kinds, 'credit_drop')) return;
+    try {
+      await deps.notifier.notifyInfo(
+        buildCreditDropNotice({
+          previous,
+          current,
+          activeTasks,
+        })
+      );
+    } catch (notifyErr: any) {
+      deps.logger.warn('Credit-drop notice delivery failed: %s', notifyErr?.message ?? notifyErr);
+    }
   }
 };

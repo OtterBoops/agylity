@@ -14,6 +14,7 @@ const INFO_PING_KINDS: readonly NotificationKind[] = [
   'early_reset',
   'auth_required',
   'runner_health',
+  'credit_drop',
 ];
 
 export const infoPingKind = (kind: NotificationKind): NotificationKind | undefined =>
