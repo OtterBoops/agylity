@@ -1,5 +1,5 @@
 import type http from 'node:http';
-import { sendJson } from '../http.js';
+import { extractBearerToken, sendJson } from '../http.js';
 import type { WebServerOptions } from '../types.js';
 import { DEFAULT_DISPATCH_MODEL } from '../../shared/models.js';
 import { extractClientIp } from '../../net/ip.js';
@@ -123,12 +123,7 @@ const extractRunnerToken = (req: http.IncomingMessage): string | undefined => {
   if (typeof headerToken === 'string' && headerToken.trim() !== '') {
     return headerToken.trim();
   }
-  const authHeader = req.headers.authorization;
-  if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (token !== '') return token;
-  }
-  return undefined;
+  return extractBearerToken(req.headers.authorization);
 };
 
 const runnerRequestPathname = (req: http.IncomingMessage): string => {

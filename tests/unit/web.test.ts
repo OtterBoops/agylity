@@ -1411,15 +1411,39 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
             (err: any) => err.response?.status === 401
           );
 
-          const successRes = await ky
-            .post(`http://127.0.0.1:${started.port}/api/config`, {
-              headers: { Authorization: 'Bearer secret-auth-token-12345' },
-              json: { logLevel: 'info' },
-              retry: 0,
-            })
-            .json<any>();
-          assert.equal(successRes.success, true);
+          for (const authHeader of [
+            'Bearer secret-auth-token-12345',
+            'bearer secret-auth-token-12345',
+            'BEARER secret-auth-token-12345',
+            'BeArEr   secret-auth-token-12345  ',
+          ]) {
+            const successRes = await ky
+              .post(`http://127.0.0.1:${started.port}/api/config`, {
+                headers: { Authorization: authHeader },
+                json: { logLevel: 'info' },
+                retry: 0,
+              })
+              .json<any>();
+            assert.equal(successRes.success, true);
+          }
           assert.equal(store.get('logLevel'), 'info');
+
+          for (const badHeader of [
+            'Bearer   ',
+            'Basic secret-auth-token-12345',
+            'Bearersecret-auth-token-12345 ',
+          ]) {
+            await assert.rejects(
+              async () => {
+                await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
+                  headers: { Authorization: badHeader },
+                  json: { logLevel: 'info' },
+                  retry: 0,
+                });
+              },
+              (err: any) => err.response?.status === 401
+            );
+          }
         }
       );
     });

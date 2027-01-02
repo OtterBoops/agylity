@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import type { WebServerOptions } from './types.js';
 import { logger } from '../logs/logger.js';
 import { extractClientIp, isIpAllowed, isLoopbackIp, normalizeIp } from '../net/ip.js';
-import { PayloadTooLargeError, sendPayloadTooLarge, sendJson } from './http.js';
+import { PayloadTooLargeError, extractBearerToken, sendPayloadTooLarge, sendJson } from './http.js';
 import { handleStaticAsset, handleIndexHtml } from './controllers/static.js';
 import { matchRoute, routeAuthFor } from './router.js';
 import { clearAuthFailures, isIpRateLimited, recordAuthFailure } from './authFailures.js';
@@ -12,11 +12,10 @@ import { clearAuthFailures, isIpRateLimited, recordAuthFailure } from './authFai
 export type { WebServerOptions };
 
 const isAuthorized = (req: http.IncomingMessage, expectedToken: string): boolean => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) {
     return false;
   }
-  const token = authHeader.slice(7).trim();
   // Fixed-width digests: a Buffer compare returns early on a length mismatch and leaks token length in timing.
   const tokenDigest = crypto.createHash('sha256').update(token).digest();
   const expectedDigest = crypto.createHash('sha256').update(expectedToken).digest();
