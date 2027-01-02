@@ -6946,6 +6946,54 @@ describe('Coordinator: burn-kick announced cycles', () => {
     assert.deepEqual(createTracker().readCycles(), {});
     assert.deepEqual(createTracker('').readCycles(), {});
   });
+
+  it('deduplicates announce() within the 2-minute reset cycle tolerance and notifies on a new cycle', async () => {
+    const store = new Map<string, string>();
+    const notices: unknown[] = [];
+    const tracker = createBurnKickTracker({
+      runtime: {
+        get: (key) => store.get(key),
+        set: (key, value) => {
+          store.set(key, value);
+        },
+      },
+      log: quietLog,
+      notifier: () => ({
+        notifyInfo: (notice) => {
+          notices.push(notice);
+        },
+      }),
+      resolveConfig: () => ({}) as any,
+      getActivePools: () => [],
+    });
+
+    const announceAt = (resetTime: string) =>
+      tracker.announce({
+        label: 'Test pool',
+        pool: {
+          poolId: 'gemini-5h',
+          poolGroup: 'gemini',
+          displayName: 'Gemini',
+          resetTime,
+          hoursUntilReset: 1,
+        } as any,
+        models: ['gemini-4-hydrogen'],
+        headroomPercent: 50,
+        triggerHours: 2,
+      });
+
+    await announceAt('2026-01-01T00:00:00Z');
+    assert.equal(notices.length, 1);
+    assert.deepEqual(tracker.readCycles(), { gemini: '2026-01-01T00:00:00Z' });
+
+    await announceAt('2026-01-01T00:01:30Z');
+    assert.equal(notices.length, 1);
+    assert.deepEqual(tracker.readCycles(), { gemini: '2026-01-01T00:00:00Z' });
+
+    await announceAt('2026-01-01T05:00:00Z');
+    assert.equal(notices.length, 2);
+    assert.deepEqual(tracker.readCycles(), { gemini: '2026-01-01T05:00:00Z' });
+  });
 });
 
 const cascade = [{ model: 'gemini-4-hydrogen', effort: 'medium' }] as const;
