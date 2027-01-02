@@ -1428,7 +1428,11 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           }
           assert.equal(store.get('logLevel'), 'info');
 
-          for (const badHeader of ['Bearer   ', 'Basic secret-auth-token-12345']) {
+          for (const badHeader of [
+            'Bearer   ',
+            'Basic secret-auth-token-12345',
+            'Bearersecret-auth-token-12345 ',
+          ]) {
             await assert.rejects(
               async () => {
                 await ky.post(`http://127.0.0.1:${started.port}/api/config`, {
