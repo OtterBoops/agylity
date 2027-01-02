@@ -720,8 +720,14 @@ repeating the routine name.
 Two column families carry JSON: `*_json` model chains are ordered cascade hops
 (`[{ model, effort }]`), rewritten in place by migration v3, and `required_labels_json` /
 `labels_json` / `repositories_json` are string arrays. Uniqueness: `task_number` on all three task
-tables, `token_hash` on registrations. Indexes: `idx_swarm_tasks_queue (status, created_at)` and the
-three `task_number` unique indexes.
+tables, `token_hash` on registrations. Indexes: `idx_swarm_tasks_queue (status, created_at)`, the
+three `task_number` unique indexes, and the six `v21_query_indexes` indexes
+(`idx_swarm_tasks_created (created_at ASC)`,
+`idx_swarm_tasks_origin (origin_id, created_at ASC) WHERE origin_id IS NOT NULL`,
+`idx_swarm_tasks_tier_created (tier, created_at ASC, id ASC)`,
+`idx_pool_samples_at (at ASC)`,
+`idx_backlog_tasks_status_number (status, task_number ASC, created_at ASC)`, and
+`idx_swarm_runners_token_hash (token_hash) WHERE token_hash IS NOT NULL`).
 
 Dropped columns are not coming back: `backlog_tasks.effort` and `routine_tasks.effort` were folded into
 the cascade hops, and the old `standing_task_id` link is gone; routine lineage travels in
