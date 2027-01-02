@@ -4950,6 +4950,12 @@ describe('Unit Tests: Decoupled Web UI (Milestone 5)', () => {
           const clamped = await ky.get(`${baseUrl}/api/alerts/events?limit=9999`).json<any>();
           assert.equal(clamped.events.length, 3);
 
+          const emptyLimit = await ky.get(`${baseUrl}/api/alerts/events?limit=`).json<any>();
+          assert.equal(emptyLimit.events.length, 3);
+
+          const blankLimit = await ky.get(`${baseUrl}/api/alerts/events?limit=%20`).json<any>();
+          assert.equal(blankLimit.events.length, 3);
+
           const cleared = await ky.delete(`${baseUrl}/api/alerts/events`).json<any>();
           assert.equal(cleared.cleared, 3);
           const afterClear = await ky.get(`${baseUrl}/api/alerts/events`).json<any>();
@@ -7726,6 +7732,20 @@ describe('GET /api/quota/history', () => {
         assert.equal(body.resets.length, 2);
         assert.equal(body.resets[0].kind, 'cycle_roll');
         assert.equal(body.resets[1].kind, 'early_reset');
+
+        const emptyDays = (await ky
+          .get(`http://127.0.0.1:${port}/api/quota/history?days=`, {
+            headers: { Authorization: 'Bearer test-token' },
+          })
+          .json()) as any;
+        assert.equal(emptyDays.days, 7, 'empty days must fall back to default 7');
+
+        const blankDays = (await ky
+          .get(`http://127.0.0.1:${port}/api/quota/history?days=%20`, {
+            headers: { Authorization: 'Bearer test-token' },
+          })
+          .json()) as any;
+        assert.equal(blankDays.days, 7, 'blank days must fall back to default 7');
       }
     );
   });
